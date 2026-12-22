@@ -22,5 +22,12 @@ pub fn<int> main() {
     if (low > int<65536>::min + 7) return 3;
     def high := copy.nextUInt<unsigned int<65536>>(min = unsigned int<65536>::max - 7);
     if (high < unsigned int<65536>::max - 7) return 4;
+
+    // Both endpoints overflow binary64. The half-open interval contains only lowFloat.
+    float<873> lowFloat := ((1 -> int<1026>) << 1024) -> float<873>;
+    float<873> highFloat := lowFloat + (((1 -> int<180>) << 178) -> float<873>);
+    if (rng.nextFloat<float<873>>(lowFloat..highFloat) != lowFloat) return 5;
+    float<873> full := rng.nextFloat<float<873>>(float<873>::min..float<873>::max);
+    if (!(float<873>::min <= full && full < float<873>::max)) return 6;
     return 0;
 }

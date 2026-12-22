@@ -3,6 +3,7 @@
 // See Documentation/language/expressions/Builtins.rst
 
 #include <cloth/array.h>
+#include <cloth/float.h>
 #include <cloth/format_spec.h>
 #include <cloth/text.h>
 #include <runtime.h>
@@ -265,6 +266,60 @@ void clothRtFormatFloatField (ClothText *out, const ClothText *field, size_t ind
 	if (snprintf(buffer, (size_t)length + 1, format, width, spec.precision, value) != length) clothRtError("unable to format float");
 	*out = copyBytes((const unsigned char *)buffer, (size_t)length);
 	free(buffer);
+}
+
+// Render an arbitrary-width value without narrowing it to a C double.
+// Passing no field selects the normal ::str conversion.
+void clothRtTextFloatBits (ClothText *out, const ClothText *field, size_t index, const ClothText *type, const void *bits, uint32_t width) {
+	ClothFormatSpec spec = { 0 };
+	if (field) {
+		spec = fieldSpec(field);
+		if (!clothFormatFloat(spec.conversion)) clothRtFormatTypeError(field, index, type);
+		if (spec.precision < 0) spec.precision = 6;
+	}
+	bool             upper      = spec.conversion >= 'A' && spec.conversion <= 'Z';
+	char             style      = upper ? (char)(spec.conversion + 'a' - 'A') : spec.conversion;
+	ClothFloatDigits x          = clothFloatDecimal(bits, width, style, spec.precision);
+	char             sign       = x.negative ? '-' : spec.flags & ClothPlus ? '+' : spec.flags & ClothSpace ? ' ' : 0;
+	int64_t          limit      = !field ? x.fixedLimit : spec.precision ? spec.precision : 1;
+	bool             scientific = style == 'e' || (style != 'f' && (x.order < -4 || x.order >= limit));
+	int64_t          point      = scientific ? 1 : x.order + 1;
+	int64_t          digits     = (int64_t)strlen(x.digits);
+	int64_t          fraction   = style == 'e' || style == 'f' ? spec.precision : ((spec.flags & ClothAlternate) ? limit : digits) - point;
+	if (fraction < 0) fraction = 0;
+	bool    dot = fraction || (spec.flags & ClothAlternate);
+	char    exponent[32];
+	int     suffix = scientific ? snprintf(exponent, sizeof exponent, "%c%+03lld", upper ? 'E' : 'e', (long long)x.order) : 0;
+	int64_t length = (sign != 0) + (x.special ? 3 : (point > 0 ? point : 1) + dot + fraction + suffix);
+	if (length > INT_MAX) clothRtError("formatted float exceeds addressable text");
+	size_t     pad   = spec.width > length ? (size_t)(spec.width - length) : 0;
+	bool       zeros = !x.special && (spec.flags & ClothZero) && !(spec.flags & ClothLeft);
+	ClothArray bytes = { 0 };
+	if (!zeros && !(spec.flags & ClothLeft)) appendPadding(&bytes, ' ', pad);
+	if (sign) append(&bytes, (const unsigned char *)&sign, 1);
+	if (zeros) appendPadding(&bytes, '0', pad);
+	if (x.special) {
+		if (upper)
+			for (int i = 0; i < 3; ++i) x.digits[i] -= 'a' - 'A';
+		append(&bytes, (const unsigned char *)x.digits, 3);
+	} else {
+		int64_t whole  = point > 0 ? point : 0;
+		int64_t prefix = whole < digits ? whole : digits;
+		append(&bytes, (const unsigned char *)x.digits, (size_t)prefix);
+		appendPadding(&bytes, '0', whole ? (size_t)(whole - prefix) : 1);
+		if (dot) appendPadding(&bytes, '.', 1);
+		int64_t leading = point < 0 ? -point : 0;
+		if (leading > fraction) leading = fraction;
+		appendPadding(&bytes, '0', (size_t)leading);
+		int64_t count = digits - prefix;
+		if (count > fraction - leading) count = fraction - leading;
+		append(&bytes, (const unsigned char *)x.digits + prefix, (size_t)count);
+		appendPadding(&bytes, '0', (size_t)(fraction - leading - count));
+		if (suffix) append(&bytes, (const unsigned char *)exponent, (size_t)suffix);
+	}
+	if (spec.flags & ClothLeft) appendPadding(&bytes, ' ', pad);
+	free(x.digits);
+	*out = finish(&bytes);
 }
 
 static void writeText (FILE *stream, const ClothText *value, const uint8_t newline) {

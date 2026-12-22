@@ -15,6 +15,12 @@ namespace std {
     // Draw the partial high word first, followed by complete 64-bit words.
     fn<usize, usize> wordLayout(usize bits) = 63 - (bits - 1) % 64, (bits - 1) / 64;
 
+    fn<T> scaleSample<T: float<_>>(T low, T high, T unit) {
+        // Across zero, high - low could overflow even with finite endpoints.
+        if (low < 0.0 && high > 0.0) return low * (1.0 - unit) + high * unit;
+        return low + (high - low) * unit;
+    }
+
     // Copying a generator copies the position in its SplitMix64 stream.
     pub typedef<struct> Random {
         unsigned int<64> current;
@@ -52,6 +58,7 @@ namespace std {
             return probability... {
                 when 0.0 = false;
                 when 1.0 = true;
+                when _ |T::type::width > 64| = (nextFloat<float<64>>() -> T) < probability;
                 when _ = nextFloat<float<64>>() < (probability -> float<64>);
             };
         }
@@ -111,7 +118,7 @@ namespace std {
                 if (inclusive) return min;
                 return null;
             }
-            // Use as many random bits as the destination significand can hold.
+            // Preserve the native streams and use one 53-bit draw for custom widths.
             usize precision := T::type::width... {
                 when 16 = 11;
                 when 32 = 24;
@@ -119,19 +126,15 @@ namespace std {
             };
             unsigned int<64> scale := 1 << precision;
             float<64> divisor := if (inclusive) (scale - 1) -> float<64> else scale -> float<64>;
-            float<64> low := min -> float<64>;
-            float<64> high := max -> float<64>;
             T value = min;
             do {
                 float<64> draw := (word() >> (64 - precision)) -> float<64>;
-                float<64> scaled := (draw / divisor)... unit {
-                    when 0.0 = return min;
-                    when 1.0 = return max;
-                    // Across zero, high - low could overflow even with finite endpoints.
-                    when _ |low < 0.0, high > 0.0| = low * (1.0 - unit) + high * unit;
-                    when _ = low + (high - low) * unit;
-                };
-                value = scaled -> T;
+                float<64> unit := draw / divisor;
+                if (unit == 0.0) return min;
+                if (unit == 1.0) return max;
+                // Narrowing a wide interval can collapse its bounds or overflow.
+                if (T::type::width > 64) value = scaleSample<T>(min, max, unit -> T);
+                else value = scaleSample<float<64>>(min -> float<64>, max -> float<64>, unit) -> T;
                 if (inclusive && value >= max) return max;
                 // Retry if the final rounding landed on the excluded upper endpoint.
             } while (value >= max);

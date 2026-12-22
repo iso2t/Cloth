@@ -34,6 +34,7 @@ using lowering.state_value: statePrologue;
 using lowering.text_intrinsics: textIntrinsic;
 using lowering.scalars: numericIntrinsic;
 using program_lowering: ProgramLowering;
+using lowering.software_float: compareScalar, softwareCast;
 using value_types: Scalar, StoragePlace, TypeRef, ValueRef;
 
 typedef<struct> Deferred { pub NodeId block, pub usize index; }
@@ -601,6 +602,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             TypeRef type := owner.valueType(context, id, target);
             return {0, 0} |!valid()|;
             if (source.integer() && target.integer()) return module.integerCast(value, type, !source.unsignedInteger());
+            if (source.softwareFloat() || target.softwareFloat()) return softwareCast(self, id, value, source, target);
             return module.numericCast(value, type, if (source.integer()) !source.unsignedInteger() else !target.unsignedInteger());
         }
         fail(id, #"Cannot lower conversion from '{source.name}' to '{target.name}'");
@@ -742,9 +744,8 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def start := m.extract(range, 0);
         def end := m.extract(range, 1);
         def inclusive := m.compare(Operator.ONotEqual, m.extract(range, 2), m.constant(m.integer(8), 0), false);
-        bool sign := !type.unsignedInteger();
-        def lower := m.compare(Operator.OLessEqual, start, value, sign);
-        def upper := withinEnd(self, value, end, inclusive, sign);
+        def lower := compareScalar(self, type, Operator.OLessEqual, start, value);
+        def upper := withinEnd(self, value, end, inclusive, type);
         def fits := m.binary(Operator.OAmpersand, lower, upper, false);
         return |m.constantValueOf(fits), !m.isZero(fits)|;
         def invalid := m.block("invalid");

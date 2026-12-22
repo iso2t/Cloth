@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit llvm-ir -o "%t.ll"
+// RUN: %llvm_as "%t.ll" -o "%t.bc"
+// RUN: %filecheck "%s" --input-file "%t.ll"
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid float-to-integer cast (NaN or out of range)" 1 "%t.exe" invalid
+
+// CHECK-DAG: call i14 @cloth.add14(i14 3840, i14 1536)
+// CHECK-DAG: call void @cloth_rt_float_binary({{.*}}i32 873, i32 43)
+// CHECK-DAG: call void @cloth_rt_float_cast({{.*}}i32 14, i32 0, ptr {{.*}}, i32 14, i32 1)
+
+using std::format;
+
+// ROUND_UP is slightly above a midpoint that is exact in binary64.
+const float<14> HALFWAY = 1.0 + 0.001953125;
+const float<14> ROUND_UP = 1.00195312500000000000000000000000001;
+const float<14> ROUND_ODD = 1.00390625 + 0.001953125;
+const float<14> SUBNORMAL = 2.384185791015625e-7;
+const float<14> UNDERFLOW = SUBNORMAL / 2.0;
+const float<14> INF = float<14>::max * 2.0;
+const float<14> NAN = INF - INF;
+const bool UNORDERED = NAN != NAN && !(NAN <= NAN);
+const bool MIXED = (512.0 -> float<14>) < (513 -> int);
+const int<14> TRUNCATE = (-128.5 -> float<14>) -> int<14>;
+const float<873> BASE = ((1 -> int<873>) << 846) -> float<873>;
+const float<873> STEP = (BASE + 1.0) - BASE;
+const float<873> DECIMAL = 9007199254740993.0;
+const float<873> HUGE = 1e10000000;
+const float<873> TINY = 1e-10000000;
+const float<873> THIRD = 1.0 / 3.0;
+const float<873> DELTA = (HUGE + TINY) - HUGE;
+const float<873> ODD_POWER = (-1.0 -> float<873>) ** (BASE + 1.0);
+
+typedef<enum> Offset {
+    pub One;
+    pub operator<float<auto>> +() = 1.0 -> float<auto>;
+}
+typedef<struct> Cell<T> { pub T value; }
+typedef<struct> Record { pub int prefix, pub float<873> x, pub bool flag; }
+fn<T> identity<T: float<_>>(T x) = x;
+fn<float<14>> add14(float<14> x, float<14> y) = x + y;
+fn<float<873>> unitStep(float<873> x) = (x + 1.0) - x;
+fn<float<14>> toFloat(int<14> x) = x -> float<14>;
+fn<float<13>> narrowFloat(float<14> x) = x -> float<13>;
+fn<int<14>> toInt(float<14> x) = x -> int<14>;
+fn<int<8>> narrow(float<14> x) = x -> int<8>;
+fn<bool> compare(float<14> zero) {
+    float<14> neg = -zero;
+    float<14> nan = zero / zero;
+    float<14> inf = 1.0 / zero;
+    float<14>? absent = null;
+    float<14>? lifted = neg;
+    float<14>[] a = [neg, 1.0];
+    float<14>[] b = [zero, 1.0];
+    if (a != b || lifted != zero || absent == lifted || 1.0 / neg >= 0.0 || inf != INF) return false;
+    Number boxed = nan;
+    if (boxed == boxed || !(boxed is float<14>) || (neg -> Number) != (zero -> Number)) return false;
+    a[0] = nan;
+    return a != a && nan != nan && nan != NAN && !(nan == nan) && !(nan >= zero) && !(nan < zero);
+}
+fn<bool> wide(float<873> x, float<873> y) {
+    Record a = {1, x, true};
+    Record b = a;
+    float<873>[] values = [x, y, x + y];
+    b.x = values[2];
+    if (a == b || b.x - a.x != y || values[2] - values[0] != y) return false;
+    if (y / 3.0 != THIRD || (y / 3.0) * 3.0 != y) return false;
+    if ((HUGE + x) - HUGE != 0.0 || TINY <= 0.0 || DELTA != 0.0) return false;
+    if (ODD_POWER != -1.0 || (-y) ** (x + y) != ODD_POWER || (-y) ** HUGE != y) return false;
+    return STEP == y && unitStep(x) == STEP && (x + y -> int<873>) == (((1 -> int<873>) << 846) + 1);
+}
+pub fn<int> main(string[] args) {
+    if (args::size > 0) return narrow(128.0) -> int;
+    float<2> tiny = identity<float<3>>(1.0);
+    Cell<float<1>> box = {tiny};
+    Cell<float<4>> alias = box;
+    float<4> captured = alias.value + Offset.One;
+    if (float<2>::type::width != 4 || float<3>::type != float<4>::type || captured != 2.0) return 1;
+    if (float<1>::size != 1 || float<14>::size != 2 || float<873>::size != 112) return 2;
+    if (float<4>::max != 3.0 || float<1>::min != -3.0 || tiny + 0.25 != tiny) return 3;
+    if (HALFWAY != 1.0 || ROUND_UP != 1.00390625 || ROUND_ODD != 1.0078125) return 4;
+    if (add14(1.0, 0.001953125) != HALFWAY || add14(1.00390625, 0.001953125) != ROUND_ODD) return 5;
+    if (SUBNORMAL <= 0.0 || UNDERFLOW != 0.0 || add14(SUBNORMAL, SUBNORMAL) != 4.76837158203125e-7) return 6;
+    if (toFloat(1) != 1.0 || toFloat(-3) != -3.0 || toInt(-128.5) != TRUNCATE || TRUNCATE != -128 || narrow(-128.5) != -128) return 7;
+    if (!UNORDERED || !compare(0.0)) return 8;
+    if (!wide(BASE, 1.0) || DECIMAL - 9007199254740992.0 != 1.0) return 9;
+    float<14> x = -2.0;
+    if (x.abs() != 2.0 || x.signum() != -1 || x.clamp(-1.0, 1.0) != -1.0 || x ** 3.0 != -8.0 || x % 1.5 != -0.5) return 10;
+    Range<float<14>> bounds = -2.0..=1.0;
+    int visits = 0;
+    for (float<14> n <- bounds) visits++;
+    if (visits != 4 || !(x : bounds)) return 11;
+    if ((1.25 -> float<2>) != tiny || (1.0 -> float<3>)::type::width != 4) return 12;
+    if (DECIMAL::str != "9007199254740993" || HUGE::str != "1e+10000000" || TINY::str != "1e-10000000") return 13;
+    if (std::format("%.1f %.2e", DECIMAL, HUGE) != "9007199254740993.0 1.00e+10000000") return 14;
+    float<14> tenth = 0.1;
+    if (tenth::str != "0.1" || std::format("%.6f", tenth) != "0.100098") return 15;
+    float<14> bottom = 512.0;
+    int next = 513;
+    if (!MIXED || (bottom < next) != MIXED) return 16;
+    if (narrowFloat(1.00390625) != 1.0 || narrowFloat(1.01171875) != 1.015625) return 17;
+    if (x ** (-2.0) != 0.25 || (x * x) ** 0.5 != 2.0) return 18;
+    return 42;
+}

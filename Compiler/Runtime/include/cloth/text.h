@@ -57,6 +57,8 @@ CLOTH_RT_API(void, clothRtFormatTextField, format_text_field, ClothText *out, co
 CLOTH_RT_API(void, clothRtFormatCharField, format_char_field, ClothText *out, const ClothText *spec, size_t index, const ClothText *type, int32_t scalar);
 CLOTH_RT_API(void, clothRtFormatIntegerField, format_integer_field, ClothText *out, const ClothText *spec, size_t index, const ClothText *type,
              const unsigned char *bits, uint32_t width, uint8_t isSigned);
+CLOTH_RT_API(void, clothRtTextFloatBits, text_float_bits, ClothText *out, const ClothText *field, size_t index, const ClothText *type, const void *bits,
+             uint32_t width);
 CLOTH_RT_API(void, clothRtFormatFloatField, format_float_field, ClothText *out, const ClothText *spec, size_t index, const ClothText *type, double value);
 CLOTH_RT_API(void, clothRtFormatTypeError, format_type_error, const ClothText *spec, size_t index, const ClothText *type);
 CLOTH_RT_API(void, clothRtTextWrite, text_write, const ClothText *value, uint8_t newline);

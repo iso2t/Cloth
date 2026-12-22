@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using semantic.constant_floats: floatingValue, rounded;
+using semantic.constant_floats: FloatValue, compareReals, floatingValue, rounded;
 using semantic.constant_integers: compareIntegers;
 using semantic.types: ResolvedType;
 using token.token: Operator;
@@ -8,7 +8,7 @@ using token.token: Operator;
 // The checked type determines the representation. Strings keep decoded
 // text, integers (including bool, char and enum tags) keep canonical
 // decimal digits, and reals have already been rounded to their width.
-pub typedef<struct> ConstantScalar { pub string text, pub float<64> real; }
+pub typedef<struct> ConstantScalar { pub string text, pub FloatValue real; }
 pub typedef<struct> ConstantValue {
     pub ConstantScalar lower, pub ConstantScalar upper, pub bool inclusive;
 
@@ -17,12 +17,12 @@ pub typedef<struct> ConstantValue {
 
 pub typedef<struct> ConstantBinding { pub usize symbol, pub ConstantValue value; }
 
-pub fn<ConstantValue> scalarValue(ConstantScalar item) = {item, {"", 0.0}, false};
-pub fn<ConstantValue> textValue(string text) = scalarValue({text, 0.0});
-pub fn<ConstantValue> realValue(float<64> x) = scalarValue({"", x});
+pub fn<ConstantValue> scalarValue(ConstantScalar item) = {item, {"", {0.0, 0, []}}, false};
+pub fn<ConstantValue> textValue(string text) = scalarValue({text, {0.0, 0, []}});
+pub fn<ConstantValue> realValue(FloatValue x) = scalarValue({"", x});
 pub fn<ConstantValue> booleanValue(bool flag) = textValue(if (flag) "1" else "0");
 
-pub fn<float<64>> asFloat(ConstantScalar value, usize width) =
+pub fn<FloatValue> asFloat(ConstantScalar value, usize width) =
     if (value.text == "") rounded(value.real, width) else floatingValue(value.text, width);
 
 pub fn<bool> compare(Operator op, ConstantScalar a, ConstantScalar b, ResolvedType type) =
@@ -32,16 +32,7 @@ pub fn<bool> compare(Operator op, ConstantScalar a, ConstantScalar b, ResolvedTy
 pub fn<bool> compare(string op, ConstantScalar a, ConstantScalar b, ResolvedType type) {
     if (type.floating()) {
         usize width := type.width(0);
-        float<64> x := asFloat(a, width);
-        float<64> y := asFloat(b, width);
-        return op... {
-            when Operator.OEqual.spelling = x == y;
-            when Operator.ONotEqual.spelling = x != y;
-            when Operator.OLess.spelling = x < y;
-            when Operator.OGreater.spelling = x > y;
-            when Operator.OLessEqual.spelling = x <= y;
-            when _ = x >= y;
-        };
+        return compareReals(op, asFloat(a, width), asFloat(b, width));
     }
     if (op == Operator.OEqual) return a.text == b.text;
     if (op == Operator.ONotEqual) return a.text != b.text;

@@ -66,6 +66,39 @@ at the checked stride. See `LLVM value types
 <../../../Compiler/Backend/src/value_types.co>`_, `integer layout
 <../storage/Integers.rst>`_, and `aggregate layout <../storage/Aggregates.rst>`_.
 
+The 16-, 32- and 64-bit floating-point types keep their LLVM ``half``,
+``float`` and ``double`` representations. Other widths use ``iW`` at the
+effective width W. The `constant evaluator
+<../../../Compiler/Frontend/src/semantic/constant_floats.co>`_ stores the
+exact bits for these types. It shares the `software arithmetic
+<../../../Compiler/Runtime/src/float.c>`_ with generated programs.
+
+`Custom float lowering <../../../Compiler/Backend/src/lowering/software_float.co>`_
+passes the address of each operand and its width to the runtime.
+A conversion also supplies both numeric kinds. For example,
+``int<14>`` and ``float<14>`` both use ``i14``, but converting the integer
+1 requires encoding a floating-point exponent. The runtime keeps a
+separate binary scale and integer significand. Addition can discard an
+operand too small to affect rounding before aligning the significands.
+Division keeps an extra quotient bit and tests the remainder to identify
+exact ties. See the `format checks
+<../../../Compiler/Tests/Frontend/Driver/Inputs/float-formats.c>`_ and
+`maximum-width example <../../../Compiler/Tests/Frontend/Driver/maximum-float.co>`_.
+
+Custom-width arithmetic, comparisons and numeric casts use stack buffers
+sized from the operand and result widths. Addition aligns one operand
+in place and reuses its buffer for the sum. Division writes the quotient
+over the dividend. Remainder reuses the same three buffers for every
+modular product, so a large exponent gap does not increase scratch space.
+Each call owns its buffers, including calls nested inside exponentiation.
+At 65,536 bits the largest operations use about 80 KiB of scratch arrays,
+in addition to the caller's storage.
+
+The `allocation test <../../../Compiler/Tests/Frontend/Driver/float-scratch.co>`_
+rejects heap allocations in the arithmetic helpers from the first call.
+Parsing decimal literals and formatting text can require additional
+digits and use separate dynamically sized storage.
+
 A string value holds a data pointer, a target-sized UTF-8 byte length,
 and a storage owner. A literal's bytes live in a private constant global
 and its owner is null. For a string ``::size`` query, lowering
@@ -564,7 +597,7 @@ value, the Unicode scalar value, or ordered floating-point equality.
 Even a comparison of a buffer with itself visits the cells because a
 NaN compares unequal to itself. The `growable scalar tests
 <../../../Compiler/Tests/Frontend/Driver/growable-scalar-arrays.test>`_ exercise
-signed zero and NaN at all three floating-point widths.
+signed zero and NaN at 16, 32 and 64 bits.
 The `linked traversal tests
 <../../../Compiler/Tests/Frontend/Driver/growable-array-traversal.test>`_
 exercise mixed storage, empty buffers, and operand evaluation order.
@@ -628,7 +661,7 @@ See the `arithmetic rounding test
 <../../../Compiler/Tests/Frontend/Driver/float-arithmetic-rounding.co>`_. The loop
 also rounds its bounds and step amount before comparing them. The
 `floating-point loop test <../../../Compiler/Tests/Frontend/Driver/float-range-loop.co>`_
-covers all three widths.
+covers the three native floating-point widths.
 
 For an array, `iteration lowering
 <../../../Compiler/Backend/src/lowering/array_iteration.co>`_ captures

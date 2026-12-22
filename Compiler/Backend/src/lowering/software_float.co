@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, Operator, ResolvedType, isEquality, isOrdering, relationMask;
+using lowering.function: FunctionLowering;
+using value_types: Scalar, ValueRef;
+
+// A custom float and an integer can have identical LLVM types. The
+// checked source types determine how to interpret each spilled value.
+fn<ValueRef> widthOf(FunctionLowering f, ResolvedType type) =
+    f.module.constant(f.module.integer(), type.width(f.owner.program.sizeBits) -> int<64>);
+
+fn<ValueRef> kindOf(FunctionLowering f, ResolvedType type) =
+    f.module.constant(f.module.integer(), if (type.floating()) 0 else if (type.unsignedInteger()) 2 else 1);
+
+pub fn<ValueRef> softwareCast(FunctionLowering f, NodeId site, ValueRef value, ResolvedType source, ResolvedType target) {
+    def m := f.module;
+    def input := m.spill(f.owner.valueType(f.context, site, source), value);
+    def result := m.allocate(f.owner.valueType(f.context, site, target));
+    m.runtime("float_cast", m.scalar(Scalar.Void),
+              [result, widthOf(f, target), kindOf(f, target), input, widthOf(f, source), kindOf(f, source)]);
+    return m.load(result);
+}
+
+pub fn<ValueRef> floatSign(FunctionLowering f, ResolvedType type, ValueRef value, bool absolute) {
+    def m := f.module;
+    usize width := type.width(0);
+    def storage := m.integer(width);
+    def top := m.constant(m.integer(), (width - 1) -> int<64>);
+    def bit := m.shift(m.constant(storage, 1), top, false, false, false);
+    if (absolute) return m.binary(Operator.OAmpersand, value, m.unary(Operator.OTilde, bit), false);
+    return m.binary(Operator.OCaret, value, bit, false);
+}
+
+pub fn<ValueRef> softwareBinary(FunctionLowering f, ResolvedType type, string op, ValueRef left, ValueRef right) {
+    def m := f.module;
+    def storage := m.integer(type.width(0));
+    def a := m.spill(storage, left);
+    def b := m.spill(storage, right);
+    def width := widthOf(f, type);
+    if (isEquality(op) || isOrdering(op)) {
+        def order := m.runtime("float_compare", m.integer(), [a, b, width]);
+        def mask := m.constant(m.integer(), relationMask(op) -> int<64>);
+        def matched := m.binary(Operator.OAmpersand, order, mask, false);
+        return m.compare(Operator.ONotEqual, matched, m.constant(m.integer(), 0), false);
+    }
+    def result := m.allocate(storage);
+    if (op == Operator.OMulMul) m.runtime("float_power", m.scalar(Scalar.Void), [result, a, b, width]);
+    else {
+        def code := m.constant(m.integer(), op.charAt(0).toInt() -> int<64>);
+        m.runtime("float_binary", m.scalar(Scalar.Void), [result, a, b, width, code]);
+    }
+    return m.load(result);
+}
+
+// Unlike expression comparisons, control flow uses an i1 predicate.
+pub fn<ValueRef> compareScalar(FunctionLowering f, ResolvedType type, Operator op, ValueRef left, ValueRef right) {
+    if (type.softwareFloat()) return softwareBinary(f, type, op.spelling, left, right);
+    return f.module.compare(op, left, right, !type.unsignedInteger());
+}
+
+pub fn checkFloatRange(FunctionLowering f, ResolvedType type, ValueRef first, ValueRef? last ?: null) {
+    def m := f.module;
+    if (!type.softwareFloat()) {
+        m.finiteRange(first, last);
+        return;
+    }
+    def storage := m.integer(type.width(0));
+    def width := widthOf(f, type);
+    def step := m.constant(m.integer(), if (last == null) 1 else 0);
+    m.runtime("float_check", m.scalar(Scalar.Void), [m.spill(storage, first), width, step]);
+    if (last != null) m.runtime("float_check", m.scalar(Scalar.Void), [m.spill(storage, last), width, step]);
+}

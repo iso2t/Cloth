@@ -15,6 +15,7 @@ using lowering.string_value: equalText;
 using lowering.range_value: RangeValue, equal, unpack;
 using lowering.scalars: operandType;
 using lowering.struct_equality: compareStruct;
+using lowering.software_float: compareScalar;
 using value_types: ValueRef;
 
 fn<ValueRef> present(FunctionLowering f, ValueRef value) {
@@ -121,7 +122,8 @@ fn<RangeValue> rangePayload(FunctionLowering f, ResolvedType endpoint, ValueRef 
     def m := f.module;
     ValueRef bounds = m.extract(value, 1);
     if (both.handle != 0) {
-        def type := m.range(m.floating(endpoint.width(f.owner.program.sizeBits)));
+        usize width := endpoint.width(0);
+        def type := m.range(if (endpoint.softwareFloat()) m.integer(width) else m.floating(width));
         bounds = m.select(both, bounds, m.initial(type));
     }
     return unpack(f, bounds, endpoint);
@@ -154,7 +156,7 @@ pub fn<ValueRef> compareNullable(FunctionLowering f, NodeId site, ResolvedType t
             def zero := m.constant(m.integer(8), 0);
             same = m.compare(Operator.OEqual, m.compare(Operator.ONotEqual, x, zero, false),
                              m.compare(Operator.ONotEqual, y, zero, false), false);
-        } else same = m.compare(Operator.OEqual, x, y, !payload.unsignedInteger());
+        } else same = compareScalar(f, payload, Operator.OEqual, x, y);
     }
     def a := present(f, left);
     def b := present(f, right);

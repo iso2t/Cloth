@@ -5,7 +5,7 @@ using api: openModule, closeModule, verifyIr, emitModule, integerType, wordBuffe
            buildBinary, buildScalar, buildIntegerCast, buildBoolean, buildReturn, appendBlock,
            positionBlock, deleteBlock, buildCondition, buildJump, buildPhi,
            insertionBlock, buildUnreachable, startPhi, addIncoming,
-           constReal, foldedReal, buildNumericCast, buildUnary, buildShift, buildPredicate, buildSelect,
+           constReal, foldedReal, floatPattern, buildNumericCast, buildUnary, buildShift, buildPredicate, buildSelect,
            buildOverflow, extractOverflow, buildGuard, buildDivisorCheck, buildRangeCheck, buildRoundedFloat, constantZero,
            rangeType, arrayType, descriptorType, initialValue, constantValue, constantIndex, buildInsert, buildExtract,
            buildFieldAddress, buildElementAddress, readPointer, writePointer, buildArrayGuard, buildArrayCall,
@@ -13,7 +13,7 @@ using api: openModule, closeModule, verifyIr, emitModule, integerType, wordBuffe
            buildCellLayout, buildCellBacking, buildCellsCall, buildObjectBacking, buildBackingAddress, buildRuntimeCall, exitString, freeRefs,
            constText, buildReference, writeInterfaces, finishIndexing, errorMessage, declareHeapCallback;
 using Diagnostics: DiagnosticCode, error;
-using Frontend: CheckedProgram, Operator;
+using Frontend: CheckedProgram, FloatValue, Operator;
 using c_interop: compileInterop;
 using function_abi: FunctionRef, declare, call, typeRefs, valueRefs;
 using llvm.core: Handles;
@@ -389,9 +389,11 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         checkedValue(if (valid() && type.belongsTo(h.context)) decimalInt(type.handle, std::encodeUtf8(digits)) else 0,
                      "Expected an integer literal");
 
-    pub mt<ValueRef> realValue(TypeRef type, float<64> value) =
-        checkedValue(if (valid() && type.belongsTo(h.context)) foldedReal(type.handle, value) else 0,
-                     "Expected a floating-point constant");
+    pub mt<ValueRef> realValue(TypeRef type, FloatValue value) {
+        return {0, 0} |!valid() || !type.belongsTo(h.context)|;
+        usize result := if (value.width == 0) foldedReal(type.handle, value.value) else floatPattern(type.handle, value.bits);
+        return checkedValue(result, "Expected a floating-point constant");
+    }
 
     pub mt<ValueRef> real(TypeRef type, string text) =
         checkedValue(if (valid() && type.belongsTo(h.context)) constReal(type.handle, text) else 0,

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: %cc -std=c11 "%S/Inputs/float-formats.c" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"

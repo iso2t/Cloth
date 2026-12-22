@@ -5,6 +5,7 @@
 using Frontend: Keyword, NodeId, NodeKind, Operator, ResolvedType, isEquality, isRangeOperator;
 using lowering.function: FunctionLowering;
 using lowering.expressions: expression;
+using lowering.software_float: checkFloatRange, compareScalar;
 using value_types: ValueRef;
 
 // Stored ranges use the public byte-sized bool. Inside a loop and in
@@ -27,7 +28,7 @@ pub fn<RangeValue> unpack(FunctionLowering f, ValueRef value, ResolvedType type)
     def limits := unpackBounds(f, value);
     // Public fields may have been modified since construction. The
     // immutable bounds of a binding have already been checked.
-    if (f.active() && type.floating()) f.module.finiteRange(limits.start, limits.finish);
+    if (f.active() && type.floating()) checkFloatRange(f, type, limits.start, limits.finish);
     return limits;
 }
 
@@ -47,9 +48,11 @@ pub fn<RangeValue> boundsOf(FunctionLowering f, NodeId id, ResolvedType type) {
     ValueRef finish = f.convert(b, expression(f, b), type);
     return {{0, 0}, {0, 0}, {0, 0}} |!f.active()|;
     if (type.floating()) {
-        start = m.roundFloat(start);
-        finish = m.roundFloat(finish);
-        m.finiteRange(start, finish);
+        if (!type.softwareFloat()) {
+            start = m.roundFloat(start);
+            finish = m.roundFloat(finish);
+        }
+        checkFloatRange(f, type, start, finish);
     }
     return {start, finish, m.constant(m.integer(1), if (n.value == Operator.ORangeInclusive) 1 else 0)};
 }
@@ -84,20 +87,20 @@ pub fn<ValueRef> rangeValue(FunctionLowering f, NodeId id) {
     return m.insert(result, 2, m.integerCast(bounds.inclusive, m.integer(8), false));
 }
 
-pub fn<ValueRef> withinEnd(FunctionLowering f, ValueRef value, ValueRef end, ValueRef inclusive, bool sign) {
+pub fn<ValueRef> withinEnd(FunctionLowering f, ValueRef value, ValueRef end, ValueRef inclusive, ResolvedType type) {
     def m := f.module;
     if (m.constantValueOf(inclusive))
-        return m.compare(if (m.isZero(inclusive)) Operator.OLess else Operator.OLessEqual, value, end, sign);
-    def before := m.compare(Operator.OLess, value, end, sign);
-    def atEnd := m.compare(Operator.OEqual, value, end, sign);
+        return compareScalar(f, type, if (m.isZero(inclusive)) Operator.OLess else Operator.OLessEqual, value, end);
+    def before := compareScalar(f, type, Operator.OLess, value, end);
+    def atEnd := compareScalar(f, type, Operator.OEqual, value, end);
     return m.binary(Operator.OPipe, before, m.binary(Operator.OAmpersand, inclusive, atEnd, false), false);
 }
 
 pub fn<ValueRef> equal(FunctionLowering f, RangeValue a, RangeValue b, ResolvedType type) {
     return {0, 0} |!f.active()|;
     def m := f.module;
-    def start := m.compare(Operator.OEqual, a.start, b.start, !type.unsignedInteger());
-    def finish := m.compare(Operator.OEqual, a.finish, b.finish, !type.unsignedInteger());
+    def start := compareScalar(f, type, Operator.OEqual, a.start, b.start);
+    def finish := compareScalar(f, type, Operator.OEqual, a.finish, b.finish);
     def flag := m.compare(Operator.OEqual, a.inclusive, b.inclusive, false);
     return m.binary(Operator.OAmpersand, m.binary(Operator.OAmpersand, start, finish, false), flag, false);
 }
@@ -130,9 +133,8 @@ pub fn<ValueRef> rangeComparison(FunctionLowering f, NodeId id, string op) {
         return {0, 0} |!f.active()|;
         member = f.convert(b, expression(f, b), type) |first|;
         return {0, 0} |!f.active()|;
-        bool sign := !type.unsignedInteger();
-        def lower := m.compare(Operator.OLessEqual, range.start, member, sign);
-        test = m.binary(Operator.OAmpersand, lower, withinEnd(f, member, range.finish, range.inclusive, sign), false);
+        def lower := compareScalar(f, type, Operator.OLessEqual, range.start, member);
+        test = m.binary(Operator.OAmpersand, lower, withinEnd(f, member, range.finish, range.inclusive, type), false);
     }
     return {0, 0} |!f.active()|;
     test = m.unary(Operator.OTilde, test) |op == Operator.ONotEqual|;

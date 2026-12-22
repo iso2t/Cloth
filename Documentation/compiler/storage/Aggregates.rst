@@ -220,8 +220,10 @@ inherit it. See the `growable nullable row tests
 The byte stride is the checked allocation size of one element. A boolean
 uses one byte, and a character uses four bytes for its Unicode scalar
 value. The strides of 16-, 32-, and 64-bit floats are two, four, and
-eight bytes respectively. Each buffer uses the element alignment for
-the selected target.
+eight bytes respectively. Other floats use the `integer storage layout
+<Integers.rst>`_ at their effective width. On x86, the strides for
+``float<4>``, ``float<14>``, and ``float<873>`` are 1, 2, and 112 bytes.
+Each buffer uses the element alignment for the selected target.
 
 Nullable cells store the presence byte, alignment padding, and payload
 together. The element stride includes all three. Enum cells hold the

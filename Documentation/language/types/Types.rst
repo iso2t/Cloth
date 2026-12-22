@@ -36,13 +36,68 @@ and 64 bits on a 64-bit target. For target selection and the space an
 integer occupies, see `Target width <../../compiler/Flags.rst#target-width>`_
 and `Integer storage layout <../../compiler/storage/Integers.rst>`_.
 
-``float`` is a 32-bit floating-point type. The explicit widths are
-``float<16>``, ``float<32>``, and ``float<64>``. Each arithmetic result
-is rounded to the operand type before the next operation uses it. For
-example, when ``x`` is a ``float<32>`` holding 16777216, ``(x + 1.0) - x``
-is zero because the sum rounds back to ``x``. A cast names its destination
-type. See
-`Numeric conversions <../expressions/Operators.rst#numeric-conversions>`_.
+Floating-point widths
+---------------------
+
+Plain ``float`` means ``float<32>``. In ``float<W>``, write a width from
+1 through 65,536. The smallest format uses four bits. The spellings
+``float<1>``, ``float<2>``, ``float<3>`` and ``float<4>`` all name that same
+type, including in overloads and generic arguments. The expression
+``float<2>::type::width`` returns 4.
+
+A decimal literal rounds directly to its destination format. Addition,
+subtraction, multiplication and division round to the result format
+before the next operation uses the value. Rounding chooses the nearest
+representable value, breaking ties toward the even significand.
+
+.. code-block:: text
+
+   fn<float<14>> add14(float<14> x, float<14> y) = x + y;
+   fn<float<873>> unitStep(float<873> x) = (x + 1.0) - x;
+
+The next value after 1 in ``float<14>`` is 1.00390625. The call
+``add14(1.0, 0.001953125)`` lands exactly halfway and returns 1.
+At 873 bits, ``unitStep`` returns 1 even when ``x`` is two raised to
+the power 846. See the `linked examples
+<../../../Compiler/Tests/Frontend/Driver/arbitrary-floats.co>`_ and
+`numeric conversions <../expressions/Operators.rst#numeric-conversions>`_.
+
+For an effective width W, one bit holds the sign, E bits hold the
+exponent and the remaining W − E − 1 bits hold the fraction. Normal
+values have an implicit leading one and an exponent bias of
+2 raised to the power E − 1, minus one. A zero exponent encodes
+signed zero or a subnormal. An all-ones exponent encodes infinity
+or NaN. Positive and negative zero compare equal. Every ordered
+comparison with NaN is false, and ``NaN != NaN`` is true. Arithmetic
+may replace a NaN payload with a canonical NaN.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Effective width
+     - Exponent bits
+     - Stored fraction bits
+   * - 4
+     - 2
+     - 1
+   * - 16
+     - 5
+     - 10
+   * - 32
+     - 8
+     - 23
+   * - 64
+     - 11
+     - 52
+   * - 128
+     - 15
+     - 112
+
+Between rows, interpolate the exponent count linearly and round up
+to the next whole bit. Above 128, each doubling adds four exponent
+bits, with the same interpolation between doublings. For example,
+``float<873>`` has 26 exponent bits and 846 stored fraction bits.
+``float<65536>`` has 51 exponent bits and 65,484 stored fraction bits.
 
 Booleans and text
 -----------------

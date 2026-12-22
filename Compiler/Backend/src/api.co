@@ -378,6 +378,24 @@ pub fn<unsigned int<64>> floatBits(float<64> value) = interop<C> {
     return bits;
 };
 
+// LLVM accepts least-significant words first even when the host byte
+// order differs from that of the selected target.
+pub fn<usize> floatPattern(usize type, final unsigned int<8>[] bits) = interop<C> {
+    LLVMTypeRef t = (LLVMTypeRef)type;
+    if (LLVMGetTypeKind(t) != LLVMIntegerTypeKind || bits.size != (LLVMGetIntTypeWidth(t) + 7) / 8) return 0;
+    const uint32_t one = 1;
+    unsigned count = (unsigned)((bits.size + 7) / 8);
+    uint64_t *words = calloc(count, sizeof(*words));
+    if (!words) return 0;
+    for (size_t i = 0; i < bits.size; ++i) {
+        size_t index = *(const unsigned char *)&one ? i : bits.size - 1 - i;
+        words[i / 8] |= (uint64_t)bits.data[index] << (8 * (i % 8));
+    }
+    LLVMValueRef result = LLVMConstIntOfArbitraryPrecision(t, count, words);
+    free(words);
+    return (uintptr_t)result;
+};
+
 pub fn<usize> foldedReal(usize type, float<64> value) = interop<C> {
     LLVMTypeKind kind = LLVMGetTypeKind((LLVMTypeRef)type);
     if (kind != LLVMHalfTypeKind && kind != LLVMFloatTypeKind && kind != LLVMDoubleTypeKind) return 0;

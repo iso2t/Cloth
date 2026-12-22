@@ -34,7 +34,7 @@ fn<unsigned int<64>[]> pattern(string digits, usize width) {
     return if (digits.startsWith("-")) negate(words) else words;
 }
 
-fn<string> number(unsigned int<64>[] words, usize width, bool sign)
+pub fn<string> number(unsigned int<64>[] words, usize width, bool sign)
     |width != 0, words::size == (width + 31) / 32| {
     usize last := words::size - 1;
     usize bit := (width - 1) % 32;

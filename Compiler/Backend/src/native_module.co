@@ -220,7 +220,12 @@ pub fn<usize[]> exports(CheckedProgram program, usize file) {
 // Shuttle compares the value as well as its declared type. Integer words
 // are unsigned magnitudes, even for a negative signed result.
 fn<string> number(ConstantScalar value, ResolvedType type) {
-    if (type.floating()) return "_" + floatBits(value.real)::str;
+    if (type.floating()) {
+        if (value.real.width == 0) return "_" + floatBits(value.real.value)::str;
+        string pattern = "";
+        for (def byte <- value.real.bits) pattern += "_" + byte::str;
+        return pattern;
+    }
     string digits := value.text;
     string result = if (digits.startsWith("-")) "-" else "+";
     def words := integerWords(digits.removePrefix("-")) ?: [0];

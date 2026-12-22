@@ -149,9 +149,9 @@ keeps the input width.
 In the `bitwise example <../../../Compiler/Tests/Frontend/Driver/integer-bitwise.co>`_,
 ``unsignedRight(unsigned int<97>::max, 96)`` returns 1.
 
-Use ``T: float<_>`` for ``float<16>``, ``float`` (also written ``float<32>``),
-or ``float<64>``. In the following function, ``0.5`` takes the precision
-of ``T``.
+Use ``T: float<_>`` for any `floating-point width
+<Types.rst#floating-point-widths>`_. In the following function, ``0.5``
+takes the precision of ``T``.
 
 .. code-block:: text
 

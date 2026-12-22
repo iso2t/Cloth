@@ -235,7 +235,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
 
     mt<TypeRef> numericType(usize context, NodeId node, ResolvedType type) {
         return type.width(program.sizeBits)... width {
-            when 1..=65536 |type.integer()| = module.integer(width);
+            when 1..=65536 |type.integer() || type.softwareFloat()| = module.integer(width);
             when |(16, 32, 64) |type.floating()| = module.floating(width);
             when _ = {
                 unsupported(context, node, #"Cannot lower type '{type.name}'");

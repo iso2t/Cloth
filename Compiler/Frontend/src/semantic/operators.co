@@ -188,11 +188,14 @@ pub fn<ExpressionInfo> unary(Body b, NodeId id, ResolvedType? hint) {
 fn<ResolvedType> castHint(Body b, NodeId id) {
     def type := plain(b.part(id, 1).value);
     if (type.name.contains(AUTO_WIDTH)) return b.program.specializeType(b.body, type);
+    // Validate and canonicalize a width before using it to parse a literal.
+    if (type.payload().floating()) return b.resolve(b.child(id, 1));
     return type;
 }
 
 pub fn<ExpressionInfo> cast(Body b, NodeId id) {
     ResolvedType destination := castHint(b, id);
+    return empty() |b.failed()|;
     if (destination.name == Keyword.KVoid) return empty(expression(b, b.child(id, 0)).fallsThrough);
     ResolvedType? hint = null;
     // Only a literal takes its precision from the cast. Computed values
