@@ -5,6 +5,7 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
 using semantic.body_checker: Body;
+using semantic.constant_floats: nan;
 using semantic.constant_integers: compareIntegers, limit;
 using semantic.constant_values: ConstantValue, compare;
 using semantic.constants: evaluateConstant;
@@ -73,7 +74,7 @@ pub final typedef<class> IntegerMethods : NumericMethods(Keyword.KInteger) {
 }
 
 pub final typedef<class> FloatMethods : NumericMethods(Keyword.KFloat) {
-    pub override mt<bool> isNaN(ConstantValue? value) = value != null && value.lower.real != value.lower.real;
+    pub override mt<bool> isNaN(ConstantValue? value) = value != null && nan(value.lower.real);
 
     pub override mt check(Body b, NodeId id, ResolvedType receiver, usize firstArgument) {
         string name := b.node(id).value;

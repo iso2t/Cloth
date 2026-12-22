@@ -1017,7 +1017,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // Call sites substitute the receiver's actual signedness and width.
     pub mt<ResolvedType> concrete(ResolvedType t) {
         if (body == context && t.name.contains(AUTO_WIDTH) && declaration().kind == SymbolKind.Operator)
-            return t.widestCapture(program.signature(context).value);
+            return t.widestCapture();
         return t |t.symbol == 0 || table.syntax(t.symbol).kind != NodeKind.IntrinsicDeclaration|;
         return concretePrimitive(table, t, true);
     }

@@ -9,6 +9,7 @@ using lowering.function: FunctionLowering;
 using lowering.operator_value: reverseOperator;
 using lowering.range_value: boundsOf, withinEnd;
 using lowering.scalars: operation, unitValue;
+using lowering.software_float: checkFloatRange, compareScalar;
 using value_types: Scalar, ValueRef;
 
 typedef<struct> Bounds {
@@ -81,14 +82,14 @@ fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, Valu
     return |!f.active()|;
     ValueRef fits = m.constant(m.integer(1), 1);
     if (type.floating()) {
-        amount = m.roundFloat(amount);
-        m.finiteRange(amount);
+        amount = m.roundFloat(amount) |!type.softwareFloat()|;
+        checkFloatRange(f, type, amount);
     }
     ValueRef next = amount;
     usize width := type.width(f.owner.program.sizeBits);
     if (unit) {
         bool up := op == Operator.OPlusPlus;
-        next = m.binary(if (up) Operator.OPlus else Operator.OMinus, current, amount, sign);
+        next = operation(f, id, if (up) Operator.OPlus.spelling else Operator.OMinus.spelling, type, current, amount, type);
         if (type.integer()) fits = m.compare(if (up) Operator.OGreater else Operator.OLess, next, current, sign);
     } else if (type.integer() && width > f.owner.program.sizeBits
         && op == |(Operator.OMul, Operator.ODiv, Operator.OMod)) {
@@ -97,12 +98,12 @@ fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, Valu
         next, fits = m.checkedStep(op, current, amount, sign);
     } else if (op != Operator.OAssign) next = operation(f, id, op, type, current, amount, type);
     return |!f.active()|;
-    def above := m.compare(Operator.OLessEqual, bounds.lower, next, sign);
-    def below := if (bounds.explicitStep) m.compare(Operator.OLessEqual, next, bounds.upper, sign)
-                 else withinEnd(f, next, bounds.upper, bounds.inclusive, sign);
+    def above := compareScalar(f, type, Operator.OLessEqual, bounds.lower, next);
+    def below := if (bounds.explicitStep) compareScalar(f, type, Operator.OLessEqual, next, bounds.upper)
+                 else withinEnd(f, next, bounds.upper, bounds.inclusive, type);
     ValueRef inside = m.binary(Operator.OAmpersand, above, below, false);
     if (bounds.explicitStep) {
-        def notEnd := m.compare(Operator.ONotEqual, next, bounds.finish, sign);
+        def notEnd := compareScalar(f, type, Operator.ONotEqual, next, bounds.finish);
         inside = m.binary(Operator.OAmpersand, inside,
                           m.binary(Operator.OPipe, bounds.inclusive, notEnd, false), false);
     }
@@ -112,7 +113,7 @@ fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, Valu
         if (type.integer() && op == |(Operator.OPlus, Operator.OMinus)) {
             def storage := f.owner.valueType(f.context, id, type);
             unchanged = m.compare(Operator.OEqual, amount, m.constant(storage, 0), sign);
-        } else unchanged = m.compare(Operator.OEqual, current, next, sign);
+        } else unchanged = compareScalar(f, type, Operator.OEqual, current, next);
         if (!m.isZero(unchanged)) m.guard(m.binary(Operator.OAmpersand, unchanged, repeat, false), true);
     }
     m.incoming(counter, next, m.current());
@@ -144,15 +145,14 @@ pub fn rangeLoop(FunctionLowering f, NodeId id) {
     return |!f.active()|;
     def start := range.start;
     def finish := range.finish;
-    bool sign := !type.unsignedInteger();
     Bounds bounds = {start, finish, finish, range.inclusive, explicitStep};
     if (explicitStep) {
         // Either direction is allowed. Only the written endpoint is excluded.
-        def ascending := m.compare(Operator.OLessEqual, start, finish, sign);
+        def ascending := compareScalar(f, type, Operator.OLessEqual, start, finish);
         bounds.lower = m.select(ascending, start, finish);
         bounds.upper = m.select(ascending, finish, start);
     }
-    def nonempty := withinEnd(f, bounds.lower, bounds.upper, bounds.inclusive, sign);
+    def nonempty := withinEnd(f, bounds.lower, bounds.upper, bounds.inclusive, type);
     return |m.isZero(nonempty)|;
     LoopFlow? flow := f.owner.program.loopFlow(f.context, id);
     if (flow == null) {

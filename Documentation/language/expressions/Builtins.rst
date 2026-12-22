@@ -239,11 +239,11 @@ the receiver in base 10.
        pub operator ::str() -> string = toStringRadix(10);
    }
 
-``Float`` binds ``"primitive.float"`` for 16-, 32-, and 64-bit receivers.
-Its ``clamp`` and ``signum`` are written in Cloth. Its ``abs`` uses the
-native floating-point absolute value, which turns negative zero into
-positive zero. For both families, ``value::str``, printing, and string
-interpolation use the family's formatter. See the `numeric declarations
+``Float`` binds ``"primitive.float"`` at every floating-point width.
+Its ``clamp`` and ``signum`` are written in Cloth. Its ``abs`` clears
+the sign bit, turning negative zero into positive zero. For both families,
+``value::str``, printing, and string interpolation use the family's formatter.
+See the `numeric declarations
 <../../../Compiler/Stdlib/StandardLibrary/src/std/numeric.co>`_ and the
 `native examples <../../../Compiler/Tests/Frontend/Driver/Inputs/numeric-methods.co>`_.
 
@@ -253,7 +253,9 @@ that round back to the stored value at its original width. For example,
 ``1.0000000000000002`` keeps its final digit. Negative zero prints as ``-0``.
 All widths use scientific notation for decimal exponents below -4. At the
 upper end, scientific notation starts at exponent 5 for ``float<16>``, 9
-for ``float<32>``, and 17 for ``float<64>``. See the
+for ``float<32>``, and 17 for ``float<64>``. At other widths the threshold
+is two plus the integer part of ``p × log10(2)``, where ``p`` includes
+the implicit leading bit. See the
 `float formatting examples <../../../Compiler/Tests/Frontend/Driver/float-format.co>`_.
 
 Character and string methods

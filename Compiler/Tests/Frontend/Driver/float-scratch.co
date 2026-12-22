@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc -std=c11 -I "%S/../../../Runtime/include" -DCLOTH_TEST_FORBID_ALLOCATIONS -include "%S/Inputs/growable-array-allocator.h" \
+// RUN:   "%S/../../../Runtime/src/float.c" "%S/../../../Runtime/src/float_power.c" "%S/../../../Runtime/src/integer.c" "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+// Include the first operation. A lazily allocated pool would fail here too.
+fn<bool> repeat(float<873> value, float<873> step) {
+    float<873> x = value;
+    for (int i <- 0..10000) {
+        x += step;
+        if (x == value) return false;
+        x -= step;
+    }
+    return x == value;
+}
+
+fn<bool> wide(float<873> x, float<873> y) {
+    // The wide exponent gap requires repeated modular products.
+    if (x % y != 1.0 || (x / y) * y != x) return false;
+    if ((-x -> int<873>) -> float<873> != -x) return false;
+    if (y ** (-2.0) != (1.0 / y) * (1.0 / y) || (y * y) ** 0.5 != y) return false;
+    return (y -> float<14>) -> int<14> == 3;
+}
+
+fn<bool> special(float<14> zero) {
+    float<14> nan = zero / zero;
+    if (nan == nan || 1.0 / -zero >= zero) return false;
+    Range<float<14>> bounds = zero..2.0;
+    return 1.0 : bounds;
+}
+
+fn<bool> maximum(float<65536> x, float<65536> y) = (x + y) - x == y;
+
+pub fn<int> main() {
+    float<873> base = ((1 -> int<873>) << 846) -> float<873>;
+    if (!repeat(base, 1.0)) return 1;
+    if (!wide(base, 3.0)) return 2;
+    if (!special(0.0)) return 3;
+    if (!maximum(1.0, 2.0)) return 4;
+    return 42;
+}

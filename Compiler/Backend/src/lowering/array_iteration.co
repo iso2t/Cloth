@@ -17,6 +17,7 @@ using lowering.string_value: equalText;
 using lowering.nullable_equality: compareNullable, nestedComparison;
 using lowering.range_value: equalRanges;
 using lowered_module: BlockRef;
+using lowering.software_float: compareScalar;
 using value_types: TypeRef, ValueRef;
 
 pub fn arrayLoop(FunctionLowering f, NodeId id) {
@@ -104,7 +105,7 @@ fn<ValueRef> equalCells(FunctionLowering f, NodeId site, ResolvedType type, Valu
         def b := m.compare(Operator.ONotEqual, y, zero, false);
         return m.compare(Operator.OEqual, a, b, false);
     }
-    return m.compare(Operator.OEqual, x, y, !type.unsignedInteger());
+    return compareScalar(f, type, Operator.OEqual, x, y);
 }
 
 fn<bool> implicitShape(FunctionLowering f, NodeId id) {

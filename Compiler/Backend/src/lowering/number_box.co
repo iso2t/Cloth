@@ -8,6 +8,7 @@ using lowering.function: FunctionLowering;
 using lowering.nullable_value: packNullable;
 using lowering.object_value: handleOf;
 using lowering.range_value: unpackBounds;
+using lowering.software_float: compareScalar;
 using value_types: TypeRef, ValueRef;
 
 pub typedef<struct> NumberType { pub string name, pub ValueRef descriptor; }
@@ -22,7 +23,8 @@ fn<ValueRef> comparison(FunctionLowering f, ResolvedType type, TypeRef storage, 
     m.begin(function);
     def right := m.loadBuffer(storage, m.parameter(1), true);
     def left := m.loadBuffer(storage, m.parameter(0), true);
-    m.ret(m.binary(if (equal) Operator.OEqual else Operator.OLess, left, right, !type.unsignedInteger()));
+    def test := compareScalar(f, type, if (equal) Operator.OEqual else Operator.OLess, left, right);
+    m.ret(m.integerCast(test, m.integer(8), false));
     m.position(saved);
     return m.functionPointer(function);
 }
@@ -61,7 +63,7 @@ fn<ValueRef> box(FunctionLowering f, NodeId site, ValueRef input, ResolvedType s
     } else {
         usize bits := type.width(f.owner.program.sizeBits);
         usize bytes := (bits + 7) / 8;
-        value = m.unary("bits", value) |type.floating()|;
+        value = m.unary("bits", value) |type.floating(), !type.softwareFloat()|;
         def storage := m.integer(bytes * 8);
         value = m.integerCast(value, storage, false) |bits % 8 != 0|;
         def data := m.spill(storage, value);

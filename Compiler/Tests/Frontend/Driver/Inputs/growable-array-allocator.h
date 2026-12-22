@@ -18,5 +18,7 @@ static inline void *unexpectedAllocation (size_t bytes) {
 	exit(1);
 }
 
-#	define malloc unexpectedAllocation
+#	define malloc               unexpectedAllocation
+#	define calloc(count, bytes) unexpectedAllocation((count) * (bytes))
+#	define realloc(ptr, bytes)  unexpectedAllocation(bytes)
 #endif

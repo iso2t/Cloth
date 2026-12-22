@@ -325,11 +325,21 @@ choose the precision of an adjacent floating literal. Given a
 ``float<16> h`` and a ``float<64> d``, both ``(h + d) + 1.0001`` and
 ``(d + h) + 1.0001`` use a 64-bit literal.
 
-In an inferred sum, a floating literal uses 32 bits with a 16-bit or
-32-bit operand and 64 bits with a 64-bit operand. If ``d`` is zero,
+For two different floating-point types, the wider type determines
+the result. A mixed integer and floating-point calculation uses at least
+32 bits of floating-point width. A floating literal beside a custom-width
+float takes the peer's width. In an inferred sum with a ``float<16>``
+operand, the literal uses 32 bits. If ``d`` is zero,
 ``def x = d + 16777217.0;`` preserves ``16777217.0`` exactly.
 Both ``h + 1.0`` and ``1.0 + h`` infer ``float<32>``. Writing
 ``float<16> y = h + 1.0;`` selects 16-bit arithmetic.
+
+At custom widths, ``%`` takes the remainder with the sign of the
+dividend. For an integer exponent, ``**`` uses repeated squaring and
+rounds each product to the operand width. A negative exponent first
+takes the reciprocal. For fractional exponents, Cloth converts both
+operands to ``float<64>``, calls the platform power function and rounds
+its result to the requested width. This can lose precision or range.
 
 Casting a floating literal directly to ``float<64>`` also rounds it at
 64 bits. Widening an earlier result keeps any rounding that already
@@ -618,7 +628,7 @@ and enums with built-in equality by case tag. Distinct enum cases can carry
 identical payloads and still compare unequal.
 
 Floating-point elements compare at their stored precision. Positive and
-negative zero compare equal at 16, 32, and 64 bits. An array containing NaN
+negative zero compare equal at every width. An array containing NaN
 compares unequal even to itself. See the `fixed-size
 <../../../Compiler/Tests/Frontend/Driver/Inputs/fixed-array-scalar-equality.co>`_ and
 `growable floating-point examples

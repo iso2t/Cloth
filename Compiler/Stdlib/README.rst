@@ -323,6 +323,8 @@ Choosing bounds
   excess offsets to avoid modulo bias.
 * ``nextFloat<T>()`` draws from 0 inclusive to 1 exclusive. It uses 11, 24,
   or 53 random bits for ``float<16>``, ``float<32>``, or ``float<64>``.
+  Custom widths use a 53-bit draw. For types wider than 64 bits,
+  the generator scales the draw at the destination width.
   Both bounds must be finite. If rounding hits an excluded upper bound,
   the generator draws again.
 * With separate ``min`` and ``max`` arguments, ``inclusive`` controls the upper

@@ -2,9 +2,12 @@
 
 using std::strings;
 using token.numeric_literals: decimalDigits;
+using semantic.constant_integers: number;
 using token.token: Operator;
 
 interop<C> {
+    #include <cloth/float.h>
+    #include <runtime.h>
     #include <math.h>
     #include <stdio.h>
     #include <stdlib.h>
@@ -51,14 +54,12 @@ fn<float<64>> parseReal(final unsigned int<8>[] bytes, usize width) = interop<C>
     return width == 16 ? halfValue(x, text + (*text == '-')) : x;
 };
 
-pub fn<float<64>> floatingValue(string text, usize width) = parseReal(std::encodeUtf8(text + "\0"), width);
-
-pub fn<float<64>> rounded(float<64> x, usize width) = interop<C> {
+fn<float<64>> roundNative(float<64> x, usize width) = interop<C> {
     if (width == 16) return halfValue(x, NULL);
     return width == 32 ? (float)x : x;
 };
 
-pub fn<bool> finite(float<64> x) = interop<C> { return isfinite(x); };
+fn<bool> finiteNative(float<64> x) = interop<C> { return isfinite(x); };
 
 fn<T> calculate<T: float<_>>(string op, T x, T y) = op... {
     when Operator.OPlus.spelling = x + y;
@@ -69,16 +70,16 @@ fn<T> calculate<T: float<_>>(string op, T x, T y) = op... {
     when _ = x % y;
 };
 
-pub fn<float<64>> floatOperation(string op, float<64> x, float<64> y, usize width) {
+fn<float<64>> nativeOperation(string op, float<64> x, float<64> y, usize width) {
     if (width == 64) return calculate(op, x, y);
     float result := calculate(op, x -> float, y -> float);
-    return rounded(result -> float<64>, width);
+    return roundNative(result -> float<64>, width);
 }
 
 // Truncate before testing representability, including for integers wider
 // than the host. Each remainder is exactly representable in binary64.
-pub fn<string?> truncated(float<64> x) {
-    return null |!finite(x)|;
+fn<string?> truncateNative(float<64> x) {
+    return null |!finiteNative(x)|;
     float<64> magnitude = if (x < 0.0) -x else x;
     return "0" |magnitude < 1.0|;
     unsigned int<64>[] words = [];
@@ -87,4 +88,158 @@ pub fn<string?> truncated(float<64> x) {
         magnitude /= 4294967296.0;
     }
     return (if (x < 0.0) "-" else "") + decimalDigits(words);
+}
+
+// Binary16, binary32 and binary64 keep the existing native evaluation
+// path. Custom values carry the exact bits in the host's integer order.
+pub typedef<struct> FloatValue {
+    pub float<64> value, pub usize width, pub unsigned int<8>[] bits;
+}
+
+fn<usize> buffer(usize width) = interop<C> {
+    void *data = malloc((width + 7) / 8);
+    if (!data) clothRtError("unable to allocate a floating constant");
+    return (uintptr_t)data;
+};
+
+fn<unsigned int<8>> byteAt(usize data, usize i) = interop<C> { return ((const unsigned char *)data)[i]; };
+fn release(usize data) = interop<C> { free((void *)data); };
+fn<bool> littleEndian() = interop<C> { const uint32_t one = 1; return *(const unsigned char *)&one; };
+
+fn<FloatValue> takeBits(usize data, usize width) {
+    unsigned int<8>[] bits = [];
+    for (def i <- 0..((width + 7) / 8)) bits.append(byteAt(data, i));
+    release(data);
+    return {0.0, width, bits};
+}
+
+fn parseBits(usize data, usize width, final unsigned int<8>[] text) = interop<C> {
+    clothFloatParse((void *)data, width, (const char *)text.data);
+};
+
+pub fn<FloatValue> floatingValue(string text, usize width) {
+    def bytes := std::encodeUtf8(text + "\0");
+    if (width < 4 || width > 65536 || width == |(16, 32, 64)) return {parseReal(bytes, width), 0, []};
+    usize data := buffer(width);
+    parseBits(data, width, bytes);
+    return takeBits(data, width);
+}
+
+fn limitBits(usize data, usize width, bool negative) = interop<C> {
+    clothFloatLimit((void *)data, width, negative);
+};
+
+pub fn<FloatValue> floatLimit(usize width, bool maximum) {
+    if (width != &(16, 32, 64)) {
+        usize data := buffer(width);
+        limitBits(data, width, !maximum);
+        return takeBits(data, width);
+    }
+    string digits := width... {
+        when 16 = "65504";
+        when 32 = "3.4028234663852886e38";
+        when _ = "1.7976931348623157e308";
+    };
+    return floatingValue(if (maximum) digits else "-" + digits, width);
+}
+
+fn castBits(usize data, usize width, final unsigned int<8>[] bits, usize source, float<64> x) = interop<C> {
+    if (source) clothRtFloatCast((void *)data, width, ClothBinary, bits.data, source, ClothBinary);
+    else clothRtFloatCast((void *)data, width, ClothBinary, &x, 64, ClothBinary);
+};
+
+fn<float<64>> widen(usize data, usize width) = interop<C> {
+    double value;
+    clothRtFloatCast(&value, 64, ClothBinary, (const void *)data, width, ClothBinary);
+    return value;
+};
+
+pub fn<FloatValue> rounded(FloatValue x, usize width) {
+    bool native := width == |(0, 16, 32, 64);
+    if (x.width == 0 && native) return {roundNative(x.value, width), 0, []};
+    return x |x.width == width|;
+    width = 64 |width == 0|;
+    usize data := buffer(width);
+    castBits(data, width, x.bits, x.width, x.value);
+    // Narrow to the destination before widening for the native representation.
+    if (native) {
+        float<64> result := widen(data, width);
+        release(data);
+        return {result, 0, []};
+    }
+    return takeBits(data, width);
+}
+
+pub fn<FloatValue> negated(FloatValue x) {
+    if (x.width == 0) return {-x.value, 0, []};
+    usize high := if (littleEndian()) x.bits::size - 1 else 0;
+    x.bits[high] ^= 1 << ((x.width - 1) % 8);
+    return x;
+}
+
+fn<bool> finiteBits(final unsigned int<8>[] bits, usize width) = interop<C> {
+    return clothFloatFinite(bits.data, width);
+};
+
+pub fn<bool> finite(FloatValue x) = if (x.width == 0) finiteNative(x.value) else finiteBits(x.bits, x.width);
+
+fn<int> relation(final unsigned int<8>[] x, final unsigned int<8>[] y, usize width) = interop<C> {
+    return clothRtFloatCompare(x.data, y.data, width);
+};
+
+// These masks match ClothFloatRelation. Only != includes unordered.
+pub fn<int> relationMask(string op) = op... {
+    when Operator.OLess.spelling = 1;
+    when Operator.OEqual.spelling = 2;
+    when Operator.OGreater.spelling = 4;
+    when Operator.OLessEqual.spelling = 3;
+    when Operator.OGreaterEqual.spelling = 6;
+    when _ = 13;
+};
+
+pub fn<bool> compareReals(string op, FloatValue x, FloatValue y) {
+    if (x.width != 0) return (relation(x.bits, y.bits, x.width) & relationMask(op)) != 0;
+    return op... {
+        when Operator.OEqual.spelling = x.value == y.value;
+        when Operator.ONotEqual.spelling = x.value != y.value;
+        when Operator.OLess.spelling = x.value < y.value;
+        when Operator.OGreater.spelling = x.value > y.value;
+        when Operator.OLessEqual.spelling = x.value <= y.value;
+        when _ = x.value >= y.value;
+    };
+}
+
+pub fn<bool> nan(FloatValue x) = compareReals(Operator.ONotEqual.spelling, x, x);
+
+fn computeBits(usize data, usize width, final unsigned int<8>[] x, final unsigned int<8>[] y, int op) = interop<C> {
+    if (!op) clothRtFloatPower((void *)data, x.data, y.data, width);
+    else clothRtFloatBinary((void *)data, x.data, y.data, width, op);
+};
+
+pub fn<FloatValue> floatOperation(string op, FloatValue x, FloatValue y, usize width) {
+    if (x.width == 0) return {nativeOperation(op, x.value, y.value, width), 0, []};
+    usize data := buffer(width);
+    computeBits(data, width, x.bits, y.bits, if (op == Operator.OMulMul) 0 else op.charAt(0).toInt());
+    return takeBits(data, width);
+}
+
+fn<bool> truncateBits(usize data, usize width, bool sign, final unsigned int<8>[] bits, usize source) = interop<C> {
+    return clothFloatTruncate((void *)data, width, sign, bits.data, source);
+};
+
+pub fn<string?> truncated(FloatValue x, usize width, bool sign) {
+    if (x.width == 0) return truncateNative(x.value);
+    usize data := buffer(width);
+    if (!truncateBits(data, width, sign, x.bits, x.width)) {
+        release(data);
+        return null;
+    }
+    unsigned int<64>[] words = [];
+    for (def i <- 0..((width + 7) / 8)) {
+        if (i % 4 == 0) words.append(0);
+        usize index := if (littleEndian()) i else (width + 7) / 8 - 1 - i;
+        words[i / 4] |= (byteAt(data, index) -> unsigned int<64>) << (8 * (i % 4));
+    }
+    release(data);
+    return number(words, width, sign);
 }

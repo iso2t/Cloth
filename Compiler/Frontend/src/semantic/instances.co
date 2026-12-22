@@ -53,7 +53,9 @@ pub typedef<struct> GenericInstance {
             && program.signature(symbol).value.name.contains(AUTO_WIDTH)) {
             string suffix := arguments[0].name.removePrefix(UNSIGNED_PREFIX)
                 .removePrefix(Keyword.KInteger.spelling).removePrefix(Keyword.KFloat.spelling);
-            result.name = type.name.replace(AUTO_WIDTH, suffix);
+            if (arguments[0].integer() && arguments[0].width(program.sizeBits) < 4)
+                result.name = result.name.replace(Keyword.KFloat.spelling + AUTO_WIDTH, "float<4>");
+            result.name = result.name.replace(AUTO_WIDTH, suffix);
         }
         if (receiver.symbol != 0 || receiver.numeric()) {
             usize owner := if (receiver.symbol != 0) receiver.symbol else program.table.get(symbol).owner;

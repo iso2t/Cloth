@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit llvm-ir -o "%t.ll"
+// RUN: %llvm_as "%t.ll" -o "%t.bc"
+// RUN: %filecheck "%s" --input-file "%t.ll"
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+// CHECK-DAG: { i32, i65536 }
+// CHECK-DAG: getelementptr i65536
+// CHECK-DAG: call i65536 @cloth.add(i65536
+// CHECK-DAG: call void @cloth_rt_float_binary({{.*}}i32 65536, i32 43)
+
+typedef<struct> Cell { pub int tag, pub float<65536> value; }
+fn<float<65536>> add(float<65536> x, float<65536> y) = x + y;
+pub fn<int> main() {
+    float<65536>[] data = [1.0, 2.0];
+    Cell cell = {17, add(data[0], data[1])};
+    if (cell.value != 3.0 || cell.tag != 17 || cell.value::size != 8192) return 1;
+    if (add(float<65536>::max, 1.0) != float<65536>::max) return 2;
+    return 42;
+}

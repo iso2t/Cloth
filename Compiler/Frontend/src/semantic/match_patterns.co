@@ -8,6 +8,7 @@ using semantic.body_checker: Body;
 using semantic.checked_program: ExpressionInfo, empty, value;
 using semantic.constant_integers: arithmetic, compareIntegers, limit;
 using semantic.constant_providers: enumCase;
+using semantic.constant_floats: compareReals, nan;
 using semantic.constant_values: ConstantScalar, ConstantValue, asFloat;
 using semantic.constants: evaluateConstant;
 using semantic.expressions: expression, scalar;
@@ -72,7 +73,11 @@ typedef<struct> Space {
 
     pub mt<bool> vacant() = !absent && !open && spans::size == 0 && points::size == 0;
     pub mt<bool> has(ConstantScalar point) {
-        for (def item <- points) |item == point| return true;
+        for (def item <- points) {
+            if (point.real.width != 0 && item.real.width == point.real.width) {
+                if (compareReals(Operator.OEqual.spelling, item.real, point.real)) return true;
+            } else if (item == point) return true;
+        }
         return open;
     }
 }
@@ -218,8 +223,8 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
             if (op == Operator.OEqual && !range && actual.name == Keyword.KString)
                 return exact({false, false, [], [item.lower]});
             if (op == Operator.OEqual && !range && type.payload().floating()) {
-                float<64> real := asFloat(item.lower, type.payload().width(0));
-                if (real != real) return exact(none());
+                def real := asFloat(item.lower, type.payload().width(0));
+                if (nan(real)) return exact(none());
                 return exact({false, false, [], [{"", real}]});
             }
             return unknown;

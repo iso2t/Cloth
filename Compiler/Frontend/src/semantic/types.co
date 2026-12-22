@@ -9,11 +9,11 @@ using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
 using std::strings;
 using token.token: Keyword, Operator, TokenSpan;
 using token.numeric_literals: integerLiteralValue, integerWords;
-using token.type_spellings: ARRAY_SUFFIX, AUTO_WIDTH, EQUALITY_BOUND, FLOAT64, FLOAT_BOUND, INT_BOUND, RANGE_PREFIX,
+using token.type_spellings: ARRAY_SUFFIX, AUTO_WIDTH, EQUALITY_BOUND, FLOAT_BOUND, INT_BOUND, RANGE_PREFIX,
                             UNSIGNED_INT, UNSIGNED_INT_BOUND, UNSIGNED_PREFIX, arraySuffix;
 using util.unicode_identifier: sameName;
 
-const int    MAX_INTEGER_BITS = 65536;
+const int    MAX_NUMERIC_BITS = 65536;
 const string CONST_PREFIX     = Keyword.KConst.spelling + " ";
 const string CONST_POINTER    = Keyword.KConst.spelling + Operator.OMul.spelling;
 const string INT_PREFIX       = Keyword.KInteger.spelling + Operator.OLess.spelling;
@@ -34,8 +34,8 @@ pub typedef<struct> ResolvedType {
 
     // An open class must validate a captured-width operator before any
     // concrete receiver exists. Use the widest width in its selector family.
-    pub mt<ResolvedType> widestCapture(ResolvedType selector) {
-        string width := if (selector.integer()) MAX_INTEGER_BITS::str else "64";
+    pub mt<ResolvedType> widestCapture() {
+        string width := MAX_NUMERIC_BITS::str;
         return {name.replace(AUTO_WIDTH, Operator.OLess.spelling + width + Operator.OGreater.spelling), symbol};
     }
 
@@ -160,6 +160,7 @@ pub typedef<struct> ResolvedType {
         || ((name.startsWith(INT_PREFIX) || name.startsWith(UINT_PREFIX)) && name.endsWith(Operator.OGreater.spelling));
     pub mt<bool> floating() = name == Keyword.KFloat || (name.startsWith(FLOAT_PREFIX)
         && name.endsWith(Operator.OGreater.spelling));
+    pub mt<bool> softwareFloat() = floating() && width(0) != &(0, 16, 32, 64);
     pub mt<bool> numeric() = integer() || floating();
     pub mt<bool> unsignedInteger() = name == Keyword.KUsize || name.startsWith(UNSIGNED_INT);
 
@@ -175,9 +176,9 @@ pub typedef<struct> ResolvedType {
     // An integer contributes float precision to mixed arithmetic.
     pub mt<ResolvedType> numericOperationType(ResolvedType right) {
         return self |name == right.name || (!floating() && !right.floating())|;
-        return self |name == FLOAT64|;
-        return right |right.name == FLOAT64|;
-        return plain(Keyword.KFloat);
+        if (floating() && right.floating()) return if (width(0) >= right.width(0)) self else right;
+        def real := if (floating()) self else right;
+        return if (real.width(0) > 32) real else plain(Keyword.KFloat);
     }
 
     pub mt<usize> width(usize sizeBits) {
@@ -365,7 +366,7 @@ pub fn<ResolvedType> resolveType(SymbolTable table, usize scope, NodeId id) {
 fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
     SourceUnit u := table.unit(scope);
     Node n := u.node(id);
-    string name := n.value;
+    string name = n.value;
     string base := baseName(name);
     if (base == Operator.OUnderscore) return plain(Operator.OUnderscore.spelling);
     if (name.removePrefix(CONST_PREFIX).startsWith(UNSIGNED_PREFIX) && base != Keyword.KInteger)
@@ -381,15 +382,18 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
             string width := name.substring(open + Operator.OLess.spelling::size, close);
             if (width != Keyword.KAuto) {
                 int? bits := std::parse<int>(integerLiteralValue(width) ?: "");
-                if (bits == null || bits < 1 || bits > MAX_INTEGER_BITS
-                    || (base == Keyword.KFloat && bits != &(16, 32, 64)))
+                if (bits == null || bits < 1 || bits > MAX_NUMERIC_BITS)
                     table.fail(DiagnosticCode.UnsupportedWidth, "Unsupported numeric width", n.span);
+                else if (base == Keyword.KFloat) {
+                    int effective := if (bits < 4) 4 else bits;
+                    name = name.substring(0, open + 1) + effective::str + name.substring(close, name::size);
+                }
             }
         }
         return plain(name.replace(INT32, Keyword.KInteger.spelling).replace(FLOAT32, Keyword.KFloat.spelling));
     }
     return plain(name) |base != Keyword.KSelf, genericName(table, scope, base)|;
-    ResolvedType result := typeNamed(table, scope, name, n.span);
+    ResolvedType result = typeNamed(table, scope, name, n.span);
     return result |table.failed|;
     if (base == Keyword.KSelf) {
         if (result.symbol == 0) table.fail(DiagnosticCode.ReceiverOutsideMethod,
@@ -431,11 +435,31 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
         return concrete |concrete.symbol == 0|;
     }
     usize count = 0;
+    // Propagate normalized float widths through nested argument lists.
+    // Keep the written path for named types so later lookup stays qualified.
+    bool normalize := name.contains(FLOAT_PREFIX);
+    string arguments = "";
     for (def i <- 0..n.childCount) {
         NodeId part := u.child(id, i);
         continue |u.node(part).kind != NodeKind.TypeArgument|;
-        resolveType(table, scope, part);
+        def argument := resolveType(table, scope, part);
+        if (normalize) {
+            string written := u.node(part).value;
+            arguments += Operator.OComma.spelling |count != 0|;
+            if (!written.contains(FLOAT_PREFIX)) arguments += written;
+            else if (argument.symbol == 0) arguments += argument.name;
+            else {
+                usize prefix := written.indexOf(Operator.OLess.spelling) ?: written::size;
+                arguments += written.substring(0, prefix) + argument.name.removePrefix(table.get(argument.symbol).name);
+            }
+        }
         count++;
+    }
+    if (count > 0 && normalize) {
+        usize? start := result.name.indexOf(Operator.OLess.spelling);
+        usize? end := result.name.lastIndexOf(Operator.OGreater.spelling);
+        if (start != null && end != null)
+            result.name = result.name.substring(0, start + 1) + arguments + result.name.substring(end, result.name::size);
     }
     if (result.symbol != 0 && base != Keyword.KSelf) checkTypeArguments(table, result.symbol, count, shortName, n);
     return result;

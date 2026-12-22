@@ -6,7 +6,7 @@ using token.token: Keyword, Operator, TokenSpan, isEquality, isLogical, isOrderi
 using semantic.bodies: checkEnumSource;
 using semantic.body_checker: Body;
 using semantic.checked_program: CheckedProgram, LocalReference;
-using semantic.constant_floats: finite, floatingValue, floatOperation, truncated;
+using semantic.constant_floats: finite, floatingValue, floatOperation, negated, truncated;
 using semantic.constant_integers: arithmetic, compareIntegers, limit, wrap;
 using semantic.constant_providers: enumCase, providerValue, representedType;
 using semantic.constant_values: ConstantScalar, ConstantValue, asFloat, booleanValue, compare, rangeMatch, realValue, scalarValue, textValue;
@@ -95,7 +95,7 @@ fn<ConstantValue?> conversion(CheckedProgram program, usize body, NodeId id, Res
     return null |width == 0|;
     bool sign := !type.unsignedInteger();
     if (source.floating()) {
-        string? digits := truncated(operand.lower.real);
+        string? digits := truncated(operand.lower.real, width, sign);
         return textValue(digits) |digits != null, wrap(digits, width, sign) == digits|;
         if (required) program.table.fail(DiagnosticCode.InvalidCast, "Constant conversion is outside the destination type", operandSpan(unit, id));
         return null;
@@ -178,8 +178,7 @@ fn<ConstantValue?> binary(CheckedProgram program, usize body, NodeId id, Resolve
     if (isEquality(op) || isOrdering(op)) {
         if (left.name == Keyword.KBoolean || right.name == Keyword.KBoolean)
             return booleanValue((x.truth() == y.truth()) == (op == Operator.OEqual));
-        def common := if (right.floating() && (!left.floating() || right.width(0) > left.width(0))) right else left;
-        return booleanValue(compare(op, x.lower, y.lower, common));
+        return booleanValue(compare(op, x.lower, y.lower, left.numericOperationType(right)));
     }
     return numericOperation(program, body, id, type, op, x, y, required);
 }
@@ -374,7 +373,7 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
             ConstantValue? operand := evaluateConstant(program, body, unit.child(id, 0), required, false, flow, testing, inputs);
             return operand |operand == null || n.value == Operator.OPlus|;
             if (n.value == Operator.ONot) return booleanValue(!operand.truth());
-            if (n.value == Operator.OMinus && type.floating()) return realValue(-operand.lower.real);
+            if (n.value == Operator.OMinus && type.floating()) return realValue(negated(operand.lower.real));
             if (type.integer() && n.value == |(Operator.OMinus, Operator.OTilde))
                 return integerOperation(program, body, id, type, Operator.OMinus.spelling,
                                         if (n.value == Operator.OTilde) "-1" else "0", operand.lower.text, required);

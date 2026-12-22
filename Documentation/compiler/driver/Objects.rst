@@ -545,8 +545,9 @@ Native code supports one-dimensional growable locals with ``bool``,
 class-reference, or function elements, including nullable forms.
 The `nullable cell example <../../../Compiler/Tests/Frontend/Driver/Inputs/growable-nullable-cells.co>`_
 inserts 42 between ``null`` and zero, then removes and returns it.
-Floats may be 16, 32, or 64 bits wide. Signed and unsigned integers may
-have any supported width, including the target-sized ``isize`` and ``usize``.
+Arrays support every `floating-point width
+<../../language/types/Types.rst#floating-point-widths>`_ and every integer
+width, including the target-sized ``isize`` and ``usize``.
 
 The `typeinfo array example
 <../../../Compiler/Tests/Frontend/Driver/Inputs/growable-scalar-array-values.co>`_
@@ -601,7 +602,7 @@ Range membership and comparison
 -------------------------------
 
 Native membership (``value : range``) accepts signed and unsigned integers
-of every Cloth width, including ``isize`` and ``usize``, and all three
+of every Cloth width, including ``isize`` and ``usize``, and all
 floating-point widths. A range can be written inline, stored in a local
 or struct field, or passed to a function. Comparing a number and a range
 with ``==`` tests membership in either order. See the
@@ -612,7 +613,7 @@ and `Ranges and membership
 Native code supports ``==`` and ``!=`` between two ranges with the same
 integer or floating-point endpoint type, including nullable ranges.
 The `float range equality example <../../../Compiler/Tests/Frontend/Driver/float-range-equality.co>`_
-compares ranges at all three floating-point widths. Test a nullable
+compares ranges at 16, 32 and 64 bits. Test a nullable
 range with ``bounds == null`` or ``bounds != null``, or
 use ``?:`` to select a fallback range. The `nullable range example
 <../../../Compiler/Tests/Frontend/Driver/Inputs/nullable-integer-range.co>`_ returns 42.
@@ -632,7 +633,7 @@ Write ``for (int n <- 13..16)`` to iterate a range directly, or bind
 ``for (int n <- numbers)`` for each traversal. The `stored range example
 <../../../Compiler/Tests/Frontend/Driver/Inputs/stored-integer-range-loop.co>`_
 compiles to an object and returns 42 when linked and run.
-Floating-point loops support 16-, 32-, and 64-bit counters. For fractional
+Floating-point loops support every counter width. For fractional
 steps and their rounding behavior, see `floating-point ranges
 <../../language/statements/ControlFlow.rst#floating-point-ranges>`_.
 
@@ -659,11 +660,16 @@ C compiler's link command. For the effects of printing and exiting, see
 * The standard-library console functions, formatting, string comparison and methods, Unicode
   character methods, and UTF-8 decoding use `Compiler/Runtime/src/text.c
   <../../../Compiler/Runtime/src/text.c>`_, the `float formatter
-  <../../../Compiler/Runtime/src/float_format.c>`_, the array and error runtimes, and the
+  <../../../Compiler/Runtime/src/float_format.c>`_, the custom-width arithmetic
+  below, the array and error runtimes, and the
   bundled `utf8proc source <../../../Compiler/ThirdParty/utf8proc/utf8proc.c>`_.
   Compile these sources with ``-IRuntime/include``, ``-IThirdParty/utf8proc``
   and ``-DUTF8PROC_STATIC``. The numeric and metadata runtime checks also use
   the error reporter.
+* Custom-width float arithmetic, comparisons, conversions and formatting
+  use `float.c <../../../Compiler/Runtime/src/float.c>`_,
+  `integer.c <../../../Compiler/Runtime/src/integer.c>`_ and the error runtime.
+  Exponentiation also uses `float_power.c <../../../Compiler/Runtime/src/float_power.c>`_.
 * File access uses `Compiler/Runtime/src/files.c <../../../Compiler/Runtime/src/files.c>`_
   with the object, array, and error runtimes. A file closes when its Cloth
   object is deleted or the process releases its live objects.
