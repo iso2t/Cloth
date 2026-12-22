@@ -15,15 +15,15 @@ using lowering.string_value: joinText, output;
 using lowering.system_exit: diagnosticSite, reportExit;
 using value_types: Scalar, ValueRef;
 
-typedef<struct> MovedArgument {
+typedef<struct> InstanceArgument {
     pub ValueRef owner, pub ValueRef handle, pub usize index;
 }
 
-fn passArguments(FunctionLowering f, final MovedArgument[] moves) {
-    for (def item <- moves)
+fn passArguments(FunctionLowering f, final InstanceArgument[] instances) {
+    for (def item <- instances)
         f.module.runtime("object_pass", f.module.scalar(Scalar.Void),
                          [item.owner, item.handle, f.module.constant(f.module.integer(32), item.index -> int<64>)]);
-    f.effects++ |moves::size != 0|;
+    f.effects++ |instances::size != 0|;
 }
 
 // A terminating argument still runs, but does not require the callee's
@@ -179,8 +179,8 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     // and default has completed, including paths that jump out early.
     ValueRef[] callbacks = [];
     ValueRef[] pending = [];
-    MovedArgument[] moves = [];
-    bool acceptsMoves := kind == |(.Function, .Method, .StateMethodContract) && signature.intrinsic == "";
+    InstanceArgument[] instances = [];
+    bool acceptsOwners := kind == |(.Function, .Method, .StateMethodContract) && signature.intrinsic == "";
     if (heap) {
         callbacks.append(f.module.functionPointer(f.module.heapCallback()));
         callbacks.append(f.module.functionPointer(f.module.heapCallback(true)));
@@ -212,9 +212,9 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
             value = f.convertValue(id, arrayValue(f, id, fixed, items, target.formatParts), fixed, type);
         } else value = f.lowerAs(arg, type);
         return {0, 0} |!f.active()|;
-        if (acceptsMoves && ownership.receivesInstance(target.target, slot) && f.owner.program.isObject(type.payload())
-            && ownership.movesInstance(f.context, f.unit.ungroup(arg)))
-            moves.append({f.temporaryObjectOwner(arg), handleOf(f, value, type.nullable()), slot});
+        if (acceptsOwners && ownership.receivesInstance(target.target, slot) && f.owner.program.isObject(type.payload())
+            && ownership.instanceArgument(f.owner.program, f.context, f.unit.ungroup(arg)))
+            instances.append({f.temporaryObjectOwner(arg), handleOf(f, value, type.nullable()), slot});
         args[slot + offset] = if (heap && !type.borrowed()) copiedCell(f, arg, type, value) else snapshot(f, arg, type, value);
     }
     // Defaults see earlier parameters, including earlier defaults.
@@ -246,6 +246,8 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
             }
             def type := p.boundType();
             def adopted := f.adoptValue(id, type, value);
+            if (acceptsOwners && ownership.receivesInstance(target.target, i) && f.owner.program.isObject(type.payload()))
+                instances.append({f.temporaryObjectOwner(id), handleOf(f, adopted, type.nullable()), i});
             args[i + offset] = if (heap && !type.borrowed()) copiedCell(f, id, type, adopted) else adopted;
         } else {
             f.fail(id, "Missing a required argument");
@@ -285,7 +287,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         def result := f.owner.resultsType(f.context, id, signature.results);
         f.effects++;
         if (signature.precondition != 0) guardSite(f, id);
-        passArguments(f, moves);
+        passArguments(f, instances);
         return f.adopt(id, m.invokeIndirect(result, callee, args));
     }
     if (object) {
@@ -310,7 +312,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     // A function value can be rebound to a target with a different guard.
     bool indirectSite := callback.handle != 0 && f.owner.program.hasPreconditions;
     if (signature.precondition != 0 || indirectSite) guardSite(f, id);
-    passArguments(f, moves);
+    passArguments(f, instances);
     def result := if (callback.handle == 0) f.module.invoke(function, args)
                   else f.module.invokeIndirect(f.owner.resultsType(f.context, id, signature.results), callback, args);
     if (indirectSite) f.module.runtime("precondition_site", f.module.pointer(), [f.module.initial(f.module.pointer())]);

@@ -265,6 +265,7 @@ fn checkCallable(Body b) {
             b.require(expected, scalar(b, expr, expected), b.node(expr).span);
             b.defaultParameter = null;
             b.beforeInitialization = false;
+            if (!b.failed() && !b.stopped) b.program.heap.passInstance(b, b.context, i, b.unit.ungroup(expr), expected);
             if (!b.failed() && !b.stopped && p.type.payload().pointer()) checkAddressReturn(b, expr, p.type, i);
             // An explicit argument bypasses even a non-returning default.
             b.stopped = false;

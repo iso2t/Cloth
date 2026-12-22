@@ -12,8 +12,10 @@ Temporary instances
 -------------------
 
 If no owner takes a new instance, Cloth destroys it at the end of the
-statement. A temporary used as an argument or method receiver stays alive
-through the call. Cleanup runs in reverse order of construction.
+statement. This includes an instance used only as a method receiver.
+Passing a new instance directly to a function gives its value parameter
+ownership. The function cleans up its parameters in reverse declaration
+order when it returns.
 
 .. code-block:: text
 
@@ -32,9 +34,11 @@ through the call. Cleanup runs in reverse order of construction.
        return 0;
    }
 
-This prints ``1``, ``105``, ``3``, ``2``, then ``4``. Discarding an owned
-function result works the same way. Discarding an alias leaves its owner
-in place. An ``if`` or ``while`` condition releases its temporaries after
+This prints ``1``, ``105``, ``3``, ``2``, then ``4``. The first statement
+discards its instance. The call to ``show`` gives ``a`` and ``b`` their own
+instances. Discarding an owned function result destroys it at statement
+end. Discarding an alias leaves its owner in place.
+An ``if`` or ``while`` condition releases its temporaries after
 the test, before entering the body. See the `temporary lifetime tests
 <../../../Compiler/Tests/Frontend/Driver/class-temporaries.test>`_.
 
@@ -139,10 +143,11 @@ See the `class move tests
 Passing ownership to a function
 -------------------------------
 
-``read(child)`` lets the function use the caller's instance.
-``read(std::move(child))`` gives the value parameter ownership. The
-function destroys the instance before the caller resumes unless it
-returns the instance or transfers it to another owner.
+``read(Item::new(42))`` gives the value parameter ownership of the new
+instance. For an existing local, ``read(child)`` passes an alias and
+``read(std::move(child))`` transfers ownership. The function destroys
+an owned instance before the caller resumes unless it returns the
+instance or transfers it to another owner.
 
 .. code-block:: text
 
@@ -159,12 +164,14 @@ returns the instance or transfers it to another owner.
        def child := Item::new(7);
        std::println(read(child) + 10);
        std::println(read(std::move(child)) + 20);
+       std::println(read(Item::new(42)) + 100);
        return 0;
    }
 
-This prints ``17``, ``7``, then ``27``. The first call leaves ``child``
-usable. The second consumes it. The destructor prints ``7`` before the
-caller adds ``20``. A saved alias becomes invalid when the instance dies.
+This prints ``17``, ``7``, ``27``, ``42``, then ``142``. The first call leaves
+``child`` usable. The second consumes it. In the last call, the destructor
+prints ``42`` before the caller adds ``100``. A saved alias becomes invalid
+when the instance dies.
 
 A function can return the owned parameter directly, or use
 ``std::move(value)`` to pass it on to another function, field or element.
@@ -172,10 +179,17 @@ If the function moves its parameter, passing a plain alias to it directly
 produces ``C3161``. Moving a heap cell into the same function transfers
 the whole cell. Only a cell can be released with ``std::free``.
 
-Arguments evaluate in written order. If a later argument exits the call
-early, the caller cleans up any pending moves. A fresh construction such
-as ``read(Item::new(7))`` keeps its usual statement lifetime. See the
-`parameter move tests <../../../Compiler/Tests/Frontend/Driver/parameter-moves.test>`_.
+The same rule applies to factory results, ``if`` expressions, match expressions
+and default arguments. An owned result passes to the parameter. An alias
+stays borrowed. When the result could be either, Cloth checks ownership
+at runtime if the function tries to move the parameter.
+
+Arguments evaluate in written order, followed by any defaults. If a
+later argument exits the call early, the caller cleans up the pending
+instances. See the `parameter move tests
+<../../../Compiler/Tests/Frontend/Driver/parameter-moves.test>`_ and
+`temporary argument tests
+<../../../Compiler/Tests/Frontend/Driver/temporary-parameters.test>`_.
 
 Moving from fields and array elements
 -------------------------------------

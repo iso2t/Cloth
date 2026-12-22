@@ -61,18 +61,34 @@ pub final typedef<class> HeapFacts {
         for (def item <- memberMoves) |item.body == body, item.site.index == site.index| return item;
         return null;
     }
-    pub mt<bool> movesInstance(usize body, NodeId site) {
-        Consumption? op := consumed(body, site);
-        return (op != null && op.instance != null) || memberMove(body, site) != null;
+    // A call or a conditional may produce an owned instance or an alias.
+    // Its temporary cleanup slot tells the caller which path ran.
+    pub mt<bool> instanceArgument(CheckedProgram program, usize body, NodeId site) {
+        def node := source(program, body).node(site);
+        if (node.kind == NodeKind.NewExpression) return node.value != "";
+        bool branch := node.kind == |(.IfExpression, .MatchExpression);
+        return false |!branch && !callSite(node.kind)|;
+        // A numeric call can convert to Number without producing an
+        // instance. Only an object result has a cleanup slot to pass.
+        return false |!program.isObject(program.expression(body, site).first().payload()) || supplies(body, site)|;
+        return true |branch|;
+        CallTarget? call := program.callTarget(body, site);
+        return call == null || !program.signature(call.body).borrowedResult();
     }
-    // A parameter can receive a move without requiring one. Only emit a
+    // A parameter can receive an owner without requiring one. Only emit a
     // claim at possible destinations. Zero covers dynamic dispatch.
     pub mt<bool> receivesInstance(usize target, usize index) {
         for (def arg <- instanceArguments) |arg.index == index, arg.target == 0 || arg.target == target| return true;
         return false;
     }
-    pub mt passInstance(usize target, usize index) {
-        if (!receivesInstance(target, index)) instanceArguments.append({target, index});
+    pub mt passInstance(Body b, usize target, usize index, NodeId arg, ResolvedType expected, NodeId? call ?: null) {
+        return |expected.borrowed() || !b.program.isObject(expected.payload())|;
+        return |!instanceArgument(b.program, b.body, arg)|;
+        def kind := b.table.get(target).kind;
+        return |kind != &(.Function, .Method, .StateMethodContract) || b.program.signature(target).intrinsic != ""|;
+        bool dynamic := (call != null && b.program.local(b.body, call) != null) || b.program.virtualMethod(target) || b.program.stateMethod(target);
+        usize receiver := if (dynamic) 0 else target;
+        if (!receivesInstance(receiver, index)) instanceArguments.append({receiver, index});
     }
     pub mt<bool> takesInstance(usize body, usize? index ?: null) {
         for (def item <- instanceParameters) |item.body == body, index == null || item.index == index| return true;
@@ -354,14 +370,8 @@ pub fn heapBinding(Body b, NodeId binding, NodeId name, NodeId id, ResolvedType 
 
 pub fn heapArgument(Body b, NodeId call, usize target, usize index, NodeId arg, ResolvedType actual, ResolvedType expected) {
     bool transfer := b.program.heap.supplies(b.body, arg);
+    if (!transfer) b.program.heap.passInstance(b, target, index, arg, expected, call);
     return |!transfer, !callSite(b.node(arg).kind)|;
-    if (!transfer && !expected.borrowed() && b.program.isObject(expected.payload()) && b.program.heap.movesInstance(b.body, arg)) {
-        def kind := b.table.get(target).kind;
-        if (kind == |(.Function, .Method, .StateMethodContract) && b.program.signature(target).intrinsic == "") {
-            bool dynamic := b.program.local(b.body, call) != null || b.program.virtualMethod(target) || b.program.stateMethod(target);
-            b.program.heap.passInstance(if (dynamic) 0 else target, index);
-        }
-    }
     if (expected.borrowed() || !acceptsHeap(b.program, target) || b.program.local(b.body, call) != null) {
         if (transfer) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
             "A heap cell requires a direct Cloth value parameter with the same payload type", b.node(arg).span);
@@ -539,15 +549,24 @@ fn checkArguments(CheckedProgram program, final Requirement[] requirements, bool
                 site = argument(unit, call, i);
                 def arg := unit.ungroup(site);
                 valid = !program.expression(call.context, site).fallsThrough ||
-                    (if (instance) heap.movesInstance(call.context, arg) else heap.supplies(call.context, arg));
+                    (if (instance) heap.instanceArgument(program, call.context, arg) else heap.supplies(call.context, arg));
                 break;
+            }
+            if (instance && site.index == call.expression.index) {
+                def defaults := source(program, call.defaults);
+                def parameter := program.signature(call.defaults).parameters[req.index];
+                NodeId? fallback := defaults.first(parameter.node, NodeKind.DefaultArgument);
+                if (fallback != null) {
+                    def arg := defaults.ungroup(defaults.child(fallback, 0));
+                    valid = !program.expression(call.defaults, arg).fallsThrough || heap.instanceArgument(program, call.defaults, arg);
+                }
             }
             continue |valid|;
             def parameter := program.signature(req.body).parameters[req.index];
             string name := unit.node(call.expression).value;
             if (instance) program.table.fail(DiagnosticCode.InvalidClassMove,
-                #"Parameter '{parameter.name}' of '{name}' requires a moved class instance",
-                unit.node(site).span, "pass move(owner) here", req.use, "parameter consumed here");
+                #"Parameter '{parameter.name}' of '{name}' requires an owned class instance",
+                unit.node(site).span, "construct an instance or pass move(owner) here", req.use, "parameter consumed here");
             else program.table.fail(DiagnosticCode.InvalidHeapOwnership,
                 #"Parameter '{parameter.name}' of '{name}' requires a heap owner",
                 unit.node(site).span, "supply new(value), move(owner), or an owning call result here", req.use, "parameter consumed here");

@@ -376,11 +376,16 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
 
     pub mt<ValueRef> temporaryObjectOwner(NodeId source) {
         def site := unit.ungroup(source);
-        for (def item <- owners) {
+        // Defaults and the final result all use the enclosing call site.
+        // Capture the newest slot immediately after each evaluation.
+        usize i = owners::size;
+        while (i != 0) {
+            i--;
+            def item := owners[i];
             NodeId? name := item.instance;
             if (name != null && item.temporary && name.index == site.index) return item.slot;
         }
-        fail(site, "Expected an owning temporary for a moved class argument");
+        fail(site, "Expected a cleanup slot for a temporary class argument");
         return {0, 0};
     }
 
@@ -1150,13 +1155,13 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         }
         // Default argument helpers only borrow their prefix. Constructors
         // pass fresh instances straight through to the receiving fields.
-        bool acceptsMoves := fallback == null && symbol.kind == |(.Function, .Method);
+        bool acceptsOwners := fallback == null && symbol.kind == |(.Function, .Method);
         for (def i <- 0..count) {
             def parameter := info.parameters[i];
             def type := parameter.boundType();
             def id := parameter.node;
             ValueRef value = module.parameter(i + offset);
-            bool claim := acceptsMoves && owner.program.heap.receivesInstance(owner.program.symbolFor(context), i)
+            bool claim := acceptsOwners && owner.program.heap.receivesInstance(owner.program.symbolFor(context), i)
                 && owner.program.isObject(type.payload());
             ValueRef slot = {0, 0};
             if (heap && !type.borrowed()) {

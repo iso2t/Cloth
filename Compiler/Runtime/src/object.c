@@ -622,13 +622,15 @@ void clothRtObjectMove (uint64_t *owner, const uint64_t handle, uint64_t *destin
 	unlockRegistry();
 }
 
-// Stage explicit moves only when dispatch is committed. The parameter
-// index distinguishes the owner from aliases in the same argument list.
+// Stage temporary owners only when dispatch is committed. An expression
+// that returned an alias or null has an empty slot. The index distinguishes
+// the owning parameter from other arguments with the same handle.
 void clothRtObjectPass (uint64_t *owner, const uint64_t handle, const uint32_t index) {
+	if (owner && !*owner) return;
 	lockRegistry();
 	struct ObjectSlot *slot = lookup(handle, 0);
 	if (!owner || *owner != handle || slot->binding != owner || !slot->temporary || slot->owner)
-		failLocked("moved argument no longer owns the class instance");
+		failLocked("argument no longer owns the class instance");
 	unlinkPending(slot);
 	*owner          = 0;
 	slot->binding   = &inArgument;

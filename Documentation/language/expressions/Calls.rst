@@ -232,7 +232,8 @@ See the `separately compiled call examples
 For a class parameter, ``std::move(value)`` transfers the ownership
 supplied by the caller. For example, ``fn<Item> forward(Item value) =
 std::move(value);`` can forward either an ordinary instance or an entire
-heap cell. See `Passing ownership to a function
+heap cell. ``forward(Item::new(42))`` supplies an instance, while
+``forward(new(Item::new(42)))`` supplies a cell. See `Passing ownership to a function
 <../objects/Ownership.rst#passing-ownership-to-a-function>`_.
 
 Returning heap ownership

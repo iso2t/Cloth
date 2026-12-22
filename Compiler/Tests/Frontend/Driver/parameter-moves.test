@@ -22,7 +22,7 @@
 # RUN: echo '%{item} fn take(Item x) { move(x); } fn f() { def y := Item::new(1); take(y); }' > "%t.co"
 # RUN: %{reject} --check-prefix=BORROWED
 # BORROWED: C3161
-# BORROWED-SAME: Parameter 'x' of 'take' requires a moved class instance
+# BORROWED-SAME: Parameter 'x' of 'take' requires an owned class instance
 # BORROWED-DAG: pass move(owner) here
 # BORROWED-DAG: parameter consumed here
 # RUN: echo '%{item} fn take(Item x) {} fn f() { def x := Item::new(1); take(move(x)); take(x); }' > "%t.co"

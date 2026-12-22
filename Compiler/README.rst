@@ -563,9 +563,9 @@ the child to the parent. In ``take(std::move(child))``, the
 owns the child. A later use of ``child`` produces ``C3161``. See `Moving a class instance
 <../Documentation/language/objects/Ownership.rst#moving-a-class-instance>`_.
 
-An unclaimed class instance lives until the end of its statement.
-For example, ``show(Box::new)`` destroys the box after ``show`` returns
-if no owner took it. See `temporary instances
+In ``show(Box::new)``, the parameter owns the box. Unless ``show`` returns
+it or transfers ownership, the box is destroyed before the caller resumes.
+An unclaimed instance lives until the end of its statement. See `temporary instances
 <../Documentation/language/objects/Ownership.rst#temporary-instances>`_.
 
 In the `deleted alias example <Tests/Frontend/Semantic/deleted-alias.co>`_,
