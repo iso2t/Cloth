@@ -539,6 +539,8 @@ fn assign(Body b, NodeId id) {
             ConstantValue? candidate = null;
             if (b.constrained::size != 0 && t.numeric() && result.results::size == 1 && b.part(id, i).kind == NodeKind.NameExpression)
                 candidate = constraintOperand(b, b.unit.ungroup(rhs));
+            // Overwriting a value can run any owned child's destructor.
+            if (b.program.containsObjects(b.body, t)) b.unknownEffect();
             b.assigned(b.child(id, i), t, actual, before != b.sharedWrites, destination);
             if (pointee != "") {
                 if (b.part(id, i).kind == NodeKind.UnaryExpression) b.recordPointer(destination, pointee);
@@ -548,9 +550,6 @@ fn assign(Body b, NodeId id) {
             if (name.kind == NodeKind.NameExpression) {
                 usize slot := b.local(name.value);
                 if (slot != 0) {
-                    // Replacing an owned instance can run its destructor.
-                    if (b.program.isObject(t.payload()) && !b.locals[slot - 1].parameter && b.locals[slot - 1].alias == "")
-                        b.unknownEffect();
                     if (candidate != null)
                         constraintWrite(b, b.locals[slot - 1].declaration, b.child(id, i), b.unit.ungroup(rhs), t, candidate);
                     b.assignLocal(slot, rhs, b.arrayLength(rhs, actual));

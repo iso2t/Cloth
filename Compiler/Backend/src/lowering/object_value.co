@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using Frontend: Keyword, Operator, classEqualityMayCall, NodeId, NodeKind, ResolvedType, SymbolKind;
-using class_objects: objectData, objectField;
+using class_objects: fieldOwner, objectData, objectField;
 using lowered_module: BlockRef;
 using lowering.aggregate_storage: initializeField, readSlot;
+using lowering.aggregate_ownership: MemberAction, members, visitor;
 using lowering.array_storage: assignArray;
 using lowering.calls: call;
 using lowering.expressions: expression;
-using lowering.function: FunctionLowering;
+using lowering.function: FunctionLowering, ObjectAccess;
 using lowering.nullable_equality: compareOptional;
 using lowering.number_box: equalNumbers;
 using lowering.state_value: initializeState;
+using lowering.storage_borrows: unpackBorrow;
 using value_types: Scalar, ValueRef;
 
 // The list is the authority for deleting a child it owns. The delete
@@ -140,6 +142,41 @@ pub fn<ValueRef> deleteObject(FunctionLowering f, NodeId site) {
     return m.runtime("object_delete", m.scalar(Scalar.Void), [handleOf(f, value, type.nullable()), m.constant(m.integer(64), 0)]);
 }
 
+fn storeFieldOwner(FunctionLowering f, NodeId id, ResolvedType type, ValueRef parent, ValueRef address, ValueRef value) {
+    def m := f.module;
+    def slot := fieldOwner(f, id, type, address);
+    m.runtime("object_field", m.scalar(Scalar.Void), [parent, slot, handleOf(f, value, type.nullable())]);
+}
+
+// The store has committed the new value. A replaced child's destructor
+// may inspect it, or even invalidate the captured parent.
+pub fn updateFieldOwner(FunctionLowering f, NodeId id, ResolvedType type, ValueRef address, ValueRef value) {
+    id = f.unit.ungroup(id);
+    if (f.classField(id)) {
+        ObjectAccess? access := f.fieldAccess(id);
+        if (access == null) { f.fail(id, "Expected the captured class field receiver"); return; }
+        f.effects++;
+        storeFieldOwner(f, id, type, access.handle, address, value);
+        return;
+    }
+    return |!f.owner.program.objectBorrows|;
+    def descriptor := f.borrowDescriptor(id);
+    return |descriptor.handle == 0|;
+    def borrow := unpackBorrow(f, descriptor, false);
+    def m := f.module;
+    def field := m.block("borrow.object.field");
+    def end := m.block("borrow.stored");
+    // ClothBorrowObjectField and ClothBorrowSelfField carry the field bit.
+    def flag := m.constant(m.integer(8), 4);
+    def marked := m.binary(Operator.OAmpersand, borrow.permission, flag, false);
+    m.branch(m.compare(Operator.OEqual, marked, flag, false), field, end);
+    m.position(field);
+    f.effects++;
+    storeFieldOwner(f, id, type, borrow.owner, address, value);
+    m.jump(end);
+    m.position(end);
+}
+
 // Parent constructors receive the same handle. Initialize the header
 // fields from the bound parameters, then evaluate fields in source order.
 pub fn initializeClass(FunctionLowering f, NodeId declaration) {
@@ -171,6 +208,10 @@ pub fn initializeClass(FunctionLowering f, NodeId declaration) {
         def slot := objectField(f, id, entry.target, f.objectSelf, true);
         if (field.payload().dynamicArray()) assignArray(f, id, slot, field, value);
         else initializeField(f, id, field, slot, value);
+        if (f.active() && program.isObject(field.payload()))
+            storeFieldOwner(f, id, field, f.objectSelf, slot, value);
+        else if (f.active() && f.containsObjects(field))
+            members(f, slot, visitor(f, id, field), MemberAction.Install, parent = f.objectSelf);
     }
     if (f.active()) initializeState(f, type);
     if (f.active()) f.finishVoid();

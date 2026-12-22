@@ -27,7 +27,9 @@ When an element is a class reference, copying the array copies the
 reference. The corresponding cells refer to the same instance, so
 ``copy[0] === items[0]`` is true immediately after the copy. Replacing
 ``items[0]`` with another instance leaves ``copy[0]`` pointing to the
-first one. See the `class array copy example
+first one. If ``items[0]`` owned that instance, replacement destroys it
+and the copied handle becomes stale. See `Arrays and struct fields
+<../objects/Ownership.rst#arrays-and-struct-fields>`_ and the `class array copy example
 <../../../Compiler/Tests/Frontend/Driver/Inputs/class-array-copy.co>`_.
 
 Borrowing fixed-size array elements

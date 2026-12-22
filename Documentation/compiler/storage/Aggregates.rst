@@ -234,6 +234,11 @@ exercise these layouts across insertion, removal, and copying.
 
 A class or interface reference occupies eight bytes on both pointer
 widths. Array assignment copies that handle into each destination cell.
+The object registry records the address of the owning cell. An array
+element or struct field needs no additional storage for ownership.
+See `Arrays and struct fields
+<../../language/objects/Ownership.rst#arrays-and-struct-fields>`_.
+
 The low 32 bits identify a registry slot and the high 32 bits identify
 its generation. Deletion advances the generation before the slot can be
 reused. The `object runtime <../../../Compiler/Runtime/src/object.c>`_ retires a

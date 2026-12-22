@@ -50,16 +50,111 @@ instance that has gone out of scope fails the same checks as an alias to
 an explicitly deleted instance. See the `scope and return tests
 <../../../Compiler/Tests/Frontend/Driver/class-owners.test>`_.
 
-These rules cover named local owners. Storing a handle in an ordinary
-field or array does not transfer ownership. An instance constructed
-directly in such storage still needs explicit deletion or transfer to an
-owning list. A temporary with no receiving local does not get automatic
-destruction at the end of the statement.
-
 When a local declared with ``new(value)`` holds a class handle,
 ``std::free(local)`` from ``std::memory`` releases the cell holding the handle.
 Copies of the handle can still access the instance. See
 `Heap-backed locals <../statements/Bindings.rst#heap-backed-locals>`_.
+
+Class fields
+------------
+
+A class field owns a child when it receives a new instance or an owned
+result from a function. This works in constructor arguments, field
+initializers and later assignments. Copying a handle from an existing
+owner gives the field an alias. Only one field can own the child.
+
+.. code-block:: text
+
+   using std::console;
+
+   typedef<class> Child(pub int id) {
+       pub ~Child { std::println(id); }
+   }
+
+   typedef<class> Parent(pub Child owned, pub Child shared) {
+       pub ~Parent { std::println(owned.id + shared.id); }
+   }
+
+   pub fn<int> main() {
+       def shared := Child::new(7);
+       if (true) {
+           def parent := Parent::new(Child::new(3), shared);
+       }
+       std::println(shared.id + 10);
+       return 0;
+   }
+
+This prints ``10``, ``3``, ``17``, then ``7``. The parent can read both
+children in its destructor. Leaving the block destroys the parent and
+its child with ID 3. The local ``shared`` owns the other child until
+``main`` returns.
+
+Cloth runs the parent's destructor and each base destructor before
+destroying owned fields in reverse declaration order, starting with the
+most derived class. This cleanup also runs for classes without a declared
+destructor. Replacing an owned child installs the new value before
+destroying the previous child. Assigning ``null`` to a nullable field
+releases its child. Assigning the same instance leaves it alive.
+See the `field ownership tests
+<../../../Compiler/Tests/Frontend/Driver/class-fields.test>`_.
+
+Arrays and struct fields
+------------------------
+
+An array element or struct field can own a class instance under the same
+rules as a class field. Copying the array or struct gives the destination
+independent storage. Both copies refer to the same instances, and the
+original keeps ownership. Passing the value to a function works the same
+way.
+
+.. code-block:: text
+
+   using std::console;
+
+   typedef<class> Item(pub def<int> id) {
+       pub ~Item { std::println(id); }
+   }
+   typedef<struct> Row { pub Item item; }
+
+   pub fn<int> main() {
+       Row[] rows = [{Item::new(1)}];
+       if (true) {
+           Row[] copy = rows;
+           copy[0].item.id = 2;
+           copy[0].item = Item::new(3);
+       }
+       std::println(rows[0].item.id + 10);
+       return 0;
+   }
+
+This prints ``3``, ``12``, then ``2``. The first write through ``copy``
+changes the shared instance. The second replaces just the copied field,
+which now owns the new item. The original row still owns the first item.
+If the owner goes away first, accessing the instance through a surviving
+copy reports a deleted-instance error.
+
+* Replacing a value or calling ``clear()`` destroys the children it owns.
+  Cleanup visits fields in reverse declaration order and array elements
+  from last to first. Self-assignment preserves ownership.
+* Growing a buffer or shifting elements preserves ownership with each
+  moved cell. ``removeAt(i)`` transfers an owned element to its result.
+  Discarding that result destroys it. Removing an alias yields an alias.
+* Returning a value transfers ownership of instances in the result that
+  belong to locals or elements leaving scope. This also works when you
+  return just one field or element. A caller that already owns a passed-in
+  instance keeps it.
+* Reading ``makeRow().item`` into a local transfers the item if the
+  temporary row owned it. Reading ``row.item`` from a named row leaves
+  the owner in place.
+
+The same rules apply inside a class, a heap-backed array or struct, and
+an array or struct stored in a state. Releasing the containing value also
+destroys its owned children.
+
+See the `copy and transfer tests
+<../../../Compiler/Tests/Frontend/Driver/Inputs/aggregate-owners.co>`_.
+A standalone class construction with no receiving owner still needs
+explicit cleanup.
 
 Aliases and deletion
 --------------------
@@ -112,8 +207,8 @@ Owning lists
 
 With ``using std::collections;``, ``std::OwningList<Item>::new`` creates
 an empty list. Appending an object transfers ownership to the list.
-The original local can go out of scope while the list keeps the instance
-alive. ``list.get(i)`` and ``list[i]``
+The list keeps the instance alive when the original local goes out of
+scope or the parent that owned it is destroyed. ``list.get(i)`` and ``list[i]``
 return aliases. A write such as ``list[i].value = 10`` changes the object's
 field.
 
@@ -124,10 +219,10 @@ marks that call too. See the
 
 An object can occupy one slot in one owning list at a time.
 ``removeAt(i)`` releases the object and returns a live reference to it.
-A local that receives the result becomes its new owner.
+A local or class field that receives the result becomes its new owner.
 To transfer it, pass that reference to the other list's ``append``.
-Owning lists can contain other lists. Two lists that own each other
-would form an invalid ownership cycle.
+Owning lists can contain other lists. Cloth rejects ownership cycles,
+including a parent appended to a list that the parent itself owns.
 
 An existing alias can also delete a released object. Here ``first``
 already refers to entry zero. Removing that entry makes ``first::delete``

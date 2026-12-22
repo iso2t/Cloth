@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{build} = %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/aggregate-owners.co"
+# RUN: %if target-32 %{ %{build} --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %{build} --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %{build} --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# A by-value argument borrows the children. Clearing the original releases only its remaining row.
+# RUN: %expect_exit --empty-stderr --stdout-line 125 --stdout-line 23 --stdout-line 22 --stdout-line 21 --stdout-line 25 \
+# RUN:   --stdout-line 135 --stdout-line 130 --stdout-line 33 --stdout-line 32 --stdout-line 31 --stdout-line 30 \
+# RUN:   --stdout-line 14 --stdout-line 13 --stdout-line 12 --stdout-line 11 --stdout-line 10 42 "%t.exe"
+# RUN: %expect_exit --empty-stderr --stdout-line 40 --stdout-line 42 --stdout-line 84 --stdout-line 45 \
+# RUN:   --stdout-line 46 --stdout-line 44 --stdout-line 43 --stdout-line 41 42 "%t.exe" replace
+# RUN: %expect_exit --empty-stderr --stdout-line 51 --stdout-line 55 --stdout-line 211 \
+# RUN:   --stdout-line 56 --stdout-line 53 --stdout-line 52 --stdout-line 50 42 "%t.exe" transfers
+# RUN: %expect_exit --empty-stderr --stdout-line 60 --stdout-line 62 --stdout-line 61 \
+# RUN:   --stdout-line 63 --stdout-line 164 --stdout-line 64 42 "%t.exe" matrix
+# RUN: %expect_exit --empty-stderr --stdout-line 180 --stdout-line 80 --stdout-line 81 --stdout-line 83 --stdout-line 82 \
+# RUN:   --stdout-line 184 --stdout-line 84 --stdout-line 85 --stdout-line 200 42 "%t.exe" storage
+# RUN: %expect_exit --empty-stderr --stdout-line 92 --stdout-line 90 --stdout-line 91 --stdout-line 93 --stdout-line 94 42 "%t.exe" reentrant
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: owning lists cannot form an ownership cycle" 1 "%t.exe" cycle
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: state changed during payload cleanup" 1 "%t.exe" leave
+# DEFINE: %{stale} = %expect_exit --stdout-line 70 --stdout-line 72 --stdout-line 71 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe"
+# RUN: %{stale} field
+# RUN: %{stale} array

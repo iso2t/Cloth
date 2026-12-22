@@ -5,6 +5,7 @@
 using Frontend: ConstantValue, CallTarget, IndexedAccess, Keyword, LocalReference, NodeId, NodeKind, Operator,
                 ResolvedType, isShift, updateOperation;
 using lowering.aggregate_storage: allocateLocal, readSlot, writeSlot;
+using lowering.aggregate_ownership: Replacement, beforeStore, afterStore;
 using lowering.array_place: Destination, destination, refresh;
 using lowering.array_iteration: arrayLoop;
 using lowering.array_shape: SlotAddress, updateGrowableWitness;
@@ -16,6 +17,7 @@ using lowering.expressions: expression;
 using lowering.heap_cells: lowerCell;
 using lowering.invariants: owners, checkOwners, mutated;
 using lowering.function: FunctionLowering;
+using lowering.object_value: updateFieldOwner;
 using lowering.index_operators: indexed, updateOperator;
 using lowering.struct_receiver: memberReceiver, pack;
 using lowering.ranges: rangeLoop;
@@ -27,10 +29,16 @@ using value_types: ValueRef;
 fn store(FunctionLowering f, NodeId target, ResolvedType type, SlotAddress place, ValueRef value) {
     f.checkStore(target, type, place.operand, value);
     f.assignObject(target, type, value);
+    Replacement? prior := beforeStore(f, target, type, place.operand,
+        !type.payload().dynamicArray() && (place.witness.handle != 0 || f.unit.node(target).kind == NodeKind.IndexExpression)
+        && type.nullable() && type.payload().array());
     if (type.payload().dynamicArray()) {
         assignArray(f, target, place.operand, type, value);
         updateGrowableWitness(f, type, place);
     } else writeSlot(f, target, type, place.operand, value, place.witness);
+    if (f.active() && f.owner.program.isObject(type.payload()))
+        updateFieldOwner(f, target, type, place.operand, value);
+    afterStore(f, prior, place.operand);
 }
 
 // Capture every source before the first write. A broadcast uses the

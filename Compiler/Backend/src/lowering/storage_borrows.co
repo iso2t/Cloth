@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, NodeKind;
+using Frontend: NodeId, NodeKind, Operator;
 using class_objects: objectData;
 using lowering.array_access: checkedIndex, elements, fixedOffset;
 using lowering.array_storage: word;
@@ -91,7 +91,11 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
         if (access != null) {
             result.direct = access.direct;
             result.slot.owner = access.handle;
-            result.slot.permission = m.constant(m.integer(8), if (access.direct) 1 else 0);
+            // Only a direct class-handle field has a cleanup slot next
+            // to its value. Other borrows can still share the same owner.
+            bool field := f.owner.program.isObject(f.declaredType(id).payload());
+            result.slot.permission = m.constant(m.integer(8), if (field) (if (access.direct) 5 else 4)
+                                                              else (if (access.direct) 1 else 0));
         }
         return result;
     }
@@ -162,11 +166,21 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
 pub fn<ValueRef> captureAddress(FunctionLowering f, NodeId id) {
     def origin := capture(f, id);
     return {0, 0} |!f.active()|;
-    def slot := origin.slot;
+    def slot = origin.slot;
     def m := f.module;
     def program := f.owner.program;
     return slot.cell |!program.arrayBorrows, !program.objectBorrows, !program.constraintBorrows|;
     def type := descriptor(f);
+    def target := f.unit.ungroup(id);
+    if (program.objectBorrows && !f.classField(target) && f.owner.program.isObject(f.declaredType(target).payload())
+        && (f.receiverRoot(target) || f.unit.node(target).kind == |(.MemberExpression, .IndexExpression))) {
+        // A reference to a member must update the original owning cell.
+        if (slot.owner.handle == 0) {
+            slot.owner = m.initial(m.integer(64));
+            slot.permission = m.initial(m.integer(8));
+        }
+        slot.permission = m.binary(Operator.OPipe, slot.permission, m.constant(m.integer(8), 8), false);
+    }
     StructPlace place := {slot.cell, slot.owner, slot.permission};
     def base := if (program.objectBorrows) pack(f, slot.cell, place, method = false) else slot.cell;
     ValueRef data = m.insert(m.initial(type, false), 0, base);

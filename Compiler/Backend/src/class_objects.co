@@ -2,6 +2,7 @@
 
 using Frontend: NodeId, NodeKind, ResolvedType, StateSelection, SymbolKind;
 using function_abi: FunctionRef;
+using lowering.aggregate_ownership: disposeMembers, visitor;
 using lowering.function: FunctionLowering;
 using program_lowering: ProgramLowering;
 using value_types: Scalar, StoragePlace, TypeRef, ValueRef;
@@ -16,6 +17,17 @@ pub typedef<struct> ClassLayout {
     pub ValueRef[] methods, pub StateRow[] rows;
 }
 pub typedef<struct> TypeTag { pub ResolvedType type, pub ValueRef tag; }
+
+// Only a direct class or interface field carries a cleanup slot. The
+// first member stays at offset zero so a borrow still addresses the value.
+fn<TypeRef> fieldStorage(FunctionLowering f, NodeId site, ResolvedType type) {
+    def stored := f.owner.slotType(f.context, site, type);
+    return stored |!f.owner.program.isObject(type.payload())|;
+    return f.module.structure([stored, f.module.integer(64)]);
+}
+
+pub fn<ValueRef> fieldOwner(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address) =
+    f.module.field(fieldStorage(f, site, type), address, 1);
 
 // Layouts use one-based indices so a class without a stored base has
 // index zero. Object references inside the layout are always handles.
@@ -47,7 +59,7 @@ fn<usize> layout(FunctionLowering f, NodeId site, ResolvedType type) {
         def item := program.table.get(entry.target);
         destructor = program.findBody(entry.target, type, []) |item.kind == SymbolKind.Destructor|;
         continue |item.kind != SymbolKind.Field|;
-        slots.append(owner.slotType(f.context, site, types[item.ordinal]));
+        slots.append(fieldStorage(f, site, types[item.ordinal]));
         return 0 |!f.valid()|;
     }
     def storage := f.module.objectStorage(type.spelling(), slots);
@@ -115,6 +127,30 @@ fn describe(FunctionLowering f, NodeId site, usize index) {
                 m.begin(destroy);
             }
             m.invoke(owner.declare(storage.destructor), [m.parameter(0)]);
+        }
+    }
+    // Keep children live throughout the user destructor chain. Unwind
+    // fields from the most derived layout back through its base prefix.
+    current = index;
+    ValueRef data = {0, 0};
+    while (current != 0 && f.valid()) {
+        def storage := owner.classes[current - 1];
+        current = storage.base;
+        usize i = storage.types::size;
+        while (i != 0) {
+            i--;
+            def type := storage.types[i];
+            continue |!f.containsObjects(type)|;
+            if (destroy.handle == 0) {
+                destroy = m.declareFunction("cloth.destroy", nothing, [m.integer(64)]);
+                m.begin(destroy);
+            }
+            if (data.handle == 0) data = objectData(f, m.parameter(0), true);
+            def address := fieldAddress(f, storage, data, i);
+            if (owner.program.isObject(type.payload())) {
+                def slot := fieldOwner(f, site, type, address);
+                m.runtime("object_cleanup", nothing, [slot, m.constant(m.integer(8), 0)]);
+            } else disposeMembers(f, address, visitor(f, site, type));
         }
     }
     if (destroy.handle != 0) m.ret();

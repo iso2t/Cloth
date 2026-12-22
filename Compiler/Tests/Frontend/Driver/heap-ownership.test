@@ -17,7 +17,9 @@
 # RUN: %cloth --kind executable --stdlib "%t.stdlib" --src "%S/Inputs/class-owner-storage.co" --emit-object "%t.instances.o"
 # RUN: %cc "%t.instances.o" "%t.registry.o" %runtime -o "%t.instances.exe"
 # RUN: %expect_exit --empty-stderr --stdout-line "returning 1/0" --stdout-line "received 1/0" --stdout-line "nested 2/0" \
-# RUN:   --stdout-line "after block 2/1" --stdout-line "after return 2/2" --stdout-line "cell only 4/3" --stdout-line "after delete 4/4" 42 "%t.instances.exe"
+# RUN:   --stdout-line "after block 2/1" --stdout-line "after return 2/2" --stdout-line "cell only 4/3" --stdout-line "after delete 4/4" \
+# RUN:   --stdout-line "parent and children 7/4" --stdout-line "after parent 7/7" \
+# RUN:   --stdout-line "after copy 10/7" --stdout-line "after removal 10/10" 42 "%t.instances.exe"
 
 # Compile the provider and consumer independently. Count each cell on both sides of the calls.
 # RUN: %cloth --kind library --module-name HeapApi --stdlib "%t.stdlib" --src "%S/Inputs/heap-ownership-api.co" --emit-object "%t.api.o"

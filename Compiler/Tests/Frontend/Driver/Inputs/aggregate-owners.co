@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using class_owner_api: Item, fresh;
+using std::collections;
+using std::console;
+using std::memory;
+using namespace std;
+
+typedef<struct> Row { pub Item first, pub Item[2] pair, pub Item[] rest; }
+typedef<struct> Slot { pub Item child; }
+typedef<class> Box(pub Row row) { pub ~Box { println(100 + row.first.id); } }
+
+fn<Row> make(int id) {
+    def first := fresh(id);
+    Row row = {first, [Item::new(id + 1), Item::new(id + 2)], [fresh(id + 3)]};
+    def copy := row;
+    return copy;
+}
+
+fn byValue(Row[] rows) {
+    rows[0].first.id += 5;
+    rows.clear();
+}
+
+fn copies() {
+    Row[] rows = [make(10)];
+    rows.insert(0, make(20));
+    rows.reserve(17);
+    rows[1].rest.append(Item::new(14));
+    def copy := rows;
+    byValue(rows);
+    println(100 + copy[0].first.id);
+    def item := rows.removeAt(1);
+    rows.clear();
+    println(100 + item.first.id + item.pair[0].id + copy[1].rest[1].id);
+    def box := Box::new(make(30));
+}
+
+fn put(Item& slot, int id) { slot = fresh(id); }
+fn putPointer(Item* slot) { *slot = Item::new(43); }
+
+fn replace() {
+    Slot cell = {Item::new(40)};
+    cell = cell;
+    put(cell.child, 41);
+    Item[2] fixed = [cell.child, fresh(42)];
+    putPointer(&fixed[1]);
+    fixed[0] = Item::new(44);
+    fixed = [fixed[1], fixed[0]];
+    println(fixed[0].id + cell.child.id);
+    Item?[] optional = [fresh(45), null];
+    optional[1] = Item::new(46);
+    optional[0] = null;
+    optional = optional;
+    optional.clear();
+}
+
+fn<Item> pick() {
+    Item[] items = [fresh(50), fresh(51)];
+    return items[0];
+}
+
+fn<Slot> wrap() = {fresh(52)};
+
+fn transfers(bool choose) {
+    def a := pick();
+    def b := wrap().child;
+    Item[] items = if (choose) { Item[] local = [fresh(53)]; local; } else [fresh(54)];
+    items.reserve(10);
+    items.insert(0, items[0]);
+    items.removeAt(0);
+    def c := items.removeAt(0);
+    items.append(fresh(55));
+    items.removeAt(0);
+    items.append(fresh(56));
+    def list := OwningList<Item>::new;
+    list.append(items[0]);
+    items.clear();
+    println(a.id + b.id + c.id + list[0].id);
+}
+
+fn matrix() {
+    Item[][] grid = [[fresh(60)], [fresh(61)]];
+    grid[0][0] = fresh(62);
+    grid[0] = [fresh(63)];
+    grid.append([fresh(64)]);
+    grid[1].reserve(21);
+    def row := grid.removeAt(2);
+    grid.clear();
+    println(row[0].id + 100);
+}
+
+typedef<class> Host {
+    pub state<Slot[]> Ready {
+        pub mt<int> read() = state[0].child.id;
+    }
+    pub state<Leaving[]> Active {}
+}
+
+typedef<class> Leaving(Host host) {
+    pub ~Leaving { host <- Active; }
+}
+
+fn storage() {
+    Slot row = new({fresh(80)});
+    def copy := row;
+    println(copy.child.id + 100);
+    row.child = fresh(81);
+    free(row);
+    Item[] items = new([fresh(82)]);
+    items.append(fresh(83));
+    free(items);
+    def host := Host::new;
+    host -> Ready([{fresh(84)}]);
+    println(100 + host::Ready::read());
+    host -> Ready([{fresh(85)}]);
+    host <- Ready;
+    println(200);
+}
+
+typedef<class> Child(pub int id) {
+    pub def<Child?> other = null;
+    pub ~Child {
+        println(id);
+        Child? target := other;
+        if (target != null) target::delete;
+    }
+}
+
+typedef<class> Node {
+    pub def<OwningList<Node>[]> groups = [OwningList<Node>::new];
+    pub def<Child[]> children = [Child::new(90), Child::new(91), Child::new(92)];
+}
+
+fn reentrant(bool cycle) {
+    def node := Node::new;
+    if (cycle) node.groups[0].append(node);
+    // The last child explicitly deletes the first while both are pending.
+    node.children[2].other = node.children[0];
+    node.children.clear();
+    node.children.append(Child::new(93));
+    node.children[0] = Child::new(94);
+}
+
+fn<int> stale(bool field) {
+    Slot saved = {fresh(70)};
+    Item[] copy = [];
+    if (true) {
+        Slot owner = {fresh(71)};
+        Item[] items = [fresh(72)];
+        saved = owner;
+        copy = items;
+    }
+    if (field) return saved.child.constant();
+    return copy[0].constant();
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size == 0) copies();
+    else if (args[0] == "replace") replace();
+    else if (args[0] == "transfers") transfers(true);
+    else if (args[0] == "matrix") matrix();
+    else if (args[0] == "storage") storage();
+    else if (args[0] == "leave") {
+        def host := Host::new;
+        host -> Active([Leaving::new(host)]);
+        // Disposing the old payload removes the destination of this write.
+        host -> Active([]);
+    }
+    else if (args[0] == "reentrant" || args[0] == "cycle") reentrant(args[0] == "cycle");
+    else return stale(args[0] == "field");
+    return 42;
+}

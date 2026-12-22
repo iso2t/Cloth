@@ -201,7 +201,8 @@ pub fn<ValueRef> allocateLocal(FunctionLowering f, NodeId site, ResolvedType typ
         storeValue(f, site, type, slot, result, true, []);
         return slot;
     }
-    def slot := f.module.allocate(stored);
+    def slot := if (f.containsObjects(type) && !f.owner.program.isObject(type.payload()))
+        f.ownStruct(site, type, temporary, false, StoragePlace.Slot) else f.module.allocate(stored);
     storeValue(f, site, type, slot, value, true, []);
     return slot;
 }

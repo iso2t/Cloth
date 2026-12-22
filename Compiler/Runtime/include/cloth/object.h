@@ -30,11 +30,24 @@ CLOTH_RT_API(void, clothRtObjectBeginChange, object_begin_change, uint64_t self)
 CLOTH_RT_API(void, clothRtObjectEndChange, object_end_change_at, uint64_t self, const ClothDiagnosticSite *site);
 
 typedef void (*ClothDispose)(void *storage);
+typedef void (*ClothMembers)(void *storage, void *context);
 typedef void (*ClothMethod)(void);
 typedef void (*ClothResourceOperation)(void **resource, void *argument);
 
 // Access modes carried by a borrowed storage address.
-enum ClothBorrowAccess { ClothBorrowOrdinary = 0, ClothBorrowDirectSelf = 1, ClothBorrowHeapCell = 2, ClothBorrowArrayReceiver = 3 };
+enum ClothBorrowAccess {
+	ClothBorrowOrdinary      = 0,
+	ClothBorrowDirectSelf    = 1,
+	ClothBorrowHeapCell      = 2,
+	ClothBorrowArrayReceiver = 3,
+	ClothBorrowObjectField   = 4,
+	ClothBorrowSelfField     = 5,
+	ClothBorrowMember        = 8, // flag on a struct field or array element
+	ClothRequireMember       = 16 // skip indirect stores to other locations
+};
+
+// Keep in sync with lowering.aggregate_ownership.
+enum ClothMemberAction { ClothCollect, ClothInstall, ClothOffer, ClothProtect, ClothReceive, ClothExtract };
 
 typedef struct {
 	const void *views[3]; // Concrete numeric type, standard Number interface, terminator.
@@ -86,6 +99,13 @@ CLOTH_RT_API(uint8_t, clothRtNumberEqual, number_equal, uint64_t left, uint64_t 
 CLOTH_RT_API(void, clothRtObjectRetain, object_retain, uint64_t handle);
 CLOTH_RT_API(void, clothRtObjectDrop, object_drop, uint64_t handle);
 CLOTH_RT_API(void, clothRtObjectBind, object_bind, uint64_t *owner, uint64_t handle, uint8_t fresh);
+CLOTH_RT_API(void, clothRtObjectTemporary, object_temporary, const uint64_t *owner, uint8_t temporary);
+CLOTH_RT_API(void, clothRtObjectField, object_field, uint64_t parent, uint64_t *owner, uint64_t handle);
+CLOTH_RT_API(void, clothRtObjectMember, object_member, const uint64_t *address, void *context);
+CLOTH_RT_API(void, clothRtObjectMembers, object_members, void *storage, ClothMembers visit, uint8_t action, uint64_t *pending, uint64_t parent, uint8_t access);
+CLOTH_RT_API(void, clothRtObjectFinish, object_finish, uint64_t *pending, uint8_t transfer);
+CLOTH_RT_API(void, clothRtObjectShift, object_shift, void *array, ClothMembers visit, uintptr_t old, size_t index, size_t stride, void *removed,
+             uint64_t parent, uint8_t access);
 CLOTH_RT_API(void, clothRtObjectTransfer, object_transfer, uint64_t *owner, uint64_t handle, uint64_t *destination);
 CLOTH_RT_API(void, clothRtObjectCleanup, object_cleanup, uint64_t *owner, uint8_t temporary);
 CLOTH_RT_API(void, clothRtObjectDelete, object_delete, uint64_t handle, uint64_t authority);

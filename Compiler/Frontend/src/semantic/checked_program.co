@@ -153,6 +153,7 @@ typedef<struct> AddressUse { pub usize context, pub NodeId declaration, pub bool
 
 typedef<struct> TextBinding { pub usize context, pub NodeId declaration, pub string text; }
 typedef<struct> ConditionBinding { pub usize context, pub NodeId declaration, pub bool truth; }
+typedef<struct> ObjectFields { pub ResolvedType type, pub bool present, pub bool ready; }
 
 // Ordinary body IDs match the symbol arena. Specializations follow it
 // in discovery order, with distinct signatures and facts for the same AST.
@@ -160,6 +161,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub def<HeapFacts> heap = HeapFacts::new();
     pub def<PrimitiveFamilies> primitives = PrimitiveFamilies::new();
     def<usize[]> objectBodies = [];
+    def<ObjectFields[]> objectFields = [];
     def<DeclarationInfo[]> declarations = [];
     def<GenericInstance[]> instances = [];
     def<TemplateUse[]> uses = [];
@@ -231,11 +233,6 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         if (!table.failed) checkStorage(self);
         if (!table.failed && heap.active()) resolveHeap(self, facts);
         if (!table.failed) checkLifetime(self, objectBodies);
-    }
-
-    pub ~CheckedProgram {
-        primitives::delete;
-        heap::delete;
     }
 
     // Appending can create a cycle or a second owner without any delete.
@@ -735,6 +732,27 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         return false |type.symbol == 0 || type.array() || type.nullable() || type.pointer() || type.reference()|;
         def kind := table.syntax(type.symbol).kind;
         return kind == |(.ClassDeclaration, .InterfaceDeclaration);
+    }
+
+    // Destruction can call user code through inline structs and arrays.
+    // Cache each specialization and stop at class handles. Storage checking
+    // diagnoses recursive layouts after the body pass.
+    pub mt<bool> containsObjects(usize context, ResolvedType type) {
+        def payload := type.payload();
+        if (payload.array()) return containsObjects(context, payload.element());
+        if (!isStruct(payload) || isRange(payload)) return isObject(payload);
+        for (def item <- objectFields) |item.type.symbol == payload.symbol| {
+            return item.present |item.type.name == payload.name|;
+            return true |!item.ready, item.type.name::size <= payload.name::size|;
+        }
+        usize index := objectFields::size;
+        objectFields.append({payload, false, false});
+        for (def field <- structFields(context, payload)) |containsObjects(context, field)| {
+            objectFields[index].present = true;
+            break;
+        }
+        objectFields[index].ready = true;
+        return objectFields[index].present;
     }
 
     // The bound determines the overload and its defaults. A concrete

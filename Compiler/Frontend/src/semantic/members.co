@@ -75,14 +75,20 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
     b.requireReceiverProofs(proofs);
     if (n.kind == NodeKind.SafeMemberCallExpression) b.restore(before);
     return empty(false) |b.failed() || b.stopped|;
-    if (name == "clear") b.forgetCells(b.child(id, 0));
+    if (name == "clear") {
+        b.forgetCells(b.child(id, 0));
+        if (b.program.containsObjects(b.body, array)) b.unknownEffect();
+    }
     if (name == |("insert", "removeAt"))
         b.forgetCells(b.child(id, 0), constantIndex(b.program, b.body, b.child(id, 1)));
     if (name != "reserve" && b.part(id, 0).kind == NodeKind.NameExpression) {
         usize slot := b.local(b.part(id, 0).value);
         if (slot != 0) b.locals[slot - 1].length = if (name == "clear") 0 else null;
     }
-    if (name == "removeAt") return value(array.element());
+    if (name == "removeAt") {
+        if (b.program.containsObjects(b.body, array)) b.unknownEffect();
+        return value(array.element());
+    }
     return empty();
 }
 

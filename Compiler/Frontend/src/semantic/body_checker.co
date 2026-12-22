@@ -195,7 +195,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         while (locals::size > scope.size) {
             def item := locals.removeAt(locals::size - 1);
             cleanup = true |!cleanup, !item.parameter, item.alias == "", item.deferred == null,
-                            program.isObject(item.type.payload())|;
+                            program.containsObjects(body, item.type)|;
         }
         base = scope.start;
         // Destruction can invalidate an outer alias or run user code.

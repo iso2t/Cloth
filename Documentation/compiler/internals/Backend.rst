@@ -282,7 +282,8 @@ operands. Array equality consults the checked element operator selection.
 Construction evaluates the checked arguments and defaults, allocates one
 instance, and passes its handle as a hidden parameter through constructor
 delegation. The concrete base occupies the prefix of the instance's
-storage. Each class's remaining fields follow their declared order. Lowering checks the combined field sizes and
+storage. Each class's remaining fields follow their declared order.
+Lowering checks the combined field sizes and
 alignment padding against the target's addressable size before emitting
 the allocation. Fixed array backing storage inside a stored
 aggregate belongs to the instance. Growable fields own their buffers.
@@ -294,13 +295,50 @@ An entry-block slot holds the generation-checked handle separately from
 the binding's value. Zero means that this slot has nothing to destroy.
 The registry records the address of the current owner slot as an identity
 and never reads through that address. Explicit deletion retires the handle.
-List acquisition clears the local owner. Either operation makes the old
+List acquisition replaces any local or field owner. Either operation makes the old
 cleanup harmless, even after a registry slot is reused.
+
+Each direct class or interface field, including a nullable field, stores
+its usual value at offset zero followed by a 64-bit cleanup slot. Both
+live in the parent's allocation. The registry tracks which instances are
+still temporary so a field can take ownership of a fresh constructor
+argument without taking ownership of a named argument. On acquisition
+the registry records the parent handle and the field's cleanup slot.
+Cycle checks follow parent handles through both fields and owning lists.
+
+The `field store <../../../Compiler/Backend/src/lowering/object_value.co>`_
+installs the new value and ownership before running the old child's
+destructor. A reference or pointer to a direct object field carries a
+distinct access mode so an indirect store can find the cleanup slot.
+Array elements and struct fields use the value address itself as the
+binding. See the `field ownership tests
+<../../../Compiler/Tests/Frontend/Driver/class-fields.test>`_.
+
+The `aggregate ownership pass
+<../../../Compiler/Backend/src/lowering/aggregate_ownership.co>`_ emits
+a function per aggregate layout to visit its class and interface handles.
+It skips absent nullable payloads and follows the live cells of each
+array descriptor. Only the address registered for a handle can release
+it. Copying a struct or array therefore copies the handle without giving
+the destination a second owner. When the array runtime moves a range of
+cells, the registry updates matching addresses in the opposite direction
+to the shift. A duplicate alias cannot move the same owner twice.
+
+Before a replacement, the runtime links the displaced owners by registry
+index using a stack slot for the head. After the write it binds fresh
+instances and reclaims any previous owners present in the new value.
+Only then does it destroy the remaining children, outside the registry
+lock. An explicit deletion or transfer by a destructor unlinks the
+affected child. See the `aggregate ownership tests
+<../../../Compiler/Tests/Frontend/Driver/aggregate-owners.test>`_.
 
 On a return edge, lowering moves matching owners into result slots before
 cleaning up the remaining locals. It offers those instances to the caller
 only after destructor calls finish. A destructor can therefore call a
 helper that returns an alias without taking ownership of the result.
+When aggregates participate, the compiler first visits eligible owner
+slots in the scopes being exited. It protects matching handles in the
+result until cleanup finishes, including handles reached through aliases.
 Conditional arms transfer only owners created inside the arm. A borrowed
 result carries the same handle and leaves its owner unchanged. See the
 `class scope tests <../../../Compiler/Tests/Frontend/Driver/class-owners.test>`_.
@@ -310,9 +348,11 @@ For a direct method call, the backend captures the receiver and applies
 the required checks before evaluating arguments and when accessing
 the receiver. A field write retains its receiver through evaluation of
 the source expression. Deletion marks the instance as being destroyed,
-invokes the concrete destructor chain, releases native field storage,
-and retires the handle. Direct destructor access to ``self`` is permitted
-during that chain. An immediate read of a fixed matrix with local indices
+invokes the concrete destructor chain, then cleans up owned fields in
+reverse declaration order from the derived class through its bases.
+The runtime retires the handle and releases native field storage.
+Direct destructor access to ``self`` is permitted during the chain.
+An immediate read of a fixed matrix with local indices
 checks the owner when it selects the field. During an indexed write,
 a subscript can delete the owner, so lowering rechecks it before selecting
 the next cell. See the `runtime ABI <../../../Compiler/Runtime/include/cloth/object.h>`_,

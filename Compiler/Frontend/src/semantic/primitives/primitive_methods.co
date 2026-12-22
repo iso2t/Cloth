@@ -67,10 +67,6 @@ pub final typedef<class> PrimitiveFamilies {
         StringMethods::new(), CharacterMethods::new()
     ];
 
-    pub ~PrimitiveFamilies {
-        for (def methods <- families) methods::delete;
-    }
-
     pub mt<PrimitiveMethods?> lookup(ResolvedType receiver) {
         string family := receiver.primitiveFamily();
         return null |family == ""|;

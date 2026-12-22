@@ -466,9 +466,10 @@ fn<string> example(int when) = "x... { when _ = 1; }";
             mt<bool> example() = contains("mapCase(true)");
         }"""
         primitive.write_text(methods)
-        for compiler, statuses, cleanup in ((None, [1, 1], False), (previous, [1, 1], False),
-                                           (previous, [1, 0], False), (previous, [0, 0], True),
-                                           (previous, [0, 0], False), (previous, [0], True)):
+        for compiler, statuses, missing in (
+                (None, [1, 1], "syntax"), (previous, [1, 1], "syntax"), (previous, [1, 0], "syntax"),
+                (previous, [0, 0], "relative paths"), (previous, [0, 0], "locals"),
+                (previous, [0, 0], "fields"), (previous, [0, 0], "aggregates"), (previous, [0], None)):
             needs_bridge = len(statuses) == 2
             builds = []
 
@@ -481,11 +482,19 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                     self.assertEqual(args[args.index("--stdlib") + 1], library)
                     self.assertIn("ch.toUpperCase()", probe.read_text())
                     self.assertIn("Local::new", probe.read_text())
+                    self.assertIn("child = Child::new", probe.read_text())
+                    self.assertIn("children = [Child::new]", probe.read_text())
                     prefix = kwargs["env"]["CLOTH_BOOTSTRAP_SOURCE_PREFIX"]
                     self.assertEqual(prefix, str(probe.parent) + os.sep)
-                    path = str(probe) if needs_bridge and cleanup else probe.name
-                    call = "call void @cloth_rt_object_cleanup(ptr %1, i8 0)" if cleanup else ""
-                    args[args.index("-o") + 1].write_text(f'c"{path}\\00"\n{call}')
+                    path = str(probe) if missing == "relative paths" else probe.name
+                    ir = [f'c"{path}\\00"']
+                    if missing != "locals":
+                        ir.append("call void @cloth_rt_object_cleanup(ptr %1, i8 0)")
+                    if missing != "fields":
+                        ir.append("call void @cloth_rt_object_field(i64 %1, ptr %2, i64 %3)")
+                    if missing != "aggregates":
+                        ir.append("call void @cloth_rt_object_members(ptr %1, ptr %2, i8 1, ptr null, i64 %3, i8 0)")
+                    args[args.index("-o") + 1].write_text("\n".join(ir))
                 return subprocess.CompletedProcess(args, code)
 
             def output(*args, **kwargs):
@@ -512,7 +521,7 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 self.assertEqual(primitive.read_text(), methods)
                 return str(driver)
 
-            with self.subTest(compiler=compiler, statuses=statuses, cleanup=cleanup), patch.object(seed, "output", side_effect=output), \
+            with self.subTest(compiler=compiler, missing=missing), patch.object(seed, "output", side_effect=output), \
                     patch.object(subprocess, "run", side_effect=run) as probe:
                 self.assertEqual(seed.build("shuttle", compiler, target, library, runtime), driver)
                 self.assertEqual(probe.call_count, len(statuses))

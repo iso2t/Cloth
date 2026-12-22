@@ -53,13 +53,21 @@ static const uint64_t         LAST_INLINE_INT = UINT64_C(1) << 32;
 static struct NumberBox      *numberBuckets[1021];
 static struct ConstrainedBox *constraintBuckets[1021];
 
+// A binding identifies an owning local, class field or aggregate cell.
+// A list has a parent handle without a binding.
 struct ObjectSlot {
-	uint32_t             generation;
-	uint32_t             nextFree;
+	uint32_t generation;
+
+	union {
+		uint32_t nextFree, nextPending;
+	};
 	enum Lifetime        state;
+	uint32_t             previousPending;
 	size_t               references;
 	uint64_t             owner;
-	const uint64_t      *local;
+	const uint64_t      *binding;
+	uint64_t            *pending;
+	uint8_t              temporary;
 	uint8_t              cleaning;
 	void                *storage;
 	struct Backing      *blocks;
@@ -297,12 +305,15 @@ void *clothRtObjectData (const uint64_t handle, const uint8_t directSelf) {
 	return storage;
 }
 
-void clothRtObjectCheckBorrow (const uint64_t owner, const uint8_t access) {
+void clothRtObjectCheckBorrow (const uint64_t owner, uint8_t access) {
+	access &= ~ClothBorrowMember;
 	if (access == ClothBorrowArrayReceiver) {
 		const ClothArrayReceiverBorrow *borrow = (const ClothArrayReceiverBorrow *)(uintptr_t)owner;
 		clothRtObjectCheckBorrow(borrow->owner, borrow->access);
 		// The array runtime supplies its validator only for programs that borrow these receivers.
 		borrow->check(borrow->buffer, borrow->generation);
+	} else if (access == ClothBorrowObjectField || access == ClothBorrowSelfField) {
+		(void)clothRtObjectData(owner, access == ClothBorrowSelfField);
 	} else if (owner) {
 		(void)clothRtObjectData(owner, access);
 	}
@@ -449,9 +460,41 @@ uint8_t clothRtNumberOrdered (uint64_t left, uint64_t right, const uint8_t inclu
 	return inclusive ? a <= b : a < b;
 }
 
+// A replacement can displace several objects. Keep them linked by index
+// until the new value is installed. A destructor can explicitly delete or
+// transfer another pending child, even if the registry moves in between.
+// An offered slot joins the pending list only when the result contains
+// its handle. Until then its original binding still owns it.
+static void unlinkPending (struct ObjectSlot *slot) {
+	if (!slot->pending) return;
+	if (slot->binding == slot->pending) {
+		if (slot->previousPending)
+			slots[slot->previousPending - 1].nextPending = slot->nextPending;
+		else
+			*slot->pending = slot->nextPending;
+		if (slot->nextPending) slots[slot->nextPending - 1].previousPending = slot->previousPending;
+		slot->previousPending = slot->nextPending = 0;
+	}
+	slot->pending = NULL;
+}
+
+static void enqueue (struct ObjectSlot *slot, uint64_t *pending, uint32_t index) {
+	unlinkPending(slot);
+	slot->binding     = pending;
+	slot->pending     = pending;
+	slot->owner       = 0;
+	slot->temporary   = 0;
+	slot->nextPending = (uint32_t)*pending;
+	if (slot->nextPending) slots[slot->nextPending - 1].previousPending = index;
+	*pending = index;
+}
+
 // Both the destructor and field disposal can destroy other objects and
 // relocate the registry. Never hold the lock across either callback.
 static void destroyLocked (const uint64_t handle, struct ObjectSlot *slot) {
+	unlinkPending(slot);
+	slot->owner                   = 0;
+	slot->binding                 = NULL;
 	slot->state                   = Destroying;
 	const ClothDestructor destroy = slot->destroy;
 	unlockRegistry();
@@ -505,10 +548,12 @@ void clothRtObjectCleanup (uint64_t *owner, const uint8_t temporary) {
 	*owner = 0;
 	lockRegistry();
 	struct ObjectSlot *slot = matchingSlot(handle);
-	if (slot && slot->state == Live && slot->local == owner) {
-		slot->local = NULL;
+	if (slot && slot->state == Live && slot->binding == owner) {
+		unlinkPending(slot);
+		slot->binding   = NULL;
+		slot->temporary = 0;
 		// Unbound expressions can initialize manually managed storage
-		// (for example a class field or a heap cell).
+		// such as a heap cell or an ordinary array element.
 		if (!temporary) {
 			destroyLocked(handle, slot);
 			return;
@@ -522,10 +567,19 @@ void clothRtObjectBind (uint64_t *owner, const uint64_t handle, const uint8_t fr
 	if (handle <= LAST_INLINE_INT) return;
 	lockRegistry();
 	struct ObjectSlot *slot = matchingSlot(handle);
-	if (slot && slot->state == Live && !slot->owner && (slot->local == &inTransit || (fresh && !slot->local))) {
-		slot->local = owner;
-		*owner      = handle;
+	if (slot && slot->state == Live && !slot->owner && (slot->binding == &inTransit || (fresh && !slot->binding))) {
+		slot->binding   = owner;
+		slot->temporary = 1;
+		*owner          = handle;
 	}
+	unlockRegistry();
+}
+
+void clothRtObjectTemporary (const uint64_t *owner, const uint8_t temporary) {
+	if (!*owner) return;
+	lockRegistry();
+	struct ObjectSlot *slot = matchingSlot(*owner);
+	if (slot && slot->state == Live && slot->binding == owner && !slot->owner) slot->temporary = temporary;
 	unlockRegistry();
 }
 
@@ -534,9 +588,174 @@ void clothRtObjectTransfer (uint64_t *owner, const uint64_t handle, uint64_t *de
 	*owner = 0;
 	lockRegistry();
 	struct ObjectSlot *slot = matchingSlot(handle);
-	if (slot && slot->state == Live && slot->local == owner) {
+	if (slot && slot->state == Live && slot->binding == owner) {
+		unlinkPending(slot);
 		if (destination) *destination = handle;
-		slot->local = destination ? destination : &inTransit;
+		slot->binding   = destination ? destination : &inTransit;
+		slot->temporary = 0;
+	}
+	unlockRegistry();
+}
+
+static void checkOwnershipCycle (const uint64_t owner, const uint64_t child, const char *reason) {
+	for (uint64_t ancestor = owner; ancestor; ancestor = lookup(ancestor, ClothBorrowDirectSelf)->owner) {
+		if (ancestor == child) failLocked(reason);
+	}
+}
+
+struct MemberContext {
+	uint64_t *pending;
+	uint64_t  parent;
+	uintptr_t base, old;
+	size_t    stride;
+	uint8_t   action;
+};
+
+static uint64_t memberParent (uint64_t parent, uint8_t access) {
+	access &= ~ClothBorrowMember;
+	while (access == ClothBorrowArrayReceiver) {
+		const ClothArrayReceiverBorrow *borrow = (const ClothArrayReceiverBorrow *)(uintptr_t)parent;
+		parent                                 = borrow->owner;
+		access                                 = borrow->access;
+	}
+	return parent;
+}
+
+// Walkers only enumerate live handle addresses. They never call user code,
+// so the whole walk can share one registry lock.
+void clothRtObjectMember (const uint64_t *address, void *context) {
+	const struct MemberContext *walk = context;
+	struct ObjectSlot          *slot = matchingSlot(*address);
+	if (!slot || slot->state != Live) return;
+	if (walk->stride) {
+		// Separate buffers of nested arrays do not move with their descriptor.
+		const uintptr_t offset = (uintptr_t)address - walk->base;
+		if (offset < walk->stride && (uintptr_t)slot->binding == walk->old + offset) slot->binding = address;
+		return;
+	}
+	switch (walk->action) {
+		case ClothCollect:
+			if (slot->binding == address) enqueue(slot, walk->pending, (uint32_t)*address);
+			break;
+		case ClothInstall:
+			if (slot->temporary || (walk->pending && slot->binding == walk->pending)) {
+				checkOwnershipCycle(walk->parent, *address, "aggregate members cannot form an ownership cycle");
+				unlinkPending(slot);
+				slot->owner     = walk->parent;
+				slot->binding   = address;
+				slot->temporary = 0;
+			}
+			break;
+		case ClothOffer:
+			// Only scopes exited by this return may supply a result's owner.
+			if (slot->binding == address) slot->pending = walk->pending;
+			break;
+		case ClothProtect:
+			if (slot->pending == walk->pending && slot->binding != walk->pending) enqueue(slot, walk->pending, (uint32_t)*address);
+			break;
+		case ClothReceive:
+			if (slot->binding == &inTransit) {
+				slot->binding   = address;
+				slot->temporary = 1;
+			}
+			break;
+		case ClothExtract:
+			// Selecting one child of a temporary result for a named local.
+			if (slot->temporary && slot->binding == address && *address == walk->parent) {
+				unlinkPending(slot);
+				slot->binding   = walk->pending;
+				slot->temporary = 0;
+				*walk->pending  = *address;
+			}
+			break;
+	}
+}
+
+void clothRtObjectMembers (void *storage, ClothMembers visit, uint8_t action, uint64_t *pending, uint64_t parent, uint8_t access) {
+	// Indirect stores may also target a local, heap cell or class field.
+	if (access & ClothRequireMember && !(access & ClothBorrowMember)) return;
+	access &= ~ClothRequireMember;
+	struct MemberContext walk = { .pending = pending, .parent = memberParent(parent, access), .action = action };
+	lockRegistry();
+	if (visit)
+		visit(storage, &walk);
+	else
+		clothRtObjectMember(storage, &walk);
+	unlockRegistry();
+}
+
+void clothRtObjectFinish (uint64_t *pending, uint8_t transfer) {
+	while (*pending) {
+		lockRegistry();
+		struct ObjectSlot *slot = &slots[*pending - 1];
+		if (transfer) {
+			unlinkPending(slot);
+			slot->binding = &inTransit;
+			unlockRegistry();
+		} else
+			destroyLocked(((uint64_t)slot->generation << 32) | *pending, slot);
+	}
+}
+
+// Array growth moves the inline part of each cell. Update owners in the
+// direction opposite the shift so a duplicate alias cannot move one twice.
+static void moveMembers (ClothMembers visit, unsigned char *cell, uintptr_t old, size_t stride) {
+	if ((uintptr_t)cell == old) return;
+	struct MemberContext walk = { .base = (uintptr_t)cell, .old = old, .stride = stride };
+	visit(cell, &walk);
+}
+
+void clothRtObjectShift (void *storage, ClothMembers visit, uintptr_t old, size_t index, size_t stride, void *removed, uint64_t parent, uint8_t access) {
+	const ClothArray *array  = storage;
+	unsigned char    *data   = array->data;
+	const size_t      length = array->length;
+	lockRegistry();
+	if (removed) {
+		moveMembers(visit, removed, old + index * stride, stride);
+		uint64_t             pending = 0;
+		struct MemberContext take    = { .pending = &pending, .action = ClothCollect };
+		visit(removed, &take);
+		for (size_t i = index; i < length; ++i) moveMembers(visit, data + i * stride, old + (i + 1) * stride, stride);
+		unlockRegistry();
+		clothRtObjectFinish(&pending, 1);
+		return;
+	}
+	// A reserve moves the entire prefix, with no inserted element.
+	if (index > length) index = length;
+	if ((uintptr_t)data != old)
+		for (size_t i = 0; i < index; ++i) moveMembers(visit, data + i * stride, old + i * stride, stride);
+	if (index < length) {
+		for (size_t i = length - 1; i > index; --i) moveMembers(visit, data + i * stride, old + (i - 1) * stride, stride);
+		struct MemberContext insert = { .action = ClothInstall, .parent = memberParent(parent, access) };
+		visit(data + index * stride, &insert);
+	}
+	unlockRegistry();
+}
+
+// The value has already been stored. Install its owner before running
+// any old destructor, which may write this field or delete the parent.
+void clothRtObjectField (const uint64_t parent, uint64_t *owner, const uint64_t handle) {
+	lockRegistry();
+	lookup(parent, ClothBorrowDirectSelf);
+	const uint64_t     old      = *owner;
+	struct ObjectSlot *previous = matchingSlot(old);
+	struct ObjectSlot *next     = matchingSlot(handle);
+	if (previous && previous->binding == owner && old == handle) {
+		unlockRegistry();
+		return;
+	}
+	*owner = 0;
+	if (next && next->state == Live && next->temporary) {
+		checkOwnershipCycle(parent, handle, "class fields cannot form an ownership cycle");
+		unlinkPending(next);
+		next->owner     = parent;
+		next->binding   = owner;
+		next->temporary = 0;
+		*owner          = handle;
+	}
+	if (previous && previous->state == Live && previous->binding == owner && previous->owner == parent) {
+		destroyLocked(old, previous);
+		return;
 	}
 	unlockRegistry();
 }
@@ -547,7 +766,7 @@ void clothRtObjectDelete (const uint64_t handle, const uint64_t authority) {
 	struct ObjectSlot *slot = lookup(handle, 0);
 	if (slot->state == BoxedNumber || slot->state == ConstrainedNumber) failLocked("cannot delete a boxed number");
 	if (authority) lookup(authority, 1);
-	if (slot->owner != authority) failLocked("only the owning list can delete its object");
+	if ((slot->binding ? 0 : slot->owner) != authority) failLocked("only the owning list can delete its object");
 	destroyLocked(handle, slot);
 }
 
@@ -561,12 +780,12 @@ void clothRtObjectAcquire (const uint64_t owner, const uint64_t child) {
 	lockRegistry();
 	writableList(owner);
 	struct ObjectSlot *item = lookup(child, 0);
-	if (item->owner) failLocked("class instance already belongs to an owning list");
-	for (uint64_t ancestor = owner; ancestor; ancestor = lookup(ancestor, 1)->owner) {
-		if (ancestor == child) failLocked("owning lists cannot form an ownership cycle");
-	}
-	item->local = NULL;
-	item->owner = owner;
+	if (item->owner && !item->binding) failLocked("class instance already belongs to an owning list");
+	checkOwnershipCycle(owner, child, "owning lists cannot form an ownership cycle");
+	unlinkPending(item);
+	item->binding   = NULL;
+	item->temporary = 0;
+	item->owner     = owner;
 	unlockRegistry();
 }
 
@@ -574,9 +793,9 @@ void clothRtObjectRelease (const uint64_t owner, const uint64_t child) {
 	lockRegistry();
 	writableList(owner);
 	struct ObjectSlot *item = lookup(child, 0);
-	if (item->owner != owner) failLocked("only the owning list can release its object");
-	item->owner = 0;
-	item->local = &inTransit;
+	if (item->owner != owner || item->binding) failLocked("only the owning list can release its object");
+	item->owner   = 0;
+	item->binding = &inTransit;
 	unlockRegistry();
 }
 
@@ -683,14 +902,22 @@ void *clothRtObjectEnter (const uint64_t self, const void *tag, const size_t byt
 	while (state->tag && state->tag != tag) ++state;
 	if (!state->tag) failLocked("state is unavailable on this class");
 	struct Activation *entry = activate(slot, state);
-	struct Activation old = *entry;
-	entry->block = NULL;
-	entry->entered = 1;
-	entry->dispose = dispose;
-	void *payload  = bytes ? allocateBlock(&entry->block, bytes, alignment) : NULL;
-	entry->payload = payload;
+	struct Activation  old   = *entry;
+	entry->block             = NULL;
+	entry->entered           = 1;
+	entry->dispose           = dispose;
+	void *payload            = bytes ? allocateBlock(&entry->block, bytes, alignment) : NULL;
+	entry->payload           = payload;
 	unlockRegistry();
-	freePayload(&old);
+	// Disposing an aggregate can call a child's destructor. It can remove
+	// this state, replace it again or even delete the host.
+	if (old.payload) {
+		freePayload(&old);
+		lockRegistry();
+		const struct Activation *current = *activationLink(lookup(self, 0), tag);
+		if (!current || current->payload != payload) failLocked("state changed during payload cleanup");
+		unlockRegistry();
+	}
 	return payload;
 }
 

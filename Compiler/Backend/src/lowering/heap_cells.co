@@ -4,6 +4,7 @@ using Frontend: ConstantValue, NodeId, NodeKind, ResolvedType;
 using class_objects: objectData;
 using lowered_module: LoweredModule;
 using lowering.aggregate_storage: allocateLocal, initializeField, readSlot;
+using lowering.aggregate_ownership: MemberAction, aggregateDisposer, members, visitor;
 using lowering.array_storage: assignArray;
 using lowering.calls: call;
 using lowering.constants: constantRange;
@@ -55,14 +56,14 @@ pub fn<HeapCell> lowerCell(FunctionLowering f, NodeId site, ResolvedType type, N
         }
     }
     def stored := f.owner.slotType(f.context, site, type);
-    ValueRef dispose = m.initial(m.pointer());
-    if (type.payload().dynamicArray() || f.owner.ownsBuffers(type))
-        dispose = m.functionPointer(f.owner.bufferHelper(f, site, type, false, StoragePlace.Slot));
+    def dispose := aggregateDisposer(f, site, type, StoragePlace.Slot);
     return missing |!f.active()|;
     def handle := m.runtime("heap_create", m.integer(64), [m.objectLayout(stored, false), m.objectLayout(stored, true), dispose]);
     def address := objectData(f, handle, false);
     if (type.payload().dynamicArray()) assignArray(f, site, address, type, value);
     else initializeField(f, site, type, address, value, handle);
+    if (f.containsObjects(type) && !program.isObject(type.payload()))
+        members(f, address, visitor(f, site, type), MemberAction.Install, parent = handle);
     bounds = m.constantGlobal("cloth.binding.range", range) |range.handle != 0|;
     return {address, handle, bounds};
 }

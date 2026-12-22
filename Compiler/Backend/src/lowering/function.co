@@ -9,6 +9,7 @@ using class_objects: objectData;
 using function_abi: FunctionRef;
 using lowered_module: BlockRef, LoweredModule;
 using lowering.aggregate_storage: allocateLocal, fieldData, readSlot;
+using lowering.aggregate_ownership: MemberAction, disposeMembers, finishMembers, members, pendingMembers, visitor;
 using lowering.array_access: indexSlot;
 using lowering.array_place: Destination;
 using lowering.array_shape: SlotAddress, tracksShape;
@@ -52,7 +53,7 @@ typedef<struct> BorrowRecords { pub ValueRef root, pub string path, pub ValueRef
 typedef<struct> CellBinding { pub NodeId name, pub HeapCell cell, pub ValueRef cleanup; }
 typedef<struct> ScopeOwner {
     pub ValueRef slot, pub bool temporary, pub FunctionRef dispose, pub TypeRef taggedArray;
-    pub NodeId? instance;
+    pub NodeId? instance, pub ValueRef visit;
 }
 pub typedef<struct> GuardValue {
     pub NodeId member, pub ValueRef value, pub Destination? destination, pub StructPlace? receiver;
@@ -110,6 +111,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         return owner.program.expression(context, id).first();
     }
     pub mt<ResolvedType> declaredType(NodeId id) = owner.program.expression(context, id, true).first();
+    pub mt<bool> containsObjects(ResolvedType type) = owner.program.containsObjects(context, type);
     pub mt<TypeRef> llvmType(NodeId id) = owner.valueType(context, id, typeOf(id));
     pub mt<TypeRef> storageType(NodeId id) = owner.slotType(context, id, typeOf(id));
 
@@ -273,19 +275,24 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         return {0, 0} |!active()|;
         def slot := module.allocate(storage, true);
         def element := type.payload().element();
-        if (element.hasArrayShape() || owner.cellLayout(self, site, element).handle != 0) {
-            if (!transfer) owners.append({slot, temporary, owner.bufferHelper(self, site, type, false), {0, 0}, null});
+        if (element.hasArrayShape() || owner.cellLayout(self, site, element).handle != 0 || containsObjects(type)) {
+            if (!transfer) owners.append({slot, temporary, owner.bufferHelper(self, site, type, false), {0, 0}, null,
+                                          visitor(self, site, type)});
             return slot;
         }
         TypeRef tagged = {0, 0};
         tagged = storage |type.nullable()|;
-        if (!transfer) owners.append({slot, temporary, {0, 0}, tagged, null});
+        if (!transfer) owners.append({slot, temporary, {0, 0}, tagged, null, visitor(self, site, type)});
         return slot;
     }
     pub mt<ValueRef> ownStruct(NodeId site, ResolvedType type, bool temporary, bool transfer ?: false,
                                StoragePlace place ?: StoragePlace.Value) {
         def slot := module.allocate(owner.storageType(context, site, type, place), true);
-        if (!transfer) owners.append({slot, temporary, owner.bufferHelper(self, site, type, false, place), {0, 0}, null});
+        if (!transfer) {
+            FunctionRef dispose = {0, 0};
+            if (owner.ownsBuffers(type)) dispose = owner.bufferHelper(self, site, type, false, place);
+            owners.append({slot, temporary, dispose, {0, 0}, null, visitor(self, site, type, place)});
+        }
         return slot;
     }
 
@@ -293,13 +300,20 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     // its deletion responsibility separate from the value's storage.
     pub mt<ValueRef> objectSlot(NodeId site, bool temporary) {
         def slot := module.allocate(module.integer(64), true);
-        owners.append({slot, temporary, {0, 0}, {0, 0}, site});
+        owners.append({slot, temporary, {0, 0}, {0, 0}, site, {0, 0}});
         return slot;
     }
 
     pub mt bindObject(ValueRef slot, ValueRef handle, bool fresh ?: false) {
         module.runtime("object_bind", module.scalar(Scalar.Void),
                        [slot, handle, module.constant(module.integer(8), if (fresh) 1 else 0)]);
+    }
+
+    // A fresh expression can be passed through a constructor parameter
+    // into a field. Once bound to a name, further copies are aliases.
+    pub mt objectTemporary(ValueRef slot, bool temporary) {
+        module.runtime("object_temporary", module.scalar(Scalar.Void),
+                       [slot, module.constant(module.integer(8), if (temporary) 1 else 0)]);
     }
 
     // A binding can take only a newly produced value. A return can
@@ -311,6 +325,33 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         }
     }
 
+    // Protect the matching owners before any cleanup can call user code.
+    // A result may be a single field of a local or a whole aggregate, and
+    // the same handle can occur more than once in the result.
+    pub mt<ValueRef> protectMembers(NodeId site, final ResolvedType[] types, final ValueRef[] values, usize start) {
+        bool returned = false;
+        bool aggregate = false;
+        for (def type <- types) |containsObjects(type)| {
+            returned = true;
+            aggregate = true |!owner.program.isObject(type.payload())|;
+        }
+        return {0, 0} |!returned|;
+        for (def i <- start..owners::size) |owners[i].visit.handle != 0| aggregate = true;
+        return {0, 0} |!aggregate|;
+        def pending := pendingMembers(self);
+        for (def i <- start..owners::size) {
+            def item := owners[i];
+            if (item.visit.handle != 0) members(self, item.slot, item.visit, MemberAction.Offer, pending);
+            else if (item.instance != null) members(self, item.slot, module.initial(module.pointer()), MemberAction.Offer, pending);
+        }
+        for (def i <- 0..types::size) |containsObjects(types[i])| {
+            def storage := owner.valueType(context, site, types[i]);
+            def walk := visitor(self, site, types[i], StoragePlace.Value);
+            members(self, module.spill(storage, values[i]), walk, MemberAction.Protect, pending);
+        }
+        return pending;
+    }
+
     pub mt assignObject(NodeId target, ResolvedType type, ValueRef value, NodeId? initializer ?: null, bool immutable ?: false) {
         return |!active() || !owner.program.isObject(type.payload())|;
         ValueRef slot = {0, 0};
@@ -319,7 +360,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             // particular, constructing a local needs just one bind.
             usize count = 0;
             usize index = 0;
-            for (def i <- 0..owners::size) |owners[i].temporary, owners[i].instance != null| {
+            for (def i <- 0..owners::size) |owners[i].temporary, owners[i].instance != null || owners[i].visit.handle != 0| {
                 index = i;
                 count++;
             }
@@ -329,6 +370,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
                     && owner.program.expression(context, initializer).results::size == 1) {
                     owners[index].instance = target;
                     owners[index].temporary = false;
+                    objectTemporary(owners[index].slot, false);
                     return;
                 }
             }
@@ -353,6 +395,8 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         // incoming owner remains protected while the destructor runs.
         if (initializer == null) bindObject(slot, handle);
         transferObject(handle, slot, 0, true);
+        for (def item <- owners) |item.temporary, item.visit.handle != 0|
+            members(self, item.slot, item.visit, MemberAction.Extract, slot, handle);
     }
 
     pub mt<ValueRef> adopt(NodeId site, ValueRef value) {
@@ -362,17 +406,23 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         // The callee transfers ownership even for discarded results.
         for (def i <- 0..types::size) {
             def type := types[i];
-            if (type.payload().dynamicArray() || owner.ownsBuffers(type) || owner.program.isObject(type.payload()))
+            if (type.payload().dynamicArray() || owner.ownsBuffers(type) || containsObjects(type))
                 adoptValue(site, type, selectResult(self, value, types::size, i));
         }
         return value;
     }
-    pub mt<ValueRef> adoptValue(NodeId site, ResolvedType type, ValueRef value) {
+    pub mt<ValueRef> adoptValue(NodeId site, ResolvedType type, ValueRef value, bool removed ?: false) {
         return value |!active()|;
-        if (type.payload().dynamicArray()) module.store(value, ownArray(site, type, true));
-        else if (owner.ownsBuffers(type)) module.store(value, ownStruct(site, type, true));
-        else if (owner.program.isObject(type.payload()))
+        // A removed cell keeps its cleanup until something takes its
+        // contents. Discarding removeAt therefore destroys an owned item.
+        if (!removed && owner.program.isObject(type.payload()))
             bindObject(objectSlot(site, true), handleOf(self, value, type.nullable()));
+        else if (type.payload().dynamicArray() || owner.ownsBuffers(type) || containsObjects(type)) {
+            def slot := if (type.payload().dynamicArray()) ownArray(site, type, true) else ownStruct(site, type, true);
+            module.store(value, slot);
+            if (containsObjects(type))
+                members(self, slot, visitor(self, site, type, StoragePlace.Value), MemberAction.Receive);
+        }
         return value;
     }
     // Transfers emit cleanup on one edge. The other edges still need the
@@ -384,12 +434,13 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             i--;
             continue |temporariesOnly, !owners[i].temporary|;
             if (active()) {
+                if (owners[i].visit.handle != 0) disposeMembers(self, owners[i].slot, owners[i].visit);
                 if (owners[i].instance != null) {
                     effects++ |!owners[i].temporary|;
                     module.runtime("object_cleanup", module.scalar(Scalar.Void),
                                    [owners[i].slot, module.constant(module.integer(8), if (owners[i].temporary) 1 else 0)]);
                 } else if (owners[i].dispose.handle != 0) module.invoke(owners[i].dispose, [owners[i].slot]);
-                else {
+                else if (owners[i].visit.handle == 0) {
                     ValueRef slot = owners[i].slot;
                     slot = module.field(owners[i].taggedArray, slot, 1) |owners[i].taggedArray.handle != 0|;
                     module.arrayCall("release", [slot]);
@@ -632,17 +683,19 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (active()) referenceParameter(id, address, immutable);
     }
 
-    pub mt bind(NodeId id, ResolvedType type, ValueRef value, bool immutable ?: false, bool temporary ?: false) {
+    pub mt bind(NodeId id, ResolvedType type, ValueRef value, bool immutable ?: false, bool temporary ?: false, bool parameter ?: false) {
         return |!valid()|;
         owner.valueType(context, id, type);
         return |!valid()|;
-        if (immutable && !owner.program.needsSlot(context, id, inDefault) && !type.payload().array() && !owner.ownsBuffers(type)) {
+        bool aggregate := containsObjects(type) && !owner.program.isObject(type.payload());
+        if (immutable && !aggregate && !owner.program.needsSlot(context, id, inDefault) && !type.payload().array() && !owner.ownsBuffers(type)) {
             bindings.append({id, value, true, true, null, null, {0, 0}});
             return;
         }
         bool array := type.payload().dynamicArray();
         ValueRef slot := if (array) ownArray(id, type, temporary) else allocateLocal(self, id, type, value, temporary);
         if (array) assignArray(self, id, slot, type, value);
+        if (aggregate && !parameter) members(self, slot, visitor(self, id, type), MemberAction.Install);
         bindings.append({id, slot, immutable, false, null, null, {0, 0}});
     }
 
@@ -690,7 +743,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def slot := module.allocate(module.integer(64), true);
         module.store(token, slot);
         if (parameter) heapOwners.append(slot);
-        else owners.append({slot, temporary, module.heapCallback(), {0, 0}, null});
+        else owners.append({slot, temporary, module.heapCallback(), {0, 0}, null, {0, 0}});
         return slot;
     }
 
@@ -907,15 +960,18 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         }
         // Protect returned instances until all the other destructors
         // finish. A nested call returning an alias must not take one.
+        def pending := protectMembers(id, types, values, 0);
         ValueRef[] outgoing = [];
         for (def i <- 0..types::size) {
             if (owner.program.isObject(types[i].payload())) {
+                continue |pending.handle != 0|;
                 def slot := module.allocate(module.integer(64), true);
                 transferObject(handleOf(self, values[i], types[i].nullable()), slot, 0);
                 outgoing.append(slot);
             } else values[i] = snapshot(self, id, types[i], values[i], true);
         }
         cleanupReturn();
+        if (pending.handle != 0 && active()) finishMembers(self, pending, true);
         for (def slot <- outgoing) |active()|
             module.runtime("object_transfer", module.scalar(Scalar.Void), [slot, module.load(slot), module.initial(module.pointer())]);
         if (active()) module.ret(packResults(self, id, types, values));
@@ -1041,7 +1097,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             else {
                 // An inherited predicate can take a parameter's address.
                 bool inherited := info.precondition != 0 && info.precondition != context;
-                bind(parameter.node, type, module.parameter(i + offset), fallback != null || (parameter.immutable && !inherited));
+                bind(parameter.node, type, module.parameter(i + offset), fallback != null || (parameter.immutable && !inherited), parameter = true);
             }
         }
         if (fallback != null) {

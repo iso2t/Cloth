@@ -400,15 +400,18 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
                 return True
 
             # Syntax alone cannot distinguish seeds that embed absolute
-            # paths or omit local class cleanup. Either changes stage 1.
+            # paths or omit automatic ownership cleanup. Either changes stage 1.
             # Char.toUpperCase calls mapCase with an implicit receiver.
-            probe_source = ("typedef<class> Local {} pub fn test(bool ok) |ok, ok| { def item := Local::new; "
+            probe_source = ("typedef<class> Child {} typedef<class> Local { def<Child> child = Child::new; "
+                            "def<Child[]> children = [Child::new]; } "
+                            "pub fn test(bool ok) |ok, ok| { def item := Local::new; "
                             "ok... value { when _ |value| = return; when _ = {}; } } "
                             "pub fn<char> upper(char ch) = ch.toUpperCase();")
             supported = accepts(probe_source, "--kind", "library", "--module-name", "Probe", "--stdlib", stdlib,
                                 "--emit", "llvm-ir", "-o", ir)
             module = ir.read_bytes() if supported else b""
-            if b'c"probe.co\\00"' not in module or b"@cloth_rt_object_cleanup(" not in module:
+            required = (b'c"probe.co\\00"', b"@cloth_rt_object_cleanup(", b"@cloth_rt_object_field(", b"@cloth_rt_object_members(")
+            if not all(marker in module for marker in required):
                 print("Building a compatibility driver with the older seed", flush=True)
                 legacy_matches = not accepts("fn test(bool ok) { ok... { when _ = {}; } }", "-P")
                 library = seed_project(project, stdlib, legacy_matches)

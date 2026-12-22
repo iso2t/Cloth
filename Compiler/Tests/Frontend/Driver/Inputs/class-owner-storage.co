@@ -5,6 +5,10 @@ using std::memory;
 using namespace std;
 
 typedef<class> Item(pub int value);
+typedef<class> Pair(pub Item first) {
+    def<Item> second = Item::new(2);
+}
+typedef<struct> Row { pub Item item, pub Item[2] others; }
 
 fn<Item> factory() {
     def instance := Item::new(42);
@@ -35,5 +39,19 @@ pub fn<int> main() {
     if (copy.value != 7) return 1;
     copy::delete;
     checkpoint("after delete");
+    if (true) {
+        def pair := Pair::new(Item::new(1));
+        checkpoint("parent and children");
+    }
+    checkpoint("after parent");
+    if (true) {
+        Row[] rows = [{Item::new(1), [Item::new(2), Item::new(3)]}];
+        Row[] copy = rows;
+        copy.clear();
+        rows.reserve(10);
+        checkpoint("after copy");
+        rows.removeAt(0);
+        checkpoint("after removal");
+    }
     return result;
 }

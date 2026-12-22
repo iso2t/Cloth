@@ -15,7 +15,11 @@ Structs
 A positional literal such as ``{true, {true, 42}}`` initializes fields
 in declaration order. Each initializer is evaluated once. If one returns
 from the function, later fields are skipped. Copying a struct copies
-its nested struct fields as well. Declare fields before functions, methods, and operators.
+its nested struct fields as well. If a field owns a class instance, the
+copy gets an alias. See `Arrays and struct fields
+<../objects/Ownership.rst#arrays-and-struct-fields>`_.
+
+Declare fields before functions, methods, and operators.
 Each field list ends with a semicolon and can contain several fields
 separated by commas. Wrap a list in ``pub { ... }`` to make every field
 in it public.
@@ -290,8 +294,10 @@ lists its base class and implemented interfaces after its name and
 constructor parameters. A class can inherit the interface default or
 replace it with a public override. A class has at most one base class.
 Write ``final typedef<class>`` to prevent other classes from inheriting it.
-A class can declare a destructor as ``~Name { ... }``. See `Object ownership
-<../objects/Ownership.rst>`_ for what happens to aliases when it runs.
+A class can declare a destructor as ``~Name { ... }``. Cloth destroys
+`owned fields <../objects/Ownership.rst#class-fields>`_ after the destructor
+chain finishes. See `Object ownership <../objects/Ownership.rst>`_ for
+what happens to aliases.
 
 .. code-block:: text
 

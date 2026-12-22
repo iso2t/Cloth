@@ -8,6 +8,7 @@ using class_objects: ClassLayout, StateTag, TypeTag, finishObject;
 using function_abi: FunctionRef;
 using lowered_module: LoweredModule;
 using native_module: exported, exports, exportName, interfaces;
+using lowering.aggregate_ownership: emitMembers;
 using lowering.array_cells: emitCellCallbacks;
 using lowering.array_shape: FixedBounds, descriptor, tracksShape, rowDimensions;
 using lowering.buffer_ownership: emitBufferHelper;
@@ -25,6 +26,7 @@ typedef<struct> StructTypes {
 }
 
 typedef<struct> BufferOperation { pub ResolvedType type, pub bool copy, pub StoragePlace place, pub FunctionRef function; }
+typedef<struct> MemberWalk { pub ResolvedType type, pub StoragePlace place, pub FunctionRef function; }
 typedef<struct> CellLayout { pub ResolvedType type, pub bool values, pub ValueRef layout; }
 typedef<struct> RowLayout { pub ResolvedType type, pub ValueRef layout; }
 
@@ -56,6 +58,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
     def<MethodSlot[]> slots = [];
     def<Comparison[]> comparisons = [];
     def<BufferOperation[]> bufferOperations = [];
+    def<MemberWalk[]> memberWalks = [];
     def<CellLayout[]> cellLayouts = [];
     def<RowLayout[]> rowLayouts = [];
     pub def<FixedBounds[]> bounds = [];
@@ -86,6 +89,14 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             };
             when _ = false;
         };
+    }
+
+    pub mt<FunctionRef> members(FunctionLowering f, NodeId site, ResolvedType type, StoragePlace place) {
+        for (def item <- memberWalks) |item.place == place, item.type.name == type.name, item.type.symbol == type.symbol|
+            return item.function;
+        def function := emitMembers(f, site, type, place);
+        memberWalks.append({type, place, function});
+        return function;
     }
 
     // A struct with fixed fields needs heap backing even when it has

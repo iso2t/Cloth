@@ -80,7 +80,6 @@ pub final typedef<class> SymbolTable {
     // The driver owns the entry file. Imported syntax and source buffers
     // must stay alive through the last diagnostic and lowering pass.
     pub def<std::OwningList<Object>> imports = std::OwningList<Object>::new;
-    pub ~SymbolTable { imports::delete; }
     def<Entry[]> entries = [];
     def<usize[]> heads = [];
     def<usize[]> tails = [];

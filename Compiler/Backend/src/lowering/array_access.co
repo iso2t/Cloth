@@ -4,6 +4,7 @@
 
 using Frontend: Keyword, NodeId, NodeKind, Operator, ResolvedType;
 using lowering.aggregate_storage: readSlot;
+using lowering.aggregate_ownership: MemberAction, finishMembers, members, pendingMembers, shiftMembers, visitor;
 using lowering.array_cells: dropCells, initializeCell, takeCell;
 using lowering.array_place: Destination, afterArguments, destination, payloadAddress, refresh;
 using lowering.array_shape: SlotAddress, tracksShape, updateGrowableWitness;
@@ -244,13 +245,28 @@ fn<ValueRef> mutateArray(FunctionLowering f, NodeId id, Destination? guarded, Va
         def storedRow := f.declaredType(receiver).openArray();
         if (storedRow.nullable()) address = m.field(f.owner.slotType(f.context, receiver, storedRow), address, 1);
         if (array.element().hasArrayShape()) m.rowsCall("reserve", [address, capacity], f.owner.rowLayout(f, id, array));
-        else m.arrayCall("reserve", [address, capacity], f.owner.slotType(f.context, id, array.element()));
+        else {
+            ValueRef old = {0, 0};
+            if (f.containsObjects(array)) old = m.pointerWord(m.loadBuffer(m.pointer(), address));
+            m.arrayCall("reserve", [address, capacity], f.owner.slotType(f.context, id, array.element()));
+            if (old.handle != 0) shiftMembers(f, receiver, array.element(), address, old, m.extract(m.loadBuffer(m.descriptor(), address), 1));
+        }
         return {0, 0};
     }
     def stored := f.declaredType(receiver);
     def type := array.element();
     def element := f.owner.slotType(f.context, id, type);
     return {0, 0} |!f.active()|;
+    bool managed := f.containsObjects(type);
+    if (name == "clear" && managed) {
+        def pending := pendingMembers(f);
+        members(f, slot, visitor(f, id, array), MemberAction.Collect, pending);
+        if (type.hasArrayShape()) m.rowsCall("clear", [slot], f.owner.rowLayout(f, id, array));
+        else dropCells(f, id, type, slot, "clear");
+        updateWitness(f, stored, dest);
+        finishMembers(f, pending);
+        return {0, 0};
+    }
     if (type.hasArrayShape()) {
         def result := mutateRows(f, id, array, slot, dest);
         if (name != "reserve") updateWitness(f, stored, dest);
@@ -270,8 +286,11 @@ fn<ValueRef> mutateArray(FunctionLowering f, NodeId id, Destination? guarded, Va
     if (name == "removeAt") {
         def removed := m.allocate(element);
         args.append(removed);
+        ValueRef old = {0, 0};
+        if (managed) old = m.pointerWord(m.loadBuffer(m.pointer(), args[0]));
         m.arrayCall("remove_at", args, element);
-        def result := f.adopt(id, takeCell(f, id, type, removed));
+        if (managed) shiftMembers(f, receiver, type, args[0], old, args[1], removed);
+        def result := f.adoptValue(id, type, takeCell(f, id, type, removed), true);
         updateWitness(f, stored, dest);
         return result;
     }
@@ -284,7 +303,15 @@ fn<ValueRef> mutateArray(FunctionLowering f, NodeId id, Destination? guarded, Va
         initializeCell(f, item, type, cell, value);
         args.append(cell);
     }
+    ValueRef old = {0, 0};
+    ValueRef index = {0, 0};
+    if (managed) {
+        def buffer := m.loadBuffer(m.descriptor(), args[0]);
+        old = m.pointerWord(m.extract(buffer, 0));
+        index = if (name == "insert") args[1] else m.extract(buffer, 1);
+    }
     m.arrayCall(name, args, element);
+    if (managed) shiftMembers(f, receiver, type, args[0], old, index);
     if (name != "reserve") updateWitness(f, stored, dest);
     return {0, 0};
 }

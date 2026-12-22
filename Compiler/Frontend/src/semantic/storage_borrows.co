@@ -59,6 +59,7 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
         def base := b.child(id, 0);
         def type := b.program.expression(b.body, base).first();
         return false, false |n.kind == NodeKind.IndexExpression, !type.array()|;
+        b.program.objectBorrows = true |record, b.program.isObject(b.program.expression(b.body, id).first().payload())|;
         b.program.arrayBorrows = true |record, type.dynamicArray()|;
         return true, true |b.program.isObject(type)|;
         return storage(b, base, record, write);

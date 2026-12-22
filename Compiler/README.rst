@@ -663,6 +663,12 @@ backing cells. The `buffer helpers <Backend/src/lowering/buffer_ownership.co>`_
 copy growable fields before releasing the old destination, even for a
 self-assignment.
 
+The `aggregate ownership pass <Backend/src/lowering/aggregate_ownership.co>`_
+tracks class instances in array elements and struct fields. A copy
+receives aliases. Removing an owned element or returning an owning
+value transfers responsibility for its children. See `Arrays and struct
+fields <../Documentation/language/objects/Ownership.rst#arrays-and-struct-fields>`_.
+
 Fixed and growable arrays can contain structs with their own array fields.
 For example, a ``Row`` in a ``Row[]`` can hold both an ``int[2]`` pair and
 an ``int[]?`` buffer. The `element callbacks <Backend/src/lowering/array_cells.co>`_
@@ -1091,7 +1097,7 @@ This keeps the seed reproducible when another checkout builds it again.
 The `bootstrap script <Bootstrap/seed.py>`_ checks whether the seed supports
 the compiler's match syntax, precondition lists, implicit receivers in
 primitive methods, relative diagnostic paths and automatic cleanup of
-local class instances. If any check fails, the
+class instances in locals, class fields and aggregates. If any check fails, the
 script builds a temporary driver from a copy of the compiler and standard
 library sources.
 

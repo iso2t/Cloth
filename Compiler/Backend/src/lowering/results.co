@@ -2,13 +2,14 @@
 
 using Frontend: NodeId, NodeKind, ResolvedType;
 using lowered_module: BlockRef;
+using lowering.aggregate_ownership: MemberAction, finishMembers, members, visitor;
 using lowering.array_storage: assignArray, snapshot;
 using lowering.buffer_ownership: assignStruct;
 using lowering.control_flow: conditional;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using lowering.object_value: handleOf;
-using value_types: ValueRef;
+using value_types: StoragePlace, ValueRef;
 
 // A struct returned as one result is still one value. Only the checked
 // result count determines whether to construct or extract an aggregate.
@@ -89,6 +90,7 @@ pub fn<ResultExit> resultExit(FunctionLowering f, NodeId site, ResolvedType[] ty
                 if (type.payload().dynamicArray()) buffers.append(f.ownArray(site, type, true));
                 else if (f.owner.ownsBuffers(type)) buffers.append(f.ownStruct(site, type, true));
                 else if (f.owner.program.isObject(type.payload())) buffers.append(f.objectSlot(site, true));
+                else if (f.containsObjects(type)) buffers.append(f.ownStruct(site, type, true));
                 else buffers.append({0, 0});
             }
             def saved := m.current();
@@ -102,23 +104,37 @@ pub fn<ResultExit> resultExit(FunctionLowering f, NodeId site, ResolvedType[] ty
 
 pub fn yieldResults(FunctionLowering f, NodeId site, ResultExit exit, ValueRef[] values)
     |values::size == exit.buffers::size| {
+    def pending := f.protectMembers(site, exit.types, values, exit.mark);
     for (def i <- 0..values::size) {
         def slot := exit.buffers[i];
         continue |slot.handle == 0|;
         def type := exit.types[i];
         if (f.owner.program.isObject(type.payload())) {
+            continue |pending.handle != 0|;
             def handle := handleOf(f, values[i], type.nullable());
             f.transferObject(handle, slot, exit.mark);
+            f.objectTemporary(slot, true);
             continue;
         }
         if (type.payload().dynamicArray()) assignArray(f, site, slot, type, values[i]);
-        else assignStruct(f, site, type, slot, values[i]);
+        else if (f.owner.ownsBuffers(type)) assignStruct(f, site, type, slot, values[i]);
+        else f.module.store(values[i], slot);
         values[i] = f.module.load(slot);
     }
     def packed := packResults(f, site, exit.types, values);
     // Release only this edge. Other paths can still use the same owners.
     f.cleanup(exit.mark, false, false);
     return |!f.active()|;
+    if (pending.handle != 0) {
+        finishMembers(f, pending, true);
+        for (def i <- 0..values::size) {
+            def type := exit.types[i];
+            def slot := exit.buffers[i];
+            if (f.owner.program.isObject(type.payload())) f.bindObject(slot, handleOf(f, values[i], type.nullable()));
+            else if (f.containsObjects(type))
+                members(f, slot, visitor(f, site, type, StoragePlace.Value), MemberAction.Receive);
+        }
+    }
     def from := f.module.jump(exit.end);
     if (exit.phi.handle != 0) f.module.incoming(exit.phi, packed, from);
 }
