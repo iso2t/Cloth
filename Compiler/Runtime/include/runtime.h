@@ -11,6 +11,17 @@ struct CLOTH_C_NAME(text);
 
 void clothRtInvalidateArrayBorrows (const void *data);
 
+// A disposer may call back into the runtime. Keep the descriptor inaccessible
+// to mutation until every cell from its old buffer has been disposed.
+typedef struct ClothArrayCleanupFrame {
+	const void                    *descriptor;
+	struct ClothArrayCleanupFrame *previous;
+} ClothArrayCleanupFrame;
+
+void clothRtArrayCheckMutation (const void *descriptor);
+void clothRtArrayBeginCleanup (ClothArrayCleanupFrame *frame, const void *descriptor);
+void clothRtArrayEndCleanup (ClothArrayCleanupFrame *frame);
+
 // Writes at most 32 bytes, without a terminator. The value is widened from the supplied IEEE width.
 size_t clothRtFormatFloat (char *buffer, double value, int32_t width);
 

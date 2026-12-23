@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::collections;
+using std::console;
+using namespace std;
+
+typedef<class> Leaf(pub int id) { pub ~Leaf { println(id); } }
+
+typedef<class> Hook(pub OwningList<Hook> list, pub OwningList<Leaf> sink, pub bool recurse) {
+    pub ~Hook {
+        println(1);
+        if (recurse) list.clear();
+        else sink.append(Leaf::new(2));
+    }
+}
+
+pub fn<int> main(string[] args) {
+    def sink := OwningList<Leaf>::new;
+    def list := OwningList<Hook>::new;
+    list.append(Hook::new(list, sink, args::size != 0));
+    list.clear();
+    println(3);
+    return 42;
+}

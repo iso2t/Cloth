@@ -205,6 +205,11 @@ moves their existing owners. Clearing or releasing the array disposes
 each live cell. The `struct cell regression
 <../../../Compiler/Tests/Frontend/Driver/growable-struct-cells.test>`_ also checks
 that removing a cell preserves its value after the array is cleared.
+The runtime sets the visible length to zero and invalidates element
+borrows before invoking cell disposers. A thread-local cleanup frame rejects
+mutations of that descriptor until its old cells are gone. Rectangular
+descriptors follow the same order when releasing rows or replacing an
+outer buffer.
 
 In a rectangular growable local, each outer cell holds the descriptor
 of one row. Each row owns its child buffer. Inner extents in the outer

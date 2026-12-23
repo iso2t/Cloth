@@ -393,6 +393,13 @@ element. You can clear an empty array and insert or append again.
 ``reserve(count)`` requests capacity without changing the length. All
 five operations require writable growable storage.
 
+When clearing or replacing an array calls element destructors, the old
+elements become inaccessible before the first destructor runs. A destructor
+can clean up or mutate a different array. Mutating the array whose elements
+are being disposed reports ``Cloth runtime error: cannot mutate an array
+during cleanup``. The same rule applies to rectangular arrays and their
+rows.
+
 In the `insertion and removal example
 <../../../Compiler/Tests/Frontend/Driver/Inputs/growable-array-mutations.co>`_,
 inserting 42 into ``[7, 9]`` at index one gives ``[7, 42, 9]``.
