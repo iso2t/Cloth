@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: %cc -std=c11 -O2 "%S/Inputs/runtime-sizes.c" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe" valid
+# DEFINE: %{capacity} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array capacity exceeds addressable storage" 1 "%t.exe"
+# RUN: %{capacity} remove-overflow
+# RUN: %{capacity} dispose-overflow
+# RUN: %{capacity} rank-overflow
+# RUN: %{capacity} row-index-overflow
+# RUN: %{capacity} flat-overflow
+# RUN: %{capacity} shift-overflow
+# RUN: %{capacity} array-alignment
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array index out of bounds" 1 "%t.exe" shift-index
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: class storage exceeds addressable memory" 1 "%t.exe" class-overflow
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid numeric width" 1 "%t.exe" integer-width-zero
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid numeric width" 1 "%t.exe" integer-width-overflow
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid numeric width" 1 "%t.exe" integer-count-overflow
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid numeric width" 1 "%t.exe" integer-scratch-overflow
+
+# A fixed field can exceed the target pointer range even when its extent
+# fits usize. The compiler must retain the high bits of its byte size.
+# RUN: %if x86 %{ %cloth --kind executable --target-bits 32 --src "%S/Inputs/runtime-size-limit.co" --emit llvm-ir -o "%t.limit.ll" %}
+# RUN: %if x86 %{ %filecheck %/s --check-prefix=LIMIT --input-file "%t.limit.ll" %}
+# LIMIT: call ptr @cloth_rt_cell_backing(ptr {{.*}}, i32 2147483644, i32 4)
+# RUN: %if x86 %{ %expect_exit --empty-stdout --stderr-line "[C4040] Error: Cannot allocate a slot of this type" 1 %cloth --kind executable --target-bits 32 --src "%S/Inputs/runtime-size-overflow.co" --emit llvm-ir -o "%t.overflow.ll" %}
+# RUN: %if x86 %{ %cloth --kind executable --target-bits 64 --src "%S/Inputs/runtime-size-overflow.co" --emit llvm-ir -o "%t.64.ll" %}
+# RUN: %if x86 %{ %expect_exit --empty-stdout --stderr-line "[C4040] Error: Cannot allocate a slot of this type" 1 %cloth --kind executable --target-bits 64 --src "%S/Inputs/runtime-size-overflow-64.co" --emit llvm-ir -o "%t.64-overflow.ll" %}

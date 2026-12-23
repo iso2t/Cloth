@@ -55,8 +55,13 @@ uint64_t clothRtArrayBorrow (uintptr_t buffer) {
 			clothRtError("array borrow generation exhausted");
 		}
 		if (size == capacity) {
-			const size_t next  = capacity ? capacity * 2 : 16;
-			ArrayBorrow *grown = next <= capacity || next > SIZE_MAX / sizeof(*borrows) ? NULL : realloc(borrows, next * sizeof(*borrows));
+			const size_t limit = (size_t)PTRDIFF_MAX / sizeof(*borrows);
+			if (capacity >= limit) {
+				unlockBorrows();
+				clothRtArrayCapacityOverflow();
+			}
+			const size_t next = capacity ? (capacity > limit / 2 ? limit : capacity * 2) : 16;
+			ArrayBorrow *grown = realloc(borrows, next * sizeof(*borrows));
 			if (!grown) {
 				unlockBorrows();
 				clothRtArrayAllocationFailed();

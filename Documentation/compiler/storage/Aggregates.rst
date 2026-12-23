@@ -254,8 +254,13 @@ reused. The `object runtime <../../../Compiler/Runtime/src/object.c>`_ retires a
 slot when its generation reaches the limit. Zero denotes an absent
 handle at the runtime boundary.
 
-Before allocating, the runtime checks that capacity times stride, plus
-the padding needed to align the data pointer, fits ``PTRDIFF_MAX``.
+Before lowering an allocation or cell address, the compiler checks each
+nested field and fixed array against the target's signed pointer range.
+This prevents a byte size that fits the compiler host from being
+truncated to ``usize`` on a 32-bit target. The runtime checks that
+capacity times stride, plus the padding needed to align the data
+pointer, fits ``PTRDIFF_MAX``. It also checks row descriptor sizes,
+flat row strides and offsets before indexing, copying or disposing cells.
 A grow operation
 preserves the existing cells. Insertion shifts the suffix right if
 capacity is available. When growing the buffer, it copies the prefix,
@@ -264,7 +269,9 @@ selected cell into the caller's output slot before shifting the suffix
 left. Growable locals retain their allocation and capacity across removals
 and ``clear()``, including when their length reaches zero. Releasing the
 descriptor frees its owner and clears all four words. See the `array runtime
-<../../../Compiler/Runtime/src/array.c>`_ and `integer storage layout <Integers.rst>`_.
+<../../../Compiler/Runtime/src/array.c>`_, the `size boundary tests
+<../../../Compiler/Tests/Frontend/Driver/runtime-sizes.test>`_, and
+`integer storage layout <Integers.rst>`_.
 
 The `storage layout implementation <../../../Compiler/Backend/src/lowered_module.co>`_
 calculates field offsets and array storage sizes. The `layout tests

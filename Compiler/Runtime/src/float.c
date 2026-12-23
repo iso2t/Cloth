@@ -84,8 +84,14 @@ static int order (Magnitude a, Magnitude b) {
 }
 
 static size_t shiftedCount (Magnitude a, int64_t amount) {
-	int64_t bits = length(a) + amount;
-	return !a.count || bits <= 0 ? 0 : (size_t)((bits + 31) / 32);
+	if (!a.count) return 0;
+	const int64_t current = length(a);
+	if (amount > 0 && current > INT64_MAX - amount) clothRtError("floating-point shift exceeds addressable storage");
+	const int64_t bits = current + amount;
+	if (bits <= 0) return 0;
+	const int64_t count = bits / 32 + (bits % 32 != 0);
+	if (count > (int64_t)((size_t)PTRDIFF_MAX / sizeof(uint32_t))) clothRtError("floating-point shift exceeds addressable storage");
+	return (size_t)count;
 }
 
 // Traverse away from the overwritten words so shifts can reuse the input.
@@ -545,6 +551,8 @@ void clothRtFloatCast (void *out, uint32_t width, int32_t kind, const void *inpu
 // binary operand. Only these conversions own dynamically sized limbs.
 static Magnitude allocate (size_t count) {
 	if (!count) return (Magnitude){ 0 };
+	if (count > (size_t)PTRDIFF_MAX / sizeof(uint32_t) || (uint64_t)count > (uint64_t)INT64_MAX / 32)
+		clothRtError("floating-point storage exceeds addressable memory");
 	uint32_t *words = calloc(count, sizeof(*words));
 	if (!words) clothRtError("unable to allocate floating-point storage");
 	return (Magnitude){ words, count };
@@ -730,6 +738,7 @@ static Decimal decimalFloor (Number x, int64_t places, int64_t precision) {
 		precision *= 2;
 	}
 	// Leave space for a carry at a power of ten.
+	if (value.count > ((size_t)PTRDIFF_MAX - 3) / 10) clothRtError("formatted float exceeds addressable text");
 	size_t capacity = value.count * 10 + 3;
 	char  *text     = malloc(capacity);
 	if (!text) clothRtError("unable to format float");

@@ -110,6 +110,7 @@ void clothRtArrayAppend (ClothArray *array, const void *cell, const size_t strid
 
 void clothRtArrayRemoveAt (ClothArray *array, const size_t index, void *removed, const size_t stride, const size_t alignment) {
 	if (index >= array->length) clothRtArrayIndexOutOfBounds();
+	if (array->length > capacityLimit(stride, alignment)) clothRtArrayCapacityOverflow();
 	if (!array->owner) clothRtArrayReserve(array, array->length, stride, alignment);
 	clothRtInvalidateArrayBorrows(array->data);
 	unsigned char *at = array->data + index * stride;
@@ -124,8 +125,10 @@ void clothRtArrayRelease (ClothArray *array) {
 }
 
 void clothRtCellsClear (ClothArray *array, const ClothCellOperations *cells) {
-	if (array->owner)
+	if (array->owner) {
+		if (array->length > capacityLimit(cells->stride, cells->alignment)) clothRtArrayCapacityOverflow();
 		for (size_t i = 0; i < array->length; ++i) cells->dispose(array->data + i * cells->stride);
+	}
 	clothRtArrayClear(array);
 }
 

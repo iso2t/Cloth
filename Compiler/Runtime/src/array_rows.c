@@ -17,14 +17,23 @@ typedef struct {
 _Static_assert(sizeof(Extent) == 2 * sizeof(size_t), "LLVM array extent layout");
 
 static ClothRowLayout childLayout (ClothRowLayout layout) {
+	if (layout.rank < 2) clothRtArrayCapacityOverflow();
 	--layout.rank;
 	if (layout.dimensions) ++layout.dimensions;
 	return layout;
 }
 
+// Every offset used with a C or LLVM pointer must fit a signed pointer
+// difference. Check the multiplication before forming a cell address.
+static size_t checkedSpan (size_t count, size_t stride, size_t prefix) {
+	if (prefix > (size_t)PTRDIFF_MAX || (stride && count > ((size_t)PTRDIFF_MAX - prefix) / stride)) clothRtArrayCapacityOverflow();
+	return prefix + count * stride;
+}
+
 static size_t descriptorSize (ClothRowLayout layout) {
+	if (!layout.rank) clothRtArrayCapacityOverflow();
 	const bool shared = layout.dimensions && (*layout.dimensions & ClothRowSharedShape);
-	return sizeof(ClothArray) + (layout.rank - 1) * sizeof(Extent) + (shared ? sizeof(void *) : 0);
+	return checkedSpan(layout.rank - 1, sizeof(Extent), sizeof(ClothArray) + (shared ? sizeof(void *) : 0));
 }
 
 // Nullable slots put the descriptor after a tag padded to the descriptor's alignment.
@@ -33,7 +42,7 @@ static size_t rowOffset (ClothRowLayout parent) {
 }
 
 static size_t rowStride (ClothRowLayout parent) {
-	return rowOffset(parent) + descriptorSize(childLayout(parent));
+	return checkedSpan(1, descriptorSize(childLayout(parent)), rowOffset(parent));
 }
 
 static bool present (const unsigned char *slot, size_t offset) {
@@ -93,6 +102,8 @@ static void inheritRows (void *descriptor, ClothRowLayout layout, size_t first, 
 	if (layout.rank <= 2) return;
 	const ClothArray array  = header(descriptor, layout);
 	const size_t     offset = rowOffset(layout), stride = rowStride(layout);
+	checkedSpan(array.length, stride, 0);
+	if (first > array.length || count > array.length - first) clothRtArrayIndexOutOfBounds();
 	for (size_t i = first; i < first + count; ++i) {
 		unsigned char *slot = array.data + i * stride;
 		if (present(slot, offset)) inheritShape(slot + offset, sourceExtents(descriptor) + 1, childLayout(layout));
@@ -111,6 +122,7 @@ static void releaseChildren (ClothArray array, ClothRowLayout layout) {
 	}
 	const ClothRowLayout child  = childLayout(layout);
 	const size_t         offset = rowOffset(layout), stride = rowStride(layout);
+	checkedSpan(array.length, stride, 0);
 	for (size_t i = 0; i < array.length; ++i) {
 		unsigned char *slot = array.data + i * stride;
 		if (present(slot, offset)) clothRtRowsReleaseLayout(slot + offset, &child);
@@ -170,12 +182,12 @@ void clothRtRowsAssignLayout (void *destination, const void *source, const Cloth
 // A fixed array value carries rows inline. Its tag is padded to the leaf
 // alignment, while a tag in a growable buffer is padded to pointer alignment.
 static size_t flatElementSize (const Extent *shape, ClothRowLayout layout, const ClothCellValueLayout *values) {
-	if (layout.rank == 1) return values->stride;
+	if (layout.rank == 1) return checkedSpan(1, values->stride, 0);
 	const size_t offset = rowOffset(layout) ? values->alignment : 0;
+	if (offset && (offset & (offset - 1))) clothRtArrayCapacityOverflow();
 	if (!shape->count) return offset;
 	const size_t stride = flatElementSize(shape + 1, childLayout(layout), values);
-	if (stride > (SIZE_MAX - offset) / shape->count) clothRtArrayCapacityOverflow();
-	return offset + shape->count * stride;
+	return checkedSpan(shape->count, stride, offset);
 }
 
 static void unpackFlat (void *destination, const unsigned char *source, size_t count, const Extent *shape, ClothRowLayout layout,
@@ -183,6 +195,7 @@ static void unpackFlat (void *destination, const unsigned char *source, size_t c
 	ClothArray array = { 0 };
 	if (layout.rank == 1) {
 		if (values->store) {
+			checkedSpan(count, values->stride, 0);
 			clothRtArrayReserve(&array, count, layout.stride, layout.alignment);
 			for (size_t i = 0; i < count; ++i) values->store(array.data + i * layout.stride, source + i * values->stride);
 			array.length = count;
@@ -195,6 +208,7 @@ static void unpackFlat (void *destination, const unsigned char *source, size_t c
 		const size_t         offset = rowOffset(layout), stride = rowStride(layout);
 		const size_t         flatOffset = offset ? values->alignment : 0;
 		const size_t         flatStride = count ? flatElementSize(shape, layout, values) : 0;
+		if (count) checkedSpan(count, flatStride, 0);
 		clothRtArrayReserve(&array, count, stride, _Alignof(ClothArray));
 		array.length = count;
 		for (size_t i = 0; i < count; ++i) {
@@ -223,6 +237,8 @@ static void packFlat (unsigned char *destination, const void *source, size_t cou
 	const ClothArray array = header(source, layout);
 	if (array.length != count) clothRtArrayLengthMismatch();
 	if (layout.rank == 1) {
+		checkedSpan(count, values->stride, 0);
+		checkedSpan(count, layout.stride, 0);
 		if (values->load) {
 			for (size_t i = 0; i < count; ++i) values->load(destination + i * values->stride, array.data + i * layout.stride);
 		} else if (count) {
@@ -238,6 +254,8 @@ static void packFlat (unsigned char *destination, const void *source, size_t cou
 	const size_t         offset = rowOffset(layout), stride = rowStride(layout);
 	const size_t         flatOffset = offset ? values->alignment : 0;
 	const size_t         flatStride = count ? flatElementSize(shape, layout, values) : 0;
+	checkedSpan(count, stride, 0);
+	if (count) checkedSpan(count, flatStride, 0);
 	for (size_t i = 0; i < count; ++i) {
 		const unsigned char *slot = array.data + i * stride;
 		if (offset) {
@@ -263,6 +281,7 @@ void clothRtRowsInsertLayout (void *descriptor, size_t index, const void *row, c
 	if (index > array.length) clothRtArrayIndexOutOfBounds();
 	const ClothRowLayout child  = childLayout(*layout);
 	const size_t         offset = rowOffset(*layout), stride = rowStride(*layout);
+	checkedSpan(array.length, stride, 0);
 	const unsigned char *payload = (const unsigned char *)row + offset;
 	const bool           hasRow  = present(row, offset);
 	const bool           changed = hasRow && mergeRowShape(descriptor, payload, child);
@@ -277,11 +296,13 @@ void clothRtRowsInsertLayout (void *descriptor, size_t index, const void *row, c
 }
 
 void clothRtRowsSetLayout (void *descriptor, const size_t *indices, size_t depth, const void *row, const ClothRowLayout *layout) {
+	if (!depth || depth >= layout->rank) clothRtArrayIndexOutOfBounds();
 	const ClothArray array = header(descriptor, *layout);
 	const size_t     index = indices[0];
 	if (index >= array.length) clothRtArrayIndexOutOfBounds();
 	const ClothRowLayout child  = childLayout(*layout);
 	const size_t         offset = rowOffset(*layout), stride = rowStride(*layout);
+	checkedSpan(array.length, stride, 0);
 	unsigned char       *slot = array.data + index * stride;
 	if (depth > 1) {
 		if (!present(slot, offset)) clothRtArrayIndexOutOfBounds();

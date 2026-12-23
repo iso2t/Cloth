@@ -5,6 +5,7 @@
 
 #include <cloth/array.h>
 #include <cloth/object.h>
+#include <runtime.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -190,8 +191,10 @@ void clothRtObjectResource (const uint64_t handle, const ClothResourceOperation 
 
 static void *allocateBlock (struct Backing **blocks, size_t bytes, const size_t alignment) {
 	if (!bytes) bytes = 1;
-	if (!alignment || alignment & alignment - 1 || alignment - 1 > SIZE_MAX - sizeof(struct Backing) ||
-	    bytes > SIZE_MAX - sizeof(struct Backing) - (alignment - 1))
+	// The payload and its alignment padding must remain within the range
+	// that C pointer subtraction and LLVM field offsets can address.
+	if (!alignment || alignment & alignment - 1 || alignment - 1 > (size_t)PTRDIFF_MAX - sizeof(struct Backing) ||
+	    bytes > (size_t)PTRDIFF_MAX - sizeof(struct Backing) - (alignment - 1))
 		failLocked("class storage exceeds addressable memory");
 	struct Backing *block = calloc(1, sizeof(*block) + bytes + alignment - 1);
 	if (!block) failLocked("unable to allocate class storage");
@@ -207,7 +210,7 @@ static uint32_t reserveSlot (void) {
 		freeHead             = slots[index - 1].nextFree;
 		return index;
 	}
-	const size_t limit = SIZE_MAX / sizeof(*slots) < UINT32_MAX ? SIZE_MAX / sizeof(*slots) : UINT32_MAX;
+	const size_t limit = (size_t)PTRDIFF_MAX / sizeof(*slots) < UINT32_MAX ? (size_t)PTRDIFF_MAX / sizeof(*slots) : UINT32_MAX;
 	if (count == limit) failLocked("object identity space exhausted");
 	if (count == capacity) {
 		const size_t       next  = !capacity ? 16 : capacity > limit / 2 ? limit : capacity * 2;
@@ -345,7 +348,7 @@ uint8_t clothRtObjectIs (const uint64_t handle, const void *type, const uint8_t 
 static uint64_t boxNumber (const ClothNumberType *type, ClothNumberLess less, const void *value, const uint8_t present) {
 	if (!present) return 0;
 	lockRegistry();
-	if (type->bytes > SIZE_MAX - sizeof(struct NumberBox)) failLocked("numeric value exceeds addressable memory");
+	if (type->bytes > (size_t)PTRDIFF_MAX - sizeof(struct NumberBox)) failLocked("numeric value exceeds addressable memory");
 	const unsigned char *bytes = value;
 	uint32_t             hash  = (uint32_t)(uintptr_t)type->views[0];
 	for (size_t i = 0; i < type->bytes; ++i) hash = (hash ^ bytes[i]) * UINT32_C(16777619);
@@ -870,6 +873,8 @@ void clothRtObjectShift (void *storage, ClothMembers visit, uintptr_t old, size_
 	const ClothArray *array  = storage;
 	unsigned char    *data   = array->data;
 	const size_t      length = array->length;
+	if (!stride || length > (size_t)PTRDIFF_MAX / stride || old > UINTPTR_MAX - length * stride) clothRtArrayCapacityOverflow();
+	if (removed && index > length) clothRtArrayIndexOutOfBounds();
 	lockRegistry();
 	if (removed) {
 		moveMembers(visit, removed, old + index * stride, stride);

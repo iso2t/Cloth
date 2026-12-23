@@ -17,7 +17,7 @@ using Frontend: CheckedProgram, FloatValue, Operator;
 using c_interop: compileInterop;
 using function_abi: FunctionRef, declare, call, typeRefs, valueRefs;
 using llvm.core: Handles;
-using api: generateBuffer, bufferData, bufferSize, releaseBuffer, structFits;
+using api: generateBuffer, bufferData, bufferSize, releaseBuffer, structFits, storageFits;
 using api: enumElement, constantTable, namedStorage, storageLayout, structOffset, typeTag, viewList, dispatchTable, stateTag, stateEntry, finishTable, buildIndirect;
 using std::strings;
 using value_types: Scalar, TypeRef, ValueRef, scalarType;
@@ -197,7 +197,8 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     }
 
     pub mt<ValueRef> objectLayout(TypeRef storage, bool alignment, bool payload ?: false) =
-        checkedValue(if (valid() && storage.belongsTo(h.context)) storageLayout(h.module, storage.handle, alignment, payload) else 0,
+        checkedValue(if (valid() && storage.belongsTo(h.context) && storageFits(h.module, storage.handle))
+                     storageLayout(h.module, storage.handle, alignment, payload) else 0,
                      "Invalid target object layout");
 
     pub mt<ValueRef> objectTag(string name) =

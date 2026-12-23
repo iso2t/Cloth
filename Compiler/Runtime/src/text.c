@@ -36,7 +36,7 @@ static void referenceStorage (ClothTextOwner *owner, int32_t change) {
 
 static ClothText copyBytes (const unsigned char *data, const size_t length) {
 	if (!length) return (ClothText){ 0 };
-	if (length > SIZE_MAX - sizeof(struct TextStorage)) clothRtError("text exceeds addressable memory");
+	if (length > (size_t)PTRDIFF_MAX - sizeof(struct TextStorage)) clothRtError("text exceeds addressable memory");
 	struct TextStorage *storage = malloc(sizeof(*storage) + length);
 	if (!storage) clothRtError("unable to allocate text");
 	storage->owner.reference = referenceStorage;
@@ -429,7 +429,10 @@ static size_t radixDigits (unsigned char *digits, size_t pos, unsigned char *mag
 
 void clothRtTextInteger (ClothText *out, const unsigned char *bits, const uint32_t width, const uint8_t isSigned, const int32_t radix) {
 	if (radix < 2 || radix > 36) clothRtError("integer radix must be between 2 and 36");
-	const size_t   bytes     = (width + 7u) / 8u;
+	// Match the compiler's numeric width limit before rounding the bit
+	// count or adding space for the sign and terminating digit.
+	if (!width || width > 65536) clothRtError("invalid numeric width");
+	const size_t   bytes     = ((size_t)width + 7) / 8;
 	unsigned char *magnitude = malloc(bytes), *digits = malloc((size_t)width + 1);
 	if (!magnitude || !digits) clothRtError("unable to format integer");
 	const unsigned negative = isSigned && bits[(width - 1) / 8] & (1u << ((width - 1) % 8));

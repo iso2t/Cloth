@@ -31,6 +31,37 @@ interop<C> {
     #include <stdlib.h>
     #include <string.h>
 
+    // LLVM reports layout sizes as 64-bit values even for a 32-bit target.
+    // Validate nested arrays and fields before narrowing a size to usize or
+    // using it as a pointer offset. This also catches wrapped LLVM layouts.
+    static bool addressableType(LLVMTargetDataRef data, LLVMTypeRef type) {
+        if (!LLVMTypeIsSized(type)) return false;
+        unsigned pointerBytes = LLVMPointerSize(data);
+        uint64_t limit = pointerBytes == 4 ? INT32_MAX : pointerBytes == 8 ? INT64_MAX : 0;
+        if (!limit) return false;
+        uint64_t size = LLVMABISizeOfType(data, type), alignment = LLVMABIAlignmentOfType(data, type);
+        if (!alignment || alignment > limit || size > limit) return false;
+        if (LLVMGetTypeKind(type) == LLVMArrayTypeKind) {
+            LLVMTypeRef element = LLVMGetElementType(type);
+            uint64_t count = LLVMGetArrayLength2(type);
+            if (!addressableType(data, element)) return false;
+            uint64_t stride = LLVMABISizeOfType(data, element);
+            if (count && stride > limit / count) return false;
+            if (size < count * stride) return false;
+        } else if (LLVMGetTypeKind(type) == LLVMStructTypeKind) {
+            uint64_t end = 0;
+            for (unsigned i = 0, count = LLVMCountStructElementTypes(type); i < count; ++i) {
+                LLVMTypeRef field = LLVMStructGetTypeAtIndex(type, i);
+                if (!addressableType(data, field)) return false;
+                uint64_t offset = LLVMOffsetOfElement(data, type, i), bytes = LLVMABISizeOfType(data, field);
+                if (offset < end || offset > limit || bytes > limit - offset) return false;
+                end = offset + bytes;
+            }
+            if (end > size) return false;
+        }
+        return true;
+    }
+
     static LLVMValueRef currentFunction(LLVMBuilderRef builder) {
         LLVMBasicBlockRef block = LLVMGetInsertBlock(builder);
         if (!block || LLVMGetBasicBlockTerminator(block)) return NULL;
@@ -149,6 +180,10 @@ pub fn releaseBuffer(usize handle, bool ir) = interop<C> {
 pub fn<usize> namedStorage(usize context, string name, usize refs, usize count) =
     classStorage(context, std::encodeUtf8("cloth.object." + name + "\0"), refs, count);
 pub fn<usize> storageLayout(usize module, usize type, bool alignment, bool payload) = layoutConstant(module, type, alignment, payload);
+pub fn<bool> storageFits(usize module, usize type) = interop<C> {
+    LLVMModuleRef m = (LLVMModuleRef)module;
+    return m && type && addressableType(LLVMGetModuleDataLayout(m), (LLVMTypeRef)type);
+};
 // After validating each field, check LLVM's actual layout including
 // hidden shape fields and padding. A wrapped offset or final size can
 // otherwise make an oversized struct look small on a 64-bit target.
@@ -284,7 +319,8 @@ pub fn<usize> buildAlloca(usize builder, usize type, bool initialize ?: false, b
 fn<usize> allocateSlot(usize builder, usize type, bool initialize, bool atEntry) = interop<C> {
     LLVMBuilderRef b = (LLVMBuilderRef)builder;
     LLVMValueRef fn = currentFunction(b);
-    if (!fn || LLVMGetTypeKind((LLVMTypeRef)type) == LLVMVoidTypeKind) return 0;
+    if (!fn || LLVMGetTypeKind((LLVMTypeRef)type) == LLVMVoidTypeKind ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), (LLVMTypeRef)type)) return 0;
     LLVMBasicBlockRef site = LLVMGetInsertBlock(b);
     LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(fn);
     LLVMValueRef first = LLVMGetFirstInstruction(entry);
@@ -298,7 +334,9 @@ fn<usize> allocateSlot(usize builder, usize type, bool initialize, bool atEntry)
 
 pub fn<bool> buildStore(usize builder, usize value, usize slot) = interop<C> {
     LLVMValueRef addr = (LLVMValueRef)slot;
-    if (!currentFunction((LLVMBuilderRef)builder) || slotType(addr) != LLVMTypeOf((LLVMValueRef)value)) return false;
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || slotType(addr) != LLVMTypeOf((LLVMValueRef)value) ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), slotType(addr))) return false;
     LLVMBuildStore((LLVMBuilderRef)builder, (LLVMValueRef)value, addr);
     return true;
 };
@@ -306,7 +344,8 @@ pub fn<bool> buildStore(usize builder, usize value, usize slot) = interop<C> {
 pub fn<usize> buildLoad(usize builder, usize slot) = interop<C> {
     LLVMValueRef addr = (LLVMValueRef)slot;
     LLVMTypeRef t = slotType(addr);
-    if (!currentFunction((LLVMBuilderRef)builder) || !t) return 0;
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || !t || !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), t)) return 0;
     return (uintptr_t)LLVMBuildLoad2((LLVMBuilderRef)builder, t, addr, "");
 };
 
@@ -674,7 +713,9 @@ pub fn<usize> buildInsert(usize builder, usize aggregate, usize index, usize val
 pub fn<usize> buildFieldAddress(usize builder, usize type, usize base, usize index) = interop<C> {
     LLVMTypeRef t = (LLVMTypeRef)type;
     LLVMValueRef p = (LLVMValueRef)base;
-    if (!currentFunction((LLVMBuilderRef)builder) || LLVMGetTypeKind(t) != LLVMStructTypeKind ||
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || LLVMGetTypeKind(t) != LLVMStructTypeKind ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), t) ||
         !componentType(t, index) || LLVMGetTypeKind(LLVMTypeOf(p)) != LLVMPointerTypeKind) return 0;
     return (uintptr_t)LLVMBuildStructGEP2((LLVMBuilderRef)builder, t, p, (unsigned)index, "");
 };
@@ -683,7 +724,9 @@ pub fn<usize> enumElement(usize builder, usize table, usize offset) = interop<C>
     LLVMValueRef global = (LLVMValueRef)table, index = (LLVMValueRef)offset;
     if (!LLVMIsAGlobalVariable(global) || LLVMGetTypeKind(LLVMTypeOf(index)) != LLVMIntegerTypeKind) return 0;
     LLVMTypeRef array = LLVMGlobalGetValueType(global);
-    if (LLVMGetTypeKind(array) != LLVMArrayTypeKind) return 0;
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || LLVMGetTypeKind(array) != LLVMArrayTypeKind ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), array)) return 0;
     LLVMValueRef indices[] = {LLVMConstNull(LLVMTypeOf(index)), index};
     return (uintptr_t)LLVMBuildInBoundsGEP2((LLVMBuilderRef)builder, array, global, indices, 2, "");
 };
@@ -692,7 +735,8 @@ pub fn<usize> buildElementAddress(usize builder, usize type, usize base, usize o
     LLVMTypeRef t = (LLVMTypeRef)type;
     LLVMValueRef p = (LLVMValueRef)base, i = (LLVMValueRef)offset;
     if (!currentFunction((LLVMBuilderRef)builder) || LLVMGetTypeKind(LLVMTypeOf(p)) != LLVMPointerTypeKind ||
-        LLVMGetTypeKind(LLVMTypeOf(i)) != LLVMIntegerTypeKind || !LLVMTypeIsSized(t) ||
+        LLVMGetTypeKind(LLVMTypeOf(i)) != LLVMIntegerTypeKind ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(currentFunction((LLVMBuilderRef)builder))), t) ||
         (!buffer && LLVMGetTypeKind(t) != LLVMArrayTypeKind)) return 0;
     LLVMValueRef indices[] = {LLVMConstNull(LLVMTypeOf(i)), i};
     return (uintptr_t)LLVMBuildGEP2((LLVMBuilderRef)builder, t, p, indices + buffer, buffer ? 1 : 2, "");
@@ -723,7 +767,8 @@ pub fn<usize> buildBackingAddress(usize builder, usize type, usize base, usize r
     LLVMTypeRef t = (LLVMTypeRef)type;
     LLVMValueRef p = (LLVMValueRef)base, *indices = (LLVMValueRef *)refs;
     if (!currentFunction((LLVMBuilderRef)builder) || LLVMGetTypeKind(LLVMTypeOf(p)) != LLVMPointerTypeKind ||
-        !indices || count < 2 || count > UINT32_MAX || !LLVMTypeIsSized(t)) return 0;
+        !indices || count < 2 || count > UINT32_MAX ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(currentFunction((LLVMBuilderRef)builder))), t)) return 0;
     LLVMTypeRef element = t;
     for (size_t i = 0; i < count; ++i) {
         if (LLVMGetTypeKind(LLVMTypeOf(indices[i])) != LLVMIntegerTypeKind) return 0;
@@ -736,8 +781,9 @@ pub fn<usize> buildBackingAddress(usize builder, usize type, usize base, usize r
 
 pub fn<usize> readPointer(usize builder, usize type, usize address, bool unaligned) = interop<C> {
     LLVMValueRef p = (LLVMValueRef)address;
-    if (!currentFunction((LLVMBuilderRef)builder) || LLVMGetTypeKind(LLVMTypeOf(p)) != LLVMPointerTypeKind ||
-        !LLVMTypeIsSized((LLVMTypeRef)type)) return 0;
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || LLVMGetTypeKind(LLVMTypeOf(p)) != LLVMPointerTypeKind ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), (LLVMTypeRef)type)) return 0;
     LLVMValueRef value = LLVMBuildLoad2((LLVMBuilderRef)builder, (LLVMTypeRef)type, p, "");
     if (unaligned) LLVMSetAlignment(value, 1);
     return (uintptr_t)value;
@@ -745,8 +791,10 @@ pub fn<usize> readPointer(usize builder, usize type, usize address, bool unalign
 
 pub fn<bool> writePointer(usize builder, usize type, usize address, usize value) = interop<C> {
     LLVMValueRef p = (LLVMValueRef)address, v = (LLVMValueRef)value;
-    if (!currentFunction((LLVMBuilderRef)builder) || LLVMGetTypeKind(LLVMTypeOf(p)) != LLVMPointerTypeKind ||
-        LLVMTypeOf(v) != (LLVMTypeRef)type || !LLVMTypeIsSized((LLVMTypeRef)type)) return false;
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || LLVMGetTypeKind(LLVMTypeOf(p)) != LLVMPointerTypeKind ||
+        LLVMTypeOf(v) != (LLVMTypeRef)type ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), (LLVMTypeRef)type)) return false;
     LLVMBuildStore((LLVMBuilderRef)builder, v, p);
     return true;
 };
@@ -799,7 +847,7 @@ fn<bool> callArrayRuntime(usize builder, final unsigned int<8>[] name, usize ref
     if (element) {
         LLVMTargetDataRef layout = LLVMGetModuleDataLayout(mod);
         LLVMTypeRef t = (LLVMTypeRef)element, word = LLVMIntPtrTypeInContext(ctx, layout);
-        if (!LLVMTypeIsSized(t)) return false;
+        if (!addressableType(layout, t)) return false;
         args[count++] = LLVMConstInt(word, LLVMABISizeOfType(layout, t), false);
         args[count++] = LLVMConstInt(word, LLVMABIAlignmentOfType(layout, t), false);
     }
@@ -822,7 +870,8 @@ pub fn<usize> buildCellLayout(usize module, usize type, usize first, usize secon
     LLVMModuleRef m = (LLVMModuleRef)module;
     LLVMTypeRef t = (LLVMTypeRef)type;
     LLVMValueRef a = (LLVMValueRef)first, b = (LLVMValueRef)second;
-    if (!m || !t || !LLVMTypeIsSized(t) || !a || !b || LLVMGetGlobalParent(a) != m || LLVMGetGlobalParent(b) != m) return 0;
+    if (!m || !t || !a || !b || LLVMGetGlobalParent(a) != m || LLVMGetGlobalParent(b) != m ||
+        !addressableType(LLVMGetModuleDataLayout(m), t)) return 0;
     LLVMContextRef ctx = LLVMGetModuleContext(m);
     LLVMTargetDataRef layout = LLVMGetModuleDataLayout(m);
     LLVMTypeRef word = LLVMIntPtrTypeInContext(ctx, layout);
@@ -840,7 +889,7 @@ pub fn<usize> buildCellBacking(usize builder, usize owner, usize buffer) = inter
     LLVMBuilderRef b = (LLVMBuilderRef)builder;
     LLVMValueRef fn = currentFunction(b), slot = (LLVMValueRef)owner;
     LLVMTypeRef t = (LLVMTypeRef)buffer;
-    if (!fn || !slot || !t || !LLVMTypeIsSized(t)) return 0;
+    if (!fn || !slot || !t || !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), t)) return 0;
     LLVMModuleRef m = LLVMGetGlobalParent(fn);
     LLVMTargetDataRef layout = LLVMGetModuleDataLayout(m);
     LLVMTypeRef ptr = LLVMTypeOf(slot), word = LLVMIntPtrTypeInContext(LLVMGetModuleContext(m), layout);
@@ -870,7 +919,7 @@ pub fn<bool> buildCellsCall(usize builder, string operation, usize refs, usize c
 pub fn<usize> buildRowLayout(usize module, usize rank, usize leaf, usize operations, usize dimensions) = interop<C> {
     LLVMModuleRef m = (LLVMModuleRef)module;
     LLVMTypeRef cell = (LLVMTypeRef)leaf;
-    if (!m || rank < 2 || !cell || !LLVMTypeIsSized(cell)) return 0;
+    if (!m || rank < 2 || !cell || !addressableType(LLVMGetModuleDataLayout(m), cell)) return 0;
     LLVMContextRef ctx = LLVMGetModuleContext(m);
     LLVMTargetDataRef layout = LLVMGetModuleDataLayout(m);
     LLVMTypeRef word = LLVMIntPtrTypeInContext(ctx, layout);

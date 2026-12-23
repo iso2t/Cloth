@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+typedef<struct> Cell { pub int[4294967295][4294967295] values; }
+
+pub fn<int> main() {
+    Cell[] cells = [];
+    cells.reserve(1);
+    return 0;
+}
