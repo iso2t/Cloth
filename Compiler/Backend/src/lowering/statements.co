@@ -19,6 +19,7 @@ using lowering.function: FunctionLowering;
 using lowering.object_value: updateFieldOwner;
 using lowering.index_operators: indexed, updateOperator;
 using lowering.struct_receiver: memberReceiver, pack;
+using lowering.struct_value: fieldRoot;
 using lowering.ranges: rangeLoop;
 using lowering.rectangular: RowWrite, writeRow;
 using lowering.results: resultSource, selectResult;
@@ -51,14 +52,17 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
     bool separate := f.separateResults(types);
     usize start := f.mark();
     bool deferred := bind && f.unit.node(source).kind == NodeKind.DeferredBlock;
+    usize pending := f.pendingMark();
     ValueRef[] values = [];
     ValueRef[] affected = [];
     if (!deferred) {
         def producer := expression(f, source);
-        return |!f.active()|;
+        if (!f.active()) { f.releasePointers(pending); return; }
         for (def i <- 0..types::size) {
             def part := selectResult(f, producer, types::size, i);
-            values.append(snapshot(f, source, types[i], part));
+            def saved := snapshot(f, source, types[i], part);
+            values.append(saved);
+            f.holdPointer(saved, types[i]);
         }
     }
     usize end := f.mark();
@@ -73,7 +77,7 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
         LocalReference? local := f.owner.program.local(f.context, target);
         def type := if (local != null) local.type else f.declaredType(target);
         def value := f.convertValue(resultSource(f, source, index), values[index], types[index], type);
-        return |!f.active()|;
+        if (!f.active()) { f.releasePointers(pending); return; }
         if (separate && f.containsObjects(type)) f.resultOwners(start, end, index, MemberAction.Select);
         if (bind) {
             f.assignObject(target, type, value, source, n.value == Operator.OFinalAssign);
@@ -90,6 +94,7 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
         }
     }
     checkOwners(f, id, affected);
+    f.releasePointers(pending);
 }
 
 // As in readValue, validate the borrow before reloading the address
@@ -121,7 +126,9 @@ fn assign(FunctionLowering f, NodeId id) {
         receive(f, id, bind);
         return;
     }
-    NodeId target := f.unit.child(id, 0);
+    // The descriptor saved by place() belongs to the dereference or
+    // reference-returning call, even when the target is parenthesized.
+    NodeId target := f.unit.ungroup(f.unit.child(id, 0));
     if (!update && f.unit.node(target).kind == NodeKind.Discard) {
         expression(f, f.unit.child(id, 1));
         return;
@@ -172,6 +179,9 @@ fn assign(FunctionLowering f, NodeId id) {
     def dest := destination(f, target, n.value != Operator.OAssign);
     ValueRef slot = dest.place.operand;
     return |!f.active()|;
+    usize pending := f.pendingMark();
+    def root := fieldRoot(f, f.unit.ungroup(target));
+    f.holdDescriptor(f.borrowDescriptor(root));
     def stored := if (local == null) f.declaredType(target) else local.type;
     bool payload := stored.nullable() && (update || n.value != Operator.OAssign);
     def type := if (payload) stored.payload() else stored;
@@ -189,17 +199,17 @@ fn assign(FunctionLowering f, NodeId id) {
             // A binary fallback on a field or element operates on the old
             // value. The right operand can replace the containing storage.
             slot = readAddress(f, target, dest, projected);
-            return |!f.active()|;
+            if (!f.active()) { f.releasePointers(pending); return; }
             def old := f.view(target, readSlot(f, target, stored, slot));
             receiver = if (borrow) pack(f, allocateLocal(f, target, type, old)) else old;
         }
-        return |!f.active()|;
+        if (!f.active()) { f.releasePointers(pending); return; }
         value = updateOperator(f, id, custom, type, receiver);
         value = f.convertValue(target, value, f.owner.program.signature(custom.body).results[0], type);
     } else if (update) {
         def op := updateOperation(n.value);
         slot = readAddress(f, target, dest, projected);
-        return |!f.active()|;
+        if (!f.active()) { f.releasePointers(pending); return; }
         def old := f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
         value = operation(f, id, op, type, if (payload) f.module.extract(old, 1) else old, unitValue(f, id, type), type);
     } else if (n.value == Operator.OAssign) {
@@ -216,7 +226,7 @@ fn assign(FunctionLowering f, NodeId id) {
             // Resolving a class field just validated its handle. The
             // store checks it again after the right operand runs.
             slot = readAddress(f, target, dest, projected);
-            return |!f.active()|;
+            if (!f.active()) { f.releasePointers(pending); return; }
             value = f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
         }
         value = f.module.extract(value, 1) |payload|;
@@ -227,13 +237,14 @@ fn assign(FunctionLowering f, NodeId id) {
         if (type.name == Keyword.KString && n.value == Operator.OPlusEqual) value = joinText(f, id, [value, right]);
         else value = operation(f, id, op, type, value, right, f.typeOf(source));
     }
-    return |!f.active()|;
+    if (!f.active()) { f.releasePointers(pending); return; }
     value = f.convertValue(target, value, type, stored) |payload|;
     RowWrite? path = dest.row;
     if (!update && path != null) {
         path.place = refresh(f, dest) |dest.path::size != 0|;
         writeRow(f, target, path, value);
         mutated(f, target);
+        f.releasePointers(pending);
         return;
     }
     // Validate the captured owner before resolving the address again.
@@ -245,6 +256,7 @@ fn assign(FunctionLowering f, NodeId id) {
     SlotAddress place := if (!update || projected) refresh(f, dest) else dest.place;
     store(f, target, stored, place, value, transfer);
     mutated(f, target);
+    f.releasePointers(pending);
 }
 
 // Return whether the current insertion point still needs a terminator.
@@ -260,8 +272,8 @@ pub fn<bool> statement(FunctionLowering f, NodeId id) {
     n.kind... {
         when |(.IfStatement, .LoopGuard, .JumpGuard, .StateGuard, .AssignmentGuard) = conditional(f, id, false);
         when |(.WhileStatement, .DoWhileStatement, .ForStatement) = {
-            // Borrow sites in conditions, step expressions and deferred reads
-            // can repeat even when no break/continue target has been installed.
+            // The borrow site can run in a condition, body or step.
+            usize locals := f.bindingMark();
             f.loopDepth++;
             if (n.kind == NodeKind.ForStatement) {
                 f.unit.child(id, 1)... source {
@@ -271,6 +283,7 @@ pub fn<bool> statement(FunctionLowering f, NodeId id) {
                 }
             } else loop(f, id);
             f.loopDepth--;
+            f.restoreBindings(locals);
         };
         when |(.BreakStatement, .ContinueStatement) = loopJump(f, id);
         when |(.BindingDeclaration, .Assignment, .Update) = assign(f, id);
@@ -287,9 +300,11 @@ pub fn<bool> statement(FunctionLowering f, NodeId id) {
 
 pub fn<bool> block(FunctionLowering f, NodeId id) {
     usize mark := f.mark();
+    usize locals := f.bindingMark();
     for (def i <- 0..f.unit.node(id).childCount) {
         break |!f.active() || !statement(f, f.unit.child(id, i))|;
     }
     f.cleanup(mark);
+    f.restoreBindings(locals);
     return f.active();
 }

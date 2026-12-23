@@ -26,6 +26,19 @@ fn f(int x, final int& v ?: x) {}
 EXPECT: C3146
 fn bad() { int n |0..3| = 2; int& view := n; int& writer = view; }
 
+# Grouping Retains The Destination's Permissions
+EXPECT: OK
+fn set(int* p) { ((*p)) = 40; (*p)++; (*p) += 1; }
+
+EXPECT: C3002
+fn bad(const int* p) { ((*p)) = 42; }
+
+EXPECT: C3002
+fn bad(const int* p) { (*p)++; }
+
+EXPECT: C3002
+fn bad(const int* p) { (*p) += 1; }
+
 # Read Only Pointer References Protect The Slot
 EXPECT: C3146
 fn rebind(int*& slot) {}

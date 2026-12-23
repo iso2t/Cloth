@@ -43,6 +43,7 @@ pub fn<OutputBuffer?> emitBuffer(usize machine, usize module, bool ir, bool asse
 }
 
 pub typedef<enum> EmitKind { pub LlvmIr, pub Assembly, pub Object; }
+pub typedef<struct> RecordIndex { pub usize count, pub ValueRef index; }
 pub typedef<struct> BlockRef {
     pub usize context, pub usize handle;
     pub mt<bool> belongsTo(usize owner) = handle != 0 && context == owner;
@@ -261,9 +262,17 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         checkedValue(if (valid() && data.belongsTo(h.context)) buildPointerWord(h.builder, data.handle) else 0,
                      "Expected a buffer address");
 
-    pub mt<ValueRef> borrowArray(ValueRef owner, ValueRef permission, ValueRef data) {
+    // A borrow and each of its parent and invariant links use the
+    // same index in their respective frame-local tables.
+    pub mt<ValueRef> recordSlot(TypeRef type, RecordIndex? choice) {
+        if (choice == null) return allocate(type);
+        def layout := array(type, choice.count);
+        return cell(layout, allocate(layout), choice.index);
+    }
+
+    pub mt<ValueRef> borrowArray(ValueRef owner, ValueRef permission, ValueRef data, RecordIndex? choice ?: null) {
         // Match ClothArrayReceiverBorrow in Compiler/Runtime/include/cloth/array.h.
-        def record := allocate(structure([integer(64), integer(64), integer(sizeBits), pointer(), integer(8)]));
+        def record := recordSlot(structure([integer(64), integer(64), integer(sizeBits), pointer(), integer(8)]), choice);
         bool ok := valid() && owner.belongsTo(h.context) && permission.belongsTo(h.context) && data.belongsTo(h.context);
         return checkedValue(if (ok) buildArrayBorrow(h.builder, record.handle, owner.handle, permission.handle, data.handle)
                             else 0, "Invalid array receiver borrow");

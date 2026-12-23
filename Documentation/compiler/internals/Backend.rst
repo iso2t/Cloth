@@ -538,20 +538,25 @@ Otherwise the word points to a function-local record containing the slot
 address. Programs that borrow object fields also carry the owner handle
 and permission to access a field during destruction. Growable array
 element borrows carry the buffer's integer address and borrow generation.
-The runtime retires that generation when a structural change invalidates
-the cells. Checking
-the recorded pair before access also detects reuse of the same allocation
-address. A fixed-size local array keeps its cells in place. A borrow site
-outside repeated control flow needs one record in the function's entry
-block, even when both indices in ``rows[i].cells[j]`` are computed.
-When a loop can revisit the site with different indices, the local slot,
-field declarations, and literal indices identify a record table.
-Address selection returns the bounds-checked indices in outer-to-inner
-order. Borrow lowering uses them to select the record for each captured cell,
-so pointers saved on earlier iterations still reach their original cells.
+Each enclosing growable buffer has its own record in the borrow's owner
+chain. The runtime retires a generation when a structural change
+invalidates its cells. Checking the recorded pairs before access also
+detects reuse of an allocation address. A fixed-size local array keeps
+its cells in place.
+
+A borrow site outside repeated control flow uses one record in the
+function's entry block. Within a loop, the site reserves enough stack
+records for the pointer bindings and values currently being evaluated,
+plus one free record. It selects a record that no saved pointer names.
+Each nested owner or invariant link uses the same selected index in its
+own table. The record remains intact while an earlier call argument or
+assignment destination is in use, even if a later expression redirects
+the pointer binding. Stack usage is bounded by the borrow sites,
+pointers in scope and nesting of expressions. Repeated iterations
+use these same records.
 See `borrow record construction <../../../Compiler/Backend/src/lowering/storage_borrows.co>`_,
 the `single-record IR test <../../../Compiler/Tests/Frontend/Driver/fixed-array-borrow-record.co>`_,
-and the `fixed-array borrow test <../../../Compiler/Tests/Frontend/Driver/fixed-array-borrows.test>`_.
+and the `reference invalidation tests <../../../Compiler/Tests/Frontend/Driver/reference-invalidation.test>`_.
 
 A native interface with borrowed parameters uses the full version 3
 record. It includes pointers to a numeric binding's range and the

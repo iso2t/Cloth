@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::memory;
+
+typedef<struct> Row { pub int[] cells; }
+typedef<class> Box(pub def<Row[]> rows, bool ready) {
+    pub Box(Row[] rows) : (rows, true) {}
+}
+typedef<class> ValueBox(pub def<int> value, bool ready) {
+    pub ValueBox(int n) : (n, true) {}
+}
+
+fn<int> grow(Box box) { box.rows.reserve(64); return 42; }
+fn<int> set(int& cell, int n) { cell = n; return cell; }
+fn destroy(Box box) {}
+
+fn<int> savedAcrossIterations(bool expire) {
+    ValueBox[] boxes = [ValueBox::new(42), ValueBox::new(7)];
+    int* first = &boxes[0].value;
+    int* second = &boxes[1].value;
+    for (int i <- 0..2) {
+        int** output = if (i == 0) &first else &second;
+        *output = &boxes[i].value;
+    }
+    if (expire) {
+        boxes.removeAt(0);
+        ValueBox replacement := ValueBox::new(99);
+        return *first;
+    }
+    return *first;
+}
+
+fn<int> savedAcrossDeferredReads() {
+    int[] items = [42, 7];
+    int i = 0;
+    int* first = &items[0];
+    int* second = &items[1];
+    void update := {
+        int* selected = &items[i];
+        if (i == 0) first = selected;
+        else second = selected;
+        i++;
+    };
+    update;
+    update;
+    return *first;
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size == 0) {
+        if (savedAcrossIterations(false) != 42 || savedAcrossDeferredReads() != 42) return 1;
+        Row[] rows = [{[42]}];
+        rows.reserve(4);
+        int* saved = &rows[0].cells[0];
+        rows.append({[7]});
+        for (int i <- 0..2) {
+            int* selected = &rows[i].cells[0];
+            if (i == 0) saved = selected;
+        }
+        return *saved;
+    }
+    if (args[0] == "outer") {
+        Row[] rows = [{[42]}];
+        int* saved = &rows[0].cells[0];
+        rows.reserve(64);
+        return *saved;
+    }
+    if (args[0] == "later") {
+        Box box := Box::new([{[1]}]);
+        return set(box.rows[0].cells[0], grow(box));
+    }
+    if (args[0] == "rhs") {
+        Row[] rows = [{[1]}];
+        int& selected = rows[0].cells[0];
+        selected = if (true) { rows.reserve(64); 42; } else 0;
+        return selected;
+    }
+    if (args[0] == "inner") {
+        Row[] rows = [{[42]}];
+        int* saved = &rows[0].cells[0];
+        rows[0].cells.reserve(64);
+        return *saved;
+    }
+    if (args[0] == "owner") {
+        Box box := Box::new([{[42]}]);
+        int* saved = &box.rows[0].cells[0];
+        destroy(std::move(box));
+        return *saved;
+    }
+    if (args[0] == "replace") {
+        Row[] rows = [{[42]}];
+        int* saved = &rows[0].cells[0];
+        rows = [{[7]}];
+        return *saved;
+    }
+    if (args[0] == "recycle") return savedAcrossIterations(true);
+    int[] items = [42];
+    int* saved = &items[0];
+    for (int i <- 0..2) {
+        int* selected = &items[0];
+        if (i == 0) {
+            saved = selected;
+            items.clear();
+            items.append(7);
+        }
+    }
+    return *saved;
+}

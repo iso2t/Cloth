@@ -221,6 +221,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     if (object && tracked && !scoped && !known && f.unit.node(id).kind != NodeKind.ProviderExpression)
         objectData(f, args[0], direct);
     usize before := f.effects;
+    usize pending := f.pendingMark();
     for (def i <- 0..count) args.append({0, 0});
     // Evaluate written arguments in source order and pass them in the
     // checked order. A single array can bind a variadic parameter directly.
@@ -238,7 +239,8 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         def type := parameter.boundType();
         if (type.reference()) {
             args[slot + offset] = f.referenceArgument(arg);
-            return {0, 0} |!f.active()|;
+            if (!f.active()) { f.releasePointers(pending); return {0, 0}; }
+            f.holdPointer(args[slot + offset], type);
             continue;
         }
         bool slotArgument := bySlot && f.owner.program.isAggregate(type);
@@ -253,7 +255,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
             value = f.convertValue(id, arrayValue(f, id, fixed, items, target.formatParts), fixed, type);
         } else if (slotArgument || aggregate) value, transfer = f.lowerOwned(arg, type);
         else value = f.lowerAs(arg, type);
-        return {0, 0} |!f.active()|;
+        if (!f.active()) { f.releasePointers(pending); return {0, 0}; }
         ValueRef forwarded = {0, 0};
         if (receive && delegation && transfer == Transfer.Copy && f.containsObjects(type)) forwarded = f.delegateOwner(arg, type, value);
         if (receive && f.owner.program.isObject(type.payload())) {
@@ -268,6 +270,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
             args[slot + offset] = copy;
             instances.append(pendingOwner);
         } else args[slot + offset] = snapshot(f, arg, type, value);
+        f.holdPointer(args[slot + offset], type);
     }
     // Defaults see earlier parameters, including earlier defaults.
     for (def i <- 0..count) |args[i + offset].handle == 0| {
@@ -277,10 +280,11 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
             def fixed := p.type.withOuterArray(0);
             def value := f.convertValue(id, arrayValue(f, id, fixed, [], target.formatParts), fixed, type);
             args[i + offset] = if (bySlot) argumentSlot(f, id, type, value) else snapshot(f, id, type, value);
+            f.holdPointer(args[i + offset], type);
         } else if (f.owner.program.signature(target.defaults).parameters[i].optional) {
             bool slotPrefix := bySlot && i != 0;
             def helper := f.owner.declare(target.defaults, primitiveType, i, slotPrefix);
-            return {0, 0} |!f.active()|;
+            if (!f.active()) { f.releasePointers(pending); return {0, 0}; }
             ValueRef[] prefix = [];
             for (def j <- 0..i + offset) prefix.append(args[j]);
             def value := f.module.invoke(helper, prefix);
@@ -290,9 +294,12 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
                 def continuation := f.module.block("default.unreachable");
                 f.module.unreachable();
                 f.module.position(continuation);
-                if (construct) return f.module.initial(f.module.integer(64), false);
-                return {0, 0} |signature.results::size == 0|;
-                return f.module.initial(f.owner.resultsType(f.context, id, signature.results), false);
+                ValueRef result = {0, 0};
+                if (construct) result = f.module.initial(f.module.integer(64), false);
+                else if (signature.results::size != 0)
+                    result = f.module.initial(f.owner.resultsType(f.context, id, signature.results), false);
+                f.releasePointers(pending);
+                return result;
             }
             def type := p.boundType();
             def adopted := f.adoptValue(id, type, value);
@@ -305,16 +312,18 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
                 args[i + offset] = copy;
                 instances.append(pendingOwner);
             } else args[i + offset] = adopted;
+            f.holdPointer(args[i + offset], type);
         } else {
             f.fail(id, "Missing a required argument");
+            f.releasePointers(pending);
             return {0, 0};
         }
     }
-    return {0, 0} |!f.active()|;
+    if (!f.active()) { f.releasePointers(pending); return {0, 0}; }
     if (construct) {
         // A terminating argument must leave no partially constructed object.
         def handle := if (f.unit.node(id).kind == NodeKind.NewExpression) createObject(f, id) else f.objectSelf;
-        return {0, 0} |!f.active()|;
+        if (!f.active()) { f.releasePointers(pending); return {0, 0}; }
         args.insert(0, handle);
         passArguments(f, instances, count);
         f.module.invoke(f.owner.declare(target.body), args);
@@ -323,6 +332,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
             if (f.active()) f.bindObject(f.objectSlot(id, true), handle, true);
         }
         f.effects++ |!target.preservesObjects|;
+        f.releasePointers(pending);
         return handle;
     }
     if (object && (scoped || f.owner.program.virtualMethod(target.target))) {
@@ -341,7 +351,9 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         f.effects++;
         if (signature.precondition != 0) guardSite(f, id);
         passArguments(f, instances, count);
-        return f.adopt(id, m.invokeIndirect(result, callee, args));
+        def adopted := f.adopt(id, m.invokeIndirect(result, callee, args));
+        f.releasePointers(pending);
+        return adopted;
     }
     if (object) {
         if (tracked && (!known || f.effects != before)) {
@@ -357,7 +369,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         checkReceiver(f, args[0]);
         function = f.owner.declare(target.body, bySlot = bySlot);
     }
-    return {0, 0} |!f.active()|;
+    if (!f.active()) { f.releasePointers(pending); return {0, 0}; }
     bool exits := !f.owner.program.expression(f.context, id).fallsThrough;
     if (exits && f.owner.program.table.file(f.owner.program.table.get(target.target).file).standard && args::size != 0)
         reportExit(f, id, args[0]);
@@ -371,7 +383,10 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     if (indirectSite) f.module.runtime("precondition_site", f.module.pointer(), [f.module.initial(f.module.pointer())]);
     if (exits) {
         f.module.unreachable();
+        f.releasePointers(pending);
         return {0, 0};
     }
-    return f.adopt(id, result);
+    def adopted := f.adopt(id, result);
+    f.releasePointers(pending);
+    return adopted;
 }

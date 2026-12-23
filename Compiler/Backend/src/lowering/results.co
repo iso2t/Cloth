@@ -33,19 +33,24 @@ pub fn<NodeId> resultSource(FunctionLowering f, NodeId id, usize index) =
 pub fn<ValueRef> resultList(FunctionLowering f, NodeId id) {
     ValueRef[] values = [];
     ResolvedType[] types = [];
+    usize pending := f.pendingMark();
     bool separate := f.separateResults(f.owner.program.expression(f.context, id).results);
     for (def i <- 0..f.unit.node(id).childCount) {
         NodeId item := f.unit.child(id, i);
         usize start := f.mark();
         def value := expression(f, item);
-        return {0, 0} |!f.active()|;
+        if (!f.active()) { f.releasePointers(pending); return {0, 0}; }
         // A later operand can change storage used by an earlier one.
         def type := f.typeOf(item);
         types.append(type);
         if (separate && f.containsObjects(type)) f.resultOwners(start, f.mark(), i, MemberAction.Reserve);
-        values.append(snapshot(f, item, type, value));
+        def saved := snapshot(f, item, type, value);
+        values.append(saved);
+        f.holdPointer(saved, type);
     }
-    return packResults(f, id, types, values);
+    def result := packResults(f, id, types, values);
+    f.releasePointers(pending);
+    return result;
 }
 
 // Evaluate the producer once, then apply each destination's conversion.

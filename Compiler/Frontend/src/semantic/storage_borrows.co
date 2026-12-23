@@ -10,9 +10,9 @@ using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, sameType, valueType;
 using token.token: Keyword, Operator;
 
-pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
+pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true, bool innerBuffer ?: false) {
     def n := b.node(id);
-    if (n.kind == NodeKind.GroupExpression) return storage(b, b.child(id, 0), record, write);
+    if (n.kind == NodeKind.GroupExpression) return storage(b, b.child(id, 0), record, write, innerBuffer);
     if (n.kind == NodeKind.NameExpression) {
         if (n.value == Keyword.KSelf && b.program.isStruct(b.program.expression(b.body, id).first())) {
             if (record) {
@@ -61,9 +61,13 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
         def type := b.program.expression(b.body, base).first();
         return false, false |n.kind == NodeKind.IndexExpression, !type.array()|;
         b.program.objectBorrows = true |record, b.program.isObject(b.program.expression(b.body, id).first().payload())|;
-        b.program.arrayBorrows = true |record, type.dynamicArray()|;
+        // Only the innermost generation fits in the descriptor. Enclosing
+        // buffers use the same owner chain as a struct method receiver.
+        bool buffer := n.kind == NodeKind.IndexExpression && type.dynamicArray();
+        b.program.arrayBorrows = true |record, buffer|;
+        b.program.objectBorrows = true |record, buffer, innerBuffer|;
         return true, true |b.program.isObject(type)|;
-        return storage(b, base, record, write);
+        return storage(b, base, record, write, innerBuffer || buffer);
     }
     CallTarget? call := b.program.callTarget(b.body, id);
     if (call != null) {

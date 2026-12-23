@@ -48,7 +48,6 @@ typedef<struct> Binding {
 pub typedef<struct> ObjectAccess {
     pub NodeId field, pub ValueRef handle, pub bool direct, pub bool live, pub usize effects;
 }
-typedef<struct> BorrowRecords { pub ValueRef root, pub string path, pub ValueRef records; }
 typedef<struct> ScopeOwner {
     pub ValueRef slot, pub bool temporary, pub FunctionRef dispose, pub TypeRef taggedArray;
     pub NodeId? instance, pub ValueRef visit, pub TypeRef clear, pub ValueRef result;
@@ -63,12 +62,12 @@ pub typedef<struct> LoopBlocks { pub BlockRef next, pub BlockRef exit, pub usize
 pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize context,
                                           pub SourceUnit unit, pub LoweredModule module) {
     def<Binding[]> bindings = [];
+    def<ValueRef[]> pendingPointers = [];
     def<bool> inDefault = false;
     pub def<bool> constantPayload = false;
     // An indirect assignment captures its target before the right hand side.
     def<Binding[]> indirect = [];
     def<ScopeOwner[]> owners = [];
-    def<BorrowRecords[]> fixedBorrows = [];
     def<ConstrainedSlot[]> constrained = [];
     def<ResultExit?> deferredExit = null;
     pub def<LoopBlocks[]> loops = [];
@@ -812,11 +811,9 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def exit := resultExit(self, lazy.block, types, module.block("deferred.end"));
         return {0, 0} |!valid()|;
         ResultExit? outer := deferredExit;
-        usize start := bindings::size;
         deferredExit = exit;
         block(self, lazy.block);
         deferredExit = outer;
-        while (bindings::size > start) bindings.removeAt(bindings::size - 1);
         return {0, 0} |!valid()|;
         if (types::size == 0 && active()) module.jump(exit.end);
         module.position(exit.end);
@@ -846,15 +843,55 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         return captureAddress(self, id);
     }
 
-    // Dynamic coordinates of the same physical slot share a descriptor
-    // array. A deferred expansion has a different slot even at the same site.
-    pub mt<ValueRef> fixedRecords(ValueRef root, string path, TypeRef type) {
-        if (root.handle == 0) return module.allocate(type);
-        for (def item <- fixedBorrows) |item.root.handle == root.handle, item.path == path|
-            return item.records;
-        def records := module.allocate(type);
-        fixedBorrows.append({root, path, records});
-        return records;
+    pub mt<usize> bindingMark() = bindings::size;
+    pub mt restoreBindings(usize start) {
+        while (bindings::size > start) bindings.removeAt(bindings::size - 1);
+    }
+
+    // Read the pointer bindings at the borrow site. A deferred read can
+    // revisit that site before the loop reaches its next header.
+    pub mt<ValueRef[]> livePointers() {
+        ValueRef[] pointers = [];
+        for (def item <- bindings) |item.borrow == null, item.deferred == null| {
+            LocalReference? local := owner.program.local(context, item.declaration);
+            continue |local == null || !local.type.payload().pointer()|;
+            def value := if (item.direct) item.value else module.load(item.value);
+            if (local.type.nullable()) {
+                def present := module.compare(Operator.ONotEqual, module.extract(value, 0), module.constant(module.integer(8), 0), false);
+                pointers.append(module.select(present, module.extract(value, 1), module.initial(module.pointer())));
+            } else pointers.append(value);
+        }
+        for (def slot <- pendingPointers) pointers.append(module.load(slot));
+        return pointers;
+    }
+
+    pub mt<usize> pendingMark() = pendingPointers::size;
+
+    pub mt holdDescriptor(ValueRef pointer) {
+        return |!active() || pointer.handle == 0
+                || (!owner.program.arrayBorrows && !owner.program.objectBorrows && !owner.program.constraintBorrows)|;
+        def slot := module.allocate(module.pointer(), true);
+        module.store(pointer, slot);
+        pendingPointers.append(slot);
+    }
+
+    pub mt holdPointer(ValueRef value, ResolvedType type) {
+        return |!active() || (!owner.program.arrayBorrows && !owner.program.objectBorrows && !owner.program.constraintBorrows)
+                || !type.borrowed()|;
+        def m := module;
+        ValueRef pointer = value;
+        if (type.nullable()) {
+            def present := m.compare(Operator.ONotEqual, m.extract(value, 0), m.constant(m.integer(8), 0), false);
+            pointer = m.select(present, m.extract(value, 1), m.initial(m.pointer()));
+        }
+        holdDescriptor(pointer);
+    }
+
+    pub mt releasePointers(usize mark) {
+        while (pendingPointers::size > mark) {
+            def slot := pendingPointers.removeAt(pendingPointers::size - 1);
+            if (active()) module.store(module.initial(module.pointer()), slot);
+        }
     }
 
     pub mt<ValueRef> localAddress(NodeId id) {

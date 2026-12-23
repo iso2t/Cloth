@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// No classes or native imports. Nested buffers alone need an owner chain.
+typedef<struct> Row { pub int[] cells; }
+typedef<struct> Page { pub Row[] rows; }
+
+fn set(int& cell, int n) { cell = n; }
+fn<int&> slot(int& cell) = cell;
+
+pub fn<int> main(string[] args) {
+    Page[] pages = [{[{[40]}, {[7]}]}];
+    pages.reserve(4);
+    pages[0].rows.reserve(4);
+    pages[0].rows[0].cells.reserve(4);
+    int& cell = pages[0].rows[0].cells[0];
+    int* p = &cell;
+    int** chain := &p;
+    if (args::size != 0) {
+        string mode := args[0];
+        if (mode == "outer") { pages.reserve(64); return **chain; }
+        if (mode == "middle") { pages[0].rows.reserve(64); return cell; }
+        if (mode == "inner") { pages[0].rows[0].cells.reserve(64); return *p; }
+        if (mode == "shift") {
+            def saved := &pages[0].rows[1].cells[0];
+            pages[0].rows.removeAt(0);
+            return *saved;
+        }
+        if (mode == "index") {
+            def saved := &pages[0].rows[0].cells[if (true) { pages.reserve(64); 0; } else 0];
+            return 80;
+        }
+        if (mode == "argument")
+            set(pages[0].rows[0].cells[0], if (true) { pages[0].rows.reserve(64); 1; } else 0);
+        if (mode == "rhs") cell += if (true) { pages.reserve(64); 1; } else 0;
+        if (mode == "group") ((**chain)) = if (true) { pages.clear(); 1; } else 0;
+        if (mode == "result") (slot(cell)) += if (true) { pages[0].rows.reserve(64); 1; } else 0;
+        return 81;
+    }
+
+    // No buffer moves. The store still targets the old cell even when
+    // the right operand redirects the pointer used to select it.
+    pages.append({[]});
+    pages[0].rows.append({[8]});
+    pages[0].rows[0].cells.append(9);
+    ((**chain)) = if (true) { p = &pages[0].rows[1].cells[0]; 41; } else 0;
+    (slot(cell))++;
+    if (**chain != 7 || cell != 42) return 82;
+    return pages[0].rows[0].cells[0];
+}

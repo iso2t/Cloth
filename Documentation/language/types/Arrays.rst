@@ -449,6 +449,15 @@ when capacity stays the same. A subsequent access reports
 Take a fresh borrow to access a cell in the changed array. A copy of an
 array has its own cells and can grow independently.
 
+An address into a nested field also depends on each enclosing growable
+array. For example, ``&pages[0].rows[0].cells[0]`` expires if
+``pages``, ``pages[0].rows``, or ``pages[0].rows[0].cells``
+moves, is cleared or replaced, or has an element removed. An insertion
+that shifts existing elements also expires their borrows. This holds
+when the innermost cells remain at the same address. A borrow taken
+during a loop still names its original cell after later iterations
+choose other cells.
+
 An element address can be used in the block where it was captured and
 forwarded to direct calls. The validity check follows the borrow into the
 callee and runs again before a write whose right-hand side could change
