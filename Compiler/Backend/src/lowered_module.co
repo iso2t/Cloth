@@ -15,7 +15,8 @@ using api: openModule, closeModule, verifyIr, emitModule, integerType, wordBuffe
 using Diagnostics: DiagnosticCode, error;
 using Frontend: CheckedProgram, FloatValue, Operator;
 using c_interop: compileInterop;
-using function_abi: FunctionRef, ReferenceBuffer, declare, call;
+using function_abi: FunctionRef, declare, call;
+using native_buffer: NativeBuffer;
 using llvm.core: Handles;
 using api: generateBuffer, bufferData, bufferSize, releaseBuffer, structFits, storageFits;
 using api: enumElement, constantTable, namedStorage, storageLayout, structOffset, typeTag, viewList, dispatchTable, stateTag, stateEntry, finishTable, buildIndirect;
@@ -59,8 +60,8 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
 
     // LLVM consumes the arrays during the call. Dispatch tables and
     // indirect calls each need two distinct arrays at the same time.
-    def<ReferenceBuffer> scratch = ReferenceBuffer::new;
-    def<ReferenceBuffer> secondary = ReferenceBuffer::new;
+    def<NativeBuffer> scratch = NativeBuffer::new;
+    def<NativeBuffer> secondary = NativeBuffer::new;
 
     pub ~LoweredModule { closeModule(h.context, h.machine, h.module, h.builder); }
 
@@ -71,7 +72,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         return emitBuffer(h.machine, h.module, kind == EmitKind.LlvmIr, kind == EmitKind.Assembly);
     }
     pub mt<bool> emit(EmitKind kind, string path) = valid() &&
-        emitModule(h.machine, h.module, path, kind == EmitKind.LlvmIr, kind == EmitKind.Assembly);
+        emitModule(h.machine, h.module, path, kind == EmitKind.LlvmIr, kind == EmitKind.Assembly, scratch.handle());
 
     mt fail(string message) {
         if (valid()) error(DiagnosticCode.UnsupportedLowering.code, message);
@@ -143,7 +144,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     pub mt<TypeRef> pointer() = checkedType(if (valid()) pointerType(h.context) else 0);
     pub mt<TypeRef> textType() = structure([pointer(), scalar(Scalar.Size), pointer()]);
     pub mt<ValueRef> textLiteral(string text) =
-        checkedValue(if (valid()) constText(h.module, text) else 0,
+        checkedValue(if (valid()) constText(h.module, text, scratch.handle()) else 0,
                      "Cannot store string literal in the target address space");
 
     pub mt referenceText(ValueRef owner, bool retain) {
@@ -152,7 +153,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     }
 
     pub mt<bool> linkInterop(CheckedProgram program, final string[] includes, final string[] sources, final FunctionRef[] functions) =
-        valid() && compileInterop(program, triple, includes, sources, h.module, functions);
+        valid() && compileInterop(program, triple, includes, sources, h, functions);
 
     pub mt<string> target() = triple;
 
@@ -163,7 +164,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         if (valid() && type.belongsTo(h.context)) structOffset(h.module, type.handle, index) else 0;
 
     pub mt recordInterfaces(string data) {
-        if (valid() && !writeInterfaces(h.module, data)) fail("Cannot record native interfaces");
+        if (valid() && !writeInterfaces(h.module, data, scratch.handle())) fail("Cannot record native interfaces");
     }
 
     pub mt finishTextIndexing() {
@@ -385,7 +386,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
 
     pub mt<ValueRef> realValue(TypeRef type, FloatValue value) {
         return {0, 0} |!valid() || !type.belongsTo(h.context)|;
-        usize result := if (value.width == 0) foldedReal(type.handle, value.value) else floatPattern(type.handle, value.bits);
+        usize result := if (value.width == 0) foldedReal(type.handle, value.value) else floatPattern(type.handle, value.bits, scratch.handle());
         return checkedValue(result, "Expected a floating-point constant");
     }
 

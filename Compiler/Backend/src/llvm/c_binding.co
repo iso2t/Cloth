@@ -4,9 +4,9 @@ using Frontend: CBinding, CType;
 using api: buildCAdapter;
 
 interop<C> {
+    #include "../native_buffer.h"
     #include <llvm-c/Core.h>
     #include <stdint.h>
-    #include <stdlib.h>
     #include <stdbool.h>
 
     // Cloth stores a Boolean as a byte. The target C ABI may use i1.
@@ -18,22 +18,22 @@ interop<C> {
         return LLVMBuildZExtOrBitCast(builder, value, dest, "");
     }
 
-    static bool callAttributes(LLVMValueRef adapter, LLVMValueRef call, unsigned count) {
+    static bool callAttributes(LLVMValueRef adapter, LLVMValueRef call, unsigned count, uintptr_t scratch) {
         LLVMSetInstructionCallConv(call, LLVMGetFunctionCallConv(adapter));
         for (unsigned i = 0; i <= count; ++i) {
             unsigned n = LLVMGetAttributeCountAtIndex(adapter, i);
             if (!n) continue;
-            LLVMAttributeRef *attrs = calloc(n, sizeof(*attrs));
+            LLVMAttributeRef *attrs = reserveNative(scratch, n, sizeof(*attrs));
             if (!attrs) return false;
             LLVMGetAttributesAtIndex(adapter, i, attrs);
             for (unsigned j = 0; j < n; ++j) LLVMAddCallSiteAttribute(call, i, attrs[j]);
-            free(attrs);
         }
         return true;
     }
 }
 
-pub fn<bool> complete(usize wrapper, final unsigned int<8>[] name, final unsigned int<8>[] kinds, bool flag) = interop<C> {
+pub fn<bool> complete(usize wrapper, final unsigned int<8>[] name, final unsigned int<8>[] kinds, bool flag,
+                      usize insertion, usize scratch) = interop<C> {
     LLVMValueRef fn = (LLVMValueRef)wrapper;
     LLVMModuleRef module = LLVMGetGlobalParent(fn);
     LLVMValueRef adapter = LLVMGetNamedFunction(module, (const char *)name.data);
@@ -42,13 +42,14 @@ pub fn<bool> complete(usize wrapper, final unsigned int<8>[] name, final unsigne
     LLVMTypeRef result = LLVMGetReturnType(LLVMGlobalGetValueType(fn));
     bool returns = LLVMGetTypeKind(result) != LLVMVoidTypeKind;
     unsigned count = LLVMCountParams(adapter);
-    unsigned expected = kinds.size;
+    size_t expected = kinds.size;
     for (size_t i = 0; i < kinds.size; ++i) if (kinds.data[i] == 2) ++expected;
     if (LLVMIsFunctionVarArg(signature) || count != expected ||
         returns != (LLVMGetTypeKind(LLVMGetReturnType(signature)) != LLVMVoidTypeKind)) return false;
-    LLVMValueRef *args = count ? calloc(count, sizeof(*args)) : NULL;
+    LLVMValueRef *args = reserveNative(scratch, count, sizeof(*args));
     if (count && !args) return false;
-    LLVMBuilderRef builder = LLVMCreateBuilderInContext(LLVMGetModuleContext(module));
+    LLVMBuilderRef builder = (LLVMBuilderRef)insertion;
+    LLVMBasicBlockRef saved = LLVMGetInsertBlock(builder);
     LLVMBasicBlockRef block = LLVMGetEntryBasicBlock(fn);
     LLVMInstructionEraseFromParent(LLVMGetBasicBlockTerminator(block));
     LLVMPositionBuilderAtEnd(builder, block);
@@ -71,7 +72,9 @@ pub fn<bool> complete(usize wrapper, final unsigned int<8>[] name, final unsigne
         if (!args[pos++]) goto done;
     }
     LLVMValueRef call = LLVMBuildCall2(builder, signature, adapter, args, count, "");
-    if (!callAttributes(adapter, call, count)) goto done;
+    // The call has consumed its argument list. The same buffer can now
+    // hold each attribute list, even if the next list needs more space.
+    if (!callAttributes(adapter, call, count, scratch)) goto done;
     if (returns) {
         LLVMValueRef value = convert(builder, call, result, flag);
         if (!value) goto done;
@@ -80,12 +83,12 @@ pub fn<bool> complete(usize wrapper, final unsigned int<8>[] name, final unsigne
     LLVMSetLinkage(adapter, LLVMInternalLinkage);
     ok = true;
 done:
-    free(args);
-    LLVMDisposeBuilder(builder);
+    if (saved) LLVMPositionBuilderAtEnd(builder, saved);
+    else LLVMClearInsertionPosition(builder);
     return ok;
 };
 
-pub fn<bool> completeBinding(usize wrapper, string name, CBinding binding) {
+pub fn<bool> completeBinding(usize wrapper, string name, CBinding binding, usize builder, usize scratch) {
     unsigned int<8>[] kinds = [];
     for (def type <- binding.parameters)
         kinds.append(type... {
@@ -93,5 +96,5 @@ pub fn<bool> completeBinding(usize wrapper, string name, CBinding binding) {
             when .Bytes = 2;
             when _ = 0;
         });
-    return buildCAdapter(wrapper, name, kinds, binding.result == CType.Bool);
+    return buildCAdapter(wrapper, name, kinds, binding.result == CType.Bool, builder, scratch);
 }

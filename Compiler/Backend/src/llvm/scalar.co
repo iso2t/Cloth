@@ -163,9 +163,11 @@ interop<C> {
         return LLVMMetadataAsValue(ctx, LLVMMDStringInContext2(ctx, text, strlen(text)));
     }
 
-    static void buildX87Arithmetic(LLVMValueRef fn, LLVMOpcode opcode, const char *operation) {
+    // Lowering appends at the end of the current block. Temporarily
+    // borrow the module builder for the helper body and resume there.
+    static void buildX87Arithmetic(LLVMBuilderRef b, LLVMValueRef fn, LLVMOpcode opcode, const char *operation) {
         LLVMContextRef ctx = LLVMGetTypeContext(LLVMTypeOf(fn));
-        LLVMBuilderRef b = LLVMCreateBuilderInContext(ctx);
+        LLVMBasicBlockRef site = LLVMGetInsertBlock(b);
         LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx, fn, "entry");
         LLVMBasicBlockRef tie = LLVMAppendBasicBlockInContext(ctx, fn, "midpoint");
         LLVMBasicBlockRef done = LLVMAppendBasicBlockInContext(ctx, fn, "rounded");
@@ -196,7 +198,7 @@ interop<C> {
         LLVMTypeRef types[] = {target, extended};
         LLVMValueRef castArgs[] = {directed, dynamic, strict};
         LLVMBuildRet(b, callIntrinsic(b, "llvm.experimental.constrained.fptrunc", types, 2, castArgs, 3));
-        LLVMDisposeBuilder(b);
+        LLVMPositionBuilderAtEnd(b, site);
     }
 
     static LLVMValueRef basicFloat(LLVMBuilderRef b, LLVMOpcode opcode, const char *op, LLVMValueRef x, LLVMValueRef y) {
@@ -213,7 +215,7 @@ interop<C> {
             LLVMSetLinkage(fn, LLVMInternalLinkage);
             unsigned kind = LLVMGetEnumAttributeKindForName("strictfp", 8);
             LLVMAddAttributeAtIndex(fn, LLVMAttributeFunctionIndex, LLVMCreateEnumAttribute(LLVMGetModuleContext(module), kind, 0));
-            buildX87Arithmetic(fn, opcode, op);
+            buildX87Arithmetic(b, fn, opcode, op);
         }
         LLVMValueRef args[] = {x, y};
         return LLVMBuildCall2(b, LLVMGlobalGetValueType(fn), fn, args, 2, "");
@@ -289,11 +291,11 @@ interop<C> {
             LLVMTypeRef input = LLVMTypeOf(value);
             fn = LLVMAddFunction(module, name, LLVMFunctionType(dest, &input, 1, 0));
             LLVMSetLinkage(fn, LLVMInternalLinkage);
-            LLVMBuilderRef body = LLVMCreateBuilderInContext(ctx);
-            LLVMPositionBuilderAtEnd(body, LLVMAppendBasicBlockInContext(ctx, fn, "entry"));
+            LLVMBasicBlockRef site = LLVMGetInsertBlock(b);
+            LLVMPositionBuilderAtEnd(b, LLVMAppendBasicBlockInContext(ctx, fn, "entry"));
             LLVMValueRef param = LLVMGetParam(fn, 0);
-            LLVMBuildRet(body, extend ? extendHalf(body, param) : roundHalf(body, param));
-            LLVMDisposeBuilder(body);
+            LLVMBuildRet(b, extend ? extendHalf(b, param) : roundHalf(b, param));
+            LLVMPositionBuilderAtEnd(b, site);
         }
         return LLVMBuildCall2(b, LLVMGlobalGetValueType(fn), fn, &value, 1, "");
     }

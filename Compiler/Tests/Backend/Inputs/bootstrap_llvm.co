@@ -56,7 +56,13 @@ fn buffers(LoweredModule m) {
     m.ret(m.add(m.add(m.parameter(0), m.parameter(1)), m.parameter(2)));
     m.begin(entry);
     def a := m.invokeIndirect(i, method, []);
-    def b := m.invokeIndirect(i, m.functionPointer(sum), [a, m.constant(i, 39), a]);
+    // Overwrite a nonzero pattern with zero before reusing the same
+    // storage for LLVM handles. Both patterns are endian-independent.
+    def wide := m.integer(72);
+    m.realValue(wide, {0.0, 72, [255, 255, 255, 255, 255, 255, 255, 255, 255]});
+    def zero := m.realValue(wide, {0.0, 72, [0, 0, 0, 0, 0, 0, 0, 0, 0]});
+    def n := m.add(m.constant(i, 39), m.integerCast(m.boolean(zero), i, false));
+    def b := m.invokeIndirect(i, m.functionPointer(sum), [a, n, a]);
     m.ret(m.add(b, m.invoke(one, [])));
 }
 

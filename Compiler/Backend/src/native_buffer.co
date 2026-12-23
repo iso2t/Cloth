@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using api: createNativeBuffer, releaseNativeBuffer, reserveRefs, setTypeRef, setValueRef;
+using value_types: TypeRef, ValueRef;
+
+// This owner is stable even when a native helper grows the underlying
+// allocation. Each operation borrows the storage until the next use.
+// The module's LLVM context still owns the types and values stored in it.
+pub final typedef<class> NativeBuffer {
+    def<usize> storage = 0;
+
+    pub ~NativeBuffer { if (storage != 0) releaseNativeBuffer(storage); }
+
+    pub mt<usize> handle() {
+        if (storage == 0) storage = createNativeBuffer();
+        return storage;
+    }
+
+    pub mt<usize> reserve(usize count) = if (count == 0) 0 else reserveRefs(handle(), count);
+
+    pub mt<usize> types(usize context, final TypeRef[] fields) {
+        for (def type <- fields) |!type.belongsTo(context)| return 0;
+        usize refs := reserve(fields::size);
+        return 0 |refs == 0|;
+        for (def i <- 0..fields::size) setTypeRef(refs, i, fields[i].handle);
+        return refs;
+    }
+
+    pub mt<usize> values(usize context, final ValueRef[] arguments) {
+        for (def value <- arguments) |!value.belongsTo(context)| return 0;
+        usize refs := reserve(arguments::size);
+        return 0 |refs == 0|;
+        for (def i <- 0..arguments::size) setValueRef(refs, i, arguments[i].handle);
+        return refs;
+    }
+}

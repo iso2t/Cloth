@@ -43,7 +43,7 @@ fn<unsigned int<8>> messageByte(usize message, usize index) = interop<C> {
 
 fn disposeMessage(usize message) = interop<C> { LLVMDisposeMessage((char *)message); };
 
-final typedef<class> Message(pub usize handle) {
+pub final typedef<class> Message(pub usize handle) {
     pub ~Message { disposeMessage(handle); }
 }
 

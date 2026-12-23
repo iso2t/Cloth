@@ -19,10 +19,10 @@ LLVM reference buffers
 ----------------------
 
 Each `LoweredModule <../../../Compiler/Backend/src/lowered_module.co>`_
-owns two `reference buffers <../../../Compiler/Backend/src/function_abi.co>`_.
-They hold packed arrays of host pointers, even when compiling for a
-different target width. LLVM owns the types and values those pointers
-refer to. The buffers own only the arrays.
+owns two reusable `native buffers <../../../Compiler/Backend/src/native_buffer.co>`_.
+When passing references to LLVM, they hold packed arrays of host pointers,
+even when compiling for a different target width. LLVM owns the types
+and values those pointers refer to. The buffers own only the storage.
 
 Check each reference against the module's context before filling the
 array. Pass the address to one synchronous LLVM operation and finish
@@ -32,11 +32,35 @@ calls need arguments and their types at once. Use the second buffer for
 the other array, as in the `backend test
 <../../../Compiler/Tests/Backend/Inputs/bootstrap_llvm.co>`_.
 
-Each buffer grows on demand and keeps its largest allocation until the
-module leaves scope. If growth fails, the buffer still owns the previous
-allocation. Its destructor releases that storage on both success and
-failure. LLVM messages and target data layouts have shorter lifetimes.
-Their local owners release them after decoding or layout checking.
+The `native helper <../../../Compiler/Backend/src/native_buffer.h>`_
+receives a stable handle and reserves space in bytes using the element
+count and host element width. The allocation can move. Initialize every
+element before reading it, including the words used to pack a floating
+constant. If growth fails, the owner keeps the previous allocation.
+Its destructor releases the largest allocation when the module leaves
+scope. The `buffer test <../../../Compiler/Tests/Backend/native-buffer.test>`_
+checks reuse, overflow and recovery after a failed resize.
+
+The module's builder can also emit C adapter bodies and floating-point
+helpers. Save the caller's insertion block before switching functions
+and restore it before returning. Lowering appends at the end of a block.
+The target layout and LLVM strings such as normalized target triples
+have local owners that release them when setup finishes.
+
+The `C interop pass <../../../Compiler/Backend/src/c_interop.co>`_ owns
+a separate pair of buffers for the duration of the pass. The first
+holds Clang's argument pointers. Clear them before the input snapshot
+expires. Between launches, the `C adapter
+<../../../Compiler/Backend/src/llvm/c_binding.co>`_ uses that space for
+the call arguments and then for each attribute list.
+
+On Windows the second buffer holds the quoted command and its UTF-16
+conversion. Once Clang exits, the `driver
+<../../../Compiler/Backend/src/clang_driver.co>`_ reads the bitcode into
+that buffer on every platform. LLVM borrows the bytes through a scoped
+view. Destroy the view before reusing the buffer for another file.
+Use the current byte count, excluding the trailing NUL, even if a
+previous file required more space.
 
 Separate compilation
 --------------------
