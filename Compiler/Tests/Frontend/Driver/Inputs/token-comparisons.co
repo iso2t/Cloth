@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: Keyword, Operator, updateOperation;
+using Frontend: Keyword, Operator, identifierKey, updateOperation;
 
 pub fn<int> main() {
     for (def word <- Keyword::values) {
@@ -21,5 +21,6 @@ pub fn<int> main() {
     if (updateOperation(Operator.OPlusPlus.spelling) != Operator.OPlus) return 9;
     if (updateOperation(Operator.OShiftRightEqual.spelling) != Operator.OShiftRight) return 10;
     if (updateOperation(Operator.OEqual.spelling) != "") return 11;
+    if (identifierKey("Café") != "Café" || identifierKey("K") != "K") return 12;
     return 0;
 }

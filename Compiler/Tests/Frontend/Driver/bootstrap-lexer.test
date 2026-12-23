@@ -13,14 +13,16 @@
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Diagnostics --src "%{api}" \
 # RUN:   %{buffers} --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.diag.o"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Frontend --src "%{front}" \
-# RUN:   %{buffers} --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.front.o"
+# RUN:   %{buffers} --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" \
+# RUN:   --c-include "%{root}/Runtime/include" --c-include "%{root}/Support/include" --emit-object "%t.front.o"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/token-comparisons.co" %{deps} --emit-object "%t.tokens.o"
 # RUN: %cc "%t.tokens.o" "%t.front.o" "%t.diag.o" "%t.support.o" %runtime -lm -o "%t.tokens.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.tokens.exe"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Backend --src "%{back}" \
 # RUN:   %{deps} --c-include "%{root}/Support/include" %llvm_includes --emit-object "%t.backend.o"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%{root}/Frontend/src/main.co" \
-# RUN:   %{deps} --extern "Backend=%{back}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.o"
+# RUN:   %{deps} --extern "Backend=%{back}" --c-include "%{root}/ThirdParty" \
+# RUN:   --c-include "%{root}/Runtime/include" --c-include "%{root}/Support/include" --emit-object "%t.o"
 # RUN: %cc -DCLOTH_TOOLCHAIN_TRIPLE='"%native_triple"' -c "%{root}/Bootstrap/toolchain.c" -o "%t.toolchain.o"
 # RUN: %llvm_linker "%t.o" "%t.front.o" "%t.backend.o" "%t.diag.o" "%t.support.o" "%t.toolchain.o" %runtime %llvm_libs -o "%t.exe"
 # Rebuild the compiler's four library objects with the new compiler.
@@ -30,7 +32,8 @@
 # RUN: %{boot} --kind library --module-name Diagnostics --src "%{api}" \
 # RUN:   %{buffers} --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.self.diag.o"
 # RUN: %{boot} --kind library --module-name Frontend --src "%{front}" \
-# RUN:   %{buffers} --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.self.front.o"
+# RUN:   %{buffers} --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" \
+# RUN:   --c-include "%{root}/Runtime/include" --c-include "%{root}/Support/include" --emit-object "%t.self.front.o"
 # RUN: %{boot} --kind library --module-name Backend --src "%{back}" \
 # RUN:   %{deps} --c-include "%{root}/Support/include" %llvm_includes --emit-object "%t.self.backend.o"
 # RUN: %python -c "from pathlib import Path; assert all(Path(r'%t.' + name).read_bytes() == Path(r'%t.self.' + name).read_bytes() for name in ('support.o', 'diag.o', 'front.o', 'backend.o'))"

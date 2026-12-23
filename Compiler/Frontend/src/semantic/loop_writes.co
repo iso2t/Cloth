@@ -5,7 +5,6 @@ using semantic.body_checker: Body, DeferredWrite;
 using semantic.symbol_table: callable;
 using semantic.types: lookup, lookupScope;
 using token.token: Operator;
-using util.unicode_identifier: sameName;
 
 typedef<struct> LoopLocal { pub string name, pub string storage, pub bool pointer; }
 
@@ -18,7 +17,7 @@ fn<usize> outerLocal(Body b, NodeId id, final LoopLocal[] hidden) {
         root = b.unit.ungroup(b.child(root, 0));
     def n := b.node(root);
     return 0 |n.kind != NodeKind.NameExpression|;
-    for (def item <- hidden) |sameName(item.name, n.value)| return 0;
+    for (def item <- hidden) |b.table.identifiers.same(item.name, n.value)| return 0;
     return b.local(n.value);
 }
 
@@ -47,7 +46,7 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
         // The parser also uses a type reference for a named range operand.
         string name := b.part(id, 1).value;
         usize slot = b.local(name);
-        for (def item <- hidden) |sameName(item.name, name)| slot = 0;
+        for (def item <- hidden) |b.table.identifiers.same(item.name, name)| slot = 0;
         if (slot != 0) {
             DeferredWrite[]? writes := b.locals[slot - 1].deferred;
             if (writes != null) b.applyWrites(writes);
@@ -80,7 +79,8 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
                 usize slot = position;
                 position++;
                 if (b.node(arg).kind == NodeKind.NamedArgument) {
-                    for (def j <- 0..parameters::size) |sameName(parameters[j].name, b.node(arg).value)| slot = j;
+                    string label := b.node(arg).value;
+                    for (def j <- 0..parameters::size) |b.table.identifiers.same(parameters[j].name, label)| slot = j;
                     arg = b.child(arg, 0);
                 }
                 continue |slot >= parameters::size|;
@@ -118,7 +118,7 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
                 while (j != 0) {
                     j--;
                     def item := hidden[j];
-                    continue |!sameName(item.name, b.node(root).value)|;
+                    continue |!b.table.identifiers.same(item.name, b.node(root).value)|;
                     if (item.storage != "" && item.pointer == (depth != 0)) b.applyWrites([{item.storage, "", false, null}]);
                     break;
                 }

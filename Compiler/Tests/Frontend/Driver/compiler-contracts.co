@@ -31,6 +31,7 @@ using semantic.constant_floats: FloatConstants, FloatValue;
 using semantic.constant_integers: limit;
 using std::strings;
 using token.token: Operator, Position, TokenType;
+using util.unicode_identifier: Identifiers;
 
 fn<SourceUnit?> scan(SourceFile source, bool empty) {
     def lexer := Lexer::new(source);
@@ -56,6 +57,18 @@ fn<FloatValue?> savedFloat() {
     return sum;
 }
 
+// Keep a key across growth of both buffers, a shorter write and cleanup.
+// Distinct strings with the same byte length must compare by contents.
+fn<string> savedIdentifier() {
+    def names := Identifiers::new;
+    string saved := names.key("Café");
+    if (!names.same("Résumé𐐀", "Résumé𐐀") || names.same("á", "à")) return "";
+    if (!names.same("K", "K") || names.same("K", "k")) return "";
+    if (names.key("𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀") != "𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀") return "";
+    if (names.key("é") != "é") return "";
+    return saved;
+}
+
 pub fn<int> main(string[] args) {
     string mode := if (args::size == 0) "" else args[0];
     usize width := if (mode == "width") 0 else 1;
@@ -79,5 +92,6 @@ pub fn<int> main(string[] args) {
     FloatValue? sum := savedFloat();
     def floats := FloatConstants::new;
     if (sum == null || floats.truncated(sum, 8, true) != "42") return 7;
+    if (savedIdentifier() != "Café") return 8;
     return 0;
 }

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using file.source_file: directoryNames, sameFile, sourceExists;
-using util.unicode_identifier: canonicalName;
+using util.unicode_identifier: Identifiers;
 
 typedef<struct> ModuleName { pub string key, pub string spelling; }
 typedef<struct> Directory { pub string parent, pub ModuleName[]? entries; }
 
-fn<string> fileKey(string parent, string name) {
-    string key := canonicalName(name);
+fn<string> fileKey(Identifiers identifiers, string parent, string name) {
+    string key := identifiers.key(name);
     // Keep the filesystem's extension rules without folding the identifier.
     usize? dot := name.lastIndexOf(".");
     return key |dot == null|;
@@ -21,7 +21,7 @@ fn<string> fileKey(string parent, string name) {
 
 // Each source graph has its own directory index. The key is normalized
 // for lookup, but opening a file always uses its actual spelling.
-pub final typedef<class> ModuleDirectories {
+pub final typedef<class> ModuleDirectories(Identifiers identifiers) {
     def<Directory[]> directories = [];
 
     mt<ModuleName[]?> entries(string parent) {
@@ -32,13 +32,13 @@ pub final typedef<class> ModuleDirectories {
             return null;
         }
         ModuleName[] items = [];
-        for (def name <- names) items.append({fileKey(parent, name), name});
+        for (def name <- names) items.append({fileKey(identifiers, parent, name), name});
         directories.append({parent, items});
         return items;
     }
 
     pub mt<string, bool> find(string parent, string name, bool folder) {
-        string key := canonicalName(name);
+        string key := identifiers.key(name);
         ModuleName[]? items := entries(parent);
         // A search-only directory may allow an exact lookup.
         if (items == null) return (if (sourceExists(parent + key, folder)) parent + key else ""), false;

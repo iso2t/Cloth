@@ -6,7 +6,7 @@ using file.source_file: sameFile;
 using semantic.imports: SourceModule, defaultLibrary, directory;
 using std::console;
 using token.token: Keyword, Operator;
-using util.unicode_identifier: canonicalName, identifierStart, identifierContinue;
+using util.unicode_identifier: Identifiers, identifierStart, identifierContinue;
 
 // Only the explicit lexer modes use the special lexer exit codes.
 pub typedef<enum> Mode(pub isize status) {
@@ -108,7 +108,7 @@ fn<bool> validModule(string name) {
     return true;
 }
 
-fn<SourceModule?> parseModule(Option option, string value, final COptions options) {
+fn<SourceModule?> parseModule(Option option, string value, final COptions options, Identifiers identifiers) {
     usize split := value.indexOf("=") ?: 0;
     if (option != Option.Name && (split == 0 || split + 1 == value::size)) {
         error(DiagnosticCode.InvalidOptionValue.code, option.flag + " requires " + option.hint);
@@ -116,12 +116,13 @@ fn<SourceModule?> parseModule(Option option, string value, final COptions option
     }
     string label := if (option == Option.Name) value else value.substring(0, split);
     string owner = "";
-    string name = canonicalName(label);
+    string name = label;
     usize? dot := label.indexOf(".");
     if (option == Option.SourceModule && dot != null) {
-        owner = canonicalName(label.substring(0, dot));
-        name = canonicalName(label.substring(dot + 1, label::size));
+        owner = identifiers.key(label.substring(0, dot));
+        name = label.substring(dot + 1, label::size);
     }
+    name = identifiers.key(name);
     if (!validModule(name) || (option == Option.SourceModule && dot != null && !validModule(owner))) {
         error(DiagnosticCode.InvalidOptionValue.code, #"{option.flag} requires a Cloth identifier as the module name");
         return null;
@@ -216,7 +217,7 @@ fn<bool> validRequest(final COptions options, Mode inspection, string emitFlag) 
     return true;
 }
 
-pub fn<COptions?> parseOptions(final string[] args) {
+pub fn<COptions?> parseOptions(final string[] args, Identifiers identifiers) {
     COptions options = defaultOptions();
     // Inspection flags cannot override an informational action.
     Mode inspection = Mode.Tokens;
@@ -307,7 +308,7 @@ pub fn<COptions?> parseOptions(final string[] args) {
                 }
             };
             when |(.Name, .SourceModule, .External) = {
-                SourceModule? mapping := parseModule(option, value, options);
+                SourceModule? mapping := parseModule(option, value, options, identifiers);
                 return null |mapping == null|;
                 option... {
                     when .Name = { options.moduleName = mapping.name; };

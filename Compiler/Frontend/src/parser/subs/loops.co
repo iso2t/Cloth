@@ -9,11 +9,10 @@ using parser.subs.bindings_parser: bindingType;
 using parser.subs.expression_parser: assignment, parseExpression, parseGuard;
 using parser.subs.statement_parser: parseBlock, parseStatement;
 using token.token: Keyword, Operator, TokenType, isStep;
-using util.unicode_identifier: sameName;
 
 fn stepper(Parser p, string counter) {
     Mark start := p.mark();
-    if (!p.isToken(TokenType.Identifier) || !sameName(p.peek().lexeme, counter))
+    if (!p.isToken(TokenType.Identifier) || !p.identifiers.same(p.peek().lexeme, counter))
         p.expected(#"the loop counter '{counter}' as the stepper target");
     p.leaf(NodeKind.NameExpression);
     string op := p.peekOperator();

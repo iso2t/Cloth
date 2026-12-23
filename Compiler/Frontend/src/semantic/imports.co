@@ -11,7 +11,6 @@ using parser.parser: parse;
 using semantic.symbol_table: Entry, SourceScope, Symbol, SymbolKind, SymbolTable;
 using std::memory;
 using token.token: Keyword, Operator, TokenSpan;
-using util.unicode_identifier: sameName;
 
 pub fn<string> directoryOf(string path) {
     string normalized := normalizeSeparators(path);
@@ -76,7 +75,7 @@ fn<usize> load(SymbolTable table, string requested, string root, string libraryP
         table.failed = true;
         return 0;
     }
-    SourceUnit? unit := parse(source);
+    SourceUnit? unit := parse(source, table.identifiers);
     if (unit == null) {
         table.failed = true;
         return 0;
@@ -116,11 +115,11 @@ fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span,
         else n.value.split(Operator.OColonColon.spelling)[0];
     string registered = "";
     if (!standard && !file.standard) {
-        for (def mapping <- mappings) |file.sourceOwner == mapping.owner, sameName(mapping.name, module)|
+        for (def mapping <- mappings) |file.sourceOwner == mapping.owner, table.identifiers.same(mapping.name, module)|
             registered = mapping.path;
         for (string mapping <- modules) {
             usize split := mapping.indexOf("=") ?: 0;
-            continue |!sameName(mapping.substring(0, split), module)|;
+            continue |!table.identifiers.same(mapping.substring(0, split), module)|;
             string path := mapping.substring(split + 1, mapping::size);
             if (registered != "" && !sameFile(registered, path)) {
                 table.fail(DiagnosticCode.AmbiguousImportSource, #"Module '{module}' matches both '{path}' and '{registered}'", span);
@@ -297,7 +296,7 @@ fn<Import[], usize> discover(SymbolTable table, string library, final string[] m
     // Discover each source before following its edges, including back edges.
     Import[] imports = [];
     usize maxDepth = 0;
-    def directories = ModuleDirectories::new();
+    def directories = ModuleDirectories::new(table.identifiers);
     usize i = 0;
     while (i < table.fileCount()) {
         SourceScope file := table.file(i);

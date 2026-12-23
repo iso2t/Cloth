@@ -11,6 +11,7 @@ using semantic.checked_program: CheckedProgram;
 using semantic.imports: directoryOf;
 using semantic.symbol_table: SymbolTable;
 using std::console;
+using util.unicode_identifier: Identifiers;
 using util.symbol_printer: printSymbols;
 using util.ast_printer: printAst;
 using util.pstream: printLexer;
@@ -47,7 +48,7 @@ fn<bool> emitProgram(CheckedProgram program, final COptions options, EmitKind fo
     return buffer != null && publishFile(output, buffer.data(), buffer.size());
 }
 
-pub fn<isize> runDriver(final COptions options, bool needsParser) {
+pub fn<isize> runDriver(final COptions options, Identifiers identifiers, bool needsParser) {
     Mode mode := options.mode;
     if (mode == Mode.PrintTarget) {
         string target := options.target();
@@ -63,13 +64,13 @@ pub fn<isize> runDriver(final COptions options, bool needsParser) {
         if (mode != Mode.SilentScan) printLexer(lexer);
         return mode.status;
     }
-    SourceUnit? unit := parse(source);
+    SourceUnit? unit := parse(source, identifiers);
     return 1 |unit == null|;
     if (mode == Mode.Tree) {
         printAst(unit);
         return mode.status;
     }
-    def table = SymbolTable::new();
+    def table = SymbolTable::new(identifiers);
     usize root := table.collect(unit, directoryOf(options.path));
     return 1 |table.failed|;
     if (mode == Mode.Symbols) {

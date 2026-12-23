@@ -6,6 +6,7 @@ using lexer.lexer: Lexer;
 using parser.cursor: Mark, Parser;
 using parser.subs.declaration_parser: parseItems;
 using parser.subs.import_parser: parseImport;
+using util.unicode_identifier: Identifiers;
 using token.token: Keyword, TokenType;
 
 // The caller owns the source referenced by spans. Only the normalized
@@ -16,10 +17,10 @@ fn<SourceUnit?> scanUnit(SourceFile source) {
     return SourceUnit::new(lexer);
 }
 
-pub fn<SourceUnit?> parse(SourceFile source) {
+pub fn<SourceUnit?> parse(SourceFile source, Identifiers identifiers) {
     SourceUnit? unit := scanUnit(source);
     return null |unit == null|;
-    def p = Parser::new(unit);
+    def p = Parser::new(unit, identifiers);
     Mark start := p.mark();
     while (p.at(Keyword.KUsing) || (p.at(Keyword.KPublic) && p.at(Keyword.KUsing, 1))) parseImport(p);
     if (p.at(Keyword.KInterop)) {

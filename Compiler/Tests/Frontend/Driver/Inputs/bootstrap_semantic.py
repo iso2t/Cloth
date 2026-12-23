@@ -961,7 +961,8 @@ def main():
     for name in ("Support", "Diagnostics", "Frontend", "Backend"):
         modules.extend(("--extern", f"{name}={Path(root) / name / 'src/api.co'}"))
     result = run(bootstrap, "-C", "--stdlib", stdlib, "--c-include", Path(root) / "ThirdParty",
-                 "--c-include", Path(root) / "Runtime/include", *modules, frontend)
+                 "--c-include", Path(root) / "Runtime/include", "--c-include", Path(root) / "Support/include",
+                 *modules, frontend)
     assert result == (0, b"", b""), result
 
 

@@ -15,7 +15,6 @@ using semantic.types: ResolvedType, compatible, concretePrimitive, genericBound,
 using std::strings;
 using token.token: Keyword, Operator, TokenSpan, isLogical;
 using token.type_spellings: AUTO_WIDTH;
-using util.unicode_identifier: sameName;
 
 // A deferred block can invalidate facts about a captured name, field or
 // array cell. Paths identify declarations even when a read shadows a name.
@@ -201,7 +200,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     mt<usize> localBefore(string name, usize i) {
         while (i != 0) {
             i--;
-            if (sameName(locals[i].name, name)) return i + 1;
+            if (table.identifiers.same(locals[i].name, name)) return i + 1;
         }
         return 0;
     }

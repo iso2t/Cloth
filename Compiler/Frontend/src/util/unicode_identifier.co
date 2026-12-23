@@ -2,13 +2,14 @@
 
 // See Documentation/language/source/Visibility.rst
 
+using Support: NativeBuffer;
 using std::strings;
 using token.token: Operator;
 
 interop<C> {
     #define UTF8PROC_STATIC
     #include <utf8proc/utf8proc.h>
-    #include <stdlib.h>
+    #include <cloth/native_buffer.h>
     #include <string.h>
     #include <stdbool.h>
     #include <stddef.h>
@@ -17,27 +18,69 @@ interop<C> {
     };
 }
 
-// Retain the original spelling in tokens. Compare canonical names only when
-// the grammar requires two identifiers to denote the same name.
-fn<bool> equalNormalized(final unsigned int<8>[] left, final unsigned int<8>[] right) = interop<C> {
-    utf8proc_uint8_t *a = NULL, *b = NULL;
-    utf8proc_ssize_t na = utf8proc_map(left.data, left.size, &a, UTF8PROC_STABLE | UTF8PROC_COMPOSE);
-    utf8proc_ssize_t nb = utf8proc_map(right.data, right.size, &b, UTF8PROC_STABLE | UTF8PROC_COMPOSE);
-    bool same = na >= 0 && na == nb && !memcmp(a, b, na);
-    free(a);
-    free(b);
-    return same;
-};
-
 pub fn<bool> asciiName(string name) {
-    for (char ch <- name.toChars()) |ch.toInt() > 127| return false;
+    for (def i <- 0..name::size) |name.charAt(i).toInt() > 127| return false;
     return true;
 }
 
-pub fn<bool> sameName(string a, string b) {
-    return true |a == b|;
-    return false |asciiName(a), asciiName(b)|;
-    return equalNormalized(std::encodeUtf8(a), std::encodeUtf8(b));
+// Decompose to UTF-32, then compose and encode NFC in place. One extra
+// word leaves room for the terminator even if every scalar takes four bytes.
+fn<usize> compose(usize storage, final unsigned int<8>[] name) = interop<C> {
+    const unsigned flags = UTF8PROC_STABLE | UTF8PROC_COMPOSE;
+    if (name.size > PTRDIFF_MAX) return SIZE_MAX;
+    utf8proc_ssize_t count = utf8proc_decompose(name.data, name.size, NULL, 0, flags);
+    if (count < 0) return SIZE_MAX;
+    utf8proc_int32_t *words = reserveNative(storage, (size_t)count + 1, sizeof(*words));
+    if (!words || utf8proc_decompose(name.data, name.size, words, count, flags) != count) return SIZE_MAX;
+    utf8proc_ssize_t length = utf8proc_reencode(words, count, flags);
+    return length < 0 ? SIZE_MAX : (size_t)length;
+};
+
+fn<bool> equalBytes(usize left, usize right, usize count) = interop<C> {
+    return !memcmp(((ClothNativeBuffer *)left)->data, ((ClothNativeBuffer *)right)->data, count);
+};
+
+fn<unsigned int<8>> nextByte(usize storage, usize index) = interop<C> {
+    const unsigned char *bytes = ((ClothNativeBuffer *)storage)->data;
+    return bytes[index];
+};
+
+// A saved key owns its spelling after the next reservation. Tokens retain
+// the original spelling and source span for diagnostics.
+fn<string> normalizedName(NativeBuffer scratch, string name) {
+    usize storage := scratch.handle();
+    usize length := compose(storage, std::encodeUtf8(name));
+    return name |length == usize::max|;
+    unsigned int<8>[] bytes = [];
+    bytes.reserve(length);
+    for (def i <- 0..length) bytes.append(nextByte(storage, i));
+    return std::decodeUtf8(bytes) ?: name;
+}
+
+// The standalone Frontend API has no driver to retain its workspace.
+pub fn<string> canonicalName(string name) {
+    return name |asciiName(name)|;
+    def scratch := NativeBuffer::new;
+    return normalizedName(scratch, name);
+}
+
+// The driver shares these buffers across files. Both spellings must
+// remain live until the comparison finishes.
+pub final typedef<class> Identifiers {
+    def<NativeBuffer> left = NativeBuffer::new;
+    def<NativeBuffer> right = NativeBuffer::new;
+
+    pub mt<string> key(string name) = if (asciiName(name)) name else normalizedName(left, name);
+
+    pub mt<bool> same(string a, string b) {
+        return true |a == b|;
+        return false |asciiName(a), asciiName(b)|;
+        usize first := left.handle();
+        usize length := compose(first, std::encodeUtf8(a));
+        return false |length == usize::max|;
+        usize second := right.handle();
+        return length == compose(second, std::encodeUtf8(b)) && equalBytes(first, second, length);
+    }
 }
 
 // The native dispatch tables order name keys lexicographically.
@@ -51,32 +94,6 @@ pub fn<bool> nameBefore(string a, string b) {
         }
     }
     return a::size < b::size;
-}
-
-fn<usize> compose(final unsigned int<8>[] name) = interop<C> {
-    return (uintptr_t)utf8proc_NFC(name.data);
-};
-
-fn<unsigned int<8>> nextByte(usize data, usize index) = interop<C> {
-    return ((const unsigned char *)data)[index];
-};
-
-fn release(usize data) = interop<C> { free((void *)data); };
-
-// Link names use the canonical identifier, even across separately built files.
-pub fn<string> canonicalName(string name) {
-    return name |asciiName(name)|;
-    usize data := compose(std::encodeUtf8(name + "\0"));
-    return name |data == 0|;
-    unsigned int<8>[] bytes = [];
-    while (true) {
-        nextByte(data, bytes::size)... byte {
-            when 0 = break;
-            when _ = bytes.append(byte);
-        }
-    }
-    release(data);
-    return std::decodeUtf8(bytes) ?: name;
 }
 
 // Look up XID_Start and XID_Continue in the generated Unicode ranges.

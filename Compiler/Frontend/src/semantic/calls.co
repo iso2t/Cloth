@@ -22,7 +22,6 @@ using semantic.symbol_table: Symbol, SymbolKind, callable;
 using semantic.storage_borrows: callResult, missingOwner, origin, recordOrigins, storage, requireReference;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, genericParameter, lookup, numericWidthBound, plain, resolveType, sameType, typeNamed, valueType;
 using token.type_spellings: ARRAY_SUFFIX, EQUALITY_BOUND, UNSIGNED_INT, UNSIGNED_INT_BOUND;
-using util.unicode_identifier: sameName;
 
 typedef<struct> BorrowArgument { pub Origin[] addresses, pub Origin[] values; }
 
@@ -35,9 +34,9 @@ typedef<struct> Match { pub int score, pub ResolvedType[] arguments, pub usize[]
 // collect positional values. Its other placement accepts one array.
 typedef<struct> Placement { pub usize[] slots, pub usize? collection; }
 
-fn<usize> parameterIndex(DeclarationInfo info, string label, usize position) {
+fn<usize> parameterIndex(Body b, DeclarationInfo info, string label, usize position) {
     return position |label == ""|;
-    for (def i <- 0..info.parameters::size) |sameName(info.parameters[i].name, label)| return i;
+    for (def i <- 0..info.parameters::size) |b.table.identifiers.same(info.parameters[i].name, label)| return i;
     return info.parameters::size;
 }
 
@@ -62,7 +61,7 @@ fn<Placement?> place(Body b, NodeId site, usize offset, usize target, Declaratio
             slots.append(0);
             continue;
         }
-        usize index := parameterIndex(info, arg.value, i);
+        usize index := parameterIndex(b, info, arg.value, i);
         return null |index >= labels::size|;
         labels[index] = i;
         slots.append(index);
@@ -880,7 +879,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         for (def i <- offset..n.childCount) {
             NodeId item := b.child(id, i);
             bool named := b.node(item).kind == NodeKind.NamedArgument;
-            usize slot := parameterIndex(first, if (named) b.node(item).value else "", i - offset);
+            usize slot := parameterIndex(b, first, if (named) b.node(item).value else "", i - offset);
             continue |slot >= first.parameters::size || first.parameters[slot].variadic|;
             ResolvedType pattern := first.parameters[slot].type;
             NodeId operand := if (named) b.child(item, 0) else item;
@@ -941,21 +940,22 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             named = true;
             label = item.value;
             child = b.child(child, 0);
-            for (Argument prior <- args) |sameName(prior.label, label)|
+            for (Argument prior <- args) |b.table.identifiers.same(prior.label, label)|
                 b.table.fail(DiagnosticCode.InvalidArgumentBinding, "Duplicate argument label", item.span);
             bool known = false;
             for (def candidate <- choices) {
                 DeclarationInfo info := b.program.signature(candidate);
-                known = true |parameterIndex(info, label, i) < info.parameters::size|;
+                known = true |parameterIndex(b, info, label, i) < info.parameters::size|;
             }
             if (!known) b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"Unknown argument label '{label}'", b.unit.nameSpan(b.child(id, i)), "", b.table.get(choices[0]).span);
         } else if (named) b.table.fail(DiagnosticCode.InvalidArgumentBinding,
             "Positional arguments must precede named arguments", item.span);
         ResolvedType? expected = null;
-        usize slot := if (positions != null) positions.slots[args::size] else parameterIndex(first, label, args::size);
+        usize slot := if (positions != null) positions.slots[args::size]
+                      else parameterIndex(b, first, label, args::size);
         if (choices::size == 1 && positions == null && label != "" && slot < first.parameters::size && !first.parameters[slot].variadic) {
             for (def prior <- 0..args::size) {
-                if (parameterIndex(first, args[prior].label, prior) == slot)
+                if (parameterIndex(b, first, args[prior].label, prior) == slot)
                     b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"Parameter '{label}' is supplied twice",
                                  b.unit.nameSpan(b.child(id, i)), "", b.table.unit(choices[0]).nameSpan(first.parameters[slot].node));
             }

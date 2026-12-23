@@ -29,6 +29,22 @@ so it sees the original tokens. Keep the original spelling for
 `diagnostic labels <../../../Compiler/Diagnostics/README.rst>`_ and use
 normalized names for identifier comparisons.
 
+The driver owns one `identifier normalizer
+<../../../Compiler/Frontend/src/util/unicode_identifier.co>`_ for the
+entry file, its imports and native link names. Exact matches and pairs of
+ASCII names skip normalization. For other comparisons, the normalizer
+uses two `native buffers <../../../Compiler/Support/src/api.co>`_ so it can
+compare both spellings in Unicode normalization form C (NFC). Each
+buffer holds decomposed UTF-32 scalars, then the UTF-8 result in the
+same storage. Leave space for the trailing zero and compare only the
+bytes written.
+
+Directory entries and link names keep their own strings. The
+`saved identifier test <../../../Compiler/Tests/Frontend/Driver/compiler-contracts.co>`_
+checks that a saved key survives reuse and cleanup. The
+`module name test <../../../Compiler/Tests/Frontend/Driver/unicode-module-name.co>`_
+links separately compiled files that spell the same name differently.
+
 A ``QuantifiedComparison`` stores the source expression once. Its second
 child combines ordinary comparison sites with short-circuit ``||`` or
 ``&&`` nodes. Each site reads a ``ComparisonSubject`` linked to the original

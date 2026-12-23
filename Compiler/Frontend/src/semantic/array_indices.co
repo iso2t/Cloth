@@ -7,7 +7,6 @@ using token.numeric_literals: integerLiteralValue;
 using semantic.bodies: checkConstant;
 using semantic.body_checker: Body;
 using token.type_spellings: arraySuffix;
-using util.unicode_identifier: sameName;
 using semantic.checked_program: CheckedProgram;
 using semantic.constant_integers: compareIntegers, limit;
 using semantic.constant_values: ConstantValue;
@@ -49,7 +48,7 @@ fn<usize> extentSymbol(CheckedProgram program, usize context, string name, NodeI
     } else {
         for (def p <- program.signature(context).parameters) {
             def span := table.unit(context).nameSpan(p.node);
-            if (span.start.offset < where.start.offset && sameName(root, p.name)) {
+            if (span.start.offset < where.start.offset && table.identifiers.same(root, p.name)) {
                 table.fail(DiagnosticCode.InvalidArray, problem, where, "", span);
                 return 0;
             }

@@ -11,7 +11,6 @@ using token.token: Keyword, Operator, TokenSpan;
 using token.numeric_literals: integerLiteralValue, integerWords;
 using token.type_spellings: ARRAY_SUFFIX, AUTO_WIDTH, EQUALITY_BOUND, FLOAT_BOUND, INT_BOUND, RANGE_PREFIX,
                             UNSIGNED_INT, UNSIGNED_INT_BOUND, UNSIGNED_PREFIX, arraySuffix;
-using util.unicode_identifier: sameName;
 
 const int    MAX_NUMERIC_BITS = 65536;
 const string CONST_PREFIX     = Keyword.KConst.spelling + " ";
@@ -231,7 +230,8 @@ pub fn<usize, NodeId?> genericParameter(SymbolTable table, usize scope, string n
         NodeId declaration := table.get(owner).declaration;
         for (def i <- 0..u.node(declaration).childCount) {
             Node n := u.childNode(declaration, i);
-            if (n.kind == NodeKind.TypeParameter && sameName(n.value, name)) return owner, u.child(declaration, i);
+            if (n.kind == NodeKind.TypeParameter && table.identifiers.same(n.value, name))
+                return owner, u.child(declaration, i);
         }
         owner = table.get(owner).owner;
     }
