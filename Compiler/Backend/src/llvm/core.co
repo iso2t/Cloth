@@ -35,22 +35,26 @@ pub fn disposeContext(usize context) = interop<C> {
     if (context) LLVMContextDispose((LLVMContextRef)context);
 };
 
-// An interop result cannot borrow a C string. Copy the error while LLVM
-// still owns the storage and release the message even for invalid UTF-8.
+// LLVM hands ownership of each message to its caller. Copy the text
+// before the message goes out of scope, including on decoding failures.
 fn<unsigned int<8>> messageByte(usize message, usize index) = interop<C> {
     return ((const unsigned char *)message)[index];
 };
 
 fn disposeMessage(usize message) = interop<C> { LLVMDisposeMessage((char *)message); };
 
-pub fn<string> takeMessage(usize message) {
+final typedef<class> Message(pub usize handle) {
+    pub ~Message { disposeMessage(handle); }
+}
+
+pub fn<string> takeMessage(usize handle) {
+    def message := Message::new(handle);
     unsigned int<8>[] text = [];
     while (true) {
-        messageByte(message, text::size)... byte {
+        messageByte(message.handle, text::size)... byte {
             when 0 = break;
             when _ = text.append(byte);
         }
     }
-    disposeMessage(message);
     return std::decodeUtf8(text) ?: "Unknown LLVM error";
 }

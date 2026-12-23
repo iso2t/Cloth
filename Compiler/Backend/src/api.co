@@ -298,11 +298,12 @@ pub fn<usize> voidType(usize context) = interop<C> {
     return (uintptr_t)LLVMVoidTypeInContext((LLVMContextRef)context);
 };
 
-// The native ABI accepts only read-only byte arrays. Marshal references
-// into a typed C array for the duration of the LLVM call.
-pub fn<usize> newRefs(usize count, bool types) = interop<C> {
-    if (!count || count > UINT32_MAX) return 0;
-    return (uintptr_t)calloc(count, types ? sizeof(LLVMTypeRef) : sizeof(LLVMValueRef));
+// The native ABI accepts only read-only byte arrays. ReferenceBuffer
+// fills this storage as a packed array of host LLVM handles before each call.
+pub fn<usize> resizeRefs(usize refs, usize count) = interop<C> {
+    _Static_assert(sizeof(LLVMTypeRef) == sizeof(LLVMValueRef), "LLVM reference sizes must agree");
+    if (!count || count > UINT32_MAX || count > SIZE_MAX / sizeof(LLVMValueRef)) return 0;
+    return (uintptr_t)realloc((void *)refs, count * sizeof(LLVMValueRef));
 };
 
 pub fn setTypeRef(usize refs, usize index, usize type) = interop<C> {
@@ -597,17 +598,15 @@ pub fn<usize> buildCall(usize builder, usize function, usize arguments, usize co
     return (uintptr_t)LLVMBuildCall2((LLVMBuilderRef)builder, LLVMGlobalGetValueType(fn), fn, args, (unsigned)count, "");
 };
 
-pub fn<usize> buildIndirect(usize builder, usize result, usize function, usize arguments, usize count) = interop<C> {
+pub fn<usize> buildIndirect(usize builder, usize result, usize function, usize arguments, usize parameters, usize count) = interop<C> {
     LLVMBuilderRef b = (LLVMBuilderRef)builder;
     LLVMValueRef fn = (LLVMValueRef)function;
     LLVMValueRef *args = (LLVMValueRef *)arguments;
-    if (!currentFunction(b) || (!args && count) || count > UINT32_MAX || count > SIZE_MAX / sizeof(LLVMTypeRef) ||
+    LLVMTypeRef *types = (LLVMTypeRef *)parameters;
+    if (!currentFunction(b) || (count && (!args || !types)) || count > UINT32_MAX ||
         LLVMGetTypeKind(LLVMTypeOf(fn)) != LLVMPointerTypeKind) return 0;
-    LLVMTypeRef *types = count ? malloc(count * sizeof(*types)) : NULL;
-    if (!types && count) return 0;
     for (size_t i = 0; i < count; ++i) types[i] = LLVMTypeOf(args[i]);
     LLVMTypeRef signature = LLVMFunctionType((LLVMTypeRef)result, types, (unsigned)count, false);
-    free(types);
     return (uintptr_t)LLVMBuildCall2(b, signature, fn, args, (unsigned)count, "");
 };
 

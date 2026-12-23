@@ -1030,11 +1030,13 @@ and LLVM. Without `toolchain.c <Bootstrap/toolchain.c>`_, a standalone consumer 
 
 Create a `LoweredModule <Backend/src/lowered_module.co>`_ with the
 triple from ``cloth --print-target`` and the pointer width used for
-checking. The module checks LLVM's data layout, owns the context,
-target machine and builder, and verifies the IR before emitting LLVM IR,
-assembly or an object file. Keep all type, function and value references
-within their originating module's lifetime. Delete the module even if
-initialization fails.
+checking. Check ``valid()`` before lowering. The module checks LLVM's data
+layout and verifies the IR before emitting LLVM IR, assembly or an object
+file. Keep all type, function and value references within their originating
+module's lifetime. When the owner leaves scope, Cloth releases the module,
+context, target machine, builder and
+`scratch buffers <../Documentation/compiler/internals/Backend.rst#llvm-reference-buffers>`_.
+An early return after failed initialization needs no extra cleanup.
 
 The `example consumer <Tests/Backend/Inputs/bootstrap_llvm.co>`_
 declares both functions before building their bodies. It uses scalar

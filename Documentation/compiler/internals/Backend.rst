@@ -15,6 +15,29 @@ Each `function body <../../../Compiler/Backend/src/lowering/function.co>`_
 borrows the module's LLVM builder and tracks its own locals, loop targets,
 and array lifetimes.
 
+LLVM reference buffers
+----------------------
+
+Each `LoweredModule <../../../Compiler/Backend/src/lowered_module.co>`_
+owns two `reference buffers <../../../Compiler/Backend/src/function_abi.co>`_.
+They hold packed arrays of host pointers, even when compiling for a
+different target width. LLVM owns the types and values those pointers
+refer to. The buffers own only the arrays.
+
+Check each reference against the module's context before filling the
+array. Pass the address to one synchronous LLVM operation and finish
+using it before reusing the buffer. An empty list always passes a null
+pointer. Dispatch tables need methods and rows at once, and indirect
+calls need arguments and their types at once. Use the second buffer for
+the other array, as in the `backend test
+<../../../Compiler/Tests/Backend/Inputs/bootstrap_llvm.co>`_.
+
+Each buffer grows on demand and keeps its largest allocation until the
+module leaves scope. If growth fails, the buffer still owns the previous
+allocation. Its destructor releases that storage on both success and
+failure. LLVM messages and target data layouts have shorter lifetimes.
+Their local owners release them after decoding or layout checking.
+
 Separate compilation
 --------------------
 

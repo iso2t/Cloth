@@ -29,6 +29,9 @@
 # RUN: diff "%t.native.obj" "%t.obj"
 # RUN: %cc "%t.obj" -o "%t.add.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.add.exe"
+# RUN: %{build} buffers "%t.buffers.obj"
+# RUN: %cc "%t.buffers.obj" -o "%t.buffers.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.buffers.exe"
 # RUN: %if target-32 %{ "%t.exe" %triple_32 32 types "%t.types32.ll" %}
 # RUN: %if target-32 %{ %filecheck %s --check-prefix=TYPES -DPOINTER=32 < "%t.types32.ll" %}
 # RUN: %if target-64 %{ "%t.exe" %triple_64 64 types "%t.types64.ll" %}
@@ -45,6 +48,8 @@
 # RUN: not %{build} arity "%t.ll" 2>&1 | %filecheck %s --check-prefix=ARITY
 # RUN: not %{build} width "%t.ll" 2>&1 | %filecheck %s --check-prefix=WIDTH
 # RUN: not %{build} foreign "%t.ll" 2>&1 | %filecheck %s --check-prefix=FOREIGN
+# RUN: not %{build} foreign-parameter "%t.ll" 2>&1 | %filecheck %s --check-prefix=FOREIGN
+# RUN: not %{build} foreign-argument "%t.ll" 2>&1 | %filecheck %s --check-prefix=ARGUMENT
 # RUN: diff "%t.native.ll" "%t.ll"
 # RUN: not %{build} ir "%t.missing/output.ll" 2>&1 | %filecheck %s --check-prefix=OUTPUT
 
@@ -55,4 +60,5 @@
 # ARITY: [C4040] Error: Invalid function call
 # WIDTH: [C4040] Error: Unsupported scalar type or width
 # FOREIGN: [C4030] Error: Cannot declare function 'foreign'
+# ARGUMENT: [C4040] Error: Invalid indirect call
 # OUTPUT: [C4021] Error: LLVM code emission failed
