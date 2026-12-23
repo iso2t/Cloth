@@ -5,7 +5,7 @@
 using Frontend: ConstantValue, CallTarget, IndexedAccess, Keyword, LocalReference, NodeId, NodeKind, Operator,
                 ResolvedType, isShift, updateOperation;
 using lowering.aggregate_storage: allocateLocal, readSlot, writeSlot;
-using lowering.aggregate_ownership: MemberAction, Replacement, beforeStore, afterStore;
+using lowering.aggregate_ownership: MemberAction, Replacement, Transfer, beforeStore, afterStore;
 using lowering.array_place: Destination, destination, refresh;
 using lowering.array_iteration: arrayLoop;
 using lowering.array_shape: SlotAddress, updateGrowableWitness;
@@ -25,19 +25,20 @@ using lowering.results: resultSource, selectResult;
 using lowering.scalars: operation, unitValue;
 using value_types: ValueRef;
 
-pub fn store(FunctionLowering f, NodeId target, ResolvedType type, SlotAddress place, ValueRef value) {
+pub fn store(FunctionLowering f, NodeId target, ResolvedType type, SlotAddress place, ValueRef value, Transfer transfer ?: Transfer.Copy) {
     f.checkStore(target, type, place.operand, value);
     f.assignObject(target, type, value);
     Replacement? prior := beforeStore(f, target, type, place.operand,
         !type.payload().dynamicArray() && (place.witness.handle != 0 || f.unit.node(target).kind == NodeKind.IndexExpression)
         && type.nullable() && type.payload().array());
+    bool take := transfer != Transfer.Copy;
     if (type.payload().dynamicArray()) {
-        assignArray(f, target, place.operand, type, value);
+        assignArray(f, target, place.operand, type, value, take);
         updateGrowableWitness(f, type, place);
-    } else writeSlot(f, target, type, place.operand, value, place.witness);
+    } else writeSlot(f, target, type, place.operand, value, place.witness, take);
     if (f.active() && f.owner.program.isObject(type.payload()))
         updateFieldOwner(f, target, type, place.operand, value);
-    afterStore(f, prior, place.operand);
+    afterStore(f, prior, place.operand, transfer);
 }
 
 // Capture every source before the first write. A broadcast uses the
@@ -140,9 +141,9 @@ fn assign(FunctionLowering f, NodeId id) {
             if (f.active()) f.fail(target, "Expected a local binding");
             return;
         }
-        def value, take := f.lowerOwned(source, local.type);
+        def value, transfer := f.lowerOwned(source, local.type);
         f.assignObject(target, local.type, value, source, n.value == Operator.OFinalAssign);
-        if (f.active()) f.bind(target, local.type, value, n.value == Operator.OFinalAssign, take = take);
+        if (f.active()) f.bind(target, local.type, value, n.value == Operator.OFinalAssign, transfer = transfer);
         return;
     }
     IndexedAccess? access := f.owner.program.indexed(f.context, target);
@@ -175,6 +176,7 @@ fn assign(FunctionLowering f, NodeId id) {
     bool payload := stored.nullable() && (update || n.value != Operator.OAssign);
     def type := if (payload) stored.payload() else stored;
     ValueRef value = {0, 0};
+    Transfer transfer = Transfer.Copy;
     if (!update && n.value == Operator.OAssign && (kind == NodeKind.UnaryExpression || f.returnsReference(target)))
         f.checkReceiverAccess(target);
     bool projected := kind == NodeKind.MemberExpression ||
@@ -200,26 +202,29 @@ fn assign(FunctionLowering f, NodeId id) {
         return |!f.active()|;
         def old := f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
         value = operation(f, id, op, type, if (payload) f.module.extract(old, 1) else old, unitValue(f, id, type), type);
+    } else if (n.value == Operator.OAssign) {
+        // A complete move or owned result can replace the old buffers.
+        // A row must still write into the enclosing matrix's layout.
+        NodeId source := f.unit.child(id, 1);
+        if (dest.row == null && (type.payload().dynamicArray() || f.owner.ownsBuffers(type)))
+            value, transfer = f.lowerOwned(source, type, local != null);
+        else value = f.lowerAs(source, type);
     } else {
         // A compound assignment observes the old value before evaluating its right operand.
-        if (n.value != Operator.OAssign) {
-            if (f.receiverRoot(target) || (f.classField(target) && kind == NodeKind.NameExpression)) value = f.read(target);
-            else {
-                // Resolving a class field just validated its handle. The
-                // store checks it again after the right operand runs.
-                slot = readAddress(f, target, dest, projected);
-                return |!f.active()|;
-                value = f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
-            }
-            value = f.module.extract(value, 1) |payload|;
-            value = snapshot(f, target, type, value) |type.name == Keyword.KString|;
+        if (f.receiverRoot(target) || (f.classField(target) && kind == NodeKind.NameExpression)) value = f.read(target);
+        else {
+            // Resolving a class field just validated its handle. The
+            // store checks it again after the right operand runs.
+            slot = readAddress(f, target, dest, projected);
+            return |!f.active()|;
+            value = f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
         }
+        value = f.module.extract(value, 1) |payload|;
+        value = snapshot(f, target, type, value) |type.name == Keyword.KString|;
         NodeId source := f.unit.child(id, 1);
         def op := updateOperation(n.value);
         def right := if (isShift(op)) expression(f, source) else f.lowerAs(source, type);
-        if (n.value == Operator.OAssign) value = right;
-        else if (type.name == Keyword.KString && n.value == Operator.OPlusEqual)
-            value = joinText(f, id, [value, right]);
+        if (type.name == Keyword.KString && n.value == Operator.OPlusEqual) value = joinText(f, id, [value, right]);
         else value = operation(f, id, op, type, value, right, f.typeOf(source));
     }
     return |!f.active()|;
@@ -238,7 +243,7 @@ fn assign(FunctionLowering f, NodeId id) {
     if (!element && !(update && kind == NodeKind.NameExpression && f.classField(target)))
         f.checkReceiverAccess(target);
     SlotAddress place := if (!update || projected) refresh(f, dest) else dest.place;
-    store(f, target, stored, place, value);
+    store(f, target, stored, place, value, transfer);
     mutated(f, target);
 }
 

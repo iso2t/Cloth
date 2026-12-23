@@ -187,6 +187,15 @@ element alignment, and the owner points to the allocation the runtime
 must free. A fresh empty descriptor has all four words zero. An empty
 array with reserved storage can have a nonzero capacity.
 
+An exact move from an unaliased local can transfer all four words,
+including spare capacity. The compiler clears the source descriptor
+and releases any buffer the destination previously owned. If a saved
+address still needs the source storage, the destination gets a separate
+buffer. Moving a flat array out of a field invalidates references to
+its old elements before the replacement is installed. The `allocation
+test <../../../Compiler/Tests/Frontend/Driver/Inputs/move-buffer-counts.co>`_
+counts both live buffers and allocations between moves.
+
 In a growable array of structs, each live cell uses the checked struct
 layout. If a struct contains array fields, the compiler supplies copy
 and disposal functions for its cell type. A copy gets its own backing

@@ -49,7 +49,7 @@ fn transfers() {
     println(100 + named.id);
     def list := OwningList<Item>::new;
     Item held = create(9);
-    list.append(held);
+    list.append(std::move(held));
     println(100 + list[0].id);
     list.clear();
     if (true) {
@@ -103,7 +103,7 @@ fn<int> stale(string mode) {
     }
     Item item = fresh(20);
     if (mode == "replace") item = Item::new(19);
-    def alias := item;
+    def alias := borrow(item);
     if (mode == "replace") {
         item = fresh(21);
         return alias.constant();

@@ -574,7 +574,7 @@ access. See `object ownership <../Documentation/language/objects/Ownership.rst>`
 The `owning list checker <Frontend/src/semantic/collection_ownership.co>`_
 tracks the object through copies of its handle. In the
 `ownership example <Tests/Frontend/Semantic/ownership-flow.test>`_,
-``list.append(item)`` gives the list ownership of the object that
+``list.append(move(item))`` gives the list ownership of the object that
 ``alias`` refers to. The checker reports ``C3138`` at ``list.append(alias)``
 and marks the original call to ``append``. Removing an entry with
 ``removeAt`` transfers ownership to the result.
@@ -1126,6 +1126,9 @@ Rebuild the compiler with itself
 Run ``make bootstrap`` to build from the installed seed, use the resulting
 compiler to build itself again, and compare the executables. Only matching
 stages replace the normal compiler. The installed seed stays unchanged.
+When an older compiler still copies returned arrays on assignment, the
+bootstrap builds a compatibility driver first. Both compared stages
+then use the new rules for transferring buffers.
 Use ``make test-bootstrap`` to run the `regression suite
 <../Documentation/contributing/Testing.rst>`_ after the comparison.
 

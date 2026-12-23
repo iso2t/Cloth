@@ -458,11 +458,13 @@ def main():
     # The next iteration must check a receiver after its owner expires.
     compare("""
         using std::collections;
+        using std::memory;
         typedef<class> Item { pub mt<int> read() = 42; }
         fn<int> main() {
-            def item = Item::new();
+            def owner = Item::new();
+            def item := owner;
             def list := std::OwningList<Item>::new;
-            list.append(item);
+            list.append(std::move(owner));
             for (def i <- 0..2) { item.read(); list.clear(); }
             return 0;
         }

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-# RUN: echo 'using std::collections; using namespace std;' > "%t.co"
+# RUN: echo 'using std::collections; using std::memory; using namespace std;' > "%t.co"
 # RUN: echo 'fn dispose(OwningList<Object> list, Object item) {' >> "%t.co"
 # RUN: echo '    def alias = item;' >> "%t.co"
-# RUN: echo '    list.append(item);' >> "%t.co"
+# RUN: echo '    list.append(move(item));' >> "%t.co"
 # RUN: echo '    list.append(alias);' >> "%t.co"
 # RUN: echo '}' >> "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%/S/../../../Stdlib/StandardLibrary/src" --src "%t.co" 2> "%t.err"

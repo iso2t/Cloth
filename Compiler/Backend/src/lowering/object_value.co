@@ -5,7 +5,7 @@ using class_objects: fieldOwner, objectData, objectField;
 using lowered_module: BlockRef;
 using lowering.aggregate_storage: initializeField, readSlot, writeSlot;
 using lowering.aggregate_ownership: MemberAction, members, visitor;
-using lowering.array_place: destination, refresh;
+using lowering.array_place: destination, payloadAddress, refresh;
 using lowering.array_shape: SlotAddress;
 using lowering.array_storage: assignArray, snapshot;
 using lowering.calls: call;
@@ -139,9 +139,9 @@ fn storeFieldOwner(FunctionLowering f, NodeId id, ResolvedType type, ValueRef pa
     m.runtime("object_field", m.scalar(Scalar.Void), [parent, slot, handleOf(f, value, type.nullable())]);
 }
 
-// A member must remain addressable after the exchange. Snapshot its
-// buffers before the normal store replaces them. Only the class owners
-// at the selected addresses leave the parent.
+// A member stays addressable after the exchange. A flat array can
+// detach its buffer. Snapshot rows and nested storage so that replacing
+// the member invalidates all the old element references.
 fn<ValueRef> exchangeAggregate(FunctionLowering f, MemberMove move, ResolvedType type, SlotAddress place,
                                 RowWrite? row, ValueRef next) {
     def m := f.module;
@@ -161,10 +161,19 @@ fn<ValueRef> exchangeAggregate(FunctionLowering f, MemberMove move, ResolvedType
     }
     def payload := type.payload();
     def prior := f.convertValue(id, if (type.nullable()) m.extract(value, 1) else value, stored.payload(), payload);
-    def result := snapshot(f, id, payload, prior, true);
+    bool detach := row == null && payload.dynamicArray() && f.owner.flatCell(f.context, id, payload.element());
+    def result := if (detach) prior else snapshot(f, id, payload, prior, true);
     if (f.containsObjects(type)) {
         def visit := visitor(f, id, stored, if (embedded) StoragePlace.Embedded else StoragePlace.Slot);
         members(f, place.operand, visit, MemberAction.Pass);
+    }
+    if (detach) {
+        // Clear expires borrows without freeing the data held by prior.
+        // The replacement must not reuse that capacity.
+        def slot := payloadAddress(f, id, place);
+        def storage := f.owner.slotType(f.context, id, payload);
+        m.arrayCall("clear", [slot]);
+        m.storeBuffer(storage, slot, m.initial(storage));
     }
     if (row != null) writeRow(f, id, row, next);
     else store(f, id, type, place, next);

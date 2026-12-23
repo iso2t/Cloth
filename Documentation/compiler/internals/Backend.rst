@@ -295,8 +295,8 @@ An entry-block slot holds the generation-checked handle separately from
 the binding's value. Zero means that this slot has nothing to destroy.
 The registry records the address of the current owner slot as an identity
 and never reads through that address. Destruction retires the handle.
-List acquisition replaces any local or field owner. The previous cleanup
-slot becomes harmless, even after a registry slot is reused.
+The registry increments the slot generation on retirement. A cleanup
+slot holding the old handle cannot affect the next occupant.
 
 For ``std::move(local)`` on a class instance, ``clothRtObjectMove`` checks
 the live handle against the local's cleanup slot and the registry's
@@ -345,7 +345,8 @@ live in the parent's allocation. The registry tracks which instances are
 still temporary so a field can take ownership of a fresh constructor
 argument without taking ownership of a named argument. On acquisition
 the registry records the parent handle and the field's cleanup slot.
-Cycle checks follow parent handles through both fields and owning lists.
+Cycle checks follow parent handles through fields, aggregate members,
+state payloads and owning lists. A visitor creates no parent link.
 
 The `field store <../../../Compiler/Backend/src/lowering/object_value.co>`_
 installs the new value and ownership before running the old child's
@@ -365,27 +366,37 @@ the destination a second owner. When the array runtime moves a range of
 cells, the registry updates matching addresses in the opposite direction
 to the shift. A duplicate alias cannot move the same owner twice.
 
-For a whole array or struct move, ``ClothPass`` records the position of
-each owned handle in the source walk. ``ClothClaim`` binds it to the
+When a move changes the addresses of owning cells, ``ClothPass`` records
+each owned handle's position in the source walk. ``ClothClaim`` binds it to the
 corresponding address in the destination. These walks agree even when
 one side stores a fixed array inline and the other uses a descriptor.
 ``ClothLocate`` counts handles across nested literal inputs, skipping
 absent nullable payloads. An alias before its owner therefore stays an
 alias when the literal becomes part of a larger value.
 
-An exact aggregate move into an internal function can select a
-``.slots`` entry point. Its aggregate parameters receive pointers to
-stack slots. Other parameters keep their usual representation.
-The caller can clean up each slot until dispatch. The callee releases
-or forwards the buffers and clears their slots before returning. If an element
-address can still reach the source, lowering keeps independent storage
-for that address. Methods and function values use the ordinary value ABI
-and match each transferred handle by parameter index and position.
-Constructors expose the matching
+Moving a growable array to a fresh local can skip both walks. Transferring
+the descriptor leaves the cells at their registered addresses. If a saved
+address needs the original storage, lowering copies the buffers and binds
+the owners to the new cells. Assigning a moved value or a complete
+function result can reuse its buffers. The destination still collects
+its previous owners. For a move into a class field,
+``ClothReceive`` restores the owning positions and ``ClothInstall`` checks
+the new parent for cycles before displaced children run their destructors.
+See the `move assignment tests
+<../../../Compiler/Tests/Frontend/Driver/move-assignments.test>`_.
+
+An exact aggregate move into an internal function or a statically
+selected class or struct method can select a ``.slots`` entry point.
+Its aggregate parameters receive pointers to stack slots. Other
+parameters keep their usual representation. The caller can clean up
+each slot until dispatch. The callee releases or forwards the buffers
+and clears their slots before returning. Virtual calls, function values
+and exported calls use the ordinary value ABI and match each transferred
+handle by parameter index and position. Constructors expose the matching
 parameter's owners as each field is installed. See the `move tests
 <../../../Compiler/Tests/Frontend/Driver/aggregate-moves.test>`_ and the
 `buffer lifetime checks
-<../../../Compiler/Tests/Frontend/Driver/Inputs/aggregate-move-storage.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/value-ownership.test>`_.
 
 The `standard collections
 <../../../Compiler/Stdlib/StandardLibrary/src/std/collections.co>`_ use
@@ -398,6 +409,14 @@ until the second index check succeeds, then passes it to the setter
 using the same parameter index as a method call. See the
 `collection ownership tests
 <../../../Compiler/Tests/Frontend/Driver/collection-owners.test>`_.
+
+``OwningList.append`` saves a visitor and uses ``std::move`` on its value
+parameter. This checks the exact cleanup slot before ``clothRtObjectAcquire``
+can attach the instance to the list. The array stores only the visitor.
+``clothRtObjectRelease`` puts ownership in transit for the return from
+``removeAt``. During ``clear``, the list detaches its array before invoking
+destructors and rejects reentrant mutation. See the `owning list tests
+<../../../Compiler/Tests/Frontend/Driver/owning-list.test>`_.
 
 Before a replacement, the runtime links the displaced owners by registry
 index using a stack slot for the head. After the write it binds fresh
@@ -891,6 +910,8 @@ data pointer and target-sized byte length to ``cloth_rt_exit_message``.
 A null reason supplies a zero-length span. The
 `process runtime <../../../Compiler/Runtime/src/process.c>`_ writes exactly that
 span, including embedded zeros. Both exit helpers are non-returning.
+They bypass the cleanup instructions on normal return edges. Registry
+shutdown releases storage without invoking user destructors.
 The `linked exit tests <../../../Compiler/Tests/Frontend/Driver/process-exit.test>`_
 check observable argument effects, output bytes and process status.
 

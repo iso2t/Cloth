@@ -11,6 +11,10 @@ using lowering.storage_borrows: unpackBorrow;
 using lowering.struct_value: fieldRoot;
 using value_types: Scalar, StoragePlace, ValueRef;
 
+// Rebind moves the child owners to new addresses. KeepCells transfers
+// a growable descriptor between local slots without moving its cells.
+pub typedef<enum> Transfer { pub { Copy, Rebind, KeepCells; } }
+
 // An aggregate copy carries handles only. Walk the actual destination
 // when installing owners, and its original cells before overwriting them.
 // These operations correspond to ClothMemberAction in cloth/object.h.
@@ -189,8 +193,12 @@ pub fn<Replacement?> beforeStore(FunctionLowering f, NodeId target, ResolvedType
     return {visit, pending, parent, permission};
 }
 
-pub fn afterStore(FunctionLowering f, Replacement? prior, ValueRef address) {
+pub fn afterStore(FunctionLowering f, Replacement? prior, ValueRef address, Transfer transfer ?: Transfer.Copy) {
     return |prior == null || !f.active()|;
+    // Recover the owning occurrences of a moved value at the destination.
+    // Install still checks the parent chain and retains displaced owners
+    // whose handles also occur in the incoming value.
+    if (transfer == Transfer.Rebind) members(f, address, prior.visit, MemberAction.Receive);
     members(f, address, prior.visit, MemberAction.Install, prior.pending, prior.parent, prior.access);
     finishMembers(f, prior.pending);
 }

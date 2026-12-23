@@ -2,6 +2,8 @@
 
 // See Documentation/language/objects/Ownership.rst
 
+using std::memory;
+
 namespace std {
     // Forward the parameter's own storage and children. A borrowed handle
     // stays borrowed, including when another argument owns the same object.
@@ -158,8 +160,10 @@ namespace std {
         mt setCleanup(bool active) = intrinsic "collections.ownership.set_cleanup";
 
         pub mt append(T value) {
-            acquire(value);
-            items.append(value);
+            // The list owns the instance. Its array holds only a visitor.
+            def item := value;
+            acquire(std::move(value));
+            items.append(item);
         }
 
         pub mt<T> get(usize index) = items[index];

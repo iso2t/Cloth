@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using std::collections;
+using std::memory;
 pub typedef<class> Item(pub int value);
 fn<int> read(Item item) {
     def alias = item;
     def list := std::OwningList<Item>::new;
-    list.append(item);
+    list.append(std::move(item));
     list.clear();
     return alias.value;
 }
@@ -13,6 +14,6 @@ fn<int> read(Item item) {
 // RUN: %expect_exit --empty-stdout 1 %cloth --src "%/s" 2> "%t.err"
 // RUN: %filecheck "%/s" --input-file "%t.err"
 // CHECK: [C3092] Error: Access to a deleted class instance
-// CHECK: deleted-alias.co:10:12
-// CHECK: 9 |     list.clear
+// CHECK: deleted-alias.co:11:12
+// CHECK: 10 |     list.clear
 // CHECK: instance deleted here

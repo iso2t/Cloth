@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using class_owner_api: Item, fresh;
+using std::collections;
+using std::console;
+using std::memory;
+using std::system;
+using namespace std;
+
+typedef<struct> Edge { pub Node target; }
+
+typedef<class> Node {
+    pub def<Node?> next = null;
+    pub def<Edge[]> edges = [];
+    pub state<Edge[]> Active {
+        pub mt<Node> child() = state[0].target;
+    }
+}
+
+fn<int> graph(string mode) {
+    def root := Node::new;
+    def view := root;
+    if (mode == "field") {
+        view.next = move(root);
+        return 1;
+    }
+    if (mode == "array") {
+        view.edges.append({move(root)});
+        return 2;
+    }
+    if (mode == "state") {
+        view -> Active([{move(root)}]);
+        return 3;
+    }
+    def list := OwningList<Node>::new;
+    list.append(move(root));
+    view -> Active([{Node::new}]);
+    def child := view::Active::child();
+    child.edges.append({Node::new});
+    def leaf := child.edges[0].target;
+    if (mode == "mixed") {
+        leaf.next = list.removeAt(0);
+        return 4;
+    }
+    leaf.next = view;
+    if (!(leaf.next === list[0])) return 5;
+    return 42;
+}
+
+typedef<class> Parent {
+    pub def<Item> first = fresh(1);
+    pub def<Item> second = fresh(2);
+    mt<int> read() = first.id + second.id;
+    pub ~Parent {
+        println(100 + read());
+        second = fresh(3);
+        println(200 + self.second.id);
+    }
+}
+
+typedef<class> Witness {
+    pub def<Last?> saved = null;
+}
+typedef<class> Last(Witness witness) {
+    pub def<int> value = 9;
+    pub ~Last {
+        println(self.value);
+        witness.saved = self;
+    }
+}
+
+fn<int> escaped() {
+    def witness := Witness::new;
+    Last::new(witness);
+    def replacement := fresh(10);
+    return witness.saved?.value ?: 0;
+}
+
+fn<int&> ref(int& n) = n;
+fn<int*> pointer(int** p) = *p;
+fn clearList(OwningList<Item> list) { list.clear(); }
+
+fn<int> addresses(string mode) {
+    def list := OwningList<Item>::new;
+    list.append(fresh(11));
+    int& saved = ref(list[0].id);
+    int* p = &saved;
+    int** chain := &p;
+    int* q := pointer(chain);
+    def next := list.removeAt(0);
+    *q = 12;
+    if (next.id != 12) return 1;
+    list.append(move(next));
+    if (mode == "live") return 42;
+    clearList(list);
+    list.append(fresh(13));
+    if (mode == "ref") return saved;
+    return **chain;
+}
+
+fn<int> invalidated() {
+    int[] values = [42];
+    int& first = ref(values[0]);
+    int* p = &first;
+    int** chain := &p;
+    values.reserve(128);
+    return *pointer(chain);
+}
+
+fn use(Item first, Item second) { println(999); }
+
+fn interrupted(bool stop) {
+    def list := OwningList<Item>::new;
+    list.append(fresh(14));
+    list.append(fresh(15));
+    use(list.removeAt(0), if (stop) { return; } else fresh(16));
+}
+
+fn<int> finish(string mode) {
+    def parent := Parent::new;
+    def list := OwningList<Item>::new;
+    list.append(fresh(17));
+    println(300);
+    if (mode == "exit") std::exit(0);
+    if (mode == "reason") std::exit(7, "done\n");
+    return 42;
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size == 0) {
+        interrupted(true);
+        return finish("return");
+    }
+    string mode := args[0];
+    if (mode == |("exit", "reason")) return finish(mode);
+    if (mode == "escaped") return escaped();
+    if (mode == "invalidated") return invalidated();
+    if (mode == |("ref", "chain", "live")) return addresses(mode);
+    return graph(mode);
+}

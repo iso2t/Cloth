@@ -1052,6 +1052,10 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
                 return flow;
             }
             def result := expression(b, item);
+            // A block's value-producing tail bypasses statement(). Only
+            // discarded object results expire at this statement boundary.
+            if (!b.failed() && result.results::size == 1 && b.program.isObject(result.first().payload()))
+                b.program.record(b.body, id, result);
             return result |!b.stopped|;
         };
         when _ = return expression(b, id);

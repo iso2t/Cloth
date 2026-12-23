@@ -45,15 +45,15 @@
 # RUN: %{reject} --check-prefix=TYPE
 # TYPE: C3161
 # TYPE-SAME: move requires the declared type of its owner
-# RUN: echo 'using std::collections; %{item} fn f() { def l := OwningList<Item>::new; def x := Item::new(1); l.append(x); move(x); }' > "%t.co"
+# RUN: echo 'using std::collections; %{item} fn f() { def l := OwningList<Item>::new; def x := Item::new(1); def alias := x; l.append(move(x)); move(alias); }' > "%t.co"
 # RUN: %{reject} --check-prefix=LIST
 # LIST: C3138
 # LIST-SAME: Only the owning list can release this object
 
 # Clearing the list invalidates the original handle and its aliases.
-# RUN: echo 'using std::collections; %{item} fn f() { def l := OwningList<Item>::new; def x := Item::new(1); l.append(x); l.clear(); move(x); }' > "%t.co"
+# RUN: echo 'using std::collections; %{item} fn f() { def l := OwningList<Item>::new; def x := Item::new(1); def alias := x; l.append(move(x)); l.clear(); move(alias); }' > "%t.co"
 # RUN: %{reject} --check-prefix=DELETED
-# RUN: echo 'using std::collections; %{item} fn<int> f() { def l := OwningList<Item>::new; def x := Item::new(1); def alias := x; def y := move(x); l.append(y); l.clear(); return alias.id; }' > "%t.co"
+# RUN: echo 'using std::collections; %{item} fn<int> f() { def l := OwningList<Item>::new; def x := Item::new(1); def alias := x; def y := move(x); l.append(move(y)); l.clear(); return alias.id; }' > "%t.co"
 # RUN: %{reject} --check-prefix=DELETED
 # DELETED: C3092
 # DELETED-SAME: Access to a deleted class instance

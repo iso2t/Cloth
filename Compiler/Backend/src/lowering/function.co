@@ -9,7 +9,7 @@ using class_objects: objectData;
 using function_abi: FunctionRef;
 using lowered_module: BlockRef, LoweredModule;
 using lowering.aggregate_storage: allocateLocal, fieldData, readSlot;
-using lowering.aggregate_ownership: MemberAction, disposeMembers, finishMembers, members, pendingMembers, visitor;
+using lowering.aggregate_ownership: MemberAction, Transfer, disposeMembers, finishMembers, members, pendingMembers, visitor;
 using lowering.array_access: indexSlot;
 using lowering.array_place: Destination;
 using lowering.array_shape: SlotAddress, tracksShape;
@@ -436,6 +436,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         } else {
             slot = module.initial(module.pointer()) |slot.handle == 0|;
             module.runtime("object_move", module.scalar(Scalar.Void), [slot, handle, result]);
+            return handle |!declaredType(site).nullable()|;
         }
         return value;
     }
@@ -443,27 +444,31 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     // Read the complete declared value, including a nullable tag. Only
     // members bound to this storage follow it. A saved reference may
     // still address the source, so keep independent buffers in that case.
-    pub mt<ValueRef> takeAggregate(NodeId operand, ResolvedType type) {
+    pub mt<ValueRef, Transfer> takeAggregate(NodeId operand, ResolvedType type, bool localDestination) {
         def value := read(operand);
         Binding? source := lookup(operand);
-        return value |!active() || source == null || source.direct|;
-        bool buffers := type.payload().dynamicArray() || owner.ownsBuffers(type);
+        return value, Transfer.Rebind |!active() || source == null || source.direct|;
+        bool array := type.payload().dynamicArray();
+        bool buffers := array || owner.ownsBuffers(type);
         bool shared := buffers && owner.program.needsSlot(context, source.declaration);
         def result := if (shared) snapshot(self, operand, type, value, true) else value;
-        if (containsObjects(type)) members(self, source.value, visitor(self, operand, type), MemberAction.Pass);
+        // Only the descriptor changes address in a local array move.
+        // Every owner still has the same binding and no parent.
+        bool keep := localDestination && array && !shared;
+        if (!keep && containsObjects(type)) members(self, source.value, visitor(self, operand, type), MemberAction.Pass);
         if (buffers && !shared) {
             def stored := owner.slotType(context, operand, type);
             module.storeBuffer(stored, source.value, module.initial(stored));
         }
-        return result;
+        return result, if (keep) Transfer.KeepCells else Transfer.Rebind;
     }
 
     // A complete result can go straight into the next owning slot.
     // A projection, conversion or named copy still needs its own storage.
-    pub mt<ValueRef, bool> lowerOwned(NodeId source, ResolvedType type) {
+    pub mt<ValueRef, Transfer> lowerOwned(NodeId source, ResolvedType type, bool localDestination ?: true) {
         def site := unit.ungroup(source);
         NodeId? moved := owner.program.ownership.aggregateMove(owner.program, context, site, type);
-        if (moved != null) return takeAggregate(moved, type), true;
+        if (moved != null) return takeAggregate(moved, type, localDestination);
         usize start := mark();
         def value := lowerAs(source, type);
         if (active() && owners::size > start && owner.program.isAggregate(type) && typeOf(site).name == type.name) {
@@ -471,20 +476,21 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             if (item.result.handle != 0 && item.result.handle == value.handle) {
                 if (item.visit.handle != 0) members(self, item.slot, item.visit, MemberAction.Pass);
                 owners.removeAt(owners::size - 1);
-                return value, true;
+                return value, Transfer.Rebind;
             }
         }
-        return value, false;
+        return value, Transfer.Copy;
     }
 
-    pub mt<ValueRef> valueSlot(NodeId id, ResolvedType type, ValueRef value, bool temporary, bool take) {
+    pub mt<ValueRef> valueSlot(NodeId id, ResolvedType type, ValueRef value, bool temporary, Transfer transfer) {
+        bool take := transfer != Transfer.Copy;
         bool array := type.payload().dynamicArray();
         def slot := if (array) ownArray(id, type, temporary) else allocateLocal(self, id, type, value, temporary, take);
         if (array) {
             if (take) module.store(value, slot);
             else assignArray(self, id, slot, type, value);
         }
-        if (take && containsObjects(type))
+        if (transfer == Transfer.Rebind && containsObjects(type))
             members(self, slot, visitor(self, id, type), MemberAction.Claim);
         return slot;
     }
@@ -891,7 +897,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
 
     pub mt bind(NodeId id, ResolvedType type, ValueRef value, bool immutable ?: false, bool temporary ?: false,
-                usize? parameter ?: null, bool take ?: false) {
+                usize? parameter ?: null, Transfer transfer ?: Transfer.Copy) {
         return |!valid()|;
         owner.valueType(context, id, type);
         return |!valid()|;
@@ -900,8 +906,8 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             bindings.append({id, value, true, true, null, null, {0, 0}});
             return;
         }
-        def slot := valueSlot(id, type, value, temporary, take);
-        if (aggregate && !take) {
+        def slot := valueSlot(id, type, value, temporary, transfer);
+        if (aggregate && transfer == Transfer.Copy) {
             if (parameter == null) members(self, slot, visitor(self, id, type), MemberAction.Install);
             else if (!inDefault && owner.program.ownership.claimsParameter(owner.program, context, parameter))
                 members(self, slot, visitor(self, id, type), MemberAction.Claim, parent = module.constant(module.integer(64), parameter -> int<64> + 1));
@@ -1090,12 +1096,12 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             def type := types[0];
             NodeId? moved := owner.program.ownership.aggregateMove(owner.program, context, unit.ungroup(id), type);
             if (moved != null) {
-                def value := takeAggregate(moved, type);
+                def value, transfer := takeAggregate(moved, type, true);
                 def visit := visitor(self, id, type, StoragePlace.Value);
                 ValueRef slot = {0, 0};
                 if (visit.handle != 0) {
                     slot = module.spill(owner.valueType(context, id, type), value);
-                    members(self, slot, visit, MemberAction.Claim);
+                    if (transfer == Transfer.Rebind) members(self, slot, visit, MemberAction.Claim);
                 }
                 cleanupReturn();
                 return |!active()|;

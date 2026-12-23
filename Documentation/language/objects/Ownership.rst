@@ -90,6 +90,21 @@ A write through a reference or pointer can give a fresh instance to the
 caller's mutable local. Copying an existing alias through that reference
 changes the stored handle and leaves the original owners in place.
 
+Scope exit and process termination
+----------------------------------
+
+Returning from ``main`` runs the same cleanup as returning from any other
+function. This includes owned arguments, local instances, list entries
+and the children they own. A ``break`` or ``continue`` cleans up only the
+scopes it leaves.
+
+``std::exit(code)`` and ``std::exit(code, reason)`` end the process without
+unwinding the active scopes. Even ``std::exit(0)`` skips user destructors
+for the owners still alive. Return a status from ``main`` when your
+program relies on that cleanup. See `Ending the process
+<../expressions/Builtins.rst#ending-the-process>`_ and the
+`lifetime tests <../../../Compiler/Tests/Frontend/Driver/ownership-lifetime.test>`_.
+
 Moving a class instance
 -----------------------
 
@@ -132,6 +147,8 @@ reports ``C3161`` if any path reaching a later use has moved it. A local
 must own a live instance. An alias or a reference cannot supply that
 ownership. If a call or a write through a reference leaves ownership
 uncertain, the runtime checks the local before transferring the instance.
+For an ``Item?`` owner, a check such as ``if (item != null)`` lets
+``std::move(item)`` supply an ``Item`` inside that branch.
 
 The result follows the same rules as a new instance. A local, field,
 array element or parameter can take ownership. A function can return it.
@@ -439,8 +456,18 @@ order before the caller prints ``20``.
   ``null``. Taking from an empty slot fails at runtime.
 * An unused move result is cleaned up at the end of the statement.
 
+In ``target = std::move(source);``, Cloth can reuse the growable array's
+buffer. A visitor to a class instance in the array still sees that
+instance. A pointer to an element of the local ``source`` stays with the
+original storage, so Cloth keeps independent storage for ``target``
+when needed. Replacing ``target`` invalidates pointers to its previous
+growable array elements. The same applies to the old elements of
+``box.rows`` after ``std::move(box.rows, [])``.
+
 See the `array and struct move tests
-<../../../Compiler/Tests/Frontend/Driver/aggregate-moves.test>`_.
+<../../../Compiler/Tests/Frontend/Driver/aggregate-moves.test>`_ and
+`move assignment tests
+<../../../Compiler/Tests/Frontend/Driver/move-assignments.test>`_.
 
 Standard collections
 --------------------
@@ -507,12 +534,13 @@ reports ``C3092`` at ``alias.value`` and marks the call to ``list.clear()``.
 .. code-block:: text
 
    using std::collections;
+   using std::memory;
 
    typedef<class> Item(pub int value);
    fn<int> read(Item item) {
        def alias := item;
        def list := std::OwningList<Item>::new;
-       list.append(item);
+       list.append(std::move(item));
        list.clear();
        return alias.value;
    }
@@ -524,7 +552,10 @@ See the `stale alias example
 Destruction starts with the concrete class and proceeds through each base
 class, even when the owner has a base or interface type. Each destructor
 runs once. It can read its own fields through ``self``. An outside alias
-cannot access the instance during destruction.
+cannot access the instance during destruction. Saving ``self`` elsewhere
+in the destructor creates a visitor that expires with the instance.
+The compiler also reports ``C3092`` when a discarded ``std::move(owner)``
+or ``list.removeAt(i)`` destroys a known instance before a later access.
 
 An argument can end the lifetime of a method's receiver. For example,
 in ``alias.read(consume(std::move(owner)))``, the callee can finish using
@@ -543,38 +574,57 @@ See the `field borrow examples
 Owning lists
 ------------
 
-With ``using std::collections;``, ``std::OwningList<Item>::new`` creates
-an empty list. Appending an object transfers ownership to the list.
-The list keeps the instance alive when the original local goes out of
-scope or the parent that owned it is destroyed. ``list.get(i)`` and ``list[i]``
-return aliases. A write such as ``list[i].value = 10`` changes the object's
-field.
-
-If you append a known list entry a second time, the compiler reports
-``C3138``. If it can trace ownership to a specific ``append``, it
-marks that call too. See the
-`ownership diagnostic example <../../../Compiler/Tests/Frontend/Semantic/ownership-flow.test>`_.
-
-An object can occupy one slot in one owning list at a time.
-``removeAt(i)`` releases the object and returns a live reference to it.
-A local or field that receives the result becomes its new owner.
-Discarding the result destroys the instance at the end of the statement.
-To transfer it, pass that reference to the other list's ``append``.
-Owning lists can contain other lists. Cloth rejects ownership cycles,
-including a parent appended to a list that the parent itself owns.
-
-Here ``first`` and ``removed`` refer to the same instance. Clearing the
-remaining entries leaves it alive until ``removed`` goes out of scope.
-See the `owning list example
-<../../../Compiler/Tests/Frontend/Semantic/owning-list.co>`_.
+Every entry in ``std::OwningList<T>`` owns a class instance.
+Pass a constructor, an owning result or an explicit move to ``append``.
+Use an ordinary `List <#standard-collections>`_ when you want to store
+visitors too.
 
 .. code-block:: text
 
-   def first := list[0];
-   def removed := list.removeAt(0);
-   list.clear();
+   using std::collections;
+   using std::memory;
 
-Use ``list.clear()`` to destroy the entries in list order and keep the
-empty list available for reuse. See the `OwningList declaration
-<../../../Compiler/Stdlib/StandardLibrary/src/std/collections.co>`_ for its element
-types and operations.
+   typedef<class> Item(pub def<int> value);
+
+   pub fn<int> main() {
+       def first := std::OwningList<Item>::new;
+       def second := std::OwningList<Item>::new;
+       def item := Item::new(40);
+       def view := item;
+       first.append(std::move(item));
+       first.append(Item::new(7));
+       second.append(first.removeAt(0));
+       first.clear();
+       view.value += 2;
+       return second[0].value;
+   }
+
+This returns ``42``. Moving ``item`` consumes its binding. The visitor
+``view`` follows the same instance into ``second``. Clearing ``first``
+destroys only the item with value ``7``.
+
+``list.get(i)``, ``list[i]`` and iteration give you checked visitors.
+You can write a mutable field through a visitor. Passing a named handle
+to ``append``, including one obtained from the list, produces ``C3138``.
+If the compiler knows which call acquired the instance, it marks that
+call too. If a function or conditional may return either an owner or a
+visitor, the runtime checks the actual result before insertion.
+See the `ownership diagnostics
+<../../../Compiler/Tests/Frontend/Semantic/ownership-flow.test>`_.
+
+``removeAt(i)`` transfers ownership to the result. Assign it to a local,
+pass it to another owner or discard it to destroy the instance at the
+end of the statement. ``clear()`` detaches the entries before running
+destructors in list order. A destructor cannot mutate the list during
+cleanup. After ``clear()`` returns, you can reuse the empty list.
+Leaving the list's scope destroys any remaining entries in the same order.
+See the `owning list tests
+<../../../Compiler/Tests/Frontend/Driver/owning-list.test>`_.
+
+A visitor can point back to a parent. Ownership cannot form a cycle,
+even through a chain of class fields, arrays, structs, lists and state
+payloads. For example, a child cannot take ownership of a list that
+already owns it. Cloth rejects known list cycles during checking and
+checks the parent chain at runtime for dynamic transfers. See the
+`cycle and visitor tests
+<../../../Compiler/Tests/Frontend/Driver/Inputs/ownership-lifetime.co>`_.

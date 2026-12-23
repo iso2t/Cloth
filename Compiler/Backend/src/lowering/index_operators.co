@@ -116,9 +116,9 @@ pub fn<ValueRef> indexed(FunctionLowering f, IndexedAccess access, NodeId? write
         // captured receiver and index again, just as for a method call.
         bool forward := f.containsObjects(destination) && program.ownership.claimsParameter(program, access.setter, 1);
         if (forward && program.isAggregate(destination)) {
-            def input, take := f.lowerOwned(rhs, destination);
+            def input, transfer := f.lowerOwned(rhs, destination);
             return {0, 0} |!f.active()|;
-            def copy, owner := aggregateArgument(f, rhs, destination, input, 1, take);
+            def copy, owner := aggregateArgument(f, rhs, destination, input, 1, transfer);
             value = copy;
             pending.append(owner);
         } else {

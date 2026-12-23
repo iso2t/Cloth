@@ -231,8 +231,10 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             }
         }
         if (!table.failed) checkStorage(self);
-        if (!table.failed) resolveMoves(self);
+        // Report a known stale visitor, owner or cycle at the call site
+        // before falling back to the general consumed-parameter check.
         if (!table.failed) checkLifetime(self, objectBodies);
+        if (!table.failed) resolveMoves(self);
     }
 
     // Appending can create an ownership cycle or a second owner.

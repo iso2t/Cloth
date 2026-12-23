@@ -25,7 +25,7 @@ pub fn<int> main(string[] args) {
     if (args::size == 5) { alias += recycle(std::move(box)); return 12; }
     if (args::size == 6) {
         def boxes = OwningList<Box>::new;
-        boxes.append(box);
+        boxes.append(std::move(box));
         clearList(boxes);
         return *field;
     }

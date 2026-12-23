@@ -57,10 +57,10 @@ fn lists() {
     def list := OwningList<Item>::new;
     if (true) {
         def first := Item::new(50);
-        list.append(first);
+        list.append(std::move(first));
     }
     def second := Item::new(51);
-    list.append(second);
+    list.append(std::move(second));
     def removed := list.removeAt(0);
     println(removed.id + list[0].id);
 }

@@ -74,7 +74,7 @@ fn transfers(bool choose) {
     items.removeAt(0);
     items.append(fresh(56));
     def list := OwningList<Item>::new;
-    list.append(items[0]);
+    list.append(items.removeAt(0));
     items.clear();
     println(a.id + b.id + c.id + list[0].id);
 }
@@ -135,7 +135,10 @@ typedef<class> Node {
 
 fn reentrant(bool cycle) {
     def node := Node::new;
-    if (cycle) node.groups[0].append(node);
+    if (cycle) {
+        node.groups[0].append(move(node));
+        return;
+    }
     // The last child visits the first while both are pending.
     node.children[2].other = node.children[0];
     node.children.clear();

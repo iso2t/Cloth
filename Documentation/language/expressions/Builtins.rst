@@ -172,6 +172,11 @@ signed 32-bit ``int`` on either target width, and flushes buffered output.
 Calling it inside a helper ends the whole process. Windows exposes the
 32-bit exit status. Unix exposes its low eight bits.
 
+Neither overload unwinds active scopes. User destructors for live
+instances are skipped, including when the exit code is zero. To run
+`normal scope cleanup <../objects/Ownership.rst#scope-exit-and-process-termination>`_,
+return a status from ``main``.
+
 When the converted status is nonzero, the program writes diagnostic
 ``C5000`` to standard error. It shows the requested status and highlights
 the ``exit`` token in the source line that ran. Status zero skips the

@@ -60,7 +60,7 @@ fn release() {
         def a := Box::new(Item::new(30));
         def b := Box::new(a.item);
         std::move(b);
-        list.append(a.item);
+        list.append(move(a.item, Item::new(33)));
         def c := Box::new(Item::new(31));
         std::move(c);
         reused = Item::new(32);
@@ -117,7 +117,7 @@ pub fn<int> main(string[] args) {
         }
         if (args[0] == "cycle") {
             def node := Node::new;
-            node.children.append(node);
+            node.children.append(move(node));
             return 1;
         }
         return stale(args[0]);

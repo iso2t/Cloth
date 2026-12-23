@@ -91,7 +91,7 @@ fn<int> invalid(string mode) {
     }
     if (mode == "discard") {
         def original := Item::new(16);
-        def alias := original;
+        def alias := borrow(original);
         move(original);
         return alias.constant();
     }

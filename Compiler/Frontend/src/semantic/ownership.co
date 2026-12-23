@@ -231,13 +231,16 @@ pub fn<ExpressionInfo> consumeOwner(Body b, NodeId id, usize offset, usize targe
             }
             b.program.recordLocal(b.body, arg, name, binding.type);
             b.program.record(b.body, arg, value(binding.type));
+            // The binding still has its declared storage type. A presence
+            // proof lets the receiving call take the non-null instance.
+            bool present := !forward && instance && binding.type.nullable() && b.present(arg);
             ownership.operations.append({b.body, id, name, arg, forward});
             // A discarded move runs a destructor at the statement boundary.
             if (!forward || b.program.containsObjects(b.body, binding.type)) {
                 b.program.noteObjectEffect(b.body);
                 b.unknownEffect();
             }
-            return value(binding.type, target);
+            return value(if (present) binding.type.payload() else binding.type, target);
         }
     }
     b.table.fail(DiagnosticCode.InvalidValueMove, "move requires a local that owns a class instance, array or struct", operand.span);

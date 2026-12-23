@@ -346,6 +346,14 @@ def seed_project(project, stdlib, legacy_matches):
         # other collections without knowing their private forwarding intrinsic.
         if path == library / "std/collections.co":
             source = source.replace('= intrinsic "collections.forward";', '= value;')
+            source = source.replace("acquire(std::move(value))", "acquire(value)")
+            source = source.replace("using std::memory;\n", "")
+        # Older compilers acquire named handles directly and cannot move
+        # a narrowed optional into the import table. Adapt only the bridge.
+        if path == project / "Frontend/src/semantic/imports.co":
+            source = source.replace("using std::memory;\n", "")
+            for local in ("unit", "source"):
+                source = source.replace(f"table.imports.append(std::move({local}))", f"table.imports.append({local})")
         if '"primitive.' in source:
             source = seed_primitive_receivers(source)
         if "|" in source or "&(" in source or "..." in source:
@@ -406,11 +414,15 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
             # Syntax alone cannot distinguish seeds that embed absolute
             # paths or omit automatic ownership cleanup. Either changes stage 1.
             # Char.toUpperCase calls mapCase with an implicit receiver.
-            probe_source = ("using std::collections; "
+            probe_source = ("using std::collections; using std::memory; "
                             "typedef<class> Child {} typedef<class> Local { def<Child> child = Child::new; "
                             "def<Child[]> children = [Child::new]; } "
                             "pub fn test(bool ok) |ok, ok| { def item := Local::new; Child::new; "
+                            "Child? c = Child::new; def items := std::OwningList<Child>::new; "
+                            "if (c != null) items.append(std::move(c)); "
                             "ok... value { when _ |value| = return; when _ = {}; } } "
+                            "fn<int[]> makeArray() = [42]; "
+                            "pub fn replace() { int[] data = []; data = makeArray(); } "
                             "pub fn<char> upper(char ch) = ch.toUpperCase();")
             supported = accepts(probe_source, "--kind", "library", "--module-name", "Probe", "--stdlib", stdlib,
                                 "--emit", "llvm-ir", "-o", ir)
@@ -427,6 +439,13 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
                 library = seed_project(project, stdlib, legacy_matches)
                 bridge = compile_driver(seed, "seed-driver", project=project, library=library)
                 return compile_driver(bridge)
+            # The compiler assigns returned arrays to existing variables.
+            # A seed that still copies those buffers changes stage 1, but
+            # already understands the current source without any rewrites.
+            result = re.search(rb"call [^\n]*@cloth\.makeArray\(\)(.*?)\n}", module, re.S)
+            if not result or b"@cloth_rt_array_assign(" in result[1]:
+                print("Building a compatibility driver for array result transfers", flush=True)
+                return compile_driver(compile_driver(seed, "seed-driver"))
     return compile_driver(compiler)
 
 

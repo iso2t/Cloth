@@ -456,7 +456,8 @@ fn<string> example(int when) = "x... { when _ = 1; }";
         source = "return value... { when _ = value != &(1, 2); };"
         fixture.write_text(source)
         collections = library / "std/collections.co"
-        forwarding = 'fn<T> forward<T>(T value) = intrinsic "collections.forward";'
+        forwarding = 'fn<T> forward<T>(T value) = intrinsic "collections.forward";\nacquire(std::move(value));'
+        imports = Path("Frontend/src/semantic/imports.co")
         collections.write_text(forwarding)
         primitive = library / "std/primitive.co"
         methods = """typedef<intrinsic "primitive.char"> Char {
@@ -474,8 +475,8 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 (previous, [0, 0], "relative paths"), (previous, [0, 0], "locals"),
                 (previous, [0, 0], "fields"), (previous, [0, 0], "aggregates"),
                 (previous, [0, 0], "temporaries"), (previous, [0, 0], "value-only ABI"),
-                (previous, [0], None)):
-            needs_bridge = len(statuses) == 2
+                (previous, [0], "array result transfer"), (previous, [0], None)):
+            needs_bridge = missing is not None
             builds = []
 
             codes = iter(statuses)
@@ -487,6 +488,9 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                     self.assertEqual(args[args.index("--stdlib") + 1], library)
                     self.assertIn("using std::collections;", probe.read_text())
                     self.assertIn("ch.toUpperCase()", probe.read_text())
+                    self.assertIn("Child? c", probe.read_text())
+                    self.assertIn("items.append(std::move(c))", probe.read_text())
+                    self.assertIn("data = makeArray()", probe.read_text())
                     self.assertIn("Local::new", probe.read_text())
                     self.assertIn("child = Child::new", probe.read_text())
                     self.assertIn("children = [Child::new]", probe.read_text())
@@ -504,6 +508,11 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                         ir.append("call void @cloth_rt_object_members(ptr %1, ptr %2, i8 1, ptr null, i64 %3, i8 0)")
                     if missing == "value-only ABI":
                         ir.append("define void @cloth_heap_v1_50726f6265_74657374_626f6f6c_w0_r(")
+                    ir.append("call void @cloth_rt_array_assign(ptr %1, ptr %2, i64 0, i64 4, i64 4)")
+                    ir.append("%3 = call { ptr, i64, i64, ptr } @cloth.makeArray()")
+                    if missing == "array result transfer":
+                        ir.append("call void @cloth_rt_array_assign(ptr %1, ptr %2, i64 1, i64 4, i64 4)")
+                    ir.append("}")
                     args[args.index("-o") + 1].write_text("\n".join(ir))
                 return subprocess.CompletedProcess(args, code)
 
@@ -518,13 +527,21 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 self.assertEqual(kwargs["env"]["CLOTH_BOOTSTRAP_SOURCE_PREFIX"], str(project.parent) + os.sep)
                 self.assertEqual(kwargs["env"]["CLOTH_BOOTSTRAP_STDLIB_PREFIX"], str(sources) + os.sep)
                 if args[2] == "seed-driver":
+                    if missing == "array result transfer":
+                        self.assertEqual(project, seed.PROJECT)
+                        self.assertEqual(sources, library)
+                        return str(bridge)
                     self.assertNotEqual(project, seed.PROJECT)
                     self.assertTrue((project / "Frontend/src/seed_driver.co").is_file())
                     legacy = "return value... { else = (value != 1 && value != 2); };"
                     self.assertEqual((sources / "std/example.clib").read_text(), legacy if statuses[1] else source)
                     qualified = methods.replace("= mapCase(true)", "= self.mapCase(true)")
                     self.assertEqual((sources / "std/primitive.co").read_text(), qualified)
-                    self.assertEqual((sources / "std/collections.co").read_text(), "fn<T> forward<T>(T value) = value;")
+                    self.assertEqual((sources / "std/collections.co").read_text(),
+                                     "fn<T> forward<T>(T value) = value;\nacquire(value);")
+                    for local in ("unit", "source"):
+                        self.assertIn(f"table.imports.append({local})", (project / imports).read_text())
+                        self.assertIn(f"table.imports.append(std::move({local}))", (seed.PROJECT / imports).read_text())
                     return str(bridge)
                 self.assertEqual(project, seed.PROJECT)
                 self.assertEqual(sources, library)
@@ -542,7 +559,8 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 if needs_bridge:
                     self.assertEqual(builds[0][2], "seed-driver")
                     self.assertIn(compiler or seed.SEED / seed.COMPILER, builds[0])
-                    self.assertFalse(builds[0][builds[0].index("--manifest-path") + 1].exists())
+                    if missing != "array result transfer":
+                        self.assertFalse(builds[0][builds[0].index("--manifest-path") + 1].exists())
                 self.assertNotIn("seed-driver", builds[-1])
                 self.assertIn(bridge if needs_bridge else compiler, builds[-1])
                 for args in builds:

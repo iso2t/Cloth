@@ -6,11 +6,11 @@ using Frontend: Keyword, NodeId, Operator, ResolvedType;
 using lowering.aggregate_storage: allocateLocal, readSlot;
 using lowering.array_cells: assignCells;
 using lowering.array_shape: descriptor, extentEnd, fixedShape;
-using lowering.buffer_ownership: assignStruct, cloneBuffers;
+using lowering.buffer_ownership: assignStruct, cloneBuffers, replaceBuffers;
 using lowering.function: FunctionLowering;
 using lowering.expressions: expression;
 using lowering.text_format: consoleText;
-using value_types: TypeRef, ValueRef;
+using value_types: StoragePlace, TypeRef, ValueRef;
 
 // A descriptor borrowed from fixed storage lives only as long as its slot.
 // Assignment into a growable local, parameter or return slot copies the cells.
@@ -25,11 +25,16 @@ fn<ValueRef> borrow(FunctionLowering f, ValueRef slot, usize size) {
     return m.insert(descriptor, 2, count);
 }
 
-pub fn assignArray(FunctionLowering f, NodeId site, ValueRef slot, ResolvedType type, ValueRef value) {
+pub fn assignArray(FunctionLowering f, NodeId site, ValueRef slot, ResolvedType type, ValueRef value, bool take ?: false) {
+    return |!f.active()|;
     def m := f.module;
+    if (take) {
+        def result := replaceBuffers(f, site, type, slot, value, StoragePlace.Slot, true);
+        m.storeBuffer(f.owner.slotType(f.context, site, type), slot, result);
+        return;
+    }
     def array := type.payload();
     def storage := descriptor(m, array);
-    return |!f.active()|;
     ValueRef dest = slot;
     ValueRef buffer = value;
     if (type.nullable()) {

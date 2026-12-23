@@ -135,10 +135,11 @@ pub fn<ValueRef> cloneBuffers(FunctionLowering f, NodeId site, ResolvedType type
 }
 
 // The source may alias the destination. Finish copying before releasing
-// any buffer belonging to the old value.
+// any buffer belonging to the old value. An exact move has already
+// detached its buffers or made a private copy for a saved address.
 pub fn<ValueRef> replaceBuffers(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, ValueRef value,
-                                StoragePlace place) {
-    def result := cloneBuffers(f, site, type, value);
+                                StoragePlace place, bool take ?: false) {
+    def result := if (take) value else cloneBuffers(f, site, type, value);
     f.module.invoke(f.owner.bufferHelper(f, site, type, false, place), [dest]);
     return result;
 }

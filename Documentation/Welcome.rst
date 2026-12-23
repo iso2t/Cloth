@@ -11,9 +11,10 @@ with an upfront a high level type system. It feels somewhat familiar to C-style
 languages with inspirations taken from many languages, including C, C++, Java, Kotlin,
 and Go.
 
-Cloth gives programmers explicit control over object lifetimes. References to
-an instance share its lifetime, and an owning list can take responsibility for
-deleting it. See `Object ownership <language/objects/Ownership.rst>`_.
+Each class instance has one owner. Cloth destroys the instance when its
+owner goes out of scope. You can transfer ownership with ``std::move`` or
+copy the handle to share access without extending its lifetime.
+See `Object ownership <language/objects/Ownership.rst>`_.
 
 Every class instance has a set of active states. A player can be both
 ``Playing`` and ``Muted``. Each state can carry its own data and methods,

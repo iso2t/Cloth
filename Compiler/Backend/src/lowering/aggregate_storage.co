@@ -179,13 +179,14 @@ pub fn initializeField(FunctionLowering f, NodeId site, ResolvedType type, Value
     storeValue(f, site, type, address, initial, true, [], false, {false, owner ?: f.objectSelf});
 }
 
-pub fn writeSlot(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address, ValueRef value, ValueRef? witness ?: null) {
+pub fn writeSlot(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address, ValueRef value,
+                 ValueRef? witness ?: null, bool take ?: false) {
     bool embedded := (witness != null && witness.handle != 0)
                      || (tracksShape(type) && f.unit.node(site).kind == NodeKind.IndexExpression);
     ValueRef result = value;
     if (f.owner.ownsBuffers(type)) {
         def place := if (embedded) StoragePlace.Embedded else StoragePlace.Slot;
-        result = replaceBuffers(f, site, type, address, value, place);
+        result = replaceBuffers(f, site, type, address, value, place, take);
     }
     storeValue(f, site, type, address, result, false, [], embedded);
     if (witness != null && witness.handle != 0)

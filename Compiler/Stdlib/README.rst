@@ -47,9 +47,10 @@ releases owned values at scope exit. See `Object ownership
 Appending a new instance or passing ``std::move(item)`` gives that entry
 ownership. See `standard collection ownership
 <../../Documentation/language/objects/Ownership.rst#standard-collections>`_.
-The same module supplies ``OwningList<T>``, which takes
-ownership of class instances and provides checked reads,
-snapshot iteration, and ordered cleanup. It also exports ``Deque``,
+Every entry in ``OwningList<T>`` must own a class instance. Use
+``list.append(Item::new(42))`` or ``list.append(std::move(item))``.
+Reads and snapshot iteration give visitors. ``removeAt`` returns the
+owner and ``clear`` destroys entries in order. The module also exports ``Deque``,
 ``Queue``, and ``Stack``. See the `collection iteration guide
 <../../Documentation/language/statements/ControlFlow.rst#collection-iteration>`_
 and the `ownership rules <../../Documentation/language/objects/Ownership.rst#owning-lists>`_.
@@ -121,6 +122,8 @@ newline. ``eprint`` and ``eprintln`` are shortcuts for standard error.
 With ``using std::system;``, ``std::exit(7)`` ends the process with status 7
 and highlights the call on standard error. Status zero skips the diagnostic.
 Pass a second argument to write a reason to standard output before exiting.
+Both forms skip user destructors for live instances. Return from ``main``
+to run normal cleanup.
 See `Ending the process <../../Documentation/language/expressions/Builtins.rst#ending-the-process>`_.
 
 Pointers and references in library code

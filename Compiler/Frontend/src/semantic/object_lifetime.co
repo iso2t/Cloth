@@ -6,6 +6,7 @@ using semantic.array_indices: constantIndex;
 using semantic.calls: consoleOverload;
 using semantic.checked_program: CallTarget, CheckedProgram, IndexedAccess, LocalReference;
 using semantic.collection_ownership: ListFacts, ListOperation, Ownership, listOperation, owningList, ownershipError;
+using semantic.ownership: Consumption;
 using semantic.reference_equality: classEqualityMayCall;
 using semantic.symbol_table: SymbolKind;
 using std::strings;
@@ -24,7 +25,14 @@ pub typedef<struct> Handle {
     pub bool alias;
 }
 
-pub typedef<struct> ObjectPath { pub Handle[] handles, pub ListFacts lists; }
+pub typedef<struct> ObjectPath {
+    pub Handle[] handles, pub ListFacts lists;
+
+    pub mt expire(usize identity, usize token) {
+        for (def i <- 0..handles::size) |handles[i].identity == identity|
+            handles[i].deletions.append(token);
+    }
+}
 typedef<struct> Joined { pub usize left, pub usize right, pub usize identity; }
 
 fn<Handle?> lookup(final Handle[] handles, NodeId key) {
@@ -380,7 +388,9 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
                 return path;
             }
         }
-        def item := fresh(result);
+        // Losing the list's order later cannot turn this read into an owner.
+        Handle item = fresh(result);
+        item.alias = true;
         path.handles = store(path.handles, item);
         path.lists.owners.append({item.identity, list, null});
         return path;
@@ -418,8 +428,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             bool children = false;
             for (def owned <- path.lists.owners) |owned.list == parent| {
                 children = true;
-                for (def i <- 0..path.handles::size) |path.handles[i].identity == owned.item|
-                    path.handles[i].deletions.append(token);
+                path.expire(owned.item, token);
             }
             usize[]? items := path.lists.order(parent);
             if (items == null) {
@@ -444,10 +453,15 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
                 cleanup(path, list, token);
             };
             when .Append = {
-                def arg := unit.child(id, first);
-                Handle? h := handle(path.handles, argumentValue(arg));
-                if (h != null) check(h, unit.node(unit.ungroup(arg)).span);
+                def arg := unit.ungroup(argumentValue(unit.child(id, first)));
+                Handle? h := handle(path.handles, arg);
+                if (h != null) check(h, unit.node(arg).span);
+                return path |program.table.failed|;
                 path.lists.acquire(program.table, unit, id, list, if (h == null) 0 else h.identity, allocations);
+                if (!program.table.failed && ((h != null && h.alias) || !program.ownership.instanceArgument(program, body, arg)))
+                    program.table.fail(DiagnosticCode.InvalidCollectionOwnership,
+                        "OwningList.append requires an owned class instance", unit.node(arg).span,
+                        "construct an instance or pass std::move(owner) here");
                 path;
             };
             when .Get = readOwned(path, list, indexOf(argumentValue(unit.child(id, first))), id);
@@ -483,7 +497,20 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         return path |program.table.failed|;
         def n := unit.node(id);
         def k := n.kind;
-        if (k == NodeKind.IndexExpression) {
+        if (k == NodeKind.ExpressionStatement && program.expression(body, id).results::size == 1) {
+            // A move or removal can identify the exact instance being
+            // discarded. Other calls may return a visitor to a live owner.
+            def site := unit.ungroup(unit.child(id, 0));
+            Handle? h := handle(path.handles, site);
+            return path |h == null || h.alias|;
+            Consumption? move := program.ownership.consumed(body, site);
+            CallTarget? call := program.callTarget(body, site);
+            if ((move != null && !move.forward) || (call != null && listOperation(program, call.target) == ListOperation.Remove)) {
+                usize token := unit.node(site).firstToken;
+                path.expire(h.identity, token);
+                path = cleanup(path, h.identity, token);
+            }
+        } else if (k == NodeKind.IndexExpression) {
             IndexedAccess? indexed := program.indexed(body, id);
             return path |indexed == null|;
             if (indexed.getter != 0 && listOperation(program, program.symbolFor(indexed.getter)) == ListOperation.Get)

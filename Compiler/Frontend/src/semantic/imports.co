@@ -10,6 +10,7 @@ using file.source_file: SourceFile, normalizeSeparators, readSource, sameFile, s
 using lexer.lexer: Lexer;
 using parser.parser: parse;
 using semantic.symbol_table: Entry, SourceScope, Symbol, SymbolKind, SymbolTable;
+using std::memory;
 using token.token: Keyword, Operator, TokenSpan;
 using util.unicode_identifier: sameName;
 
@@ -88,9 +89,9 @@ fn<usize> load(SymbolTable table, string requested, string root, string libraryP
         table.failed = true;
         return 0;
     }
-    table.imports.append(unit);
-    table.imports.append(source);
     usize result := table.collect(unit, root);
+    table.imports.append(std::move(unit));
+    table.imports.append(std::move(source));
     if (libraryPath != "") table.markLibrary(table.get(result).file, libraryPath);
     if (owner != null) table.setSourceOwner(table.get(result).file, owner);
     return result;
