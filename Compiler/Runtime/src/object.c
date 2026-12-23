@@ -2,6 +2,7 @@
 
 // See Documentation/language/objects/Ownership.rst
 // See Documentation/language/objects/States.rst
+// See Documentation/compiler/internals/Backend.rst
 
 #include <cloth/array.h>
 #include <cloth/object.h>
@@ -88,6 +89,8 @@ struct ObjectSlot {
 static struct ObjectSlot *slots;
 static size_t             count, capacity;
 static uint32_t           freeHead;
+// This lock protects registry metadata. object_data returns storage after
+// unlocking, so it is not an access guard for concurrent Cloth code.
 static atomic_flag        registryLock = ATOMIC_FLAG_INIT;
 
 static void lockRegistry (void) {

@@ -27,6 +27,9 @@ See `Import a C header as a Cloth module
 A C binding can take a ``final unsigned int<8>[]`` argument. Its bytes and
 length are captured together in argument evaluation order. See
 `Passing a read-only byte buffer <../../compiler/driver/Objects.rst#passing-a-read-only-byte-buffer>`_.
+The C code must honor the buffer's bounds, read-only access and call-length
+lifetime; see the `native interop safety boundary
+<../../compiler/driver/Objects.rst#native-interop-safety-boundary>`_.
 
 .. code-block:: text
 

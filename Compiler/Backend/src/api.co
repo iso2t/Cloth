@@ -81,6 +81,36 @@ interop<C> {
         return routine;
     }
 
+    static bool runtimeByteZeroExt(LLVMModuleRef m) {
+        const char *target = LLVMGetTarget(m);
+        if (!strncmp(target, "aarch64-", 8) || !strncmp(target, "arm64-", 6))
+            return strstr(target, "apple") || strstr(target, "darwin");
+        if (!strncmp(target, "x86_64-", 7) || !strncmp(target, "amd64-", 6))
+            return !strstr(target, "w64") && !strstr(target, "mingw") && !strstr(target, "windows");
+        return !strncmp(target, "i386-", 5) || !strncmp(target, "i486-", 5) ||
+               !strncmp(target, "i586-", 5) || !strncmp(target, "i686-", 5);
+    }
+
+    // The runtime uses uint8_t for narrow ABI values. LLVM must promise
+    // zero extension on both sides of the call: an i8 type alone leaves
+    // the upper argument register bits unspecified when the C ABI requires it.
+    static void extendRuntimeBytes(LLVMModuleRef m, LLVMValueRef routine, LLVMValueRef call,
+                                   LLVMTypeRef result, LLVMTypeRef *params, size_t count) {
+        if (!runtimeByteZeroExt(m)) return;
+        LLVMContextRef ctx = LLVMGetModuleContext(m);
+        unsigned kind = LLVMGetEnumAttributeKindForName("zeroext", 7);
+        LLVMAttributeRef zero = LLVMCreateEnumAttribute(ctx, kind, 0);
+        if (LLVMGetTypeKind(result) == LLVMIntegerTypeKind && LLVMGetIntTypeWidth(result) < 32) {
+            LLVMAddAttributeAtIndex(routine, LLVMAttributeReturnIndex, zero);
+            LLVMAddCallSiteAttribute(call, LLVMAttributeReturnIndex, zero);
+        }
+        for (size_t i = 0; i < count; ++i) {
+            if (LLVMGetTypeKind(params[i]) != LLVMIntegerTypeKind || LLVMGetIntTypeWidth(params[i]) >= 32) continue;
+            LLVMAddAttributeAtIndex(routine, (unsigned)i + 1, zero);
+            LLVMAddCallSiteAttribute(call, (unsigned)i + 1, zero);
+        }
+    }
+
     static LLVMValueRef runtimeCall(LLVMBuilderRef b, LLVMModuleRef m, const char *name,
                                     LLVMTypeRef result, LLVMValueRef *args, size_t count) {
         LLVMTypeRef types[8];
@@ -94,7 +124,9 @@ interop<C> {
             unsigned kind = LLVMGetEnumAttributeKindForName("noreturn", 8);
             LLVMAddAttributeAtIndex(routine, LLVMAttributeFunctionIndex, LLVMCreateEnumAttribute(LLVMGetModuleContext(m), kind, 0));
         }
-        return LLVMBuildCall2(b, signature, routine, args, (unsigned)count, "");
+        LLVMValueRef call = LLVMBuildCall2(b, signature, routine, args, (unsigned)count, "");
+        extendRuntimeBytes(m, routine, call, result, types, count);
+        return call;
     }
 
     static LLVMTypeRef componentType(LLVMTypeRef t, size_t index) {
@@ -142,6 +174,10 @@ pub fn closeModule(usize context, usize machine, usize module, usize builder) {
 }
 
 pub fn<bool> verifyIr(usize module) = module != 0 && verify(module);
+
+fn<bool> byteZeroExt(usize module) = interop<C> {
+    return runtimeByteZeroExt((LLVMModuleRef)module);
+};
 
 pub fn<bool> emitModule(usize machine, usize module, string path, bool ir, bool assembly) {
     return false |!verifyIr(module)|;
@@ -231,7 +267,7 @@ pub fn<usize> constText(usize module, string value) = textConstant(module, std::
 pub fn<bool> buildReference(usize builder, usize owner, bool retain) = changeReference(builder, owner, retain);
 pub fn<bool> writeInterfaces(usize module, string text) = recordInterfaces(module, std::encodeUtf8(text));
 pub fn finishIndexing(usize module, usize builder, usize refs, usize count, bool imports) =
-    scopeTextIndexing(module, builder, refs, count, imports);
+    scopeTextIndexing(module, builder, refs, count, imports, byteZeroExt(module));
 
 pub fn<usize> integerType(usize context, usize width) =
     if (width <= 65536) buildIntegerType(context, width) else 0;
@@ -612,12 +648,7 @@ pub fn<bool> buildBorrowCheck(usize builder, usize owner, usize permission) = in
     LLVMTypeRef params[] = {LLVMInt64TypeInContext(ctx), LLVMInt8TypeInContext(ctx)};
     LLVMValueRef args[] = {(LLVMValueRef)owner, (LLVMValueRef)permission};
     if (LLVMTypeOf(args[0]) != params[0] || LLVMTypeOf(args[1]) != params[1]) return false;
-    LLVMTypeRef type = LLVMFunctionType(LLVMVoidTypeInContext(ctx), params, 2, false);
-    LLVMValueRef check = LLVMGetNamedFunction(mod, "cloth_rt_object_check_borrow");
-    if (!check) check = LLVMAddFunction(mod, "cloth_rt_object_check_borrow", type);
-    if (LLVMGlobalGetValueType(check) != type) return false;
-    LLVMBuildCall2(b, type, check, args, 2, "");
-    return true;
+    return runtimeCall(b, mod, "cloth_rt_object_check_borrow", LLVMVoidTypeInContext(ctx), args, 2) != NULL;
 };
 
 pub fn<usize> buildPointerWord(usize builder, usize data) = interop<C> {
@@ -641,12 +672,8 @@ pub fn<usize> buildArrayBorrow(usize builder, usize record, usize owner, usize p
     LLVMValueRef args[] = {(LLVMValueRef)record, (LLVMValueRef)owner, (LLVMValueRef)permission, (LLVMValueRef)data};
     if (LLVMTypeOf(args[3]) != ptr) return 0;
     for (size_t i = 0; i < 3; ++i) if (LLVMTypeOf(args[i]) != params[i]) return 0;
-    LLVMTypeRef type = LLVMFunctionType(handle, params, 4, false);
-    LLVMValueRef borrow = LLVMGetNamedFunction(mod, "cloth_rt_array_borrow_receiver");
-    if (!borrow) borrow = LLVMAddFunction(mod, "cloth_rt_array_borrow_receiver", type);
-    if (LLVMGlobalGetValueType(borrow) != type) return 0;
     args[3] = LLVMBuildPtrToInt(b, args[3], word, "");
-    return (uintptr_t)LLVMBuildCall2(b, type, borrow, args, 4, "");
+    return (uintptr_t)runtimeCall(b, mod, "cloth_rt_array_borrow_receiver", handle, args, 4);
 };
 
 pub fn<usize> rangeType(usize endpoint) = interop<C> {

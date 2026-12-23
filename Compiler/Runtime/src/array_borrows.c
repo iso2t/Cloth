@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 // See Documentation/language/types/Arrays.rst
+// See Documentation/compiler/internals/Backend.rst
 
 #include <cloth/array.h>
 #include <runtime.h>
@@ -21,6 +22,8 @@ static ArrayBorrow   *borrows;
 static _Atomic size_t count;
 static size_t         capacity;
 static uint64_t       lastGeneration;
+// Generation checks release this lock before a caller accesses an element.
+// They detect prior invalidation but do not pin storage through the access.
 static atomic_flag    borrowLock = ATOMIC_FLAG_INIT;
 
 static void lockBorrows (void) {

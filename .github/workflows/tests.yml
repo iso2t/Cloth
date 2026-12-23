@@ -84,6 +84,20 @@ jobs:
           make -j2 BUILD_DIR=build/ubsan LIT_COMPILER=build/cloth BOOTSTRAP_QUICK=1 \
             CFLAGS="-fsanitize=undefined -fno-sanitize-recover=undefined" \
             LDFLAGS=-fsanitize=undefined lit-all 2>&1 | tee build/Tests/reports/ubsan.log
+      - name: Check generated programs and runtime with ASan and UBSan
+        if: runner.os == 'Linux'
+        env:
+          CLOTH_SANITIZERS: '1'
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1:exitcode=86
+          UBSAN_OPTIONS: halt_on_error=1:exitcode=86
+          LIT_OPTS: >-
+            -j2 --order=lexical --timeout=180
+            --output=build/Tests/reports/asan-lit.json
+            --xunit-xml-output=build/Tests/reports/asan-lit.xml
+        run: |
+          make -j2 CC=clang BUILD_DIR=build/asan LIT_COMPILER=build/cloth BOOTSTRAP_QUICK=1 \
+            CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+            LDFLAGS=-fsanitize=address,undefined lit-all 2>&1 | tee build/Tests/reports/asan.log
       - name: Summarize test results
         if: ${{ !cancelled() && steps.bootstrap.outcome != 'skipped' }}
         run: python Compiler/Tests/Support/ci_summary.py build/Tests/reports
@@ -96,5 +110,6 @@ jobs:
             build/Tests/reports/
             build/Tests/run-*/
             build/ubsan/Tests/run-*/
+            build/asan/Tests/run-*/
           retention-days: 14
           if-no-files-found: error

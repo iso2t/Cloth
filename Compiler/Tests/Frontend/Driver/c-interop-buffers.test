@@ -36,6 +36,26 @@
 # RUN: echo 'fn<unsigned int<8>[]> escape() = interop<C> {};' > "%t/escape.co"
 # RUN: not %cloth --src "%t/escape.co" 2>&1 | %filecheck %s --check-prefix=RESULT
 # RESULT: [C3145] Error: A C binding returns one supported scalar or void
+# A native binding cannot accept Cloth visitors or owner layouts, nor
+# manufacture a visitor or a nullable value on its result side.
+# RUN: echo 'fn<void> read(int* p) = interop<C> {};' > "%t/pointer.co"
+# RUN: not %cloth --src "%t/pointer.co" 2>&1 | %filecheck %s --check-prefix=POINTER
+# POINTER: [C3146] Error: Pointer and reference parameters require an ordinary Cloth function
+# RUN: echo 'fn<void> read(final int& n) = interop<C> {};' > "%t/reference.co"
+# RUN: not %cloth --src "%t/reference.co" 2>&1 | %filecheck %s --check-prefix=REFERENCE
+# REFERENCE: [C3146] Error: Pointer and reference parameters require an ordinary Cloth function
+# RUN: echo 'typedef<struct> Pair { pub int n; } fn<void> take(Pair p) = interop<C> {};' > "%t/aggregate.co"
+# RUN: not %cloth --src "%t/aggregate.co" 2>&1 | %filecheck %s --check-prefix=AGGREGATE
+# AGGREGATE: [C3145] Error: C parameters require a supported scalar or a read-only byte buffer
+# RUN: echo 'fn<void> read(final unsigned int<8>[]? bytes) = interop<C> {};' > "%t/nullable.co"
+# RUN: not %cloth --src "%t/nullable.co" 2>&1 | %filecheck %s --check-prefix=NULLABLE
+# NULLABLE: [C3145] Error: C parameters require a supported scalar or a read-only byte buffer
+# RUN: echo 'fn<int*> escape() = interop<C> { return 0; };' > "%t/pointer-result.co"
+# RUN: not %cloth --src "%t/pointer-result.co" 2>&1 | %filecheck %s --check-prefix=POINTER-RESULT
+# POINTER-RESULT: [C3147] Error: A borrowed result requires a single result on a concrete Cloth function
+# RUN: echo 'fn<bool?> optional() = interop<C> { return 0; };' > "%t/nullable-result.co"
+# RUN: not %cloth --src "%t/nullable-result.co" 2>&1 | %filecheck %s --check-prefix=NULLABLE-RESULT
+# NULLABLE-RESULT: [C3145] Error: A C binding returns one supported scalar or void
 # RUN: echo 'fn<void> write(final unsigned int<8>[] bytes) = interop<C> { bytes.data[0] = 1; };' > "%t/write.co"
 # RUN: not %cloth --src "%t/write.co" 2>&1 | %filecheck %s --check-prefix=WRITE
 # WRITE: write.co:1:{{[0-9]+}}: error:

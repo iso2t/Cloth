@@ -27,6 +27,8 @@ def main(directory):
     reports = [("LLVM lit", "lit.json")]
     if (directory / "ubsan-lit.json").exists():
         reports.append(("Runtime UBSan", "ubsan-lit.json"))
+    if (directory / "asan-lit.json").exists():
+        reports.append(("ASan and UBSan", "asan-lit.json"))
     for runner, filename in reports:
         try:
             elapsed, cases = lit_results(directory / filename)

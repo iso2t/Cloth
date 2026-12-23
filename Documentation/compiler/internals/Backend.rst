@@ -565,6 +565,58 @@ or forwarding a caller's pointer passes the original record. Its storage
 lives in the frame that captured the address. See the `storage borrow test
 <../../../Compiler/Tests/Frontend/Driver/storage-references.test>`_.
 
+Thread confinement
+------------------
+
+The current generated ownership and borrow checks assume one designated
+thread executes Cloth code. The object registry lock protects slot
+metadata; ``clothRtObjectData`` releases it before the generated load or
+store. The array-borrow lock likewise protects generations only while
+checking them. Another thread could retire storage between either check
+and its use, or race with a field or element write. A ``final`` binding
+does not make nested storage immutable. Neither lock turns a visitor into
+permission for concurrent access.
+
+Supporting shared Cloth storage will require a guard held from validation
+through the complete read or write, synchronization of every mutation,
+and reclamation that waits for active guards before freeing memory. Array
+growth and destruction must invalidate future visits while preserving
+storage used by an in-flight guard. The `current thread rule
+<../../language/objects/Ownership.rst#thread-boundaries>`_ keeps those
+operations outside the supported surface until those mechanisms exist.
+
+Lifetime and bounds check elision
+--------------------------------
+
+Lowering can extract a constant fixed-array cell directly only after
+emitting its bounds guard. A dynamic array index is compared at its full
+signed or unsigned width before conversion to a pointer-sized offset.
+When a later argument or right-hand side can change a growable buffer,
+the saved coordinate is checked again against its current length. Array
+element GEPs do not carry LLVM's ``inbounds`` promise.
+Array traversal snapshots a mutable source before the body can clear it;
+fixed-shape equality uses its known cell count only for inline storage.
+
+A class receiver check can be omitted for a frontend-proven live handle
+until an effect that may destroy it. Calls recheck that receiver after
+effectful arguments. Direct ``self`` access during its destructor uses the
+still-registered identity. A borrowed address skips its owner check only when
+it has no owner or a constant zero owner; any array generation it carries
+is still checked. An immutable independent local can avoid a buffer
+snapshot because it cannot be rebound during index evaluation. The
+`optimization guard test
+<../../../Compiler/Tests/Frontend/Driver/optimization-guards.test>`_
+compares exact results and runtime diagnostics from the same generated IR
+compiled at LLVM O0 and O3.
+
+Runtime calls with byte-sized C parameters or results carry LLVM
+``zeroext`` attributes on the declaration and the call where the target C
+ABI requires them. This matters when an optimized C runtime reads the full
+argument register: an ``i8`` type alone does not promise the upper bits are
+zero. The `sanitizer test
+<../../../Compiler/Tests/Frontend/Driver/sanitizer-model.test>`_
+checks these attributes in generated IR and runs with ASan and UBSan.
+
 Zero results use LLVM ``void``, one uses its value type, and several use
 an LLVM struct in declaration order. A grouped write captures the source
 values before changing any destination. Growable results transfer

@@ -81,7 +81,7 @@ pub fn<bool> recordInterfaces(usize module, final unsigned int<8>[] bytes) = int
 
 // The runtime can cache character offsets for the duration of a call
 // into Cloth. Only wrap Cloth entries, never companion C definitions.
-pub fn scopeTextIndexing(usize module, usize builder, usize functions, usize count, bool imports) = interop<C> {
+pub fn scopeTextIndexing(usize module, usize builder, usize functions, usize count, bool imports, bool zeroExt) = interop<C> {
     LLVMModuleRef m = (LLVMModuleRef)module;
     LLVMBuilderRef b = (LLVMBuilderRef)builder;
     if (!count || (!imports && !LLVMGetNamedFunction(m, "cloth_rt_text_at_v2"))) return;
@@ -89,6 +89,13 @@ pub fn scopeTextIndexing(usize module, usize builder, usize functions, usize cou
     LLVMTypeRef flag = LLVMInt8TypeInContext(ctx);
     LLVMTypeRef signature = LLVMFunctionType(flag, &flag, 1, false);
     LLVMValueRef set = LLVMAddFunction(m, "cloth_rt_set_text_indexing", signature);
+    LLVMAttributeRef zero = NULL;
+    if (zeroExt) {
+        unsigned kind = LLVMGetEnumAttributeKindForName("zeroext", 7);
+        zero = LLVMCreateEnumAttribute(ctx, kind, 0);
+        LLVMAddAttributeAtIndex(set, LLVMAttributeReturnIndex, zero);
+        LLVMAddAttributeAtIndex(set, 1, zero);
+    }
     LLVMSetLinkage(set, LLVMLinkOnceAnyLinkage);
     LLVMPositionBuilderAtEnd(b, LLVMAppendBasicBlockInContext(ctx, set, "entry"));
     LLVMBuildRet(b, LLVMConstNull(flag));
@@ -97,11 +104,19 @@ pub fn scopeTextIndexing(usize module, usize builder, usize functions, usize cou
         LLVMValueRef entry = ((LLVMValueRef *)functions)[i];
         LLVMPositionBuilderBefore(b, LLVMGetFirstInstruction(LLVMGetEntryBasicBlock(entry)));
         LLVMValueRef previous = LLVMBuildCall2(b, signature, set, &enabled, 1, "");
+        if (zeroExt) {
+            LLVMAddCallSiteAttribute(previous, LLVMAttributeReturnIndex, zero);
+            LLVMAddCallSiteAttribute(previous, 1, zero);
+        }
         for (LLVMBasicBlockRef block = LLVMGetFirstBasicBlock(entry); block; block = LLVMGetNextBasicBlock(block)) {
             LLVMValueRef term = LLVMGetBasicBlockTerminator(block);
             if (term && LLVMIsAReturnInst(term)) {
                 LLVMPositionBuilderBefore(b, term);
-                LLVMBuildCall2(b, signature, set, &previous, 1, "");
+                LLVMValueRef restore = LLVMBuildCall2(b, signature, set, &previous, 1, "");
+                if (zeroExt) {
+                    LLVMAddCallSiteAttribute(restore, LLVMAttributeReturnIndex, zero);
+                    LLVMAddCallSiteAttribute(restore, 1, zero);
+                }
             }
         }
     }

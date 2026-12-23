@@ -628,3 +628,31 @@ already owns it. Cloth rejects known list cycles during checking and
 checks the parent chain at runtime for dynamic transfers. See the
 `cycle and visitor tests
 <../../../Compiler/Tests/Frontend/Driver/Inputs/ownership-lifetime.co>`_.
+
+Native interop
+--------------
+
+These ownership and visitor checks apply to Cloth code. ``interop<C>``
+can pass scalars and read-only byte snapshots to C, subject to a trusted
+native contract for bounds, access and lifetime. See the `native interop
+safety boundary <../../compiler/driver/Objects.rst#native-interop-safety-boundary>`_
+before writing or importing a C binding.
+
+Thread boundaries
+-----------------
+
+Cloth currently has no thread creation, shared-memory synchronization or
+atomic operations in the language. Its owner and visitor rules assume one
+designated thread executes Cloth code. ``std::move`` changes the owner in
+that execution; it does not send an object to another thread. A ``final``
+binding or read-only visitor does not make an object graph immutable or
+safe for concurrent access.
+
+Native C code can run workers on C-owned data. Before giving a worker bytes
+from Cloth, copy them into C-owned storage and manage that copy's lifetime
+and synchronization in C. Do not give a worker a Cloth owner, visitor,
+reference, pointer, array storage address or callback into Cloth. The
+`native interop safety boundary
+<../../compiler/driver/Objects.rst#native-interop-safety-boundary>`_ applies
+to those calls. Concurrent entry into Cloth from native threads and shared
+access to Cloth-owned storage are outside the current safety guarantee.

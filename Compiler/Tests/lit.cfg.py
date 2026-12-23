@@ -49,6 +49,8 @@ if "CLOTH_CLANG" in os.environ:
     config.available_features.add("clang")
 elif shutil.which("clang"):
     config.available_features.add("clang")
+if os.environ.get("CLOTH_SANITIZERS") == "1":
+    config.available_features.add("sanitizers")
 # Use the compiler's configured targets even when the Python interpreter has a different architecture.
 compiler = params["cloth"]
 native_triple = subprocess.check_output([compiler, "--print-target"], text=True).strip()
