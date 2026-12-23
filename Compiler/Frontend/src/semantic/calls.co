@@ -19,10 +19,12 @@ using semantic.primitives.primitive_methods: PrimitiveMethods, PrimitiveSignatur
 using semantic.state_tables: initialArgument;
 using semantic.states: checkDispatch;
 using semantic.symbol_table: Symbol, SymbolKind, callable;
-using semantic.storage_borrows: missingOwner, origin, storage, requireReference;
+using semantic.storage_borrows: callResult, missingOwner, origin, recordOrigins, storage, requireReference;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, genericParameter, lookup, numericWidthBound, plain, resolveType, sameType, typeNamed, valueType;
 using token.type_spellings: ARRAY_SUFFIX, EQUALITY_BOUND, UNSIGNED_INT, UNSIGNED_INT_BOUND;
 using util.unicode_identifier: sameName;
+
+typedef<struct> BorrowArgument { pub Origin[] addresses, pub Origin[] values; }
 
 typedef<struct> Argument {
     pub NodeId node, pub string label, pub ResolvedType type, pub string storage, pub string pointee, pub bool emptyArray;
@@ -928,8 +930,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             break;
         }
     }
-    Origin[] addresses = [];
-    Origin[] values = [];
+    BorrowArgument[] borrows = [];
     bool named = false;
     bool stopped = b.stopped;
     for (def i <- offset..n.childCount) {
@@ -1047,10 +1048,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         return empty() |b.failed()|;
         // Later arguments can redirect a pointer. Save both the slot
         // and its contents until overload resolution selects the parameter.
-        if (mayBorrow) {
-            addresses.append(origin(b, child, true));
-            values.append(origin(b, child, false));
-        }
+        if (mayBorrow) borrows.append({origin(b, child, true), origin(b, child, false)});
         bool emptyArray := operand.kind == NodeKind.ArrayLiteral && operand.childCount == 0;
         args.append({child, label, actual, if (mayReference) b.path(child) else "",
                      if (actual.payload().pointer()) b.pointerValue(child) else "", emptyArray});
@@ -1166,10 +1164,13 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         checkBorrowContract(b.program, best, n.span);
         return empty() |b.failed()|;
         usize? index := b.program.signature(best).borrowResultArgument(chosen.mapping);
-        Origin result = {0, 0, 0};
-        if (index != null)
-            result = if (info.parameters[chosen.mapping[index]].type.reference()) addresses[index] else values[index];
-        b.returnedBorrows.append({id, result});
+        Origin[] result = [];
+        if (index != null) {
+            def parameter := info.parameters[chosen.mapping[index]].boundType();
+            def arg := borrows[index];
+            result = callResult(b, if (parameter.reference()) arg.addresses else arg.values, parameter, info.results[0]);
+        }
+        recordOrigins(b, id, 0, result);
     }
     for (def i <- 0..args::size) {
         def parameter := info.parameters[chosen.mapping[i]];

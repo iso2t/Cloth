@@ -4,7 +4,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
-using semantic.body_checker: Body, DeferredWrite;
+using semantic.body_checker: Body, BorrowBinding, DeferredWrite;
 using semantic.bodies: checkConstant;
 using semantic.calls: call;
 using semantic.constants: checkFiniteRangeBound, evaluateConstant, nonFiniteOperand, operandSpan;
@@ -15,7 +15,7 @@ using semantic.checked_program: DeclarationInfo, ExpressionInfo, empty, value;
 using semantic.expressions: expression, scalar;
 using semantic.symbol_table: SymbolKind;
 using semantic.states: checkStateAccess, missingState, qualifiedState, stateFor, stateHost, stateTarget, transition;
-using semantic.storage_borrows: addressType;
+using semantic.storage_borrows: addressType, optionalWrites, origin, readDeferred, recordOrigins;
 using semantic.types: ResolvedType, baseName, checkTypeArguments, genericBound, genericName, lookupScope, numericWidthBound, plain, sameType, namedSymbol, typeNamed;
 using std::strings;
 using token.token: Keyword, Operator, TokenSpan, isBitwise, isComparison, isEquality, isLogical, isRangeOperator,
@@ -615,6 +615,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
             right = binding.type;
             DeferredWrite[]? writes := binding.deferred;
             if (writes != null) {
+                readDeferred(b, binding.declaration);
                 b.unknownEffect();
                 b.applyWrites(writes);
             }
@@ -644,6 +645,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     if (op == Operator.OElvis) {
         if (left.name == Keyword.KNull) {
             def result := expression(b, second, hint);
+            if (!b.failed() && result.first().payload().pointer()) recordOrigins(b, id, 0, origin(b, second, false));
             if (result.first().name == Keyword.KNull) b.table.fail(DiagnosticCode.ExplicitNullableType,
                 "The fallback must supply a nullable payload type", n.span);
             return result;
@@ -651,7 +653,11 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         ResolvedType? expected = peerHint(b, left, op);
         expected = left.payload() |expected == null, left.nullable()|;
         def incoming := b.narrowed;
+        def pointers := b.borrows;
+        if (left.payload().pointer()) recordOrigins(b, id, 0, origin(b, first, false));
         ResolvedType other := scalar(b, second, expected);
+        if (!b.failed() && !b.stopped && other.payload().pointer()) recordOrigins(b, id, 0, origin(b, second, false));
+        optionalWrites(b, pointers, !b.stopped);
         // With a terminating fallback only the present edge continues.
         // The writes in the fallback are confined to the exiting path.
         if (left.nullable() && b.stopped && !b.failed()) {
@@ -700,6 +706,8 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     usize before := b.narrowed::size;
     bool logical := isLogical(op);
     def savedJumps := b.jumps;
+    BorrowBinding[] pointers = [];
+    if (logical) pointers = b.borrows;
     if (logical) b.narrow(first, op == Operator.OAnd);
     usize afterLeft := b.narrowed::size;
     usize writesBefore := b.sharedWrites;
@@ -714,6 +722,8 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     if (logical) {
         // Only a known left operand can force evaluation of a transferring right side.
         bool? truth := b.testTruth(first);
+        if (truth == null || truth != (op == Operator.OAnd))
+            optionalWrites(b, pointers, truth == null && right.name != "never");
         b.jumps = savedJumps |truth != null, truth == (op == Operator.OOr)|;
         if (right.name == "never" && (truth == null || truth != (op == Operator.OAnd))) {
             b.stopped = false;

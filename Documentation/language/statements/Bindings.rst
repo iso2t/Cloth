@@ -222,6 +222,28 @@ pointer. For writable pointer chains, the inner pointer slots must
 agree on the scope of the targets they can hold. An ``int**?`` local
 initialized from another pointer chain keeps its inner slot's lifetime.
 Initializing it to ``null`` uses the local's scope for that lifetime.
+
+When a pointer can select several slots, a write must be valid for
+every possible destination. For example, ``*dst`` below could be the
+caller's slot. The compiler reports ``C3147`` at ``&n`` because that
+slot could still hold the address after ``n`` goes out of scope.
+
+.. code-block:: text
+
+   fn store(int** out, bool pick) {
+       int n = 1;
+       int* p = &n;
+       int** dst = if (pick) out else &p;
+       *dst = &n;
+   }
+
+For a single assignment, Cloth selects the destination before evaluating
+the right side. Redirecting ``dst`` during that evaluation leaves the
+selected slot unchanged. Multiple assignment evaluates all results
+before writing them, so ``p, q = q, p;`` exchanges the two addresses.
+The lifetime check considers changes made on earlier loop iterations
+and applies a deferred block's writes when its value is read.
+
 For ``T& cell = items[i];`` and ``def p := &items[i];``, see
 `Borrowing fixed-size array elements <../types/Arrays.rst#borrowing-fixed-size-array-elements>`_
 and `Borrowing growable array elements <../types/Arrays.rst#borrowing-growable-array-elements>`_.

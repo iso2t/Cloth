@@ -504,6 +504,26 @@ saved before reassignment still designates the original target. Returning
 argument captured in written order. An omitted pointer argument follows
 its default back to the earlier argument it borrows.
 
+When passing a pointer to a pointer, distinguish the slot passed to
+the function from the address it contains. This program returns 42.
+
+.. code-block:: text
+
+   fn<int*> inner(int** pp) = *pp;
+   fn<int*> relay(int* p) = inner(&p);
+
+   pub fn<int> main() {
+       int n = 41;
+       *relay(&n) += 1;
+       return n;
+   }
+
+``relay`` owns the local pointer slot ``p``. The result of ``inner``
+points to ``n``, which belongs to the caller. Returning ``&p`` itself
+from a function with result type ``int**`` would produce ``C3147``.
+If a later argument redirects ``p``, a function reading ``*pp`` sees
+the address in the slot when the function starts.
+
 A caller can pass a stored field or array cell to ``same``. The returned
 pointer retains the original deletion or array invalidation checks, including
 across a native library boundary. See the `imported pointer-result example

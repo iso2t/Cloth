@@ -18,6 +18,7 @@ using semantic.operators: binary, cast, integer, localHint, numericPeer, subject
 using semantic.statements: conditional;
 using semantic.match_patterns: checkPattern;
 using semantic.states: stateHost, stateTarget, transition;
+using semantic.storage_borrows: origin, readDeferred, recordOrigins;
 using semantic.symbol_table: Symbol, SymbolKind;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, lookup, plain, sameType, typeNamed, valueType;
 using token.token: Keyword, Operator, isShift;
@@ -147,6 +148,7 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
             b.unit.nameSpan(id), "", binding.span);
         DeferredWrite[]? writes := binding.deferred;
         if (writes != null) {
+            readDeferred(b, binding.declaration);
             b.unknownEffect();
             b.applyWrites(writes);
             b.forgetMutableMetadata();
@@ -521,6 +523,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
                 item = expected[i] |i < expected::size, expected[i].name != ""|;
                 types.append(scalar(b, b.child(id, i), item));
                 return empty(false) |b.failed()|;
+                if (types[i].payload().pointer()) recordOrigins(b, id, i, origin(b, b.child(id, i), false));
             }
             {types, 0, false, !b.stopped};
         };

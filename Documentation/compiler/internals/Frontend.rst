@@ -186,6 +186,26 @@ a call it records the chosen declaration and the mapping from actual
 arguments to parameters. The mapping preserves the caller's written
 evaluation order, including when named arguments appear out of order.
 
+The `storage lifetime checker
+<../../../Compiler/Frontend/src/semantic/storage_borrows.co>`_ tracks
+the possible targets of each pointer separately from the slot containing
+it. Each target records its declaration, scope and caller parameter.
+An assignment to a known slot replaces its previous targets. A write
+through a conditional address adds the new targets to each possible
+destination because any other slot can keep its old value. Conditional
+arms and result lists capture each returned address before later writes
+can change its source.
+
+The checker records pointer reads and writes in loops and deferred
+blocks. It follows each level of indirection and adds possible targets
+until no set grows, then checks the sources of returned addresses. This
+is conservative when two branches depend on the same condition. At a
+call, the parameter and result types determine how far to follow the
+captured argument. See the `storage cases
+<../../../Compiler/Tests/Frontend/Semantic/storage-reference-cases.test>`_
+and `linked pointer results
+<../../../Compiler/Tests/Frontend/Driver/storage-references.test>`_.
+
 Generic declarations are checked against their bounds. A concrete
 instance carries its substituted signature and body facts. The same
 syntax node can have different types or call targets in different

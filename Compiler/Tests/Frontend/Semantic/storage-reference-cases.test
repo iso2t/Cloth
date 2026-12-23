@@ -52,6 +52,98 @@ fn<int> run() { int n = 1; return &n; }
 EXPECT: C3147
 fn<int*> run() { int n = 1; return &n; }
 
+# Every Possible Destination Must Accept The Address
+EXPECT: C3147
+fn bad(int** a, int** b, bool pick) { int n = 1; int** dst = if (pick) a else b; *dst = &n; }
+
+EXPECT: C3147
+fn bad(int** out, bool pick) { int n = 1; int* p = &n; int** dst = if (pick) out else &p; *dst = &n; }
+
+EXPECT: C3147
+fn bad(int** a, int** b, bool pick) { int n = 1; int** dst = pick... { when true = a; when _ = b; }; *dst = &n; }
+
+EXPECT: C3147
+fn bad(int**? out) { int n = 1; int* p = &n; int** dst = out ?: &p; *dst = &n; }
+
+EXPECT: C3147
+fn<int*> bad(int* a, int* b, bool pick) { int n = 1; int** dst = if (pick) &a else &b; int*& slot = *dst; slot = &n; return b; }
+
+EXPECT: C3147
+fn<int*> bad(int* a, int* b, bool pick) { int* x = a; int* y = b; int** dst = if (pick) &x else &y; *dst = b; return x; }
+
+EXPECT: OK
+fn<int*> same(int* p, bool pick) { int* q = p; int** dst = if (pick) &p else &q; return *dst; }
+
+# Select The Destination Before Evaluating The Right Side
+EXPECT: C3147
+fn bad(int** out, bool pick) { int n = 1; int* p = &n; int** dst = out; *dst = if (pick) { dst = &p; &n; } else { dst = &p; &n; }; }
+
+EXPECT: OK
+fn write(int** out, bool pick) { int n = 1; int* p = &n; int** dst = &p; *dst = if (pick) { dst = out; &n; } else { dst = out; &n; }; }
+
+# Capture Each Component Before Other Writes
+EXPECT: C3147
+fn bad(bool pick) { int n = 1; int* p = &n; int* q = &n; if (pick) { int inner = 2; p, q = &inner, &n; } }
+
+EXPECT: C3147
+fn<int*> bad(int* p, int* q) { int n = 1; p = &n; p, q = q, p; return q; }
+
+EXPECT: OK
+fn<int*> swap(int* p, int* q) { p, q = q, p; return q; }
+
+EXPECT: OK
+fn<int*> saved(int* p, int* q) { int n = 1; p, q = p, if (true) { p = &n; &n; } else q; return p; }
+
+EXPECT: OK
+fn<int*> choose(int* p, bool pick) { int n = 1; int* q = p; return if (pick) { q = &n; p; } else q; }
+
+EXPECT: C3147
+fn<int*> bad(int* p, int* q, bool pick) { int n = 1; p = &n; bool ok = pick || if (pick) { p = q; true; } else { p = q; false; }; return p; }
+
+# Recheck Captured Slots Across Iterations And Deferred Reads
+EXPECT: C3147
+fn<int*> bad(int* p) { int n = 1; int* a = p; int* b = p; for (int i <- 0..3) { if (i == 2) return a; a = b; b = &n; } return p; }
+
+EXPECT: C3147
+fn bad(int** out) { int n = 1; int* p = &n; int** q = &p; for (int i <- 0..2) { *q = &n; q = out; } }
+
+EXPECT: OK
+fn<int*> relay(int* p) { int* a = p; int* b = p; for (int i <- 0..3) { a = b; b = p; } return a; }
+
+EXPECT: C3147
+fn bad(int** out) { int n = 1; int* p = &n; int** q = &p; int v = { *q = &n; return 0; }; q = out; v; }
+
+EXPECT: C3147
+fn bad(int** out) { int v = { int n = 1; *out = &n; return 0; }; }
+
+EXPECT: C3147
+fn bad(int** out) { int n = 1; int* p = &n; int** q = &p; int v = { *q = &n; return 0; }; for (int i <- 0..2) { v; q = out; } }
+
+EXPECT: C3147
+fn<int*> bad(int* p) { int n = 1; int* q = p; int v = { q = p; return *q; }; p = &n; v; return q; }
+
+EXPECT: C3147
+fn<int*> bad(int* p, int* q) { int n = 1; p = &n; int v = { p = q; return 0; }; return p; }
+
+EXPECT: OK
+fn<int*> saved(int* p) { int n = 1; int v = { p = &n; return 0; }; return p; }
+
+# Distinguish A Caller's Address From A Local Pointer Slot
+EXPECT: OK
+fn<int*> inner(int** pp) = *pp; fn<int*> relay(int* p) = inner(&p);
+
+EXPECT: OK
+fn<int&> inner(int** pp) = **pp; fn<int&> relay(int* p) = inner(&p);
+
+EXPECT: OK
+fn<int*> choose(int** pp, int* p ?: *pp) = p; fn<int*> relay(int* p) = choose(&p);
+
+EXPECT: OK
+fn<int*> fallback(int* p) { int*? opt = p; return opt ?: p; }
+
+EXPECT: C3147
+fn<int*> inner(int** pp, int unused) = *pp; fn<int*> bad(int* p) { int n = 1; return inner(&p, if (true) { p = &n; 1; } else 0); }
+
 # Direct Calls Require The Declared Pointer Type
 EXPECT: C3024
 fn<T> keep<T>(T x) = x; fn run() { int n = 1; def p = keep(&n); }

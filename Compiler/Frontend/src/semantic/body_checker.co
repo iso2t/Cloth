@@ -24,10 +24,16 @@ pub typedef<struct> DeferredWrite {
 }
 
 // Zero depth denotes storage supplied by a caller. A local slot and
-// the address it currently contains can have different lifetimes.
-pub typedef<struct> Origin { pub usize depth, pub usize root, pub usize caller; }
-pub typedef<struct> BorrowBinding { pub usize declaration, pub bool alias, pub Origin target; }
-pub typedef<struct> ReturnedBorrow { pub NodeId site, pub Origin target; }
+// the address it currently contains can have different lifetimes. A
+// conditional address can designate more than one such slot. In a loop
+// or deferred block, reads counts indirections from a captured slot.
+pub typedef<struct> Origin { pub usize depth, pub usize root, pub usize caller, pub usize reads; }
+pub typedef<struct> BorrowBinding { pub usize declaration, pub bool alias, pub Origin[] targets; }
+pub typedef<struct> ReturnedBorrow { pub NodeId site, pub usize index, pub Origin[] targets; }
+pub typedef<struct> BorrowEffect {
+    pub NodeId site, pub Origin[] slots, pub Origin[] targets, pub bool returning;
+}
+pub typedef<struct> DeferredBorrows { pub usize declaration, pub BorrowEffect[] effects; }
 pub typedef<struct> MetadataValue { pub NodeId site, pub ResolvedType subject; }
 
 pub typedef<struct> Local {
@@ -56,6 +62,9 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     |base <= locals::size| {
     pub def<Local[]> locals = [];
     pub def<BorrowBinding[]> borrows = [];
+    pub def<bool> captureBorrows = false;
+    pub def<BorrowEffect[]> borrowEffects = [];
+    pub def<DeferredBorrows[]> deferredBorrows = [];
     pub def<NodeId?> writeDestination = null;
     pub def<NodeId> comparisonSubject = {0};
     def<NodeId[]> stableSubjects = [];
@@ -176,6 +185,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         base = locals::size;
         return saved;
     }
+    pub mt<usize> bindingDepth() = base + 1;
     pub mt leave(Scope scope) |scope.size == base| {
         bool cleanup = false;
         while (locals::size > scope.size) {
@@ -214,7 +224,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
                 locals[prior - 1].span, "first declared here", where, "declared again here");
             return;
         }
-        locals.append({name, type, where, immutable, parameter, nextIdentity, null, null, unknownStates(), plain(""), id, deferred, false, base + 1, "", null});
+        locals.append({name, type, where, immutable, parameter, nextIdentity, null, null, unknownStates(), plain(""), id, deferred, false, bindingDepth(), "", null});
         program.recordLocal(body, id, id, type);
         nextIdentity++;
     }

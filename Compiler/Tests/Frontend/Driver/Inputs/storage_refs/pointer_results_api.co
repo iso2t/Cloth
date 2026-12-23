@@ -3,6 +3,12 @@
 pub fn<int*> same(int* p) = p;
 pub fn<int*> fromRef(int& cell) = &cell;
 pub fn<int*> inner(int** pp) = *pp;
+pub fn<int&> cellAt(int** pp) = **pp;
+pub fn<int*> defaultInner(int** pp, int* value ?: *pp) = value;
+pub fn<int*> second(int* first, int* other) {
+    first, other = other, first;
+    return first;
+}
 pub fn<int*> throughDefault(int* p, int* q ?: p, int* r ?: q) = r;
 pub fn<const int*> view(const int* p) = &*p;
 pub fn<int> read(const int* p) = *p;

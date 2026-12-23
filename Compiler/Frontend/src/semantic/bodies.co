@@ -270,7 +270,7 @@ fn checkCallable(Body b) {
         ResolvedType type := b.concrete(valueType(p.boundType()));
         b.bind(p.node, type, p.immutable, true);
         if (p.boundType().reference() || type.payload().pointer())
-            b.borrows.append({p.node.index, p.boundType().reference(), {0, p.node.index, i + 1}});
+            b.borrows.append({p.node.index, p.boundType().reference(), [{0, p.node.index, i + 1, 0}]});
         return |b.failed()|;
     }
     checkGuard(b);

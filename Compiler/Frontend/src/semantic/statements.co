@@ -5,7 +5,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
-using semantic.body_checker: Body, BorrowBinding, Local, ReadProof, Scope;
+using semantic.body_checker: Body, BorrowBinding, Local, Origin, ReadProof, Scope;
 using semantic.calls: memberType;
 using semantic.checked_program: ExpressionInfo, LocalReference, empty, value;
 using semantic.loop_writes: literalTest, loopPresence;
@@ -16,7 +16,7 @@ using semantic.constant_floats: finite;
 using semantic.constant_values: ConstantScalar, ConstantValue, compare, rangeMatch, scalarValue, textValue;
 using semantic.operator_selection: binaryTarget, hasReceiver, peerHint, project, selectedBinary;
 using semantic.operators: binary, checkIntegerOperation, integerOperand, rangeSource;
-using semantic.storage_borrows: finishArm, origin, requireReference, bindAddress, checkAddressWrite, checkAddressReturn;
+using semantic.storage_borrows: applyBorrows, finishArm, origin, recordOrigins, requireReference, bindAddress, checkAddressWrite, checkAddressReturn;
 using semantic.states: StateFacts, checkGuardedStateOperation, commonStates;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, genericBound, genericName, plain, sameType, typeNamed, valueType;
@@ -70,6 +70,10 @@ fn bindDeferred(Body b, NodeId id, usize count, NodeId blockId, ResolvedType[] d
     def loops := b.loops;
     TokenSpan? outer := b.deferredBinding;
     def writes := b.writes;
+    bool capturing := b.captureBorrows;
+    def earlier := b.borrowEffects;
+    b.captureBorrows = true;
+    b.borrowEffects = [];
     b.deferredBinding = b.unit.nameSpan(b.child(id, 0));
     b.forgetMutableMetadata();
     // A deferred read can run after the captured storage changes.
@@ -82,6 +86,9 @@ fn bindDeferred(Body b, NodeId id, usize count, NodeId blockId, ResolvedType[] d
         b.table.fail(DiagnosticCode.MissingReturn, "Not every path returns a value", b.node(blockId).span, "", b.deferredBinding);
     if (!b.failed()) b.program.record(b.body, blockId, {b.results, 0, false, true});
     def effects := b.writes;
+    def borrows := b.borrowEffects;
+    b.borrowEffects = earlier;
+    b.captureBorrows = capturing;
     b.deferredBinding = outer;
     b.writes = writes;
     b.results = saved;
@@ -95,6 +102,7 @@ fn bindDeferred(Body b, NodeId id, usize count, NodeId blockId, ResolvedType[] d
         continue |b.node(target).kind == NodeKind.Discard|;
         usize slot := if (declared::size == 1) 0 else i;
         b.bind(target, declared[slot], true, false, effects);
+        if (borrows::size != 0) b.deferredBorrows.append({target.index, borrows});
     }
 }
 
@@ -324,7 +332,7 @@ fn bind(Body b, NodeId id) {
             requireReference(b, initializer, t, n.value == Operator.OFinalAssign);
             return |b.failed()|;
         }
-        if (reference || t.payload().pointer()) bindAddress(b, target, initializer, reference);
+        if (reference || t.payload().pointer()) bindAddress(b, target, initializer, reference, index);
         string alias := if (reference) b.path(initializer) else "";
         string pointee := if (!reference && t.payload().pointer() && received == 1) b.pointerValue(initializer) else "";
         b.bind(target, t, n.value == Operator.OFinalAssign);
@@ -479,6 +487,8 @@ fn assign(Body b, NodeId id) {
     string destination = "";
     if (n.value == Operator.OAssign && b.part(id, 0).kind == NodeKind.UnaryExpression)
         destination = b.pointerValue(b.child(b.child(id, 0), 0));
+    Origin[] slots = [];
+    if (targets::size == 1 && targets[0].payload().pointer()) slots = origin(b, b.child(id, 0), true);
     usize before := b.sharedWrites;
     ExpressionInfo result := expression(b, rhs, hint, targets);
     return |b.failed()|;
@@ -500,6 +510,8 @@ fn assign(Body b, NodeId id) {
     TokenSpan op = if (receiving) b.node(rhs).span else if (n.value == Operator.OAssign) b.part(id, 0).span
                     else b.unit.token(b.part(id, targets::size - 1).pastToken).span;
     op.end = b.unit.token(b.part(id, 0).pastToken + 1).span.end |!receiving, n.value == Operator.OShiftRightEqual|;
+    Origin[] broadcast = [];
+    if (result.results::size == 1 && result.first().payload().pointer()) broadcast = origin(b, rhs, false);
     for (def i <- 0..targets::size) {
         usize source := if (result.results::size == 1) 0 else i;
         continue |targets[i].name == ""|;
@@ -515,7 +527,14 @@ fn assign(Body b, NodeId id) {
                 if (t.array()) b.checkRow(b.child(b.child(id, i), 0), rhs, actual);
                 b.requireMutable(b.child(id, i));
             } else b.require(t, actual, op);
-            if (!b.failed() && t.payload().pointer()) checkAddressWrite(b, b.child(id, i), rhs);
+            if (!b.failed() && t.payload().pointer()) {
+                // Multiple assignment first captures every result, then
+                // selects each destination in order.
+                if (receiving) slots = origin(b, b.child(id, i), true);
+                def values := if (result.results::size == 1) broadcast else origin(b, rhs, false, source);
+                def site := if (b.node(rhs).kind == NodeKind.ResultList) b.child(rhs, source) else rhs;
+                checkAddressWrite(b, slots, site, values);
+            }
             string pointee := if (t.payload().pointer() && result.results::size == 1) b.pointerValue(rhs) else "";
             ConstantValue? candidate = null;
             if (b.constrained::size != 0 && t.numeric() && result.results::size == 1 && b.part(id, i).kind == NodeKind.NameExpression)
@@ -689,7 +708,7 @@ fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint
     usize entry := b.narrowed::size;
     ReadProof[]? common = null;
     Local[] incoming = b.locals;
-    BorrowBinding[] addresses := b.borrows;
+    BorrowBinding[] addresses = b.borrows;
     BorrowBinding[]? merged = null;
     Local[]? selected = null;
     StateFacts[]? states = null;
@@ -714,6 +733,9 @@ fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint
             // The test runs on both edges. Its calls can invalidate
             // receiver and state facts even if the true arm returns.
             incoming = b.locals |reachable|;
+            if (reachable) {
+                for (def j <- 0..addresses::size) addresses[j].targets = b.borrows[j].targets;
+            }
             bool? truth := b.testTruth(conditionId);
             if (b.stopped) {
                 reachable = false;
@@ -736,15 +758,22 @@ fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint
         // as expression() does for a direct call that never returns.
         if (required && !current.fallsThrough && (b.node(arm).kind == NodeKind.Block || b.node(arm).isJump()))
             b.program.record(b.body, arm, current);
-        // A result must outlive both the arm and any match-local subject.
-        // Check while the borrowed storage still has its original depth.
-        if (required && current.fallsThrough && current.results::size == 1 && current.results[0].payload().pointer()
-            && (named || b.node(arm).kind == NodeKind.Block) && !b.failed()) {
-            def tail := branchTail(b, arm);
-            usize limit := if (named) saved.start else saved.size;
-            if (origin(b, tail, false).depth > limit)
-                b.table.fail(DiagnosticCode.PointerLifetime, "The borrowed storage must outlive this branch",
-                             b.node(tail).span);
+        // Capture the tail before restoring the incoming bindings. A
+        // result must outlive the arm and any match-local subject.
+        if (required && current.fallsThrough && !b.failed()) {
+            for (def j <- 0..current.results::size) {
+                bool reference := j < expected::size && expected[j].reference();
+                continue |!reference && !current.results[j].payload().pointer()|;
+                def tail := branchTail(b, arm);
+                def targets := origin(b, tail, reference, j);
+                usize limit := if (named) saved.start else saved.size;
+                for (def target <- targets) |target.reads == 0, target.depth > limit| {
+                    b.table.fail(DiagnosticCode.PointerLifetime, "The borrowed storage must outlive this branch",
+                                 b.node(tail).span);
+                    break;
+                }
+                if (possible) recordOrigins(b, id, j, targets);
+            }
         }
         // Check the writable slot while arm-local bindings still exist.
         if (required && current.fallsThrough && expected::size == 1 && expected[0].reference() && !b.failed()) {
@@ -825,7 +854,7 @@ fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint
     }
     if (merged != null) {
         def values := finishArm(b, addresses, merged, !otherwise && reachable);
-        for (def j <- 0..values::size) b.borrows[j].target = values[j].target;
+        for (def j <- 0..values::size) b.borrows[j].targets = values[j].targets;
     }
     if (common != null) b.narrowed = common;
     else b.restore(entry);
@@ -923,6 +952,8 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
     usize before := b.narrowed::size;
     def savedJumps = b.jumps;
     b.jumps = {false, false};
+    bool capturing := b.captureBorrows;
+    b.captureBorrows = true;
     b.loops++;
     bool sourceExited = false;
     bool reachesContinuation = false;
@@ -993,6 +1024,11 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
         }
     }
     b.loops--;
+    if (!capturing) {
+        b.captureBorrows = false;
+        applyBorrows(b, b.borrowEffects);
+        b.borrowEffects = [];
+    }
     bool forever = false;
     if (n.kind != NodeKind.ForStatement) {
         NodeId test := b.child(id, if (n.kind == NodeKind.WhileStatement) 0 else 1);
