@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: linux, clang, sanitizers
+
+# DEFINE: %{build} = %cloth --kind executable --stdlib %stdlib
+# DEFINE: %{instrument} = clang -Wno-override-module -x ir -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+# DEFINE: %{link} = clang -fsanitize=address,undefined -fno-sanitize-recover=all
+
+# RUN: %python "%S/Inputs/sanitizer_model.py" generate "%t.model.co"
+# RUN: %{build} --src "%t.model.co" --emit llvm-ir -o "%t.model.ll"
+# RUN: %python "%S/Inputs/sanitizer_model.py" mark-ir "%t.model.ll" "%t.model.asan.ll"
+# RUN: %{instrument} -c "%t.model.asan.ll" -o "%t.model.o"
+# RUN: nm -u "%t.model.o" | %filecheck %s --check-prefix=ASAN-OBJECT
+# RUN: %{link} "%t.model.o" %runtime -o "%t.model.exe"
+
+# RUN: %{build} --src "%S/Inputs/optimization-guards.co" --emit llvm-ir -o "%t.guards.ll"
+# RUN: %python "%S/Inputs/sanitizer_model.py" mark-ir "%t.guards.ll" "%t.guards.asan.ll"
+# RUN: %{instrument} -c "%t.guards.asan.ll" -o "%t.guards.o"
+# RUN: %{link} "%t.guards.o" %runtime -o "%t.guards.exe"
+
+# RUN: %{build} --src "%S/Inputs/storage_refs/runtime_invalidation.co" --emit llvm-ir -o "%t.lifetime.ll"
+# RUN: %if x86 %{ %filecheck %s --check-prefix=X86-ABI < "%t.lifetime.ll" %}
+# RUN: %if aarch64 %{ %filecheck %s --check-prefix=ARM-ABI < "%t.lifetime.ll" %}
+# RUN: %python "%S/Inputs/sanitizer_model.py" mark-ir "%t.lifetime.ll" "%t.lifetime.asan.ll"
+# RUN: %{instrument} -c "%t.lifetime.asan.ll" -o "%t.lifetime.o"
+# RUN: %{link} "%t.lifetime.o" %runtime -o "%t.lifetime.exe"
+
+# RUN: clang -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all "%S/Inputs/runtime-reentrant-cleanup.c" %runtime -o "%t.arrays.exe"
+# RUN: clang -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all "%S/Inputs/runtime-reentrant-objects.c" %runtime -o "%t.objects.exe"
+
+# RUN: %python "%S/Inputs/sanitizer_model.py" check "%t"
+
+# ASAN-OBJECT: __asan_report_
+# X86-ABI: call i64 @cloth_rt_array_borrow_receiver(ptr {{.*}}, i64 {{.*}}, i8 zeroext {{.*}}, i64
+# X86-ABI: call void @cloth_rt_object_check_borrow(i64 {{.*}}, i8 zeroext {{.*}})
+# X86-ABI: declare i64 @cloth_rt_array_borrow_receiver(ptr, i64, i8 zeroext, i64)
+# X86-ABI: declare void @cloth_rt_object_check_borrow(i64, i8 zeroext)
+# ARM-ABI: call i64 @cloth_rt_array_borrow_receiver(ptr {{.*}}, i64 0, i8 0, i64
+# ARM-ABI: call void @cloth_rt_object_check_borrow(i64 {{.*}}, i8 3)
+# ARM-ABI: declare i64 @cloth_rt_array_borrow_receiver(ptr, i64, i8, i64)
+# ARM-ABI: declare void @cloth_rt_object_check_borrow(i64, i8)
