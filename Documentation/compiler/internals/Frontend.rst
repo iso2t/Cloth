@@ -13,14 +13,21 @@ handoff with a real object file.
 Source and declarations
 -----------------------
 
-``SourceFile`` keeps the original UTF-8 text and path. The lexer keeps a
-token's spelling and source span, alongside a normalized lookup key for
-identifiers. Parsing builds a ``SourceUnit`` with header imports,
-declarations, and the end-of-file span. Spans keep the source available
-for diagnostics, including reports about an imported file. Use the
-original token for a label and the lookup key for name comparisons.
-See the `source unit <../../../Compiler/Frontend/src/ast/source_unit.co>`_
-and `diagnostic label conventions <../../../Compiler/Diagnostics/README.rst>`_.
+``SourceFile`` keeps the original UTF-8 text and path. Each ``TokenSpan``
+visits that file, so the owner must keep it alive through diagnostics and
+code generation. The driver owns the entry file and its ``SourceUnit``.
+For an import, the loader moves both objects into ``SymbolTable.imports``
+after collecting declarations.
+
+The `parser <../../../Compiler/Frontend/src/parser/parser.co>`_ uses the
+same path for both kinds of file. The lexer owns the raw token array.
+The `source unit <../../../Compiler/Frontend/src/ast/source_unit.co>`_
+constructor visits the lexer one token at a time and builds its own
+sequence without newlines. The lexer and its array go out of scope
+before parsing starts. The ``-L`` printer visits the lexer directly
+so it sees the original tokens. Keep the original spelling for
+`diagnostic labels <../../../Compiler/Diagnostics/README.rst>`_ and use
+normalized names for identifier comparisons.
 
 A ``QuantifiedComparison`` stores the source expression once. Its second
 child combines ordinary comparison sites with short-circuit ``||`` or

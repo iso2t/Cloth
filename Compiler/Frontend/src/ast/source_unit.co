@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using lexer.lexer: Lexer;
 using token.token: Keyword, Operator, Token, TokenSpan, TokenType;
 
 pub typedef<enum> NodeKind {
@@ -49,9 +50,11 @@ pub final typedef<class> SourceUnit |tokens::size != 0| {
     def<NodeId[]> edges = [];
     def<NodeId[]> pending = [];
 
-    pub SourceUnit(final Token[] input) : () {
-        tokens.reserve(input::size);
-        for (Token t <- input) {
+    pub SourceUnit(Lexer lexer) : () {
+        usize count := lexer.tokenCount();
+        tokens.reserve(count);
+        for (def i <- 0..count) {
+            Token t := lexer.token(i);
             // Keep the bar and equals separately addressable for a
             // guard immediately before '='. Operator parsing rejoins
             // them for a compound assignment. Lexer output is unchanged.

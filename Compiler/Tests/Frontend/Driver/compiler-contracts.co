@@ -24,20 +24,35 @@
 
 using ast.source_unit: NodeKind, SourceUnit;
 using file.source_file: Extension, SourceFile;
+using lexer.lexer: Lexer;
 using semantic.constant_integers: limit;
-using token.token: Operator, Position, Token, TokenType;
+using std::strings;
+using token.token: Operator, Position, TokenType;
+
+fn<SourceUnit?> scan(SourceFile source, bool empty) {
+    def lexer := Lexer::new(source);
+    if (!empty) {
+        return null |!lexer.scan()|;
+        if (lexer.tokenCount() != 3 || lexer.token(0).type != TokenType.NewLine ||
+            lexer.token(1).op != Operator.OPipeEqual) return null;
+    }
+    return SourceUnit::new(lexer);
+}
 
 pub fn<int> main(string[] args) {
     string mode := if (args::size == 0) "" else args[0];
     usize width := if (mode == "width") 0 else 1;
     if (limit(width, false, true) != "1") return 2;
 
-    def source := SourceFile::new("empty.co", "empty", Extension.ClothObject, [], []);
     Position origin = {0, 1, 1};
     origin.column = if (mode == "position") 0 else 1;
-    Token[] tokens = [];
-    if (mode != "empty") tokens.append({"", TokenType.EndOfFile, Operator.OError, {source, origin, origin}});
-    def unit := SourceUnit::new(tokens);
+    string text := "\n|=";
+    def source := SourceFile::new("pipe.co", "pipe", Extension.ClothObject, std::encodeUtf8(text), text.toChars());
+    SourceUnit? unit := scan(source, mode == "empty");
+    return 4 |unit == null|;
+    // The scanner is gone. Normalized tokens still visit the caller's source.
+    if (unit.token(0).op != Operator.OPipe || unit.token(1).op != Operator.OAssign) return 5;
+    if (!(unit.end().span.source === source) || unit.token(1).span.start.offset != 2) return 6;
     unit.reduce(NodeKind.Block, "", 0, 0, 0);
     def leaf := unit.lastId();
     unit.reduce(NodeKind.SourceUnit, "", 0, 0, 0);

@@ -57,28 +57,31 @@ pub fn<isize> runDriver(final COptions options, bool needsParser) {
     }
     SourceFile? source = readSource(options.path);
     return 1 |source == null|;
-    def lexer = Lexer::new(source);
-    bool ok = lexer.scan();
-    if (ok && needsParser) {
-        def unit = SourceUnit::new(lexer.getTokens());
-        ok = parse(unit);
-        if (ok && mode == Mode.Tree) printAst(unit);
-        else if (ok) {
-            def table = SymbolTable::new();
-            usize root := table.collect(unit, directoryOf(options.path));
-            if (!table.failed && mode == Mode.Symbols) printSymbols(table, root);
-            if (!table.failed && mode == Mode.Check) {
-                if (options.moduleName != "") table.nameModule(0, options.moduleName);
-                def program = CheckedProgram::new(table, options.library, options.modules, options.bits,
-                                                  options.executable, options.record, options.sourceModules);
-                if (!table.failed) {
-                    EmitKind? format := options.format;
-                    if (format != null) ok = emitProgram(program, options, format, source);
-                    else ok = checkInterop(program, options.triple, options.includes, options.sources);
-                }
-            }
-            ok = ok && !table.failed;
-        }
-    } else if (ok && mode != Mode.SilentScan) printLexer(lexer.getTokens());
-    return if (ok) mode.status else 1;
+    if (!needsParser) {
+        def lexer := Lexer::new(source);
+        return 1 |!lexer.scan()|;
+        if (mode != Mode.SilentScan) printLexer(lexer);
+        return mode.status;
+    }
+    SourceUnit? unit := parse(source);
+    return 1 |unit == null|;
+    if (mode == Mode.Tree) {
+        printAst(unit);
+        return mode.status;
+    }
+    def table = SymbolTable::new();
+    usize root := table.collect(unit, directoryOf(options.path));
+    return 1 |table.failed|;
+    if (mode == Mode.Symbols) {
+        printSymbols(table, root);
+        return mode.status;
+    }
+    if (options.moduleName != "") table.nameModule(0, options.moduleName);
+    def program = CheckedProgram::new(table, options.library, options.modules, options.bits,
+                                      options.executable, options.record, options.sourceModules);
+    return 1 |table.failed|;
+    EmitKind? format := options.format;
+    bool ok := if (format != null) emitProgram(program, options, format, source)
+               else checkInterop(program, options.triple, options.includes, options.sources);
+    return if (ok && !table.failed) mode.status else 1;
 }

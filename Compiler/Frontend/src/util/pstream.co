@@ -2,6 +2,7 @@
 
 // See Documentation/compiler/Flags.rst
 
+using lexer.lexer: Lexer;
 using std::console;
 using std::strings;
 using token.token: Token;
@@ -54,14 +55,16 @@ fn printRow(Row row, string spaces, usize lexemeWidth, usize typeWidth) {
     std::println(#"{row.lexeme}{left}  {row.type}{middle}  {row.span}");
 }
 
-pub fn printLexer(Token[] tokens) {
+pub fn printLexer(Lexer lexer) {
     Row header := {"LEXEME", "TYPE", "SPAN"};
     usize lexemeWidth = header.lexeme::size;
     usize typeWidth = header.type::size;
     usize spanWidth = header.span::size;
     Row[] rows = [];
-    rows.reserve(tokens::size);
-    for (Token token <- tokens) {
+    usize count := lexer.tokenCount();
+    rows.reserve(count);
+    for (def i <- 0..count) {
+        Token token := lexer.token(i);
         Row row := {quoteLexeme(token.lexeme), token.typeName(), token.span::str};
         lexemeWidth = row.lexeme::size |row.lexeme::size > lexemeWidth|;
         typeWidth = row.type::size |row.type::size > typeWidth|;
@@ -73,5 +76,5 @@ pub fn printLexer(Token[] tokens) {
     Row divider := {repeat('-', lexemeWidth), repeat('-', typeWidth), repeat('-', spanWidth)};
     printRow(divider, spaces, lexemeWidth, typeWidth);
     for (Row row <- rows) printRow(row, spaces, lexemeWidth, typeWidth);
-    std::print(#"Count: {tokens::size}");
+    std::print(#"Count: {count}");
 }

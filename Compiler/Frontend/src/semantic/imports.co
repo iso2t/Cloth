@@ -7,7 +7,6 @@ using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using file.compiler_path: compilerExecutable, resolvedPath;
 using file.module_directory: ModuleDirectories;
 using file.source_file: SourceFile, normalizeSeparators, readSource, sameFile, sourceExists;
-using lexer.lexer: Lexer;
 using parser.parser: parse;
 using semantic.symbol_table: Entry, SourceScope, Symbol, SymbolKind, SymbolTable;
 using std::memory;
@@ -61,13 +60,6 @@ fn<string?> sourceOwner(final SourceModule[] mappings, string name) {
     return null;
 }
 
-// The unit keeps its tokens. Release the scanner's buffers before parsing.
-fn<SourceUnit?> scanImport(SourceFile source) {
-    def lexer := Lexer::new(source);
-    return null |!lexer.scan()|;
-    return SourceUnit::new(lexer.getTokens());
-}
-
 fn<usize> load(SymbolTable table, string requested, string root, string libraryPath, string? owner ?: null) {
     string path := resolvedPath(requested);
     for (def i <- 0..table.fileCount()) {
@@ -84,8 +76,8 @@ fn<usize> load(SymbolTable table, string requested, string root, string libraryP
         table.failed = true;
         return 0;
     }
-    SourceUnit? unit := scanImport(source);
-    if (unit == null || !parse(unit)) {
+    SourceUnit? unit := parse(source);
+    if (unit == null) {
         table.failed = true;
         return 0;
     }
