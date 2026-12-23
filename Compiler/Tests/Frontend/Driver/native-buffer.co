@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// REQUIRES: clang
+
+// A separate consumer can use the buffer without LLVM or the frontend.
+// DEFINE: %{support} = %S/../../../Support
+// RUN: %cloth --stdlib %stdlib --kind library --module-name Support --src "%{support}/src/api.co" \
+// RUN:   --c-include "%{support}/include" --emit-object "%t.support.o"
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" \
+// RUN:   --extern "Support=%{support}/src/api.co" --emit-object "%t.o"
+// RUN: %cc "%t.o" "%t.support.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+
+using Support: NativeBuffer;
+
+pub fn<int> main() {
+    def scratch := NativeBuffer::new;
+    if (scratch.reserve(0) != 0 || scratch.reserve(42, 0) != 0) return 1;
+    usize bytes := scratch.reserve(2, 8);
+    usize owner := scratch.handle();
+    if (bytes == 0 || scratch.reserve(1) != bytes) return 2;
+    if (scratch.reserve(usize::max, 2) != 0 || scratch.reserve(16) != bytes) return 3;
+    if (scratch.reserve(8192) == 0 || scratch.handle() != owner) return 4;
+    return 0;
+}

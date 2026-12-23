@@ -3,7 +3,7 @@
 // The executable owns the checked program. Backend borrows this view
 // while the entry unit, imported sources and symbol table are still live.
 pub using ast.source_unit: NodeId, NodeKind, SourceUnit;
-pub using semantic.constant_floats: FloatValue, floatLimit, floatingValue, relationMask;
+pub using semantic.constant_floats: FloatValue, relationMask;
 pub using semantic.constant_values: ConstantScalar, ConstantValue;
 pub using semantic.c_interop: CBinding, CType;
 pub using semantic.checked_program: CheckedProgram, CallTarget, FormatCall, IndexedAccess, LocalReference, LoopFlow;

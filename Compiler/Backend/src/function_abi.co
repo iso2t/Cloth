@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using api: declareFunction, buildCall;
-using native_buffer: NativeBuffer;
+using api: declareFunction, buildCall, reserveRefs, setTypeRef, setValueRef;
+using Support: NativeBuffer;
 using llvm.core: Handles;
 using value_types: TypeRef, ValueRef;
 
@@ -10,12 +10,32 @@ pub typedef<struct> FunctionRef {
     pub mt<bool> belongsTo(usize owner) = handle != 0 && context == owner;
 }
 
+// LLVM owns the handles. Borrow a packed array for one native operation.
+pub fn<usize> referenceStorage(NativeBuffer scratch, usize count) =
+    if (count == 0) 0 else reserveRefs(scratch.handle(), count);
+
+pub fn<usize> typeRefs(NativeBuffer scratch, usize context, final TypeRef[] fields) {
+    for (def type <- fields) |!type.belongsTo(context)| return 0;
+    usize refs := referenceStorage(scratch, fields::size);
+    return 0 |refs == 0|;
+    for (def i <- 0..fields::size) setTypeRef(refs, i, fields[i].handle);
+    return refs;
+}
+
+pub fn<usize> valueRefs(NativeBuffer scratch, usize context, final ValueRef[] arguments) {
+    for (def value <- arguments) |!value.belongsTo(context)| return 0;
+    usize refs := referenceStorage(scratch, arguments::size);
+    return 0 |refs == 0|;
+    for (def i <- 0..arguments::size) setValueRef(refs, i, arguments[i].handle);
+    return refs;
+}
+
 // Declare signatures before visiting bodies so calls can refer to a
 // later definition, including the current function.
 pub fn<usize> declare(Handles h, NativeBuffer scratch, string name, TypeRef result, final TypeRef[] parameters, bool exported) {
     return 0 |!result.belongsTo(h.context)|;
     usize count := parameters::size;
-    usize refs := scratch.types(h.context, parameters);
+    usize refs := typeRefs(scratch, h.context, parameters);
     return 0 |count != 0, refs == 0|;
     return declareFunction(h.module, name, result.handle, refs, count, exported);
 }
@@ -23,7 +43,7 @@ pub fn<usize> declare(Handles h, NativeBuffer scratch, string name, TypeRef resu
 pub fn<usize> call(Handles h, NativeBuffer scratch, FunctionRef function, final ValueRef[] arguments) {
     return 0 |!function.belongsTo(h.context)|;
     usize count := arguments::size;
-    usize refs := scratch.values(h.context, arguments);
+    usize refs := valueRefs(scratch, h.context, arguments);
     return 0 |count != 0, refs == 0|;
     return buildCall(h.builder, function.handle, refs, count);
 }

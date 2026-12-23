@@ -7,7 +7,7 @@ using clang_driver: compileC;
 using function_abi: FunctionRef;
 using llvm.c_binding: completeBinding;
 using llvm.core: Handles;
-using native_buffer: NativeBuffer;
+using Support: NativeBuffer;
 
 // An empty function table requests syntax checking only. On emission,
 // Clang still checks unused bodies, but only reachable adapters are linked.

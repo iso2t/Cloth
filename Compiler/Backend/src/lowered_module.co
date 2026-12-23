@@ -15,8 +15,8 @@ using api: openModule, closeModule, verifyIr, emitModule, integerType, wordBuffe
 using Diagnostics: DiagnosticCode, error;
 using Frontend: CheckedProgram, FloatValue, Operator;
 using c_interop: compileInterop;
-using function_abi: FunctionRef, declare, call;
-using native_buffer: NativeBuffer;
+using function_abi: FunctionRef, declare, call, referenceStorage, typeRefs, valueRefs;
+using Support: NativeBuffer;
 using llvm.core: Handles;
 using api: generateBuffer, bufferData, bufferSize, releaseBuffer, structFits, storageFits;
 using api: enumElement, constantTable, namedStorage, storageLayout, structOffset, typeTag, viewList, dispatchTable, stateTag, stateEntry, finishTable, buildIndirect;
@@ -133,7 +133,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     pub mt<TypeRef> structure(final TypeRef[] fields) {
         // Empty Cloth structs still occupy a byte in storage.
         if (fields::size == 0) return structure([integer(8)]);
-        usize refs := scratch.types(h.context, fields);
+        usize refs := typeRefs(scratch, h.context, fields);
         usize result := if (valid()) structType(h.context, refs, fields::size) else 0;
         return checkedType(result, true);
     }
@@ -169,7 +169,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
 
     pub mt finishTextIndexing() {
         return |!valid() || entries::size == 0|;
-        usize refs := scratch.values(h.context, entries);
+        usize refs := valueRefs(scratch, h.context, entries);
         if (refs == 0) fail("Invalid native entry point");
         else finishIndexing(h.module, h.builder, refs, entries::size, imports);
     }
@@ -186,14 +186,14 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         nativeCall("cloth_rt_" + name, result, args);
 
     pub mt<ValueRef> nativeCall(string name, TypeRef result, final ValueRef[] args) {
-        usize refs := scratch.values(h.context, args);
+        usize refs := valueRefs(scratch, h.context, args);
         usize handle := if (valid() && result.belongsTo(h.context))
             buildRuntimeCall(h.builder, std::encodeUtf8(name + "\0"), result.handle, refs, args::size) else 0;
         return checkedValue(handle, #"Invalid runtime call '{name}'");
     }
 
     pub mt<TypeRef> objectStorage(string name, final TypeRef[] fields) {
-        usize refs := scratch.types(h.context, fields);
+        usize refs := typeRefs(scratch, h.context, fields);
         usize result := if (valid()) namedStorage(h.context, name, refs, fields::size) else 0;
         return checkedType(result, true);
     }
@@ -207,7 +207,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         checkedValue(if (valid()) typeTag(h.module, name) else 0, "Invalid class tag");
 
     pub mt<ValueRef> objectViews(final ValueRef[] tags) {
-        usize refs := scratch.values(h.context, tags);
+        usize refs := valueRefs(scratch, h.context, tags);
         usize result := if (valid()) viewList(h.module, refs, tags::size) else 0;
         return checkedValue(result, "Invalid object views");
     }
@@ -219,7 +219,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         checkedValue(if (valid()) stateTag(h.module) else 0, "Invalid state tag");
 
     pub mt<ValueRef> stateRow(ValueRef tag, final ValueRef[] methods) {
-        usize refs := scratch.values(h.context, methods);
+        usize refs := valueRefs(scratch, h.context, methods);
         usize result := if (valid() && tag.belongsTo(h.context))
             stateEntry(h.module, tag.handle, refs, methods::size) else 0;
         return checkedValue(result, "Invalid state methods");
@@ -227,17 +227,17 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
 
     pub mt completeDispatch(ValueRef table, final ValueRef[] methods, ValueRef[] rows, usize selected) {
         rows.append(initial(structure([pointer(), pointer()])));
-        usize refs := scratch.values(h.context, methods);
-        usize values := secondary.values(h.context, rows);
+        usize refs := valueRefs(scratch, h.context, methods);
+        usize values := valueRefs(secondary, h.context, rows);
         if (!valid() || !table.belongsTo(h.context) || (methods::size != 0 && refs == 0)
             || values == 0 || selected >= rows::size) fail("Invalid method table");
         else finishTable(h.module, table.handle, refs, methods::size, values, rows::size, selected);
     }
 
     pub mt<ValueRef> invokeIndirect(TypeRef result, ValueRef function, final ValueRef[] args) {
-        usize refs := scratch.values(h.context, args);
+        usize refs := valueRefs(scratch, h.context, args);
         usize handle := if (valid() && result.belongsTo(h.context) && function.belongsTo(h.context))
-            buildIndirect(h.builder, result.handle, function.handle, refs, secondary.reserve(args::size), args::size) else 0;
+            buildIndirect(h.builder, result.handle, function.handle, refs, referenceStorage(secondary, args::size), args::size) else 0;
         return checkedValue(handle, "Invalid indirect call");
     }
 
@@ -286,7 +286,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         checkedValue(if (valid() && type.belongsTo(h.context)) initialValue(type.handle, zero) else 0, "Invalid initial value");
     pub mt<bool> constantValueOf(ValueRef value) = valid() && value.belongsTo(h.context) && constantValue(value.handle);
     pub mt<ValueRef> initialArray(TypeRef element, final ValueRef[] values) {
-        usize refs := scratch.values(h.context, values);
+        usize refs := valueRefs(scratch, h.context, values);
         usize result := if (valid() && element.belongsTo(h.context)) arrayInitializer(element.handle, refs, values::size) else 0;
         return checkedValue(result, "Invalid array initializer");
     }
@@ -319,7 +319,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     }
 
     pub mt<ValueRef> backingAddress(TypeRef block, ValueRef base, final ValueRef[] indices) {
-        usize refs := scratch.values(h.context, indices);
+        usize refs := valueRefs(scratch, h.context, indices);
         usize result := if (valid() && block.belongsTo(h.context) && base.belongsTo(h.context) && refs != 0)
                         buildBackingAddress(h.builder, block.handle, base.handle, refs, indices::size) else 0;
         return checkedValue(result, "Invalid array backing address");
@@ -337,7 +337,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     }
     pub mt arrayCall(string operation, final ValueRef[] args, TypeRef? element ?: null) {
         return |!valid()|;
-        usize refs := scratch.values(h.context, args);
+        usize refs := valueRefs(scratch, h.context, args);
         if (refs == 0 || (element != null && !element.belongsTo(h.context)) ||
             !buildArrayCall(h.builder, operation, refs, args::size, if (element == null) 0 else element.handle))
             fail("Invalid array runtime call");
@@ -353,7 +353,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
 
     pub mt cellsCall(string operation, final ValueRef[] args) {
         return |!valid()|;
-        usize refs := scratch.values(h.context, args);
+        usize refs := valueRefs(scratch, h.context, args);
         if (refs == 0 || !buildCellsCall(h.builder, operation, refs, args::size)) fail("Invalid cell runtime call");
     }
 
@@ -366,7 +366,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     pub mt rowsCall(string operation, ValueRef[] args, ValueRef layout) {
         return |!valid()|;
         args.append(layout);
-        usize refs := scratch.values(h.context, args);
+        usize refs := valueRefs(scratch, h.context, args);
         if (refs == 0 || !buildRowsCall(h.builder, operation, refs, args::size)) fail("Invalid row runtime call");
     }
 

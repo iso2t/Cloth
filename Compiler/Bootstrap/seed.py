@@ -329,7 +329,7 @@ def seed_source(source, enums, legacy_matches=True):
 
 def seed_project(project, stdlib, legacy_matches):
     shutil.copyfile(PROJECT / "build.k", project / "build.k")
-    for name in ("Frontend", "Backend", "Diagnostics", "Runtime/include", "ThirdParty"):
+    for name in ("Frontend", "Backend", "Diagnostics", "Support", "Runtime/include", "ThirdParty"):
         shutil.copytree(PROJECT / name, project / name)
     library = shutil.copytree(stdlib, project / "stdlib")
     sources = {}

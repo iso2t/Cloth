@@ -3,31 +3,37 @@
 
 # DEFINE: %{root} = %S/../../..
 # DEFINE: %{api} = %{root}/Diagnostics/src/api.co
+# DEFINE: %{support} = %{root}/Support/src/api.co
+# DEFINE: %{buffers} = --extern "Support=%{support}"
 # DEFINE: %{front} = %{root}/Frontend/src/api.co
 # DEFINE: %{back} = %{root}/Backend/src/api.co
-# DEFINE: %{deps} = --extern "Diagnostics=%{api}" --extern "Frontend=%{front}"
+# DEFINE: %{deps} = %{buffers} --extern "Diagnostics=%{api}" --extern "Frontend=%{front}"
+# RUN: %cloth --stdlib %stdlib --kind library --module-name Support --src "%{support}" \
+# RUN:   --c-include "%{root}/Support/include" --emit-object "%t.support.o"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Diagnostics --src "%{api}" \
-# RUN:   --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.diag.o"
+# RUN:   %{buffers} --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.diag.o"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Frontend --src "%{front}" \
-# RUN:   --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.front.o"
+# RUN:   %{buffers} --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.front.o"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/token-comparisons.co" %{deps} --emit-object "%t.tokens.o"
-# RUN: %cc "%t.tokens.o" "%t.front.o" "%t.diag.o" %runtime -lm -o "%t.tokens.exe"
+# RUN: %cc "%t.tokens.o" "%t.front.o" "%t.diag.o" "%t.support.o" %runtime -lm -o "%t.tokens.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.tokens.exe"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Backend --src "%{back}" \
-# RUN:   %{deps} %llvm_includes --emit-object "%t.backend.o"
+# RUN:   %{deps} --c-include "%{root}/Support/include" %llvm_includes --emit-object "%t.backend.o"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%{root}/Frontend/src/main.co" \
 # RUN:   %{deps} --extern "Backend=%{back}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.o"
 # RUN: %cc -DCLOTH_TOOLCHAIN_TRIPLE='"%native_triple"' -c "%{root}/Bootstrap/toolchain.c" -o "%t.toolchain.o"
-# RUN: %llvm_linker "%t.o" "%t.front.o" "%t.backend.o" "%t.diag.o" "%t.toolchain.o" %runtime %llvm_libs -o "%t.exe"
-# Rebuild the compiler's three library objects with the new compiler.
+# RUN: %llvm_linker "%t.o" "%t.front.o" "%t.backend.o" "%t.diag.o" "%t.support.o" "%t.toolchain.o" %runtime %llvm_libs -o "%t.exe"
+# Rebuild the compiler's four library objects with the new compiler.
 # DEFINE: %{boot} = "%t.exe" --stdlib %stdlib --target %native_triple
+# RUN: %{boot} --kind library --module-name Support --src "%{support}" \
+# RUN:   --c-include "%{root}/Support/include" --emit-object "%t.self.support.o"
 # RUN: %{boot} --kind library --module-name Diagnostics --src "%{api}" \
-# RUN:   --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.self.diag.o"
+# RUN:   %{buffers} --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.self.diag.o"
 # RUN: %{boot} --kind library --module-name Frontend --src "%{front}" \
-# RUN:   --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.self.front.o"
+# RUN:   %{buffers} --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.self.front.o"
 # RUN: %{boot} --kind library --module-name Backend --src "%{back}" \
-# RUN:   %{deps} %llvm_includes --emit-object "%t.self.backend.o"
-# RUN: %python -c "from pathlib import Path; assert all(Path(r'%t.' + name).read_bytes() == Path(r'%t.self.' + name).read_bytes() for name in ('diag.o', 'front.o', 'backend.o'))"
+# RUN:   %{deps} --c-include "%{root}/Support/include" %llvm_includes --emit-object "%t.self.backend.o"
+# RUN: %python -c "from pathlib import Path; assert all(Path(r'%t.' + name).read_bytes() == Path(r'%t.self.' + name).read_bytes() for name in ('support.o', 'diag.o', 'front.o', 'backend.o'))"
 # RUN: %python "%S/Inputs/bootstrap_driver.py" %cloth "%t.exe" %stdlib
 # RUN: %python "%S/Inputs/bootstrap_borrows.py" %cloth "%t.exe" %stdlib %cc %runtime
 # RUN: %python "%S/Inputs/bootstrap_modules.py" %cloth "%t.exe" "%t.modules" %stdlib

@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Compiler/README.rst
+
+interop<C> {
+    #include <cloth/native_buffer.h>
+}
+
+// Only the opaque descriptor crosses the ABI. Native helpers can grow
+// its storage without retaining a pointer to a Cloth array.
+pub fn<usize> createNativeBuffer() = interop<C> {
+    return (uintptr_t)calloc(1, sizeof(ClothNativeBuffer));
+};
+
+pub fn releaseNativeBuffer(usize handle) = interop<C> {
+    ClothNativeBuffer *buffer = (ClothNativeBuffer *)handle;
+    if (!buffer) return;
+    free(buffer->data);
+    free(buffer);
+};
+
+pub fn<usize> reserveStorage(usize handle, usize count, usize width) = interop<C> {
+    return (uintptr_t)reserveNative(handle, count, width);
+};
+
+// The descriptor is stable even when the allocation moves. Use handle()
+// for a native helper that determines its own element count or width.
+// A reservation borrows the bytes only until the next use of this owner.
+pub final typedef<class> NativeBuffer {
+    def<usize> storage = 0;
+
+    pub ~NativeBuffer { if (storage != 0) releaseNativeBuffer(storage); }
+
+    pub mt<usize> handle() {
+        if (storage == 0) storage = createNativeBuffer();
+        return storage;
+    }
+
+    pub mt<usize> reserve(usize count, usize width ?: 1) =
+        if (count == 0 || width == 0) 0 else reserveStorage(handle(), count, width);
+}

@@ -4,7 +4,7 @@ using Frontend: CBinding, CType;
 using api: buildCAdapter;
 
 interop<C> {
-    #include "../native_buffer.h"
+    #include <cloth/native_buffer.h>
     #include <llvm-c/Core.h>
     #include <stdint.h>
     #include <stdbool.h>

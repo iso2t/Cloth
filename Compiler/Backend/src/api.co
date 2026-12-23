@@ -23,7 +23,7 @@ using llvm.scalar: scalarBinary, numericCast, realConstant, unary, shift, guard,
 using std::strings;
 
 interop<C> {
-    #include "native_buffer.h"
+    #include <cloth/native_buffer.h>
     #include <llvm-c/Core.h>
     #include <llvm-c/Target.h>
     #include <llvm-c/TargetMachine.h>
@@ -300,19 +300,6 @@ pub fn<usize> pointerType(usize context) = interop<C> {
 
 pub fn<usize> voidType(usize context) = interop<C> {
     return (uintptr_t)LLVMVoidTypeInContext((LLVMContextRef)context);
-};
-
-// Only the opaque descriptor crosses the ABI. Native helpers can grow
-// its storage without retaining a pointer to a Cloth array.
-pub fn<usize> createNativeBuffer() = interop<C> {
-    return (uintptr_t)calloc(1, sizeof(ClothNativeBuffer));
-};
-
-pub fn releaseNativeBuffer(usize handle) = interop<C> {
-    ClothNativeBuffer *buffer = (ClothNativeBuffer *)handle;
-    if (!buffer) return;
-    free(buffer->data);
-    free(buffer);
 };
 
 pub fn<usize> reserveRefs(usize handle, usize count) = interop<C> {

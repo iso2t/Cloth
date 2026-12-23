@@ -19,10 +19,11 @@ LLVM reference buffers
 ----------------------
 
 Each `LoweredModule <../../../Compiler/Backend/src/lowered_module.co>`_
-owns two reusable `native buffers <../../../Compiler/Backend/src/native_buffer.co>`_.
-When passing references to LLVM, they hold packed arrays of host pointers,
-even when compiling for a different target width. LLVM owns the types
-and values those pointers refer to. The buffers own only the storage.
+owns two reusable `native buffers <../../../Compiler/Support/src/api.co>`_.
+The `backend <../../../Compiler/Backend/src/function_abi.co>`_ packs LLVM
+references into these buffers as arrays of host pointers, even when
+compiling for a different target width. LLVM owns the types and values
+those pointers refer to. The buffers own only the storage.
 
 Check each reference against the module's context before filling the
 array. Pass the address to one synchronous LLVM operation and finish
@@ -32,7 +33,7 @@ calls need arguments and their types at once. Use the second buffer for
 the other array, as in the `backend test
 <../../../Compiler/Tests/Backend/Inputs/bootstrap_llvm.co>`_.
 
-The `native helper <../../../Compiler/Backend/src/native_buffer.h>`_
+The `native helper <../../../Compiler/Support/include/cloth/native_buffer.h>`_
 receives a stable handle and reserves space in bytes using the element
 count and host element width. The allocation can move. Initialize every
 element before reading it, including the words used to pack a floating

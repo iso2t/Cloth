@@ -5,10 +5,10 @@
 // independent and let the driver discard failed output before emission.
 
 using api: invokeClang, targetTriple;
-using native_buffer: NativeBuffer;
+using Support: NativeBuffer;
 
 interop<C> {
-    #include "native_buffer.h"
+    #include <cloth/native_buffer.h>
     #include <llvm-c/Core.h>
     #include <llvm-c/BitReader.h>
     #include <llvm-c/DebugInfo.h>

@@ -43,7 +43,7 @@ pub typedef<class> NumericMethods(Keyword kind) : PrimitiveMethods(plain(kind)) 
         ConstantValue? low := evaluateConstant(b.program, b.body, b.child(id, firstArgument), false);
         ConstantValue? high := evaluateConstant(b.program, b.body, b.child(id, firstArgument + 1), false);
         return isNaN(low) || isNaN(high)
-            || (low != null && high != null && compare(Operator.OGreater, low.lower, high.lower, receiver));
+            || (low != null && high != null && compare(b.program.floats, Operator.OGreater, low.lower, high.lower, receiver));
     }
 }
 

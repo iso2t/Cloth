@@ -3,7 +3,7 @@
 // See Documentation/compiler/internals/Backend.rst
 
 using Frontend: ConstantValue, CallTarget, IndexedAccess, Keyword, NodeId, NodeKind, Operator, ResolvedType, SymbolKind,
-                floatingValue, isEquality, isLogical, isOrdering, isRangeOperator, isShift;
+                isEquality, isLogical, isOrdering, isRangeOperator, isShift;
 using lowering.array_access: mutate, readIndex;
 using lowering.array_iteration: arrayComparison;
 using lowering.array_storage: arraySize, literal, snapshot, word;
@@ -314,7 +314,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
             return {0, 0} |!f.valid()|;
             if (n.kind == NodeKind.FloatLiteral) {
                 def source := f.typeOf(id);
-                if (source.softwareFloat()) return f.module.realValue(type, floatingValue(n.value, source.width(0)));
+                if (source.softwareFloat()) return f.module.realValue(type, f.owner.program.floats.parse(n.value, source.width(0)));
                 return f.module.real(type, n.value);
             }
             if (n.kind == NodeKind.BooleanLiteral) return f.module.constant(type, if (n.value == Keyword.KTrue) 1 else 0);

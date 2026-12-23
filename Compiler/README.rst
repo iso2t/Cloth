@@ -15,12 +15,22 @@ toolchain. Run ``make`` to build ``build/cloth``, then inspect a source file.
    build/cloth -S Compiler/Frontend/src/lexer/lexer.co
    build/cloth --src Compiler/Tests/Frontend/Driver/Inputs/println.co
 
-The `project manifest <build.k>`_ defines the driver and three modules.
+The `project manifest <build.k>`_ defines the driver and four modules.
 The `frontend <../Documentation/compiler/internals/Frontend.rst>`_ parses and
 checks source files. The `backend <../Documentation/compiler/internals/Backend.rst>`_
 lowers the checked program with the LLVM C API. Both use the
-`diagnostics module <Diagnostics/README.rst>`_. The `standard library
-<Stdlib/README.rst>`_ ships as source alongside the `C runtime <Runtime/src/>`_.
+`diagnostics module <Diagnostics/README.rst>`_. All three use the
+`Support module <Support/src/api.co>`_ for scoped native buffers.
+The `standard library <Stdlib/README.rst>`_ ships as source alongside
+the `C runtime <Runtime/src/>`_.
+
+To use ``NativeBuffer`` in a compiler module, declare ``uses "Support"`` in
+its manifest and import ``using Support: NativeBuffer;``. A call to
+``reserve(count, width)`` returns the address of uninitialized storage or
+zero for an empty request, overflow or allocation failure. Finish using
+the bytes before the next reservation. The `standalone buffer test
+<Tests/Frontend/Driver/native-buffer.co>`_ shows how to build a consumer
+and link it with Support.
 
 The `driver <Frontend/src/main.co>`_ prints tokens for a bare path.
 With ``--src PATH`` it checks the source and its imports by default.
@@ -1024,9 +1034,9 @@ Shuttle prints the path to ``backend.o``. The
 syntax types to Backend. The driver owns the program and keeps all
 source units alive until lowering finishes. The
 `backend test <Tests/Backend/bootstrap-llvm.test>`_ shows how to
-compile a separate consumer and link Diagnostics, the Cloth runtime
-and LLVM. Without `toolchain.c <Bootstrap/toolchain.c>`_, a standalone consumer that calls
-``targetTriple`` gets LLVM's default target.
+compile a separate consumer and link Backend, Diagnostics, Support,
+the Cloth runtime and LLVM. Without `toolchain.c <Bootstrap/toolchain.c>`_,
+a standalone consumer that calls ``targetTriple`` gets LLVM's default target.
 
 Create a `LoweredModule <Backend/src/lowered_module.co>`_ with the
 triple from ``cloth --print-target`` and the pointer width used for

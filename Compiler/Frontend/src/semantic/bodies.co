@@ -43,7 +43,7 @@ pub fn checkConstant(CheckedProgram program, usize id, TokenSpan? use ?: null) {
     b.require(type, scalar(b, initializer, type), b.node(initializer).span);
     if (!b.failed()) {
         ConstantValue? result := evaluateConstant(program, id, initializer, true);
-        if (result != null) program.recordConstant(id, converted(result, type));
+        if (result != null) program.recordConstant(id, converted(program, result, type));
     }
     program.checkState[id - 1] = 2;
 }

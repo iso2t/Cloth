@@ -156,7 +156,7 @@ fn checkConstraint(Body b, NodeId target, NodeId guard, ResolvedType type) {
                 bad = b.child(site, i);
                 ConstantValue? endpoint := evaluateConstant(b.program, b.body, bad, false);
                 break |endpoint == null|;
-                if (type.floating() && !finite(converted(endpoint, type).lower.real)) {
+                if (type.floating() && !finite(converted(b.program, endpoint, type).lower.real)) {
                     b.table.fail(DiagnosticCode.InvalidBindingConstraint, "A floating range requires finite values", operandSpan(b.unit, bad));
                     return;
                 }
@@ -166,7 +166,7 @@ fn checkConstraint(Body b, NodeId target, NodeId guard, ResolvedType type) {
                      operandSpan(b.unit, runtimeOperand(b, bad)));
         return;
     }
-    if (!compare(if (bounds.inclusive) Operator.OLessEqual else Operator.OLess, bounds.lower, bounds.upper, type)) {
+    if (!compare(b.program.floats, if (bounds.inclusive) Operator.OLessEqual else Operator.OLess, bounds.lower, bounds.upper, type)) {
         b.table.fail(DiagnosticCode.InvalidBindingConstraint,
                      if (bounds.inclusive) "The lower constraint bound must be at most the upper bound"
                      else "The lower constraint bound must be less than the exclusive upper bound", n.span);
@@ -181,8 +181,8 @@ fn constraintWrite(Body b, NodeId declaration, NodeId target, NodeId site, Resol
     return |value == null || b.failed()|;
     ConstantValue? bounds := b.program.constraint(b.body, declaration);
     return |bounds == null|;
-    def number := converted(value, type);
-    if (rangeMatch(bounds, number, b.program.rangeOf(type), type)) {
+    def number := converted(b.program, value, type);
+    if (rangeMatch(b.program.floats, bounds, number, b.program.rangeOf(type), type)) {
         b.narrowed.append({b.storageKey(declaration), plain(""), false, "", number.lower, null});
         b.program.proveStore(b.body, target);
         return;

@@ -6,7 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.body_checker: Body, CallSite, DeferredWrite, Local;
 using semantic.bodies: checkConstant;
-using semantic.constant_floats: finite, floatingValue;
+using semantic.constant_floats: finite;
 using semantic.calls: call, memberType;
 using semantic.checked_program: ExpressionInfo, LocalReference, empty, value;
 using semantic.constants: checkFiniteRangeBound;
@@ -423,7 +423,7 @@ fn<ExpressionInfo> floatingLiteral(Body b, NodeId id, ResolvedType? hint) {
     ResolvedType type = plain(Keyword.KFloat);
     if (hint != null && (hint.payload().floating()
         || b.program.parameterBound(b.context, hint.payload().name) == FLOAT_BOUND)) type = hint.payload();
-    if (type.floating() && !finite(floatingValue(n.value, type.width(0)))) {
+    if (type.floating() && !finite(b.program.floats.parse(n.value, type.width(0)))) {
         if (b.numericArgument != null) b.rejectNumericArgument();
         else b.table.fail(DiagnosticCode.FloatRange, #"Floating-point literal is outside {type.name}", n.span);
     }

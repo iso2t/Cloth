@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 interop<C> {
-    #include "../native_buffer.h"
+    #include <cloth/native_buffer.h>
     #include <llvm-c/Core.h>
     #include <llvm-c/Target.h>
     #include <limits.h>

@@ -7,6 +7,7 @@ using Diagnostics: DiagnosticCode;
 using semantic.ownership: OwnershipFacts, resolveMoves;
 using semantic.move_lifetime: checkLifetime;
 using semantic.bodies: checkBodies;
+using semantic.constant_floats: FloatConstants;
 using semantic.constants: evaluateConstant;
 using semantic.constant_values: ConstantBinding, ConstantValue;
 using semantic.array_indices: resolveExtents;
@@ -158,6 +159,7 @@ typedef<struct> ObjectFields { pub ResolvedType type, pub bool present, pub bool
 // Ordinary body IDs match the symbol arena. Specializations follow it
 // in discovery order, with distinct signatures and facts for the same AST.
 pub final typedef<class> CheckedProgram(pub SymbolTable table) {
+    pub def<FloatConstants> floats = FloatConstants::new;
     pub def<OwnershipFacts> ownership = OwnershipFacts::new();
     pub def<PrimitiveFamilies> primitives = PrimitiveFamilies::new();
     def<usize[]> objectBodies = [];

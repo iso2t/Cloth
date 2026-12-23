@@ -15,7 +15,7 @@ interop<C> {
     #include <stdio.h>
     #include <string.h>
     #ifdef _WIN32
-    #include "../native_buffer.h"
+    #include <cloth/native_buffer.h>
     #include <windows.h>
     #endif
 

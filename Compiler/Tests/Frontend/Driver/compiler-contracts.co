@@ -5,6 +5,8 @@
 // DEFINE: %{root} = %S/../../..
 // RUN: %python -c "import shutil; shutil.copytree(r'%{root}/Frontend/src', r'%t.src', dirs_exist_ok=True); shutil.copyfile(r'%s', r'%t.src/contracts.co')"
 // RUN: %cloth --stdlib %stdlib --kind executable --src "%t.src/contracts.co" \
+// RUN:   --source-module "Support=%{root}/Support/src/api.co" --c-include "%{root}/Support/include" \
+// RUN:   --c-include "%{root}/Runtime/include" \
 // RUN:   --source-module "Diagnostics=%{root}/Diagnostics/src/api.co" --c-include "%{root}/Diagnostics/include" \
 // RUN:   --c-include "%{root}/ThirdParty/musubi" --c-include "%{root}/ThirdParty" --emit-object "%t.o"
 // RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
@@ -25,6 +27,7 @@
 using ast.source_unit: NodeKind, SourceUnit;
 using file.source_file: Extension, SourceFile;
 using lexer.lexer: Lexer;
+using semantic.constant_floats: FloatConstants, FloatValue;
 using semantic.constant_integers: limit;
 using std::strings;
 using token.token: Operator, Position, TokenType;
@@ -37,6 +40,20 @@ fn<SourceUnit?> scan(SourceFile source, bool empty) {
             lexer.token(1).op != Operator.OPipeEqual) return null;
     }
     return SourceUnit::new(lexer);
+}
+
+// Keep the sum across a growth, a failed truncation, a smaller write and
+// the destruction of the evaluator. The next evaluator must see the same bits.
+fn<FloatValue?> savedFloat() {
+    def floats := FloatConstants::new;
+    def x := floats.parse("41.0", 14);
+    def y := floats.parse("1.0", 14);
+    def sum := floats.operation("+", x, y, 14);
+    def huge := floats.limit(65536, true);
+    if (floats.truncated(huge, 8, true) != null) return null;
+    def small := floats.rounded(y, 16);
+    if (small.value != 1.0 || floats.truncated(x, 9, true) != "41") return null;
+    return sum;
 }
 
 pub fn<int> main(string[] args) {
@@ -59,5 +76,8 @@ pub fn<int> main(string[] args) {
     // Edge zero is in bounds for the arena, but belongs to the root alone.
     def parent := if (mode == "child") leaf else unit.root();
     if (unit.child(parent, 0).index != leaf.index) return 3;
+    FloatValue? sum := savedFloat();
+    def floats := FloatConstants::new;
+    if (sum == null || floats.truncated(sum, 8, true) != "42") return 7;
     return 0;
 }

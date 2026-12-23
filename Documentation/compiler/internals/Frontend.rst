@@ -235,6 +235,16 @@ contexts and generic instances. A ``Fact`` identifies an expression by its
 Keep the source units alive through lowering. The program also records
 the target pointer width and the entry point when checking an executable.
 
+Each program owns a `floating-point evaluator
+<../../../Compiler/Frontend/src/semantic/constant_floats.co>`_. Checking and
+lowering reuse its native buffer for parsing, limits, arithmetic and
+conversions at custom widths. The buffer grows on demand up to 8,192
+bytes for a 65,536-bit result. Copy each saved result into the constant's
+own ``FloatValue.bits`` array before the next operation overwrites the
+buffer. The `compiler contract test
+<../../../Compiler/Tests/Frontend/Driver/compiler-contracts.co>`_ reads a
+saved sum after a resize, a failed conversion and evaluator destruction.
+
 The checker indexes each site by body context and node ID. A repeated
 check updates the expression result for that site. Calls and local uses
 retain their first resolution. The index also records whether the object

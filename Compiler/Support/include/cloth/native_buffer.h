@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-#ifndef CLOTH_BACKEND_NATIVE_BUFFER_H
-#define CLOTH_BACKEND_NATIVE_BUFFER_H
+#ifndef CLOTH_SUPPORT_NATIVE_BUFFER_H
+#define CLOTH_SUPPORT_NATIVE_BUFFER_H
 
 #include <stdint.h>
 #include <stdlib.h>

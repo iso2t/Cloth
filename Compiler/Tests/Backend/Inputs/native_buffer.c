@@ -11,7 +11,7 @@ static void *resize(void *data, size_t bytes) {
 }
 
 #define realloc resize
-#include "../../../Backend/src/native_buffer.h"
+#include "../../../Support/include/cloth/native_buffer.h"
 #undef realloc
 
 int main(void) {
