@@ -15,6 +15,8 @@
 
 struct Backing {
 	struct Backing *next;
+	void           *data;
+	size_t          bytes;
 };
 
 struct Activation {
@@ -73,6 +75,7 @@ struct ObjectSlot {
 	uint64_t             owner;
 	const uint64_t      *binding;
 	uint64_t            *pending;
+	uint64_t            *returnMark;
 	void                *storage;
 	struct Backing      *blocks;
 	const void *const   *types;
@@ -204,7 +207,9 @@ static void *allocateBlock (struct Backing **blocks, size_t bytes, const size_t 
 	block->next           = *blocks;
 	*blocks               = block;
 	const uintptr_t start = (uintptr_t)(block + 1);
-	return (unsigned char *)(block + 1) + (-start & alignment - 1);
+	block->data           = (unsigned char *)(block + 1) + (-start & alignment - 1);
+	block->bytes          = bytes;
+	return block->data;
 }
 
 static uint32_t reserveSlot (void) {
@@ -725,6 +730,44 @@ static int preferLater (struct MemberContext *walk, const struct ObjectSlot *slo
 	return 1;
 }
 
+static int containsBinding (const struct Backing *block, const uint64_t *binding) {
+	const uintptr_t base = (uintptr_t)block->data, address = (uintptr_t)binding;
+	return address >= base && address - base < block->bytes;
+}
+
+static int storedInObject (const struct ObjectSlot *owner, const uint64_t *binding) {
+	for (const struct Backing *block = owner->blocks; block; block = block->next)
+		if (containsBinding(block, binding)) return 1;
+	for (const struct Activation *entry = owner->active; entry; entry = entry->next)
+		for (const struct Backing *block = entry->block; block; block = block->next)
+			if (containsBinding(block, binding)) return 1;
+	return 0;
+}
+
+// Returning a field of a local class can transfer its ownership when the
+// parent is destroyed on this edge. The binding must live in the parent's
+// storage or be the owning cell of a returned array. An individual collection
+// entry in a separate array buffer stays a visitor.
+// Mark all results first so a returned parent keeps ownership of its fields.
+static int offeredClassAncestor (const struct ObjectSlot *slot, const uint64_t *result, uint64_t *pending, const int projection) {
+	if (!slot->binding || slot->binding == pending) return 0;
+	int direct = 1;
+	for (uint64_t parent = slot->owner; parent;) {
+		const struct ObjectSlot *ancestor = matchingSlot(parent);
+		if (!ancestor || ancestor->state != Live ||
+		    (slot->binding != result && !storedInObject(ancestor, slot->binding) && !(direct && projection)) ||
+		    ancestor->returnMark == pending)
+			return 0;
+		if (ancestor->pending == pending && ancestor->binding != pending) return 1;
+		if (!ancestor->binding) return 0;
+		slot   = ancestor;
+		result = NULL;
+		direct = 0;
+		parent = ancestor->owner;
+	}
+	return 0;
+}
+
 // Walkers only enumerate live handle addresses. They never call user code,
 // so the whole walk can share one registry lock.
 void clothRtObjectMember (const uint64_t *address, void *context) {
@@ -788,7 +831,16 @@ void clothRtObjectMember (const uint64_t *address, void *context) {
 			}
 			break;
 		case ClothProtect:
-			if (slot->pending == walk->pending && slot->binding != walk->pending) enqueue(slot, walk->pending, (uint32_t)*address);
+		case ClothProtectProjection:
+			if ((slot->pending == walk->pending && slot->binding != walk->pending) ||
+			    offeredClassAncestor(slot, address, walk->pending, walk->action == ClothProtectProjection))
+				enqueue(slot, walk->pending, (uint32_t)*address);
+			break;
+		case ClothMarkReturn:
+			slot->returnMark = walk->pending;
+			break;
+		case ClothClearReturn:
+			if (slot->returnMark == walk->pending) slot->returnMark = NULL;
 			break;
 		case ClothPass:
 			// The two walks enumerate the same value, even when one

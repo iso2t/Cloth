@@ -4,11 +4,7 @@
 	:align: center
 	:alt: Cloth Logo
 
-Cloth is a strongly typed, object-oriented language for systems programming.
-Programmers control object lifetimes through ownership and can use named
-states to define how an object behaves.
-
-The compiler is written in Cloth and builds itself from a published seed.
+Cloth is a strongly typed, object-oriented systems programming language featuring deterministic single ownership, automatic resource management, checked non-owning aliases, and first-class object states.
 
 Getting started
 ---------------

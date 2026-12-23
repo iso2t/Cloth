@@ -50,7 +50,8 @@ enum ClothBorrowAccess {
 // Keep in sync with lowering.aggregate_ownership.
 enum ClothMemberAction {
 	ClothCollect, ClothInstall, ClothOffer, ClothProtect, ClothReceive, ClothExtract,
-	ClothPass, ClothClaim, ClothLocate, ClothExpose, ClothReserve, ClothSelect
+	ClothPass, ClothClaim, ClothLocate, ClothExpose, ClothReserve, ClothSelect,
+	ClothMarkReturn, ClothClearReturn, ClothProtectProjection
 };
 
 typedef struct {

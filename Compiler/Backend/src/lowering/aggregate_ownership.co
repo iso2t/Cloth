@@ -21,6 +21,7 @@ pub typedef<enum> Transfer { pub { Copy, Rebind, KeepCells; } }
 pub typedef<enum> MemberAction {
     pub Collect, pub Install, pub Offer, pub Protect, pub Receive, pub Extract;
     pub Pass, pub Claim, pub Locate, pub Expose, pub Reserve, pub Select;
+    pub MarkReturn, pub ClearReturn, pub ProtectProjection;
 }
 
 fn<int<64>> actionCode(MemberAction action) = action... {
@@ -36,6 +37,9 @@ fn<int<64>> actionCode(MemberAction action) = action... {
     when .Expose = 9;
     when .Reserve = 10;
     when .Select = 11;
+    when .MarkReturn = 12;
+    when .ClearReturn = 13;
+    when .ProtectProjection = 14;
 };
 
 fn walk(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address, StoragePlace place) {

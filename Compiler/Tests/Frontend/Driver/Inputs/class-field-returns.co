@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::collections;
+using std::console;
+using std::memory;
+using namespace std;
+
+typedef<class> Item(pub int id) { pub ~Item { println(id); } }
+typedef<struct> Row { pub Item item; }
+
+typedef<class> Box(pub Item child) {
+    pub ~Box { println(100 + child.id); }
+}
+
+typedef<class> RowBox(pub Row row) {
+    pub ~RowBox { println(400 + row.item.id); }
+}
+
+typedef<class> Outer(pub RowBox inner) {
+    pub ~Outer { println(500 + inner.row.item.id); }
+}
+
+typedef<class> ArrayBox(pub Item[] items) {
+    pub ~ArrayBox { println(600 + items[0].id); }
+}
+
+typedef<class> ListBox(pub List<Item> list) {
+    pub ~ListBox { println(700 + list[0].id); }
+}
+
+fn<Item> direct() {
+    def box := Box::new(Item::new(1));
+    def view := box;
+    return view.child;
+}
+
+fn<Row> aggregate() {
+    def box := RowBox::new({Item::new(2)});
+    return box.row;
+}
+
+fn<Row> nested() {
+    def outer := Outer::new(RowBox::new({Item::new(3)}));
+    return outer.inner.row;
+}
+
+fn<Item[]> arrayField() {
+    def box := ArrayBox::new([Item::new(8)]);
+    return box.items;
+}
+
+fn<Item> arrayElement() {
+    def box := ArrayBox::new([Item::new(10)]);
+    return box.items[0];
+}
+
+fn<Item, Box> childFirst() {
+    def box := Box::new(Item::new(4));
+    return box.child, box;
+}
+
+fn<Box, Item> parentFirst() {
+    def box := Box::new(Item::new(5));
+    return box, box.child;
+}
+
+fn<Item> listView() {
+    def list := OwningList<Item>::new;
+    list.append(Item::new(6));
+    return list[0];
+}
+
+fn<Item> ordinaryView() {
+    def list := List<Item>::new;
+    list.append(Item::new(7));
+    return list[0];
+}
+
+fn<Item[]> arrayView() {
+    def list := List<Item[]>::new;
+    list.append([Item::new(9)]);
+    return list[0];
+}
+
+fn<Item> listFieldView() {
+    def box := ListBox::new(List<Item>::new);
+    box.list.append(Item::new(11));
+    return box.list[0];
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) {
+        if (args[0] == "child-first") {
+            Item view, Box box = childFirst();
+            move(box);
+            return view.id;
+        }
+        if (args[0] == "parent-first") {
+            Box box, Item view = parentFirst();
+            move(box);
+            return view.id;
+        }
+        if (args[0] == "ordinary") return ordinaryView().id;
+        if (args[0] == "array-view") return arrayView()[0].id;
+        if (args[0] == "list-field") return listFieldView().id;
+        return listView().id;
+    }
+    if (true) {
+        def item := direct();
+        println(200 + item.id);
+    }
+    if (true) {
+        Row row := aggregate();
+        println(300 + row.item.id);
+    }
+    if (true) {
+        Row row := nested();
+        println(300 + row.item.id);
+    }
+    if (true) {
+        Item[] items = arrayField();
+        println(300 + items[0].id);
+    }
+    if (true) {
+        def item := arrayElement();
+        println(300 + item.id);
+    }
+    return 42;
+}

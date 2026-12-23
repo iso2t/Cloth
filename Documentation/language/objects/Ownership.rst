@@ -342,8 +342,18 @@ most derived class. This cleanup also runs for classes without a declared
 destructor. Replacing an owned child installs the new value before
 destroying the previous child. Assigning ``null`` to a nullable field
 releases its child. Assigning the same instance leaves it alive.
+
+Returning a field or array element from a locally owned class transfers its
+owned instances when the class leaves scope. This includes nested class,
+struct and array fields. The parent destructor can still inspect them before
+cleanup. If the result also returns the parent, its children stay with it.
+A ``List`` or ``OwningList`` entry remains a visitor; use ``removeAt`` to
+transfer it.
+
 See the `field ownership tests
-<../../../Compiler/Tests/Frontend/Driver/class-fields.test>`_.
+<../../../Compiler/Tests/Frontend/Driver/class-fields.test>`_ and
+`field return tests
+<../../../Compiler/Tests/Frontend/Driver/class-field-returns.test>`_.
 
 Arrays and struct fields
 ------------------------

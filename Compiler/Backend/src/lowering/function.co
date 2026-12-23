@@ -320,6 +320,20 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     // Protect the matching owners before any cleanup can call user code.
     // A result may be a single field of a local or a whole aggregate, and
     // the same handle can occur more than once in the result.
+    mt<bool> classProjection(NodeId source) {
+        NodeId id = unit.ungroup(source);
+        while (true) {
+            if (classField(id)) return true;
+            def kind := unit.node(id).kind;
+            if (kind == NodeKind.IndexExpression) {
+                NodeId base := unit.child(id, 0);
+                return false |!typeOf(base).payload().array()|;
+                id = unit.ungroup(base);
+            } else if (kind == NodeKind.MemberExpression) id = unit.ungroup(unit.child(id, 0));
+            else return false;
+        }
+    }
+
     pub mt<ValueRef> protectMembers(NodeId site, final ResolvedType[] types, final ValueRef[] values, usize start) {
         bool returned = false;
         bool aggregate = false;
@@ -328,7 +342,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             aggregate = true |!owner.program.isObject(type.payload())|;
         }
         return {0, 0} |!returned|;
-        for (def i <- start..owners::size) |owners[i].visit.handle != 0| aggregate = true;
+        for (def i <- start..owners::size) |owners[i].visit.handle != 0 || owners[i].instance != null| aggregate = true;
         return {0, 0} |!aggregate|;
         def pending := pendingMembers(self);
         for (def i <- start..owners::size) {
@@ -336,11 +350,26 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             if (item.visit.handle != 0) members(self, item.slot, item.visit, MemberAction.Offer, pending);
             else if (item.instance != null) members(self, item.slot, module.initial(module.pointer()), MemberAction.Offer, pending);
         }
-        for (def i <- 0..types::size) |containsObjects(types[i])| {
-            def storage := owner.valueType(context, site, types[i]);
-            def walk := visitor(self, site, types[i], StoragePlace.Value);
-            members(self, module.spill(storage, values[i]), walk, MemberAction.Protect, pending);
+        ValueRef[] addresses = [];
+        ValueRef[] walks = [];
+        for (def i <- 0..types::size) {
+            if (containsObjects(types[i])) {
+                addresses.append(module.spill(owner.valueType(context, site, types[i]), values[i]));
+                walks.append(visitor(self, site, types[i], StoragePlace.Value));
+            } else {
+                addresses.append({0, 0});
+                walks.append({0, 0});
+            }
         }
+        for (def i <- 0..types::size) |addresses[i].handle != 0|
+            members(self, addresses[i], walks[i], MemberAction.MarkReturn, pending);
+        for (def i <- 0..types::size) |addresses[i].handle != 0| {
+            NodeId source := if (unit.node(site).kind == NodeKind.ResultList) unit.child(site, i) else site;
+            def action := if (classProjection(source)) MemberAction.ProtectProjection else MemberAction.Protect;
+            members(self, addresses[i], walks[i], action, pending);
+        }
+        for (def i <- 0..types::size) |addresses[i].handle != 0|
+            members(self, addresses[i], walks[i], MemberAction.ClearReturn, pending);
         return pending;
     }
 
