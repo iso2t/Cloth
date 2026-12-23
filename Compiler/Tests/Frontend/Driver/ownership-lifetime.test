@@ -12,7 +12,9 @@
 # RUN:   --stdout-line 103 --stdout-line 2 --stdout-line 203 --stdout-line 3 --stdout-line 1 42 "%t.exe"
 # std::exit stops the process with live owners in scope.
 # RUN: %expect_exit --empty-stderr --stdout-line 300 0 "%t.exe" exit
-# RUN: %expect_exit --stdout-line 300 --stdout-line done 7 "%t.exe" reason 2> "%t.err"
+# println uses the platform line ending. The exit message preserves its literal LF.
+# RUN: %python -c "import os, sys; from pathlib import Path; Path(sys.argv[1]).write_bytes(('300' + os.linesep + 'done\n').encode('ascii'))" "%t.stdout"
+# RUN: %expect_exit --stdout-file "%t.stdout" 7 "%t.exe" reason 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=EXIT --input-file "%t.err"
 # EXIT: [C5000] Error: std::exit requested status 7
 
