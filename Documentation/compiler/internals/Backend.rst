@@ -1022,12 +1022,19 @@ check observable argument effects, output bytes and process status.
 
 The `output module <../../../Compiler/Backend/src/lowered_module.co>`_ verifies the LLVM
 module before emission. For ``--emit llvm-ir`` it prints that module as text.
-For object and assembly output it invokes the target machine. The `driver's writer
-<../../../Compiler/Frontend/src/file/output_file.co>`_ checks that the requested
-destination cannot overwrite an input source. It writes and closes an
-exclusively created temporary file in the destination directory before
-renaming it over the output. A failed check or write preserves a previous
-output file. The `driver test <../../../Compiler/Tests/Frontend/Driver/emit.test>`_
+For object and assembly output it invokes the target machine. The
+`driver <../../../Compiler/Frontend/src/driver.co>`_ checks that the requested
+destination cannot overwrite an input source. The `writer
+<../../../Compiler/Frontend/src/file/output_file.co>`_ borrows the bytes
+from ``OutputBuffer``, which owns the LLVM result independently of the
+module. The driver releases the lowering state and module before the
+writer reserves a temporary filename in a native buffer.
+On Windows a second buffer keeps the wide destination path alive
+through the rename. The writer creates a new file in the destination
+directory, retrying with another name if the file already exists.
+It writes the bytes and closes the file before renaming it over the output.
+A failed check or write preserves a previous output file.
+The `driver test <../../../Compiler/Tests/Frontend/Driver/emit.test>`_
 checks output names and assembles and runs the emitted code. The
 `IR test <../../../Compiler/Tests/Frontend/Driver/emit-llvm-ir.test>`_ assembles both
 target widths with ``llvm-as`` and checks their triples. The

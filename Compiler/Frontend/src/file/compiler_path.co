@@ -1,91 +1,141 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// Resolve the executable itself, even when invoked through a symlink.
+// See Documentation/compiler/internals/Frontend.rst
+
+using Support: NativeBuffer;
 using std::strings;
 
 interop<C> {
-    #include <stdint.h>
-    #include <stdlib.h>
+    #include <cloth/native_buffer.h>
+    #include <errno.h>
+    #include <limits.h>
+    #include <stdbool.h>
+    #include <string.h>
     #ifdef _WIN32
-    #include <windows.h>
-    static uintptr_t takeWidePath(wchar_t *path) {
-        if (!path) return 0;
+    #include <cloth/windows_path.h>
+
+    static size_t encodePath(uintptr_t output, const wchar_t *path) {
         int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, NULL, 0, NULL, NULL);
-        char *text = size ? malloc(size) : NULL;
-        if (text && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, text, size, NULL, NULL)) {
-            free(text);
-            text = NULL;
-        }
-        free(path);
-        return (uintptr_t)text;
+        char *text = reserveNative(output, size, 1);
+        if (!text || !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, text, size, NULL, NULL))
+            return 0;
+        return size - 1;
     }
-    #elif defined(__APPLE__)
+    #else
+    #ifdef __APPLE__
     #include <mach-o/dyld.h>
+    #endif
+
+    static size_t canonicalPath(uintptr_t output, const char *path) {
+        if (!output) return 0;
+        #ifdef PATH_MAX
+        char *text = reserveNative(output, PATH_MAX, 1);
+        if (!text) return 0;
+        if (realpath(path, text)) return strlen(text);
+        if (errno != ENAMETOOLONG) return 0;
+        #endif
+        // A relative path in a deep working directory can exceed PATH_MAX.
+        // Only realpath's allocating form can return the whole name then.
+        char *resolved = realpath(path, NULL);
+        if (!resolved) return 0;
+        size_t length = strlen(resolved);
+        adoptNative((ClothNativeBuffer *)output, resolved, length + 1);
+        return length;
+    }
     #endif
 }
 
-fn<usize> pathBuffer() = interop<C> {
+pub fn<bool> windowsPaths() = interop<C> {
+    #ifdef _WIN32
+    return true;
+    #else
+    return false;
+    #endif
+};
+
+fn<usize> executablePath(usize output, usize scratch) = interop<C> {
     #ifdef _WIN32
     for (DWORD capacity = MAX_PATH; capacity <= 65536; capacity *= 2) {
-        wchar_t *path = malloc(capacity * sizeof(*path));
+        wchar_t *path = reserveNative(scratch, capacity, sizeof(*path));
         if (!path) return 0;
         DWORD n = GetModuleFileNameW(NULL, path, capacity);
-        if (n && n < capacity) return takeWidePath(path);
-        free(path);
-        if (!n) break;
+        if (!n) return 0;
+        if (n < capacity) return encodePath(output, path);
     }
     return 0;
     #elif defined(__APPLE__)
     uint32_t capacity = 0;
     _NSGetExecutablePath(NULL, &capacity);
-    char *path = malloc(capacity);
-    if (!path) return 0;
-    char *resolved = _NSGetExecutablePath(path, &capacity) ? NULL : realpath(path, NULL);
-    free(path);
-    return (uintptr_t)resolved;
+    char *path = reserveNative(scratch, capacity, 1);
+    if (!path || _NSGetExecutablePath(path, &capacity)) return 0;
+    return canonicalPath(output, path);
     #else
-    return (uintptr_t)realpath("/proc/self/exe", NULL);
+    (void)scratch;
+    return canonicalPath(output, "/proc/self/exe");
     #endif
 };
 
-fn<usize> resolvedBuffer(final unsigned int<8>[] input) = interop<C> {
+fn<usize> resolvePath(usize output, usize scratch, final unsigned int<8>[] input) = interop<C> {
     const char *name = (const char *)input.data;
     #ifdef _WIN32
-    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, NULL, 0);
-    wchar_t *path = count ? malloc(count * sizeof(*path)) : NULL;
-    if (!path) return 0;
-    wchar_t *resolved = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, path, count)
-                        ? _wfullpath(NULL, path, 0) : NULL;
-    free(path);
-    return takeWidePath(resolved);
+    // The wide input is dead once the absolute path is in scratch. Reuse
+    // its allocation for UTF-8 only after GetFullPathNameW finishes.
+    const wchar_t *path;
+    if (widePath(output, name, &path)) return 0;
+    DWORD capacity = GetFullPathNameW(path, 0, NULL, NULL);
+    wchar_t *resolved = reserveNative(scratch, capacity, sizeof(*resolved));
+    if (!resolved) return 0;
+    DWORD n = GetFullPathNameW(path, capacity, resolved, NULL);
+    size_t length = n && n < capacity ? encodePath(output, resolved) : 0;
     #else
-    return (uintptr_t)realpath(name, NULL);
+    (void)scratch;
+    size_t length = canonicalPath(output, name);
     #endif
+    // An already canonical path can keep its original Cloth string.
+    if (length && length == input.size - 1 &&
+        !memcmp(name, ((ClothNativeBuffer *)output)->data, length)) return 0;
+    return length;
 };
 
-fn<unsigned int<8>> pathByte(usize path, usize index) = interop<C> {
-    return ((const unsigned char *)path)[index];
+fn<unsigned int<8>> pathByte(usize storage, usize index) = interop<C> {
+    const unsigned char *bytes = ((ClothNativeBuffer *)storage)->data;
+    return bytes[index];
 };
 
-fn releasePath(usize path) = interop<C> { free((void *)path); };
-
-fn<string?> takePath(usize path) {
-    return null |path == 0|;
+// Copy only the successful result. A failed lookup can leave partial bytes
+// in the buffer, and a shorter path can follow a much longer one.
+fn<string?> copyPath(usize storage, usize length) {
+    return null |length == 0|;
     unsigned int<8>[] bytes = [];
-    while (true) {
-        pathByte(path, bytes::size)... byte {
-            when 0 = break;
-            when _ = bytes.append(byte);
-        }
-    }
-    releasePath(path);
+    bytes.reserve(length);
+    for (def i <- 0..length) bytes.append(pathByte(storage, i));
     return std::decodeUtf8(bytes);
 }
 
-pub fn<string> compilerExecutable() = takePath(pathBuffer()) ?: "";
+// Each pass owns its buffers. File operations finish using borrowed
+// storage before the next path lookup.
+pub final typedef<class> CompilerPaths {
+    def<NativeBuffer> output = NativeBuffer::new;
+    def<NativeBuffer> scratch = NativeBuffer::new;
+    pub def<string> entry = "";
 
-// Imported sources use their resolved filenames in diagnostics.
-pub fn<string> resolvedPath(string path) {
-    return "" |path == ""|;
-    return takePath(resolvedBuffer(std::encodeUtf8(path + "\0"))) ?: path;
+    // Imports can lead back to the entry file under a different spelling.
+    pub CompilerPaths(string source) : () { entry = resolve(source); }
+
+    // A Windows path must stay live alongside directory state or a
+    // temporary output name. POSIX file APIs use the UTF-8 input directly.
+    pub mt<usize> storage() = output.handle();
+    pub mt<usize> wideStorage() = if (windowsPaths()) scratch.handle() else 0;
+
+    pub mt<string> executable() {
+        usize handle := output.handle();
+        return copyPath(handle, executablePath(handle, scratch.handle())) ?: "";
+    }
+
+    pub mt<string> resolve(string path) {
+        return "" |path == ""|;
+        usize handle := output.handle();
+        usize length := resolvePath(handle, wideStorage(), std::encodeUtf8(path + "\0"));
+        return copyPath(handle, length) ?: path;
+    }
 }

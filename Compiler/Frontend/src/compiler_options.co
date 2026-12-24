@@ -2,6 +2,7 @@
 
 using Backend: EmitKind, hostBits, targetTriple;
 using Diagnostics: DiagnosticCode, error;
+using file.compiler_path: CompilerPaths;
 using file.source_file: sameFile;
 using semantic.imports: SourceModule, defaultLibrary, directory;
 using std::console;
@@ -108,7 +109,8 @@ fn<bool> validModule(string name) {
     return true;
 }
 
-fn<SourceModule?> parseModule(Option option, string value, final COptions options, Identifiers identifiers) {
+fn<SourceModule?> parseModule(Option option, string value, final COptions options, Identifiers identifiers,
+                              CompilerPaths paths) {
     usize split := value.indexOf("=") ?: 0;
     if (option != Option.Name && (split == 0 || split + 1 == value::size)) {
         error(DiagnosticCode.InvalidOptionValue.code, option.flag + " requires " + option.hint);
@@ -142,7 +144,7 @@ fn<SourceModule?> parseModule(Option option, string value, final COptions option
                 return null;
             }
             usize pos := mapping.indexOf("=") ?: 0;
-            if (sameFile(mapping.substring(pos + 1, mapping::size), input)) {
+            if (sameFile(paths, mapping.substring(pos + 1, mapping::size), input)) {
                 error(DiagnosticCode.InvalidCompilationRequest.code, "A library source has multiple module names");
                 return null;
             }
@@ -151,7 +153,7 @@ fn<SourceModule?> parseModule(Option option, string value, final COptions option
     return {owner, name, input};
 }
 
-fn<bool> validRequest(final COptions options, Mode inspection, string emitFlag) {
+fn<bool> validRequest(final COptions options, Mode inspection, string emitFlag, CompilerPaths paths) {
     bool emit := options.format != null;
     string scan := inspection... {
         when .PrintScan = "-L";
@@ -193,7 +195,7 @@ fn<bool> validRequest(final COptions options, Mode inspection, string emitFlag) 
             return false;
         }
         usize pos := mapping.indexOf("=") ?: 0;
-        if (sameFile(options.path, mapping.substring(pos + 1, mapping::size))) {
+        if (sameFile(paths, options.path, mapping.substring(pos + 1, mapping::size))) {
             error(DiagnosticCode.InvalidCompilationRequest.code, "An external library refers to the entry source");
             return false;
         }
@@ -218,6 +220,7 @@ fn<bool> validRequest(final COptions options, Mode inspection, string emitFlag) 
 }
 
 pub fn<COptions?> parseOptions(final string[] args, Identifiers identifiers) {
+    def paths := CompilerPaths::new;
     COptions options = defaultOptions();
     // Inspection flags cannot override an informational action.
     Mode inspection = Mode.Tokens;
@@ -308,7 +311,7 @@ pub fn<COptions?> parseOptions(final string[] args, Identifiers identifiers) {
                 }
             };
             when |(.Name, .SourceModule, .External) = {
-                SourceModule? mapping := parseModule(option, value, options, identifiers);
+                SourceModule? mapping := parseModule(option, value, options, identifiers, paths);
                 return null |mapping == null|;
                 option... {
                     when .Name = { options.moduleName = mapping.name; };
@@ -329,7 +332,7 @@ pub fn<COptions?> parseOptions(final string[] args, Identifiers identifiers) {
                       || options.sourceModules::size != 0;
         options.mode = if (inspection == Mode.Tokens && check) Mode.Check else inspection;
     }
-    return null |!validRequest(options, inspection, emitFlag)|;
-    options.library = defaultLibrary() |options.mode == Mode.Check, options.library == ""|;
+    return null |!validRequest(options, inspection, emitFlag, paths)|;
+    options.library = defaultLibrary(paths) |options.mode == Mode.Check, options.library == ""|;
     return options;
 }

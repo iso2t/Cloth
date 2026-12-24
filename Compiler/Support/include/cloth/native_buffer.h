@@ -13,7 +13,7 @@ typedef struct {
     size_t size, capacity;
 } ClothNativeBuffer;
 
-// The result is uninitialized and valid until the next reservation.
+// The result is uninitialized. Use it before the next reserve or adopt.
 // Keep the original storage attached to its owner if growth fails.
 static inline void *reserveNative(uintptr_t handle, size_t count, size_t width) {
     ClothNativeBuffer *buffer = (ClothNativeBuffer *)handle;
@@ -27,6 +27,14 @@ static inline void *reserveNative(uintptr_t handle, size_t count, size_t width) 
     }
     buffer->size = bytes;
     return buffer->data;
+}
+
+// Transfer a separate, malloc-compatible allocation to an existing owner.
+// The caller gives up the allocation and all views of the previous storage.
+static inline void adoptNative(ClothNativeBuffer *buffer, void *data, size_t bytes) {
+    free(buffer->data);
+    buffer->data = data;
+    buffer->size = buffer->capacity = bytes;
 }
 
 #endif

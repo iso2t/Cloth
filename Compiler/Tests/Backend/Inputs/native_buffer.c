@@ -36,6 +36,14 @@ int main(void) {
     assert(reserveNative(handle, 2, sizeof(*words)) == words && words[0] == 42);
     assert(reserveNative(handle, 17, 1));
     assert(attempts == 3 && storage.size == 17);
+
+    uint8_t *external = malloc(42);
+    assert(external);
+    external[0] = 7;
+    adoptNative(&storage, external, 42);
+    assert(storage.size == 42 && storage.capacity == 42);
+    assert(reserveNative(handle, 42, 1) == external && external[0] == 7);
+    assert(attempts == 3);
     free(storage.data);
     return 0;
 }

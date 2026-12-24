@@ -199,6 +199,29 @@ allows a call to a later declaration and mutually recursive functions.
 See `symbol collection <../../../Compiler/Frontend/src/semantic/symbol_table.co>`_
 and `import resolution <../../../Compiler/Frontend/src/semantic/imports.co>`_.
 
+Each import pass uses one `CompilerPaths
+<../../../Compiler/Frontend/src/file/compiler_path.co>`_ to resolve the
+entry file once and reuse native storage across lookups. The entry keeps
+its original spelling for diagnostics. A resolved name lives in a Cloth
+string before the next lookup can overwrite the buffer. If resolution
+or UTF-8 decoding fails, the caller keeps the requested spelling.
+If a POSIX path exceeds the fixed buffer, the `buffer owner
+<../../../Compiler/Support/include/cloth/native_buffer.h>`_ takes over
+the allocation returned by ``realpath``.
+
+Option parsing, entry loading, import resolution, output validation
+and publication each own their path buffers. The driver releases the
+validation buffers before lowering starts. On Windows, the
+`path converter <../../../Compiler/Support/include/cloth/windows_path.h>`_
+uses one ``NativeBuffer`` for a terminated wide path. The
+`source reader <../../../Compiler/Frontend/src/file/source_file.co>`_
+copies each file identity before converting another path and uses
+the second buffer for directory search state. On every platform, the
+reader decodes each name before advancing the search and closes the
+directory before another lookup can reuse the storage.
+The `file buffer test <../../../Compiler/Tests/Frontend/Driver/compiler-contracts.co>`_
+checks that names and source bytes survive later scans and output writes.
+
 Bodies, defaults, and instances
 -------------------------------
 

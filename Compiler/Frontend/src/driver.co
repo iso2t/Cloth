@@ -3,6 +3,7 @@
 using ast.source_unit: SourceUnit;
 using compiler_options: COptions, Mode;
 using Diagnostics: DiagnosticCode, error;
+using file.compiler_path: CompilerPaths;
 using file.output_file: checkOutput, publishFile;
 using file.source_file: SourceFile, readSource, sameFile;
 using lexer.lexer: Lexer;
@@ -17,6 +18,35 @@ using util.ast_printer: printAst;
 using util.pstream: printLexer;
 using Backend: EmitKind, LoweredModule, OutputBuffer, ProgramLowering, checkInterop;
 
+// Drop the path buffers before lowering starts.
+fn<bool> validOutput(CheckedProgram program, final COptions options, string output) {
+    def paths := CompilerPaths::new;
+    return false |!checkOutput(paths, output)|;
+    for (def i <- 0..program.table.fileCount()) {
+        string input := program.table.file(i).unit.end().span.source.path;
+        if (sameFile(paths, input, output)) {
+            error(DiagnosticCode.OutputOverwritesSource.code, #"Output '{output}' would overwrite source file '{input}'");
+            return false;
+        }
+    }
+    for (string input <- options.sources) |sameFile(paths, input, output)| {
+        error(DiagnosticCode.OutputOverwritesSource.code, #"Output would overwrite C source '{input}'");
+        return false;
+    }
+    return true;
+}
+
+// OutputBuffer owns the emitted bytes. Release the lowering state and
+// module before reserving storage for the temporary filename.
+fn<OutputBuffer?> lowerProgram(CheckedProgram program, final COptions options, EmitKind format) {
+    string target := options.target();
+    return null |target == ""|;
+    def module = LoweredModule::new(target, program.sizeBits);
+    def lowering = ProgramLowering::new(program, module);
+    return null |!lowering.run(options.includes, options.sources, options.record)|;
+    return module.output(format);
+}
+
 fn<bool> emitProgram(CheckedProgram program, final COptions options, EmitKind format, SourceFile source) {
     string output = options.output;
     if (output == "") {
@@ -27,25 +57,9 @@ fn<bool> emitProgram(CheckedProgram program, final COptions options, EmitKind fo
         };
         output = options.path.substring(0, options.path::size - source.extension.suffix::size) + suffix;
     }
-    return false |!checkOutput(output)|;
-    for (def i <- 0..program.table.fileCount()) {
-        string input := program.table.file(i).unit.end().span.source.path;
-        if (sameFile(input, output)) {
-            error(DiagnosticCode.OutputOverwritesSource.code, #"Output '{output}' would overwrite source file '{input}'");
-            return false;
-        }
-    }
-    for (string input <- options.sources) |sameFile(input, output)| {
-        error(DiagnosticCode.OutputOverwritesSource.code, #"Output would overwrite C source '{input}'");
-        return false;
-    }
-    string target := options.target();
-    return false |target == ""|;
-    def module = LoweredModule::new(target, program.sizeBits);
-    def lowering = ProgramLowering::new(program, module);
-    return false |!lowering.run(options.includes, options.sources, options.record)|;
-    OutputBuffer? buffer := module.output(format);
-    return buffer != null && publishFile(output, buffer.data(), buffer.size());
+    return false |!validOutput(program, options, output)|;
+    OutputBuffer? buffer := lowerProgram(program, options, format);
+    return buffer != null && publishFile(CompilerPaths::new, output, buffer.data(), buffer.size());
 }
 
 pub fn<isize> runDriver(final COptions options, Identifiers identifiers, bool needsParser) {
@@ -56,7 +70,7 @@ pub fn<isize> runDriver(final COptions options, Identifiers identifiers, bool ne
         std::println(target);
         return 0;
     }
-    SourceFile? source = readSource(options.path);
+    SourceFile? source = readSource(CompilerPaths::new, options.path);
     return 1 |source == null|;
     if (!needsParser) {
         def lexer := Lexer::new(source);

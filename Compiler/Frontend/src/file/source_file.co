@@ -3,6 +3,7 @@
 // See Documentation/language/source/Source.rst
 
 using Diagnostics: DiagnosticCode, error;
+using file.compiler_path: CompilerPaths, windowsPaths;
 using std::files;
 using std::strings;
 using std::console;
@@ -13,24 +14,12 @@ interop<C> {
     #include <stdint.h>
     #include <sys/stat.h>
     #ifdef _WIN32
-    #include <windows.h>
-    #include <stdlib.h>
-    static wchar_t *widePath(const char *path) {
-        int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-        if (!count) return NULL;
-        wchar_t *wide = calloc(count, sizeof(*wide));
-        if (wide && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, count)) {
-            free(wide);
-            return NULL;
-        }
-        return wide;
-    }
-    static bool fileIdentity(const char *path, BY_HANDLE_FILE_INFORMATION *identity) {
-        wchar_t *wide = widePath(path);
-        if (!wide) return false;
+    #include <cloth/windows_path.h>
+    static bool fileIdentity(uintptr_t storage, const char *path, BY_HANDLE_FILE_INFORMATION *identity) {
+        const wchar_t *wide;
+        if (widePath(storage, path, &wide)) return false;
         HANDLE file = CreateFileW(wide, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                   NULL, OPEN_EXISTING, 0, NULL);
-        free(wide);
         if (file == INVALID_HANDLE_VALUE) return false;
         bool ok = GetFileInformationByHandle(file, identity);
         CloseHandle(file);
@@ -65,27 +54,23 @@ pub final typedef<class> SourceFile(pub string path, pub string name, pub Extens
     }
 }
 
-fn<bool> windowsPaths() = interop<C> {
-    #ifdef _WIN32
-    return true;
-    #else
-    return false;
-    #endif
-};
-
-pub fn<bool> sourceExists(string path, bool folder ?: false) = matchesKind(std::encodeUtf8(path + "\0"), folder);
+pub fn<bool> sourceExists(CompilerPaths paths, string path, bool folder ?: false) =
+    matchesKind(paths.wideStorage(), std::encodeUtf8(path + "\0"), folder);
 
 // Different spellings, symbolic links and hard links can name the same input.
-pub fn<bool> sameFile(string a, string b) = a == b ||
-    sameIdentity(std::encodeUtf8(a + "\0"), std::encodeUtf8(b + "\0"));
+pub fn<bool> sameFile(CompilerPaths paths, string a, string b) = a == b ||
+    sameIdentity(paths.wideStorage(), std::encodeUtf8(a + "\0"), std::encodeUtf8(b + "\0"));
 
-fn<bool> sameIdentity(final unsigned int<8>[] a, final unsigned int<8>[] b) = interop<C> {
+fn<bool> sameIdentity(usize storage, final unsigned int<8>[] a, final unsigned int<8>[] b) = interop<C> {
     #ifdef _WIN32
+    // Each call copies the identity and closes the handle before the
+    // next conversion can grow or overwrite the shared path buffer.
     BY_HANDLE_FILE_INFORMATION x, y;
-    return fileIdentity((const char *)a.data, &x) && fileIdentity((const char *)b.data, &y) &&
+    return fileIdentity(storage, (const char *)a.data, &x) && fileIdentity(storage, (const char *)b.data, &y) &&
            x.dwVolumeSerialNumber == y.dwVolumeSerialNumber &&
            x.nFileIndexHigh == y.nFileIndexHigh && x.nFileIndexLow == y.nFileIndexLow;
     #else
+    (void)storage;
     struct stat x, y;
     return !stat((const char *)a.data, &x) && !stat((const char *)b.data, &y) &&
            x.st_dev == y.st_dev && x.st_ino == y.st_ino;
@@ -93,15 +78,14 @@ fn<bool> sameIdentity(final unsigned int<8>[] a, final unsigned int<8>[] b) = in
 };
 
 // Check before opening so that a named pipe cannot block the driver.
-fn<bool> matchesKind(final unsigned int<8>[] path, bool folder) = interop<C> {
+fn<bool> matchesKind(usize storage, final unsigned int<8>[] path, bool folder) = interop<C> {
     #ifdef _WIN32
-    wchar_t *wide = widePath((const char *)path.data);
-    if (!wide) return false;
+    const wchar_t *wide;
+    if (widePath(storage, (const char *)path.data, &wide)) return false;
     struct _stat64 info;
-    bool match = !_wstat64(wide, &info) && (info.st_mode & _S_IFMT) == (folder ? _S_IFDIR : _S_IFREG);
-    free(wide);
-    return match;
+    return !_wstat64(wide, &info) && (info.st_mode & _S_IFMT) == (folder ? _S_IFDIR : _S_IFREG);
     #else
+    (void)storage;
     struct stat info;
     return !stat((const char *)path.data, &info) && (folder ? S_ISDIR(info.st_mode) : S_ISREG(info.st_mode));
     #endif
@@ -109,17 +93,19 @@ fn<bool> matchesKind(final unsigned int<8>[] path, bool folder) = interop<C> {
 
 // An unrelated native name may not be valid Unicode. Decode one entry at
 // a time so such a name cannot hide a valid module in the same directory.
-fn<usize> openDirectory(final unsigned int<8>[] path) = interop<C> {
+fn<usize> openDirectory(usize storage, usize wide, final unsigned int<8>[] path) = interop<C> {
     #ifdef _WIN32
-    wchar_t *pattern = widePath((const char *)path.data);
-    if (!pattern) return 0;
-    struct SourceDirectory *dir = calloc(1, sizeof(*dir));
-    if (dir) dir->handle = FindFirstFileW(pattern, &dir->item);
-    free(pattern);
-    if (!dir || dir->handle == INVALID_HANDLE_VALUE) { free(dir); return 0; }
+    const wchar_t *pattern;
+    if (widePath(wide, (const char *)path.data, &pattern)) return 0;
+    struct SourceDirectory *dir = reserveNative(storage, 1, sizeof(*dir));
+    if (!dir) return 0;
+    dir->handle = FindFirstFileW(pattern, &dir->item);
+    if (dir->handle == INVALID_HANDLE_VALUE) return 0;
     dir->ready = true;
     return (uintptr_t)dir;
     #else
+    (void)storage;
+    (void)wide;
     return (uintptr_t)opendir((const char *)path.data);
     #endif
 };
@@ -148,21 +134,25 @@ fn closeDirectory(usize handle) = interop<C> {
     #ifdef _WIN32
     struct SourceDirectory *dir = (struct SourceDirectory *)handle;
     FindClose(dir->handle);
-    free(dir);
     #else
     closedir((DIR *)handle);
     #endif
 };
 
-pub fn<string[]?> directoryNames(string parent) {
+pub fn<string[]?> directoryNames(CompilerPaths paths, string parent) {
     string path := if (parent == "") "./" else parent;
-    usize handle := openDirectory(std::encodeUtf8(path + (if (windowsPaths()) "*" else "") + "\0"));
+    string pattern := if (windowsPaths()) path + "*" else path;
+    usize storage := if (windowsPaths()) paths.storage() else 0;
+    usize handle := openDirectory(storage, paths.wideStorage(), std::encodeUtf8(pattern + "\0"));
     return null |handle == 0|;
     string[] names = [];
+    unsigned int<8>[] bytes = [];
+    // Decode each borrowed entry before advancing. No path lookup may
+    // reuse the directory storage until the search handle is closed.
     while (true) {
         usize entry := nextName(handle);
         break |entry == 0|;
-        unsigned int<8>[] bytes = [];
+        bytes.clear();
         while (true) {
             nameByte(entry, bytes::size)... byte {
                 when 0 = break;
@@ -200,7 +190,7 @@ fn<string, string> splitName(string path) {
     return file.substring(0, dot), file.substring(dot + 1, file::size).toLowerCase();
 }
 
-pub fn<SourceFile?> readSource(string path) {
+pub fn<SourceFile?> readSource(CompilerPaths paths, string path) {
     string name, string suffix = splitName(path);
     if (name == |("", ".")) {
         error(DiagnosticCode.InvalidPath.code, #"Invalid source file name '{path}' (expected a nonempty stem other than '.')");
@@ -212,7 +202,7 @@ pub fn<SourceFile?> readSource(string path) {
         std::eprintln(#"Unsupported extension for source file '{path}' (expected .co or .clib)");
         return null;
     }
-    if (!sourceExists(path)) {
+    if (!sourceExists(paths, path)) {
         error(DiagnosticCode.SourceRead.code, #"Could not open source file '{path}': expected a regular file");
         return null;
     }
