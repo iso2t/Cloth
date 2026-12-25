@@ -709,9 +709,10 @@ C compiler's link command. For the effects of printing and exiting, see
   use `float.c <../../../Compiler/Runtime/src/float.c>`_,
   `integer.c <../../../Compiler/Runtime/src/integer.c>`_ and the error runtime.
   Exponentiation also uses `float_power.c <../../../Compiler/Runtime/src/float_power.c>`_.
-* File access uses `Compiler/Runtime/src/files.c <../../../Compiler/Runtime/src/files.c>`_
-  with the object, array, and error runtimes. A file closes when its Cloth
-  object is deleted or the process releases its live objects.
+* File and directory access uses `Compiler/Runtime/src/files.c <../../../Compiler/Runtime/src/files.c>`_
+  with the object, array, text and error runtimes. Destroying a file or
+  directory search closes any handle it still owns. The runtime also
+  closes handles when the process releases its live objects.
 * Both forms of ``std::exit`` use `Compiler/Runtime/src/process.c <../../../Compiler/Runtime/src/process.c>`_.
   The packaged runtime also includes the
   `exit diagnostic <../../../Compiler/Runtime/src/process_diagnostic.c>`_,

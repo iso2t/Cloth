@@ -889,12 +889,13 @@ The `directory query <Tests/Frontend/Driver/Inputs/stdlib-path-directory.co>`_
 uses ``Path.isDirectory()``. It returns ``true`` for a directory, ``false``
 for a file or a missing path and ``null`` for other lookup errors.
 The `directory listing <Tests/Frontend/Driver/Inputs/stdlib-path-entries.co>`_
-uses ``Path.entries()`` to read the immediate child names. The runtime
-returns a presence byte alongside the array, so an empty directory
-produces ``[]`` and a failed read produces ``null``.
+uses ``Path.entries()`` to read the immediate child names. A private
+``DirectorySearch`` owns the native handle. The runtime returns a
+presence byte alongside the array, so an empty directory produces
+``[]``. A failure to open, read or close the directory produces ``null``.
 
 The `signature checker <Frontend/src/semantic/signatures.co>`_ verifies
-both path bindings in `std/paths.co <Stdlib/StandardLibrary/src/std/paths.co>`_
+the path and search bindings in `std/paths.co <Stdlib/StandardLibrary/src/std/paths.co>`_
 before lowering. It reports ``C3136`` for an invalid or duplicate binding
 even if the program never calls the function.
 
@@ -1126,6 +1127,11 @@ binding across a native module boundary. For seeds without that support,
 only the temporary driver exposes the three ``NativeBuffer`` bindings.
 If this is the only missing feature, the driver uses the current
 standard library and needs no other source changes.
+
+The driver imports ``std::paths`` through ``std::files``. If the seed
+cannot check the directory search methods, the temporary driver uses
+a copy of the library with the original ``io.path.read_directory``
+binding. Both compared stages build the current library unchanged.
 
 For older language syntax, the script adds ``self.`` to calls that rely on
 an implicit primitive receiver. It evaluates each named match subject once

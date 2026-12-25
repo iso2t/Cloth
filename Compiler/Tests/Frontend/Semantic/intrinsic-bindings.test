@@ -193,6 +193,21 @@
 # RUN: %filecheck "%s" --check-prefix=PATH-ENTRIES --input-file "%t.err"
 # PATH-ENTRIES: [C3136] Error: Invalid compiler binding 'io.path.read_directory': expected parameters (string) and results (string[]?)
 
+# RUN: echo 'namespace std { pub fn<bool> open(string path) = intrinsic "io.directory.open"; }' > "%t/library/std/paths.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=SEARCH-OWNER --input-file "%t.err"
+# SEARCH-OWNER: [C3136] Error: Invalid compiler binding 'io.directory.open': requires the registered declaration in std/paths.co on class 'DirectorySearch' within namespace std
+
+# RUN: echo 'namespace std { final typedef<class> DirectorySearch { pub mt<string[]> read() = intrinsic "io.directory.read"; } }' > "%t/library/std/paths.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=SEARCH-READ --input-file "%t.err"
+# SEARCH-READ: [C3136] Error: Invalid compiler binding 'io.directory.read': expected parameters () and results (string[]?)
+
+# RUN: echo "using std::paths: DirectorySearch;" > "%t/user.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=SEARCH-PRIVATE --input-file "%t.err"
+# SEARCH-PRIVATE: [C3103] Error: 'DirectorySearch' is private
+
 # RUN: echo "using std::files;" > "%t/user.co"
 # RUN: echo 'namespace std { pub typedef<enum> FileError { NotFound; }' > "%t/library/std/files.co"
 # RUN: echo 'pub final typedef<class> File { mt<FileError?> open(string path) = intrinsic "io.file.open"; } }' >> "%t/library/std/files.co"

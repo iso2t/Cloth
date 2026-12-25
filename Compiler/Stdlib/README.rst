@@ -419,9 +419,10 @@ can give each of the three results its own message.
 ``path.entries()`` returns a ``string[]?`` containing the names of the
 directory's immediate children in unspecified order. It skips ``.`` and
 ``..`` and includes other names beginning with a dot. Use ``path.join(name)``
-to build a child's path. An empty directory returns ``[]``. A missing path,
-a regular file, or a read error returns ``null``, including when an entry
-name cannot be represented as a Cloth string. See the
+to build a child's path. An empty directory returns ``[]``. The search
+closes before the call returns. A missing path, a regular file, a name
+that cannot be represented as a Cloth string, or a failure to open, read
+or close the directory returns ``null``. See the
 `directory listing example <../Tests/Frontend/Driver/Inputs/stdlib-path-entries.co>`_.
 
 .. code-block:: text

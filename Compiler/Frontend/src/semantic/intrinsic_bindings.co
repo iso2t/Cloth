@@ -64,6 +64,9 @@ fn<IntrinsicSpec> operation(string key) {
         when "text.utf8.decode" = {"strings", "", [BYTE_ARRAY], [optionalText]};
         when "io.path.directory_status" = {"paths", "", [text], [Keyword.KInteger.spelling]};
         when "io.path.read_directory" = {"paths", "", [text], [STRING_ARRAY + Operator.OQuestion.spelling]};
+        when "io.directory.open" = {"paths", "DirectorySearch", [text], [boolean]};
+        when "io.directory.read" = {"paths", "DirectorySearch", [], [STRING_ARRAY + Operator.OQuestion.spelling]};
+        when "io.directory.close" = {"paths", "DirectorySearch", [], [boolean]};
         when |("io.file.open", "io.file.open_write") = {"files", "File", [text], [OPTIONAL_FILE_ERROR]};
         when "io.file.read" = {"files", "File", [size], [BYTE_ARRAY + Operator.OQuestion.spelling, OPTIONAL_FILE_ERROR]};
         when "io.file.write" = {"files", "File", [BYTE_ARRAY], [OPTIONAL_FILE_ERROR]};

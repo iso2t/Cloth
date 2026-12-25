@@ -87,7 +87,11 @@ CLOTH_RT_API(void, clothRtTextReplace, text_replace, ClothText *out, const Cloth
 
 // Returns 1 for a directory, 0 for a missing or non-directory path, and -1 on other errors.
 CLOTH_RT_API(int32_t, clothRtPathDirectoryStatus, path_directory_status, const ClothText *path);
+CLOTH_RT_API(uint8_t, clothRtDirectoryOpen, directory_open, uint64_t handle, const ClothText *path);
 // Fills an initially empty array with native entry names. On failure it is empty and the result is 0.
+CLOTH_RT_API(uint8_t, clothRtDirectoryRead, directory_read, uint64_t handle, ClothArray *out);
+CLOTH_RT_API(uint8_t, clothRtDirectoryClose, directory_close, uint64_t handle);
+// Compatibility entry point for callers that predate owned directory searches.
 CLOTH_RT_API(uint8_t, clothRtPathReadDirectory, path_read_directory, ClothArray *out, const ClothText *path);
 CLOTH_RT_API(int32_t, clothRtFileOpen, file_open, uint64_t handle, const ClothText *path);
 CLOTH_RT_API(int32_t, clothRtFileOpenWrite, file_open_write, uint64_t handle, const ClothText *path);

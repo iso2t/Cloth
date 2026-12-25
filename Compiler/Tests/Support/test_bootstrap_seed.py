@@ -459,6 +459,9 @@ fn<string> example(int when) = "x... { when _ = 1; }";
         forwarding = 'fn<T> forward<T>(T value) = intrinsic "collections.forward";\nacquire(std::move(value));'
         imports = Path("Frontend/src/semantic/imports.co")
         collections.write_text(forwarding)
+        paths = library / "std/paths.co"
+        owned_search = (seed.PROJECT / "Stdlib/StandardLibrary/src/std/paths.co").read_text(encoding="utf-8")
+        paths.write_text(owned_search, encoding="utf-8")
         primitive = library / "std/primitive.co"
         methods = """typedef<intrinsic "primitive.char"> Char {
             mt<self> mapCase(bool upper) = intrinsic "char.map_case";
@@ -475,7 +478,8 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 (previous, [0, 0], "relative paths"), (previous, [0, 0], "locals"),
                 (previous, [0, 0], "fields"), (previous, [0, 0], "aggregates"),
                 (previous, [0, 0], "temporaries"), (previous, [0, 0], "value-only ABI"),
-                (previous, [0], "private bindings"), (previous, [0], "array result transfer"), (previous, [0], None)):
+                (previous, [0, 0], "private bindings"), (previous, [0, 1], "directory search"),
+                (previous, [0, 0], "array result transfer"), (previous, [0, 0], None)):
             needs_bridge = missing is not None
             builds = []
 
@@ -483,6 +487,8 @@ fn<string> example(int when) = "x... { when _ = 1; }";
 
             def run(args, **kwargs):
                 code = next(codes)
+                if "--emit" not in args and "-P" not in args:
+                    self.assertEqual(args[args.index("--src") + 1].read_text(), "using std::paths;")
                 if code == 0 and "--emit" in args:
                     probe = args[args.index("--src") + 1]
                     self.assertEqual(args[args.index("--stdlib") + 1], library)
@@ -534,6 +540,17 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                         self.assertEqual(project, seed.PROJECT)
                         self.assertEqual(sources, library)
                         return str(bridge)
+                    if missing != "private bindings":
+                        adapted = (sources / "std/paths.co").read_text(encoding="utf-8")
+                        self.assertIn('= intrinsic "io.path.read_directory";', adapted)
+                        self.assertNotIn("DirectorySearch", adapted)
+                        self.assertNotIn("io.directory.", adapted)
+                        self.assertNotIn("std::move", adapted)
+                        self.assertNotIn("using std::memory;", adapted)
+                    if missing == "directory search":
+                        self.assertEqual(project, seed.PROJECT)
+                        self.assertEqual((sources / "std/collections.co").read_text(), forwarding)
+                        return str(bridge)
                     self.assertNotEqual(project, seed.PROJECT)
                     self.assertTrue((project / "Frontend/src/seed_driver.co").is_file())
                     support = Path("Support/src/api.co")
@@ -559,6 +576,7 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 self.assertEqual(fixture.read_text(), source)
                 self.assertEqual(primitive.read_text(), methods)
                 self.assertEqual(collections.read_text(), forwarding)
+                self.assertEqual(paths.read_text(encoding="utf-8"), owned_search)
                 return str(driver)
 
             with self.subTest(compiler=compiler, missing=missing), patch.object(seed, "output", side_effect=output), \
@@ -570,7 +588,7 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 if needs_bridge:
                     self.assertEqual(builds[0][2], "seed-driver")
                     self.assertIn(compiler or seed.SEED / seed.COMPILER, builds[0])
-                    if missing != "array result transfer":
+                    if missing not in ("array result transfer", "directory search"):
                         self.assertFalse(builds[0][builds[0].index("--manifest-path") + 1].exists())
                 self.assertNotIn("seed-driver", builds[-1])
                 self.assertIn(bridge if needs_bridge else compiler, builds[-1])

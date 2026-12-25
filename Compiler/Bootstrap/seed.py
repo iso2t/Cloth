@@ -340,8 +340,21 @@ def seed_project(project):
     api.write_text(source, encoding="utf-8")
 
 
-def legacy_sources(project, stdlib, legacy_matches):
+def seed_paths(project, stdlib):
+    # The older driver imports paths through std::files. Keep its original
+    # single-call binding in the temporary library only.
     library = shutil.copytree(stdlib, project / "stdlib")
+    paths = library / "std/paths.co"
+    source = paths.read_text(encoding="utf-8")
+    source = re.sub(r"    final typedef<class> DirectorySearch \{[^{}]*\}\s*"
+                    r"fn<string\[\]\?> readDirectory\(string spelling\) \{[^{}]*\}",
+                    '    fn<string[]?> readDirectory(string spelling) = intrinsic "io.path.read_directory";', source)
+    source = source.replace("using std::memory;\n", "").replace("std::move(names)", "names")
+    paths.write_text(source, encoding="utf-8")
+    return library
+
+
+def legacy_sources(project, library, legacy_matches):
     sources = {}
     enums = {}
     for path in project.rglob("*"):
@@ -370,7 +383,6 @@ def legacy_sources(project, stdlib, legacy_matches):
             source = seed_source(source, enums, legacy_matches)
         if source != sources[path]:
             path.write_text(source, encoding="utf-8")
-    return library
 
 
 def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
@@ -446,14 +458,18 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
             # exported functions even when their source never allocates.
             cell_exports = b"@cloth_heap_v1_" in module
             legacy = detaches or cell_exports or not all(marker in module for marker in required)
-            if legacy or b"@cloth_private_v1_" not in module:
+            copy_project = legacy or b"@cloth_private_v1_" not in module
+            directories = not legacy and accepts("using std::paths;", "--stdlib", stdlib)
+            if copy_project or not directories:
                 print("Building a compatibility driver with the older seed", flush=True)
-                seed_project(project)
-                library = stdlib
+                library = stdlib if directories else seed_paths(project, stdlib)
+                if copy_project:
+                    seed_project(project)
                 if legacy:
                     legacy_matches = not accepts("fn test(bool ok) { ok... { when _ = {}; } }", "-P")
-                    library = legacy_sources(project, stdlib, legacy_matches)
-                bridge = compile_driver(seed, "seed-driver", project=project, library=library)
+                    legacy_sources(project, library, legacy_matches)
+                bridge = compile_driver(seed, "seed-driver", project=project if copy_project else PROJECT,
+                                        library=library)
                 return compile_driver(bridge)
             # The compiler assigns returned arrays to existing variables.
             # A seed that still copies those buffers changes stage 1, but

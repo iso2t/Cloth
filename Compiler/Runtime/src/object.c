@@ -190,7 +190,8 @@ static struct ObjectSlot *lookup (const uint64_t handle, const int access) {
 void clothRtObjectResource (const uint64_t handle, const ClothResourceOperation operation, void *argument, const ClothDispose dispose) {
 	lockRegistry();
 	struct ObjectSlot *slot = lookup(handle, 0);
-	slot->disposeResource   = dispose;
+	if (slot->resource && slot->disposeResource != dispose) failLocked("incompatible class resource");
+	slot->disposeResource = dispose;
 	operation(&slot->resource, argument);
 	unlockRegistry();
 }

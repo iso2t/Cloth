@@ -990,12 +990,23 @@ implement trimming and replacement. Trimming finds the scalar bounds of a
 view. Replacement chooses non-overlapping matches and encodes the resulting
 scalars as UTF-8.
 
-The intrinsic binding identifies a registered file
-or decoder operation. A file handle belongs to its object registry slot.
-The lowering maps runtime status codes to the checked enum cases by name,
-so the library can reorder its cases. See the `file runtime
-<../../../Compiler/Runtime/src/files.c>`_ and the `linked consumers
-<../../../Compiler/Tests/Frontend/Driver/stdlib-native.test>`_.
+The `file runtime <../../../Compiler/Runtime/src/files.c>`_ borrows a
+reusable buffer for each native path lookup. It copies the UTF-8 bytes
+on POSIX and converts them to UTF-16 on Windows. Overlapping lookups
+and paths larger than the buffer use separate storage. The runtime
+releases the name as soon as the native call returns.
+
+Each file stream or directory search belongs to its owner's object
+registry slot. For files, lowering maps runtime status codes to the
+checked enum cases by name, so the library can reorder its cases.
+For ``Path.entries()``, a private ``DirectorySearch`` owns the handle.
+If reading a name fails, the runtime discards the partial array and
+scope cleanup closes the search. After a successful read the library
+checks the close result before moving the names to the caller. The
+close operation clears the slot even on failure, so cleanup never
+retries a close. See the `resource lifetime test
+<../../../Compiler/Tests/Frontend/Driver/runtime-paths.co>`_ and the
+`linked consumers <../../../Compiler/Tests/Frontend/Driver/stdlib-native.test>`_.
 
 Runtime calls and object output
 -------------------------------

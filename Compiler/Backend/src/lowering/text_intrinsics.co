@@ -47,6 +47,14 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
         when "text.utf8.decode" = returnOptional(f, "decode_utf8_v2", text, m.descriptor());
         when "console.read_line" = returnOptional(f, "text_input_v2", text, text);
         when "io.path.read_directory" = returnOptional(f, "path_read_directory_v2", m.descriptor(), text);
+        when "io.directory.open" =
+            m.ret(m.runtime("directory_open_v2", byte, [m.parameter(0), m.spill(text, m.parameter(1))]));
+        when "io.directory.read" = {
+            def slot := m.spill(m.descriptor(), m.initial(m.descriptor()));
+            def present := m.runtime("directory_read_v2", byte, [m.parameter(0), slot]);
+            m.ret(packNullable(f, m.structure([byte, m.descriptor()]), m.load(slot), present));
+        };
+        when "io.directory.close" = m.ret(m.runtime("directory_close", byte, [m.parameter(0)]));
         when "io.path.directory_status" =
             m.ret(m.runtime("path_directory_status_v2", number, [m.spill(text, m.parameter(0))]));
         when "char.code_point" = m.ret(m.parameter(0));
