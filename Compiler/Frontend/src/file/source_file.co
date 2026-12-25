@@ -91,8 +91,6 @@ fn<bool> matchesKind(usize storage, final unsigned int<8>[] path, bool folder) =
     #endif
 };
 
-// An unrelated native name may not be valid Unicode. Decode one entry at
-// a time so such a name cannot hide a valid module in the same directory.
 fn<usize> openDirectory(usize storage, usize wide, final unsigned int<8>[] path) = interop<C> {
     #ifdef _WIN32
     const wchar_t *pattern;
@@ -139,18 +137,26 @@ fn closeDirectory(usize handle) = interop<C> {
     #endif
 };
 
+// On Windows the search borrows storage from CompilerPaths. Close it
+// before returning to the caller, which may reuse that storage.
+final typedef<class> DirectorySearch(usize handle) |handle != 0| {
+    pub ~DirectorySearch { closeDirectory(handle); }
+    pub mt<usize> next() = nextName(handle);
+}
+
 pub fn<string[]?> directoryNames(CompilerPaths paths, string parent) {
     string path := if (parent == "") "./" else parent;
     string pattern := if (windowsPaths()) path + "*" else path;
     usize storage := if (windowsPaths()) paths.storage() else 0;
     usize handle := openDirectory(storage, paths.wideStorage(), std::encodeUtf8(pattern + "\0"));
     return null |handle == 0|;
+    def search := DirectorySearch::new(handle);
     string[] names = [];
     unsigned int<8>[] bytes = [];
-    // Decode each borrowed entry before advancing. No path lookup may
-    // reuse the directory storage until the search handle is closed.
+    // Decode each borrowed entry before advancing. An invalid native
+    // name must not hide a valid module in the same directory.
     while (true) {
-        usize entry := nextName(handle);
+        usize entry := search.next();
         break |entry == 0|;
         bytes.clear();
         while (true) {
@@ -162,7 +168,6 @@ pub fn<string[]?> directoryNames(CompilerPaths paths, string parent) {
         string? name := std::decodeUtf8(bytes);
         if (name != null && name != &(".", "..")) names.append(name);
     }
-    closeDirectory(handle);
     return names;
 }
 

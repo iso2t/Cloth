@@ -4,6 +4,7 @@
 
 pub using lowered_module: LoweredModule, EmitKind, OutputBuffer;
 using Frontend: Operator;
+using native_module: PRIVATE_BINDING_PREFIX;
 using lowered_module: emitBuffer;
 pub using program_lowering: ProgramLowering;
 pub using c_interop: checkInterop;
@@ -317,7 +318,7 @@ pub fn setValueRef(usize refs, usize index, usize value) = interop<C> {
 };
 
 fn<usize> addFunction(usize module, final unsigned int<8>[] name, usize result, usize params,
-                      usize count, bool exported) = interop<C> {
+                      usize count, bool exported, bool hidden) = interop<C> {
     LLVMModuleRef mod = (LLVMModuleRef)module;
     const char *label = (const char *)name.data;
     // LLVM can uniquify internal overloads. Exported names must match the ABI.
@@ -328,12 +329,14 @@ fn<usize> addFunction(usize module, final unsigned int<8>[] name, usize result, 
     LLVMTypeRef type = LLVMFunctionType((LLVMTypeRef)result, types, (unsigned)count, 0);
     LLVMValueRef fn = LLVMAddFunction(mod, label, type);
     LLVMSetLinkage(fn, exported ? LLVMExternalLinkage : LLVMInternalLinkage);
+    if (hidden) LLVMSetVisibility(fn, LLVMHiddenVisibility);
     return (uintptr_t)fn;
 };
 
 pub fn<usize> declareFunction(usize module, string name, usize result, usize params, usize count, bool exported) {
     return 0 |name == "" || name.contains("\0")|;
-    return addFunction(module, std::encodeUtf8(name + "\0"), result, params, count, exported);
+    bool hidden := exported && name.startsWith(PRIVATE_BINDING_PREFIX + "_");
+    return addFunction(module, std::encodeUtf8(name + "\0"), result, params, count, exported, hidden);
 }
 
 pub fn<bool> beginFunction(usize context, usize builder, usize function) = interop<C> {

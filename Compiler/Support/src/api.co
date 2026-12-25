@@ -8,18 +8,18 @@ interop<C> {
 
 // Only the opaque descriptor crosses the ABI. Native helpers can grow
 // its storage without retaining a pointer to a Cloth array.
-pub fn<usize> createNativeBuffer() = interop<C> {
+fn<usize> createNativeBuffer() = interop<C> {
     return (uintptr_t)calloc(1, sizeof(ClothNativeBuffer));
 };
 
-pub fn releaseNativeBuffer(usize handle) = interop<C> {
+fn releaseNativeBuffer(usize handle) = interop<C> {
     ClothNativeBuffer *buffer = (ClothNativeBuffer *)handle;
     if (!buffer) return;
     free(buffer->data);
     free(buffer);
 };
 
-pub fn<usize> reserveStorage(usize handle, usize count, usize width) = interop<C> {
+fn<usize> reserveStorage(usize handle, usize count, usize width) = interop<C> {
     return (uintptr_t)reserveNative(handle, count, width);
 };
 

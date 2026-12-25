@@ -216,11 +216,14 @@ validation buffers before lowering starts. On Windows, the
 uses one ``NativeBuffer`` for a terminated wide path. The
 `source reader <../../../Compiler/Frontend/src/file/source_file.co>`_
 copies each file identity before converting another path and uses
-the second buffer for directory search state. On every platform, the
-reader decodes each name before advancing the search and closes the
-directory before another lookup can reuse the storage.
+the second buffer for directory search state. On every platform, a
+successful open gives a local ``DirectorySearch`` ownership of the
+search handle. The reader decodes each borrowed name before calling
+``next()`` again. The search destructor calls ``FindClose`` or ``closedir``
+before the caller can reuse the buffer.
 The `file buffer test <../../../Compiler/Tests/Frontend/Driver/compiler-contracts.co>`_
-checks that names and source bytes survive later scans and output writes.
+checks that repeated scans release their handles and that names and
+source bytes survive later scans and output writes.
 
 Bodies, defaults, and instances
 -------------------------------

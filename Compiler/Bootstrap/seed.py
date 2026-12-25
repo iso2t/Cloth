@@ -327,10 +327,20 @@ def seed_source(source, enums, legacy_matches=True):
     return GROUP.sub(expand, source) if legacy_matches else source
 
 
-def seed_project(project, stdlib, legacy_matches):
+def seed_project(project):
     shutil.copyfile(PROJECT / "build.k", project / "build.k")
     for name in ("Frontend", "Backend", "Diagnostics", "Support", "Runtime/include", "ThirdParty"):
         shutil.copytree(PROJECT / name, project / name)
+    # Older compilers need public bindings for methods lowered in a
+    # consumer. Only the temporary driver gets the old Support interface.
+    api = project / "Support/src/api.co"
+    source = api.read_text(encoding="utf-8")
+    source = re.sub(r"^fn(?=(?:<usize>)? (?:createNativeBuffer|releaseNativeBuffer|reserveStorage)\()",
+                    "pub fn", source, flags=re.MULTILINE)
+    api.write_text(source, encoding="utf-8")
+
+
+def legacy_sources(project, stdlib, legacy_matches):
     library = shutil.copytree(stdlib, project / "stdlib")
     sources = {}
     enums = {}
@@ -415,6 +425,8 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
             # paths or omit automatic ownership cleanup. Either changes stage 1.
             # Char.toUpperCase calls mapCase with an implicit receiver.
             probe_source = ("using std::collections; using std::memory; "
+                            "fn<usize> raw() = interop<C> { return 1; }; "
+                            "pub final typedef<class> Buffer { pub mt<usize> handle() = raw(); } "
                             "typedef<class> Child {} typedef<class> Local { def<Child> child = Child::new; "
                             "def<Child[]> children = [Child::new]; } "
                             "pub fn test(bool ok) |ok, ok| { def item := Local::new; Child::new; "
@@ -433,10 +445,14 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
             # Older compilers emit a second, heap-cell entry point for
             # exported functions even when their source never allocates.
             cell_exports = b"@cloth_heap_v1_" in module
-            if detaches or cell_exports or not all(marker in module for marker in required):
+            legacy = detaches or cell_exports or not all(marker in module for marker in required)
+            if legacy or b"@cloth_private_v1_" not in module:
                 print("Building a compatibility driver with the older seed", flush=True)
-                legacy_matches = not accepts("fn test(bool ok) { ok... { when _ = {}; } }", "-P")
-                library = seed_project(project, stdlib, legacy_matches)
+                seed_project(project)
+                library = stdlib
+                if legacy:
+                    legacy_matches = not accepts("fn test(bool ok) { ok... { when _ = {}; } }", "-P")
+                    library = legacy_sources(project, stdlib, legacy_matches)
                 bridge = compile_driver(seed, "seed-driver", project=project, library=library)
                 return compile_driver(bridge)
             # The compiler assigns returned arrays to existing variables.

@@ -28,7 +28,10 @@ To use ``NativeBuffer`` in a compiler module, declare ``uses "Support"`` in
 its manifest and import ``using Support: NativeBuffer;``. A call to
 ``reserve(count, width)`` returns the address of uninitialized storage or
 zero for an empty request, overflow or allocation failure. Finish using
-the bytes before the next reservation. The `standalone buffer test
+the bytes before the next reservation. Pass ``handle()`` to a native
+helper that needs to grow the buffer. The handle is borrowed.
+``NativeBuffer`` creates and releases the descriptor through bindings
+private to Support. The `standalone buffer test
 <Tests/Frontend/Driver/native-buffer.co>`_ shows how to build a consumer
 and link it with Support.
 
@@ -1118,9 +1121,15 @@ class instances in locals, fields, aggregates and temporary expressions.
 If any check fails, the script builds a temporary driver from a copy
 of the compiler and standard library sources.
 
-In that copy, the script adds ``self.`` to calls that rely on an implicit
-primitive receiver. It evaluates each named match subject once in a local
-binding. It turns trailing guarded wildcards into an ``if`` chain
+The script also checks whether a public class can call a private C
+binding across a native module boundary. For seeds without that support,
+only the temporary driver exposes the three ``NativeBuffer`` bindings.
+If this is the only missing feature, the driver uses the current
+standard library and needs no other source changes.
+
+For older language syntax, the script adds ``self.`` to calls that rely on
+an implicit primitive receiver. It evaluates each named match subject once
+in a local binding. It turns trailing guarded wildcards into an ``if`` chain
 inside the fallback arm and wraps direct jumps in blocks. It joins the
 conditions in each guard with ``&&`` to preserve short-circuit evaluation
 and rewrites guarded loops, jumps and assignments using ``if`` statements.

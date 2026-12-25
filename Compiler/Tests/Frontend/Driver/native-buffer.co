@@ -10,6 +10,22 @@
 // RUN: %cc "%t.o" "%t.support.o" %runtime -lm -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
 
+// Only the owner can call the raw bindings, even when its methods are
+// compiled in a separate consumer.
+// RUN: %cloth --stdlib %stdlib --kind library --module-name Support --src "%{support}/src/api.co" \
+// RUN:   --c-include "%{support}/include" --emit llvm-ir -o "%t.ll"
+// RUN: %filecheck %s --check-prefix=LINK --implicit-check-not=@cloth_v1_ < "%t.ll"
+// LINK-COUNT-3: define hidden {{.*}}@cloth_private_v1_
+// RUN: echo "using Support: createNativeBuffer;" > "%t.private.co"
+// RUN: not %cloth --src "%t.private.co" --extern "Support=%{support}/src/api.co" 2>&1 | %filecheck %s --check-prefix=CREATE
+// RUN: echo "using Support: releaseNativeBuffer;" > "%t.private.co"
+// RUN: not %cloth --src "%t.private.co" --extern "Support=%{support}/src/api.co" 2>&1 | %filecheck %s --check-prefix=RELEASE
+// RUN: echo "using Support: reserveStorage;" > "%t.private.co"
+// RUN: not %cloth --src "%t.private.co" --extern "Support=%{support}/src/api.co" 2>&1 | %filecheck %s --check-prefix=RESERVE
+// CREATE: [C3103] Error: 'createNativeBuffer' is private
+// RELEASE: [C3103] Error: 'releaseNativeBuffer' is private
+// RESERVE: [C3103] Error: 'reserveStorage' is private
+
 using Support: NativeBuffer;
 
 pub fn<int> main() {

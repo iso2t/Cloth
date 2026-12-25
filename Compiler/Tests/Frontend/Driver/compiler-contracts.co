@@ -45,6 +45,11 @@ using util.unicode_identifier: Identifiers;
 
 interop<C> {
     #include <stdint.h>
+    #ifdef _WIN32
+    #include <windows.h>
+    #else
+    #include <unistd.h>
+    #endif
 }
 
 fn<SourceUnit?> scan(SourceFile source, bool empty) {
@@ -99,6 +104,20 @@ fn<string> savedPath() {
 
 fn<usize> outputBytes() = interop<C> { return (uintptr_t)"A\0B"; };
 
+// Check for leaked searches while CompilerPaths is still alive. POSIX
+// dup returns the lowest unused descriptor in this single-threaded test.
+fn<usize> searchResources() = interop<C> {
+    #ifdef _WIN32
+    DWORD count;
+    return GetProcessHandleCount(GetCurrentProcess(), &count) ? count : 0;
+    #else
+    int fd = dup(STDOUT_FILENO);
+    if (fd < 0) return 0;
+    close(fd);
+    return (size_t)fd + 1;
+    #endif
+};
+
 // Reuse both buffers after a failed scan, a longer path and a second
 // directory. Previously decoded names and source bytes must survive.
 fn<bool> fileBuffers(CompilerPaths paths) {
@@ -109,6 +128,11 @@ fn<bool> fileBuffers(CompilerPaths paths) {
     if (source == null || sameFile(paths, "a.co", "日本語 source file.co")) return false;
     string[]? nested := directoryNames(paths, "子 folder/");
     if (nested == null || nested::size != 1 || nested[0] != "result.o") return false;
+    usize before := searchResources();
+    for (def i <- 0..16) {
+        if (directoryNames(paths, "子 folder/") == null || directoryNames(paths, "missing/") != null) return false;
+    }
+    if (before == 0 || searchResources() != before) return false;
     string output := "子 folder/result.o";
     if (!checkOutput(paths, output) || !publishFile(paths, output, outputBytes(), 3)) return false;
     if (!publishFile(paths, ".x", outputBytes(), 1)) return false;

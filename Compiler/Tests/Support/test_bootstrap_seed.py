@@ -475,7 +475,7 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 (previous, [0, 0], "relative paths"), (previous, [0, 0], "locals"),
                 (previous, [0, 0], "fields"), (previous, [0, 0], "aggregates"),
                 (previous, [0, 0], "temporaries"), (previous, [0, 0], "value-only ABI"),
-                (previous, [0], "array result transfer"), (previous, [0], None)):
+                (previous, [0], "private bindings"), (previous, [0], "array result transfer"), (previous, [0], None)):
             needs_bridge = missing is not None
             builds = []
 
@@ -495,6 +495,7 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                     self.assertIn("child = Child::new", probe.read_text())
                     self.assertIn("children = [Child::new]", probe.read_text())
                     self.assertIn("; Child::new;", probe.read_text())
+                    self.assertIn("pub mt<usize> handle() = raw()", probe.read_text())
                     prefix = kwargs["env"]["CLOTH_BOOTSTRAP_SOURCE_PREFIX"]
                     self.assertEqual(prefix, str(probe.parent) + os.sep)
                     path = str(probe) if missing == "relative paths" else probe.name
@@ -508,6 +509,8 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                         ir.append("call void @cloth_rt_object_members(ptr %1, ptr %2, i8 1, ptr null, i64 %3, i8 0)")
                     if missing == "value-only ABI":
                         ir.append("define void @cloth_heap_v1_50726f6265_74657374_626f6f6c_w0_r(")
+                    if missing != "private bindings":
+                        ir.append("define hidden i64 @cloth_private_v1_50726f6265_726177_r_7573697a65_w0()")
                     ir.append("call void @cloth_rt_array_assign(ptr %1, ptr %2, i64 0, i64 4, i64 4)")
                     ir.append("%3 = call { ptr, i64, i64, ptr } @cloth.makeArray()")
                     if missing == "array result transfer":
@@ -533,6 +536,14 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                         return str(bridge)
                     self.assertNotEqual(project, seed.PROJECT)
                     self.assertTrue((project / "Frontend/src/seed_driver.co").is_file())
+                    support = Path("Support/src/api.co")
+                    for helper in ("fn<usize> createNativeBuffer", "fn releaseNativeBuffer", "fn<usize> reserveStorage"):
+                        self.assertIn("pub " + helper, (project / support).read_text())
+                        self.assertNotIn("pub " + helper, (seed.PROJECT / support).read_text())
+                    if missing == "private bindings":
+                        self.assertEqual(sources, library)
+                        self.assertEqual((project / imports).read_text(), (seed.PROJECT / imports).read_text())
+                        return str(bridge)
                     legacy = "return value... { else = (value != 1 && value != 2); };"
                     self.assertEqual((sources / "std/example.clib").read_text(), legacy if statuses[1] else source)
                     qualified = methods.replace("= mapCase(true)", "= self.mapCase(true)")

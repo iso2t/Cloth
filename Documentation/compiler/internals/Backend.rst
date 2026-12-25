@@ -76,6 +76,15 @@ and ordinary source imports enter the queue when reached. A call to
 another native library creates an external LLVM declaration. Generic
 instances continue to use the requesting object's specialization cache.
 
+The consumer also lowers methods and destructors of imported classes.
+Only the provider compiles their C preamble. When a concrete member of
+a public type directly calls a private C binding in the library entry
+file, the provider defines a hidden ``cloth_private_v1`` symbol. Both
+objects record its signature so Shuttle can check the link. Cloth
+callers cannot import the binding. The `NativeBuffer test
+<../../../Compiler/Tests/Frontend/Driver/native-buffer.co>`_ links a
+separate consumer and checks that all three raw imports fail.
+
 The ``cloth_v1`` link name encodes the normalized module and function
 names as UTF-8 hex components. Parameter and result types
 record the checked base name, integer or floating width and nullability.
