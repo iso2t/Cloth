@@ -25,6 +25,11 @@ void clothRtArrayEndCleanup (ClothArrayCleanupFrame *frame);
 // Writes at most 32 bytes, without a terminator. The value is widened from the supplied IEEE width.
 size_t clothRtFormatFloat (char *buffer, double value, int32_t width);
 
+// Internal word operations. The caller validates all three buffers against
+// its own capacity. Decimal conversion can need more than two operand widths.
+void clothMultiplyWords (uint32_t *product, const uint32_t *left, const uint32_t *right, size_t count);
+void clothDivideWords (uint32_t *dividend, uint32_t *divisor, uint32_t *remainder, size_t count, uint32_t signedOperands);
+
 CLOTH_RT_API(_Noreturn void, clothRtError, error, const char *message);
 CLOTH_RT_API(_Noreturn void, clothRtErrorBytes, error_bytes, const unsigned char *message, size_t length);
 

@@ -34,15 +34,21 @@ static void referenceStorage (ClothTextOwner *owner, int32_t change) {
 	}
 }
 
-static ClothText copyBytes (const unsigned char *data, const size_t length) {
-	if (!length) return (ClothText){ 0 };
+static unsigned char *allocateText (ClothText *out, const size_t length) {
 	if (length > (size_t)PTRDIFF_MAX - sizeof(struct TextStorage)) clothRtError("text exceeds addressable memory");
 	struct TextStorage *storage = malloc(sizeof(*storage) + length);
 	if (!storage) clothRtError("unable to allocate text");
 	storage->owner.reference = referenceStorage;
 	atomic_init(&storage->references, 1);
-	memcpy(storage->data, data, length);
-	return (ClothText){ .data = storage->data, .length = length, .owner = &storage->owner };
+	*out = (ClothText){ .data = storage->data, .length = length, .owner = &storage->owner };
+	return storage->data;
+}
+
+static ClothText copyBytes (const unsigned char *data, const size_t length) {
+	if (!length) return (ClothText){ 0 };
+	ClothText out;
+	memcpy(allocateText(&out, length), data, length);
+	return out;
 }
 
 static size_t decode (const ClothText value, const size_t at, int32_t *scalar) {
@@ -261,65 +267,104 @@ void clothRtFormatFloatField (ClothText *out, const ClothText *field, size_t ind
 		*out = copyBytes((const unsigned char *)local, (size_t)length);
 		return;
 	}
-	char *buffer = malloc((size_t)length + 1);
-	if (!buffer) clothRtError("unable to allocate formatted float");
+	char *buffer = (char *)allocateText(out, (size_t)length + 1);
 	if (snprintf(buffer, (size_t)length + 1, format, width, spec.precision, value) != length) clothRtError("unable to format float");
-	*out = copyBytes((const unsigned char *)buffer, (size_t)length);
-	free(buffer);
+	out->length = (size_t)length;
 }
 
-// Render an arbitrary-width value without narrowing it to a C double.
-// Passing no field selects the normal ::str conversion.
-void clothRtTextFloatBits (ClothText *out, const ClothText *field, size_t index, const ClothText *type, const void *bits, uint32_t width) {
-	ClothFormatSpec spec = { 0 };
-	if (field) {
-		spec = fieldSpec(field);
-		if (!clothFormatFloat(spec.conversion)) clothRtFormatTypeError(field, index, type);
-		if (spec.precision < 0) spec.precision = 6;
+struct FloatOutput {
+	ClothText      *out;
+	ClothFormatSpec spec;
+	bool            upper;
+	unsigned char  *expanded;
+};
+
+static char *reserveDecimalText (void *context, size_t capacity) {
+	struct FloatOutput *output = context;
+	// Fixed fields add fractional digits to the integer. Scientific fields
+	// use the same digits on both sides of the point. Allow for the exponent.
+	size_t precision = (size_t)output->spec.precision;
+	size_t size      = capacity + 2;
+	if (output->spec.conversion == 'f')
+		size += precision;
+	else {
+		if (precision + 3 > size && (output->spec.conversion == 'e' || (output->spec.flags & ClothAlternate))) size = precision + 3;
+		size += 32;
 	}
-	bool             upper      = spec.conversion >= 'A' && spec.conversion <= 'Z';
-	char             style      = upper ? (char)(spec.conversion + 'a' - 'A') : spec.conversion;
-	ClothFloatDigits x          = clothFloatDecimal(bits, width, style, spec.precision);
-	char             sign       = x.negative ? '-' : spec.flags & ClothPlus ? '+' : spec.flags & ClothSpace ? ' ' : 0;
-	int64_t          limit      = !field ? x.fixedLimit : spec.precision ? spec.precision : 1;
-	bool             scientific = style == 'e' || (style != 'f' && (x.order < -4 || x.order >= limit));
-	int64_t          point      = scientific ? 1 : x.order + 1;
-	int64_t          digits     = (int64_t)strlen(x.digits);
-	int64_t          fraction   = style == 'e' || style == 'f' ? spec.precision : ((spec.flags & ClothAlternate) ? limit : digits) - point;
+	if (size < (size_t)output->spec.width) size = (size_t)output->spec.width;
+	output->expanded = allocateText(output->out, size);
+	return (char *)output->expanded;
+}
+
+// The digits are still live here. Fill the final string directly, including
+// all field padding, before the conversion's stack buffers go out of scope.
+static void writeDecimal (void *context, ClothFloatDigits x) {
+	struct FloatOutput *output     = context;
+	ClothFormatSpec     spec       = output->spec;
+	bool                upper      = output->upper;
+	char                style      = spec.conversion;
+	char                sign       = x.negative ? '-' : spec.flags & ClothPlus ? '+' : spec.flags & ClothSpace ? ' ' : 0;
+	int64_t             limit      = !style ? x.fixedLimit : spec.precision ? spec.precision : 1;
+	bool                scientific = style == 'e' || (style != 'f' && (x.order < -4 || x.order >= limit));
+	int64_t             point      = scientific ? 1 : x.order + 1;
+	int64_t             digits     = (int64_t)strlen(x.digits);
+	int64_t             fraction   = style == 'e' || style == 'f' ? spec.precision : ((spec.flags & ClothAlternate) ? limit : digits) - point;
 	if (fraction < 0) fraction = 0;
 	bool    dot = fraction || (spec.flags & ClothAlternate);
 	char    exponent[32];
 	int     suffix = scientific ? snprintf(exponent, sizeof exponent, "%c%+03lld", upper ? 'E' : 'e', (long long)x.order) : 0;
 	int64_t length = (sign != 0) + (x.special ? 3 : (point > 0 ? point : 1) + dot + fraction + suffix);
 	if (length > INT_MAX) clothRtError("formatted float exceeds addressable text");
-	size_t     pad   = spec.width > length ? (size_t)(spec.width - length) : 0;
-	bool       zeros = !x.special && (spec.flags & ClothZero) && !(spec.flags & ClothLeft);
-	ClothArray bytes = { 0 };
-	if (!zeros && !(spec.flags & ClothLeft)) appendPadding(&bytes, ' ', pad);
-	if (sign) append(&bytes, (const unsigned char *)&sign, 1);
-	if (zeros) appendPadding(&bytes, '0', pad);
+	size_t         pad   = spec.width > length ? (size_t)(spec.width - length) : 0;
+	bool           zeros = !x.special && (spec.flags & ClothZero) && !(spec.flags & ClothLeft);
+	size_t         size  = (size_t)length + pad;
+	unsigned char *data  = output->expanded;
+	if (data) {
+		if (size > output->out->length) clothRtError("formatted float exceeds addressable text");
+		output->out->length = size;
+	} else
+		data = allocateText(output->out, size);
+	size_t         left  = spec.flags & ClothLeft ? 0 : pad;
+	unsigned char *bytes = data + left + (sign != 0);
 	if (x.special) {
-		if (upper)
-			for (int i = 0; i < 3; ++i) x.digits[i] -= 'a' - 'A';
-		append(&bytes, (const unsigned char *)x.digits, 3);
+		for (int i = 0; i < 3; ++i) bytes[i] = (unsigned char)(x.digits[i] - (upper ? 'a' - 'A' : 0));
 	} else {
-		int64_t whole  = point > 0 ? point : 0;
-		int64_t prefix = whole < digits ? whole : digits;
-		append(&bytes, (const unsigned char *)x.digits, (size_t)prefix);
-		appendPadding(&bytes, '0', whole ? (size_t)(whole - prefix) : 1);
-		if (dot) appendPadding(&bytes, '.', 1);
+		int64_t whole   = point > 0 ? point : 0;
+		int64_t prefix  = whole < digits ? whole : digits;
 		int64_t leading = point < 0 ? -point : 0;
 		if (leading > fraction) leading = fraction;
-		appendPadding(&bytes, '0', (size_t)leading);
 		int64_t count = digits - prefix;
 		if (count > fraction - leading) count = fraction - leading;
-		append(&bytes, (const unsigned char *)x.digits + prefix, (size_t)count);
-		appendPadding(&bytes, '0', (size_t)(fraction - leading - count));
-		if (suffix) append(&bytes, (const unsigned char *)exponent, (size_t)suffix);
+		unsigned char *pointAt = bytes + (whole ? whole : 1);
+		unsigned char *frac    = pointAt + dot;
+		// For an expanded integer x.digits starts at data. Move both
+		// pieces rightward, last one first, before inserting any padding.
+		if (count) memmove(frac + leading, x.digits + prefix, (size_t)count);
+		if (prefix) memmove(bytes, x.digits, (size_t)prefix);
+		memset(bytes + prefix, '0', whole ? (size_t)(whole - prefix) : 1);
+		if (dot) *pointAt = '.';
+		memset(frac, '0', (size_t)leading);
+		memset(frac + leading + count, '0', (size_t)(fraction - leading - count));
+		if (suffix) memcpy(frac + fraction, exponent, (size_t)suffix);
 	}
-	if (spec.flags & ClothLeft) appendPadding(&bytes, ' ', pad);
-	free(x.digits);
-	*out = finish(&bytes);
+	if (sign) data[zeros ? 0 : left] = (unsigned char)sign;
+	if (zeros)
+		memset(data + (sign != 0), '0', pad);
+	else
+		memset(data + (left ? 0 : length), ' ', pad);
+}
+
+// Passing no field selects the normal ::str conversion.
+void clothRtTextFloatBits (ClothText *out, const ClothText *field, size_t index, const ClothText *type, const void *bits, uint32_t width) {
+	struct FloatOutput output = { .out = out };
+	if (field) {
+		output.spec = fieldSpec(field);
+		if (!clothFormatFloat(output.spec.conversion)) clothRtFormatTypeError(field, index, type);
+		if (output.spec.precision < 0) output.spec.precision = 6;
+	}
+	output.upper = output.spec.conversion >= 'A' && output.spec.conversion <= 'Z';
+	if (output.upper) output.spec.conversion += 'a' - 'A';
+	clothFloatWriteDecimal(bits, width, output.spec.conversion, output.spec.precision, (ClothFloatWriter){ writeDecimal, reserveDecimalText }, &output);
 }
 
 static void writeText (FILE *stream, const ClothText *value, const uint8_t newline) {

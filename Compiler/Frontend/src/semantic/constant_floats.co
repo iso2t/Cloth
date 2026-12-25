@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using Support: NativeBuffer;
-using std::strings;
 using token.numeric_literals: decimalDigits;
 using semantic.constant_integers: number;
 using token.token: Operator;
@@ -48,8 +47,8 @@ interop<C> {
     }
 }
 
-fn<float<64>> parseReal(final unsigned int<8>[] bytes, usize width) = interop<C> {
-    const char *text = (const char *)bytes.data;
+fn<float<64>> parseReal(usize data, usize width) = interop<C> {
+    const char *text = (const char *)data;
     if (width == 32) return strtof(text, NULL);
     double x = strtod(text, NULL);
     return width == 16 ? halfValue(x, text + (*text == '-')) : x;
@@ -111,8 +110,12 @@ fn<FloatValue> copyBits(usize data, usize width) {
     return {0.0, width, bits};
 }
 
-fn parseBits(usize data, usize width, final unsigned int<8>[] text) = interop<C> {
-    clothFloatParse((void *)data, width, (const char *)text.data);
+fn literalByte(usize data, usize index, int scalar) = interop<C> {
+    ((char *)data)[index] = (char)scalar;
+};
+
+fn parseBits(usize data, usize width, usize offset) = interop<C> {
+    clothFloatParse((void *)data, width, (const char *)data + offset);
 };
 
 fn limitBits(usize data, usize width, bool negative) = interop<C> {
@@ -192,10 +195,18 @@ pub final typedef<class> FloatConstants {
     }
 
     pub mt<FloatValue> parse(string text, usize width) {
-        def bytes := std::encodeUtf8(text + "\0");
-        if (width < 4 || width > 65536 || width == |(16, 32, 64)) return {parseReal(bytes, width), 0, []};
-        usize data := buffer(width);
-        parseBits(data, width, bytes);
+        // Normalized numeric spellings are ASCII. Reserve the result and
+        // its terminated input together so neither can invalidate the other.
+        bool native := width < 4 || width > 65536 || width == |(16, 32, 64);
+        usize offset := if (native) 0 else (width + 7) / 8;
+        usize count := text::size;
+        if (count >= usize::max - offset) allocationFailure();
+        usize data := scratch.reserve(offset + count + 1);
+        if (data == 0) allocationFailure();
+        for (def i <- 0..count) literalByte(data, offset + i, text.charAt(i).toInt());
+        literalByte(data, offset + count, 0);
+        if (native) return {parseReal(data, width), 0, []};
+        parseBits(data, width, offset);
         return copyBits(data, width);
     }
 

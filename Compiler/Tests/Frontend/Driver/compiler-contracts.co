@@ -67,7 +67,10 @@ fn<SourceUnit?> scan(SourceFile source, bool empty) {
 fn<FloatValue?> savedFloat() {
     def floats := FloatConstants::new;
     def x := floats.parse("41.0", 14);
-    def y := floats.parse("1.0", 14);
+    def long := floats.parse("-12345678901234567890000000000000000000000.0e-39", 873);
+    if (floats.truncated(long, 16, true) != "-12") return null;
+    def y := floats.parse("1", 14);
+    if (floats.parse("1.25", 64).value != 1.25 || floats.parse("2", 16).value != 2.0) return null;
     def sum := floats.operation("+", x, y, 14);
     def huge := floats.limit(65536, true);
     if (floats.truncated(huge, 8, true) != null) return null;

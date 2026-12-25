@@ -280,10 +280,13 @@ the target pointer width and the entry point when checking an executable.
 Each program owns a `floating-point evaluator
 <../../../Compiler/Frontend/src/semantic/constant_floats.co>`_. Checking and
 lowering reuse its native buffer for parsing, limits, arithmetic and
-conversions at custom widths. The buffer grows on demand up to 8,192
-bytes for a 65,536-bit result. Copy each saved result into the constant's
-own ``FloatValue.bits`` array before the next operation overwrites the
-buffer. The `compiler contract test
+conversions. During parsing, one reservation holds the normalized ASCII
+spelling, its terminating zero and any custom-width result. The result
+occupies the first bytes, up to 8,192 for a 65,536-bit value. The
+`decimal converter <Backend.rst#decimal-conversion>`_ can reread the
+spelling while refining a rounding decision. Copy each saved result
+into the constant's own ``FloatValue.bits`` array before the next operation
+overwrites the buffer. The `compiler contract test
 <../../../Compiler/Tests/Frontend/Driver/compiler-contracts.co>`_ reads a
 saved sum after a resize, a failed conversion and evaluator destruction.
 

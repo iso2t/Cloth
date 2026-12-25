@@ -153,8 +153,36 @@ in addition to the caller's storage.
 
 The `allocation test <../../../Compiler/Tests/Frontend/Driver/float-scratch.co>`_
 rejects heap allocations in the arithmetic helpers from the first call.
-Parsing decimal literals and formatting text can require additional
-digits and use separate dynamically sized storage.
+
+Decimal conversion
+~~~~~~~~~~~~~~~~~~
+
+The `decimal converter <../../../Compiler/Runtime/src/float.c>`_ reuses three
+stack buffers for powers of five, products and quotients. Each call owns
+its buffers, so a nested conversion preserves the outer digits. Precision
+determines the buffer sizes. Each buffer holds at most 16,384 32-bit words
+(64 KiB). Separate space holds the input, rounding bounds and decimal
+digits. The public integer operations keep their 4,096-word limit.
+
+For long literals the parser rounds both ends of the interval represented
+by a prefix. If the results disagree, it reads more digits. The parser
+accounts for any nonzero suffix when an endpoint falls exactly halfway
+between two values. The converter reports an error if a result needs
+more precision than the bounded workspace can supply.
+
+The `text formatter <../../../Compiler/Runtime/src/text.c>`_ borrows digits
+while the converter is active and writes the final string in one allocation.
+For a very large integer expansion the binary words and decimal digits
+share that allocation. The conversion consumes words from the front and
+writes digits from the back. The C function ``clothFloatDecimal`` still
+returns independently owned digits for callers that need to keep them.
+The `decimal allocation test
+<../../../Compiler/Tests/Frontend/Driver/decimal-scratch.test>`_ counts
+allocations from the first call and round-trips the largest finite
+65,536-bit value.
+
+Strings and arrays
+~~~~~~~~~~~~~~~~~~
 
 A string value holds a data pointer, a target-sized UTF-8 byte length,
 and a storage owner. A literal's bytes live in a private constant global

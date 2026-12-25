@@ -43,8 +43,12 @@ static ptrdiff_t significantWords (const uint32_t *value, ptrdiff_t words, const
 
 // Write the low wordCount words into a separate output buffer. All buffers use the target's native integer layout.
 void clothRtMulWords (uint32_t *product, const uint32_t *left, const uint32_t *right, const uint32_t wordCount) {
-	if (!wordCount) return;
 	if (wordCount > 4096) clothRtError("invalid numeric width");
+	clothMultiplyWords(product, left, right, wordCount);
+}
+
+void clothMultiplyWords (uint32_t *product, const uint32_t *left, const uint32_t *right, size_t wordCount) {
+	if (!wordCount) return;
 	const ptrdiff_t words  = wordCount;
 	const ptrdiff_t stride = nativeWordStride();
 	memset(product, 0, words * sizeof(*product));
@@ -139,8 +143,12 @@ static void divideMagnitudes (uint32_t *dividend, const uint32_t *divisor, uint3
 // The caller checks for zero and signed overflow at the Cloth width, then extends into three disjoint native-order buffers.
 // The quotient replaces the dividend. The divisor is scratch, and the remainder takes the dividend's sign.
 void clothRtDivmodWords (uint32_t *dividend, uint32_t *divisor, uint32_t *remainder, const uint32_t wordCount, const uint32_t signedOperands) {
-	if (!wordCount) return;
 	if (wordCount > 4096) clothRtError("invalid numeric width");
+	clothDivideWords(dividend, divisor, remainder, wordCount, signedOperands);
+}
+
+void clothDivideWords (uint32_t *dividend, uint32_t *divisor, uint32_t *remainder, size_t wordCount, uint32_t signedOperands) {
+	if (!wordCount) return;
 	const ptrdiff_t words  = wordCount;
 	const ptrdiff_t stride = nativeWordStride();
 	memset(remainder, 0, words * sizeof(*remainder));

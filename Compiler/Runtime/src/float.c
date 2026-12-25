@@ -180,9 +180,9 @@ static Magnitude calculateInto (WordBuffers work, Magnitude a, Magnitude b, char
 	prepare(x, a);
 	prepare(y, b);
 	if (op == '*')
-		clothRtMulWords(result.words, x.words, y.words, (uint32_t)n);
+		clothMultiplyWords(result.words, x.words, y.words, n);
 	else {
-		clothRtDivmodWords(x.words, y.words, result.words, (uint32_t)n, 0);
+		clothDivideWords(x.words, y.words, result.words, n, 0);
 		if (op == '/') {
 			*inexact = trim(result).count != 0;
 			result   = x;
@@ -268,8 +268,10 @@ static void special (void *out, Format f, bool negative, Special kind) {
 }
 
 // Choose the final spacing before rounding. A carry can promote the
-// largest subnormal or overflow the largest finite exponent.
-static void pack (void *out, Format f, Number x, bool sticky) {
+// largest subnormal or overflow the largest finite exponent. At an exact
+// midpoint, tail says whether the magnitude is just above (+1), just
+// below (-1), or exactly equal to the stored value (0, ties to even).
+static void pack (void *out, Format f, Number x, int tail) {
 	if (x.kind != Finite || zero(x)) {
 		special(out, f, x.negative, x.kind);
 		return;
@@ -287,7 +289,8 @@ static void pack (void *out, Format f, Number x, bool sticky) {
 	uint32_t  words[n + 1];
 	Magnitude dst     = { words, n + 1 };
 	Magnitude rounded = shiftInto(dst, x.significand, -drop);
-	if (drop > 0 && drop <= length(x.significand) && bit(x.significand, (size_t)drop - 1) && (sticky || lowBits(x.significand, drop - 1) || bit(rounded, 0)))
+	if (drop > 0 && drop <= length(x.significand) && bit(x.significand, (size_t)drop - 1) &&
+	    (tail > 0 || lowBits(x.significand, drop - 1) || (!tail && bit(rounded, 0))))
 		rounded = incrementInto(dst, rounded);
 	if (length(rounded) > f.fraction + 1) {
 		++high;
@@ -547,148 +550,163 @@ void clothRtFloatCast (void *out, uint32_t width, int32_t kind, const void *inpu
 	pack(out, format(width), x, false);
 }
 
-// Decimal literals and text formatting can request more digits than any
-// binary operand. Only these conversions own dynamically sized limbs.
-static Magnitude allocate (size_t count) {
-	if (!count) return (Magnitude){ 0 };
-	if (count > (size_t)PTRDIFF_MAX / sizeof(uint32_t) || (uint64_t)count > (uint64_t)INT64_MAX / 32)
-		clothRtError("floating-point storage exceeds addressable memory");
-	uint32_t *words = calloc(count, sizeof(*words));
-	if (!words) clothRtError("unable to allocate floating-point storage");
-	return (Magnitude){ words, count };
+// A conversion borrows three disjoint word buffers. Squaring needs twice
+// the working precision, plus room for a carry and the next factor of five.
+// Never size the stack directly from an exponent, literal or field width.
+enum {
+	MaxDecimalWords = 16384,
+	MaxDecimalBits  = 32 * MaxDecimalWords,
+	MaxPrefixDigits = (MaxDecimalWords - 2) * 8,
+	// Nine digits always fit one word. Ten per word bound the text output.
+	ExpandAfter      = MaxDecimalWords * 9,
+	MaxDecimalDigits = MaxDecimalWords * 10
+};
+
+static size_t decimalCapacity (int64_t precision) {
+	size_t n = 2 * (size_t)((precision + 31) / 32) + 4;
+	return n < MaxDecimalWords ? n : MaxDecimalWords;
 }
 
-static void replace (Magnitude *a, Magnitude b) {
-	free(a->words);
-	*a = b;
+static int64_t refine (int64_t precision) {
+	if (precision >= MaxDecimalBits) clothRtError("decimal conversion exceeds scratch storage");
+	return precision * 2;
 }
 
-static Magnitude shift (Magnitude a, int64_t amount) {
-	return shiftInto(allocate(shiftedCount(a, amount)), a, amount);
-}
-
-static Magnitude combine (Magnitude a, Magnitude b, bool subtract) {
-	return combineInto(allocate((a.count > b.count ? a.count : b.count) + 1), a, b, subtract);
-}
-
-static Magnitude increment (Magnitude a) {
-	return incrementInto(allocate((a.count ? a.count : 1) + 1), a);
-}
-
-static WordBuffers decimalBuffers (size_t count) {
-	return (WordBuffers){ allocate(count).words, allocate(count).words, allocate(count).words, count };
-}
-
-static Magnitude calculate (Magnitude a, Magnitude b, char op, bool *inexact) {
-	if (!a.count || !b.count) return (Magnitude){ 0 };
-	WordBuffers work   = decimalBuffers(calculationSize(a, b, op));
-	Magnitude   result = calculateInto(work, a, b, op, inexact);
-	free(work.right);
-	free(op == '/' ? work.result : work.left);
-	return result;
-}
-
-static void boundPrecision (Number *x, int64_t precision, bool up) {
+static void boundPrecision (Magnitude dst, Number *x, int64_t precision, bool up) {
 	int64_t drop = length(x->significand) - precision;
 	if (drop <= 0) return;
-	bool increase = up && lowBits(x->significand, drop);
-	replace(&x->significand, shift(x->significand, -drop));
-	if (increase) replace(&x->significand, increment(x->significand));
+	bool increase  = up && lowBits(x->significand, drop);
+	x->significand = shiftInto(dst, x->significand, -drop);
+	if (increase) x->significand = incrementInto(dst, x->significand);
 	x->scale += drop;
 }
 
-// Exponentiation by squaring with directed bounds keeps even 1e100000000
-// small. If the bounds straddle a midpoint the caller increases precision.
-static Number powerOfFive (int64_t exponent, int64_t precision, bool up) {
-	uint32_t five               = 5;
-	Number   result             = { allocate(1), 0, false, Finite };
-	result.significand.words[0] = 1;
-	int64_t mask                = 1;
+// The power lives in work.result. calculateInto copies both operands
+// before overwriting it, even when squaring or using the power as divisor.
+static Number powerOfFive (WordBuffers work, int64_t exponent, int64_t precision, bool up) {
+	uint32_t five   = 5;
+	Number   result = { { work.result, 1 }, 0, false, Finite };
+	work.result[0]  = 1;
+	int64_t mask    = 1;
 	while (mask <= exponent / 2) mask *= 2;
 	for (; mask; mask >>= 1) {
-		replace(&result.significand, calculate(result.significand, result.significand, '*', NULL));
+		result.significand = calculateInto(work, result.significand, result.significand, '*', NULL);
 		result.scale *= 2;
-		if (exponent & mask) replace(&result.significand, calculate(result.significand, (Magnitude){ &five, 1 }, '*', NULL));
-		boundPrecision(&result, precision, up);
+		if (exponent & mask) result.significand = calculateInto(work, result.significand, (Magnitude){ &five, 1 }, '*', NULL);
+		boundPrecision((Magnitude){ work.result, work.capacity }, &result, precision, up);
 	}
 	return result;
 }
 
-static void decimalBound (void *out, Format f, Number digits, Number power, bool divide) {
+static void decimalBound (WordBuffers work, void *out, Format f, Number digits, Number power, int tail) {
 	bool   sticky = false;
 	Number x      = digits;
-	if (divide) {
-		int64_t     extra = quotientShift(digits, power, f.fraction + 1);
-		WordBuffers work  = decimalBuffers(shiftedCount(digits.significand, extra));
-		x                 = quotient(work, digits, power, extra, &sticky);
-		free(work.right);
-		free(work.result);
+	if (digits.scale < 0) {
+		int64_t extra = quotientShift(digits, power, f.fraction + 1);
+		x             = quotient(work, digits, power, extra, &sticky);
 	} else {
-		x.significand = calculate(digits.significand, power.significand, '*', NULL);
+		x.significand = calculateInto(work, digits.significand, power.significand, '*', NULL);
 		x.scale += power.scale;
 	}
-	pack(out, f, x, sticky);
-	free(x.significand.words);
+	pack(out, f, x, sticky ? 1 : tail);
+}
+
+static void parseDigits (void *out, Format f, Number x, int tail) {
+	if (!x.scale) {
+		pack(out, f, x, tail);
+		return;
+	}
+	if (x.scale > f.bias + 1 || -x.scale > f.bias + f.fraction + length(x.significand)) {
+		special(out, f, x.negative, x.scale > 0 ? Infinity : Finite);
+		return;
+	}
+
+	int64_t       power     = x.scale < 0 ? -x.scale : x.scale;
+	int64_t       precision = f.width + length(x.significand) + 64;
+	unsigned char other[(f.width + 7) / 8];
+	for (;; precision = refine(precision)) {
+		size_t      n = decimalCapacity(precision);
+		uint32_t    storage[3][n];
+		WordBuffers work  = { storage[0], storage[1], storage[2], n };
+		Number      lower = powerOfFive(work, power, precision, false);
+		decimalBound(work, out, f, x, lower, tail);
+		if (!lower.scale) return;
+		Number upper = powerOfFive(work, power, precision, true);
+		decimalBound(work, other, f, x, upper, tail);
+		if (!memcmp(out, other, sizeof(other))) return;
+	}
+}
+
+// Long literals often need only a prefix. Both endpoints of the interval
+// must round to the same bits before the unread suffix can be discarded.
+static bool parsePrefix (void *out, Format f, const char *text, size_t count, int64_t scale, bool negative, bool more) {
+	// Eight decimal digits always fit in one limb. Leave space for a carry.
+	uint32_t words[count / 8 + 2];
+	Number   x = { { words, 0 }, scale, negative, Finite };
+	while (count) {
+		if (*text != '.') {
+			uint64_t carry = (unsigned)(*text - '0');
+			for (size_t i = 0; i < x.significand.count; ++i) {
+				carry += (uint64_t)words[i] * 10;
+				words[i] = (uint32_t)carry;
+				carry >>= 32;
+			}
+			if (carry) words[x.significand.count++] = (uint32_t)carry;
+			--count;
+		}
+		++text;
+	}
+	// Trailing zeroes were stripped, so a remaining suffix places the
+	// exact magnitude strictly between the prefix and its successor.
+	parseDigits(out, f, x, more ? 1 : 0);
+	if (!more) return true;
+	unsigned char other[(f.width + 7) / 8];
+	x.significand = incrementInto((Magnitude){ words, sizeof(words) / sizeof(*words) }, x.significand);
+	parseDigits(other, f, x, -1);
+	return !memcmp(out, other, sizeof(other));
 }
 
 void clothFloatParse (void *out, uint32_t width, const char *text) {
-	Format f   = format(width);
-	Number x   = { 0 };
-	x.negative = *text == '-';
-	if (x.negative) ++text;
-	// Eight decimal digits always fit in one limb.
-	Magnitude digits = allocate(strlen(text) / 8 + 1);
-	digits.count     = 0;
-	bool point       = false;
+	Format f        = format(width);
+	bool   negative = *text == '-';
+	if (negative) ++text;
+	const char *first = NULL;
+	size_t      count = 0, zeros = 0;
+	int64_t     scale = 0;
+	bool        point = false;
 	while (*text && *text != 'e' && *text != 'E') {
 		if (*text == '.')
 			point = true;
 		else {
-			uint64_t carry = (unsigned)(*text - '0');
-			for (size_t i = 0; i < digits.count; ++i) {
-				carry += (uint64_t)digits.words[i] * 10;
-				digits.words[i] = (uint32_t)carry;
-				carry >>= 32;
+			if (point) --scale;
+			if (!first && *text != '0') first = text;
+			if (first) {
+				++count;
+				zeros = *text == '0' ? zeros + 1 : 0;
 			}
-			if (carry) digits.words[digits.count++] = (uint32_t)carry;
-			if (point) --x.scale;
 		}
 		++text;
 	}
-	x.significand = digits;
+	if (!first) {
+		special(out, f, negative, Finite);
+		return;
+	}
 	if (*text) {
 		++text;
 		bool minus = *text == '-';
 		if (minus || *text == '+') ++text;
 		int64_t exponent = 0;
 		while (*text && exponent < (INT64_C(1) << 53)) exponent = exponent * 10 + (*text++ - '0');
-		x.scale += minus ? -exponent : exponent;
+		scale += minus ? -exponent : exponent;
 	}
-	if (!digits.count || !x.scale)
-		pack(out, f, x, false);
-	else if (x.scale > f.bias + 1)
-		special(out, f, x.negative, Infinity);
-	else if (-x.scale > f.bias + f.fraction + length(digits))
-		special(out, f, x.negative, Finite);
-	else {
-		int64_t power     = x.scale < 0 ? -x.scale : x.scale;
-		int64_t precision = width + length(digits) + 64;
-		for (;;) {
-			Number lower = powerOfFive(power, precision, false);
-			decimalBound(out, f, x, lower, x.scale < 0);
-			free(lower.significand.words);
-			if (!lower.scale) break;
-			Number    upper = powerOfFive(power, precision, true);
-			Magnitude other = allocate((width + 31) / 32);
-			decimalBound(other.words, f, x, upper, x.scale < 0);
-			free(upper.significand.words);
-			bool equal = !memcmp(out, other.words, (width + 7) / 8);
-			free(other.words);
-			if (equal) break;
-			precision *= 2;
-		}
+	count -= zeros;
+	scale += (int64_t)zeros;
+	for (size_t limit = width / 3 + 32;; limit *= 2) {
+		if (limit > MaxPrefixDigits) limit = MaxPrefixDigits;
+		size_t used = count < limit ? count : limit;
+		if (parsePrefix(out, f, first, used, scale + (int64_t)(count - used), negative, used < count)) return;
+		if (limit == MaxPrefixDigits) clothRtError("decimal literal exceeds scratch storage");
 	}
-	free(digits.words);
 }
 
 // Decimal output needs the leading digits, plus whether the discarded
@@ -700,66 +718,84 @@ typedef struct {
 	bool   tail;
 } Decimal;
 
-static Magnitude scaledFloor (Number x, int64_t places, Number five, bool *tail) {
+static Magnitude scaledFloor (WordBuffers work, Number x, int64_t places, Number five, bool *tail) {
 	int64_t shiftBy = x.scale + places;
 	if (places >= 0) {
 		shiftBy += five.scale;
-		Magnitude product = calculate(x.significand, five.significand, '*', NULL);
+		Magnitude product = calculateInto(work, x.significand, five.significand, '*', NULL);
 		*tail             = lowBits(product, -shiftBy);
-		Magnitude result  = shift(product, shiftBy);
-		free(product.words);
-		return result;
+		return shiftInto((Magnitude){ work.result, work.capacity }, product, shiftBy);
 	}
 	shiftBy -= five.scale;
-	Magnitude numerator = shift(x.significand, shiftBy);
-	Magnitude integer   = calculate(numerator, five.significand, '/', tail);
+	Magnitude numerator = shiftInto((Magnitude){ work.left, work.capacity }, x.significand, shiftBy);
+	Magnitude integer   = calculateInto(work, numerator, five.significand, '/', tail);
 	*tail |= lowBits(x.significand, -shiftBy);
-	free(numerator.words);
 	return integer;
 }
 
-static Decimal decimalFloor (Number x, int64_t places, int64_t precision) {
-	Magnitude value;
-	bool      tail     = false;
-	int64_t   exponent = places < 0 ? -places : places;
-	for (;;) {
-		Number lower = powerOfFive(exponent, precision, false);
-		value        = scaledFloor(x, places, lower, &tail);
-		free(lower.significand.words);
-		if (!lower.scale) break;
-		Number    upper     = powerOfFive(exponent, precision, true);
-		bool      otherTail = false;
-		Magnitude other     = scaledFloor(x, places, upper, &otherTail);
-		free(upper.significand.words);
-		bool same = order(value, other) == 0 && tail == otherTail;
-		free(other.words);
-		if (same) break;
-		free(value.words);
-		precision *= 2;
-	}
-	// Leave space for a carry at a power of ten.
-	if (value.count > ((size_t)PTRDIFF_MAX - 3) / 10) clothRtError("formatted float exceeds addressable text");
-	size_t capacity = value.count * 10 + 3;
-	char  *text     = malloc(capacity);
-	if (!text) clothRtError("unable to format float");
-	size_t pos = capacity;
+// Consume base-2^32 words from the front and write digits from the back.
+// For large integers both regions share the result's unaligned bytes.
+static Decimal decimalDigits (char *text, size_t capacity, void *words, size_t count, bool tail) {
+	unsigned char *data = words;
+	size_t         pos  = capacity;
 	do {
 		uint64_t remainder = 0;
-		for (size_t i = value.count; i-- > 0;) {
-			uint64_t word  = (remainder << 32) | value.words[i];
-			value.words[i] = (uint32_t)(word / 1000000000);
-			remainder      = word % 1000000000;
+		for (size_t i = count; i-- > 0;) {
+			uint32_t part;
+			memcpy(&part, data + i * sizeof(part), sizeof(part));
+			uint64_t word = (remainder << 32) | part;
+			part          = (uint32_t)(word / 1000000000);
+			memcpy(data + i * sizeof(part), &part, sizeof(part));
+			if (!part && i + 1 == count) --count;
+			remainder = word % 1000000000;
 		}
-		value = trim(value);
+		size_t live = data == (unsigned char *)text ? count * sizeof(uint32_t) : 0;
 		for (int i = 0; i < 9; ++i) {
+			// Reserve space for rounding through a power of ten and the terminator.
+			if (pos <= 2 || pos <= live) clothRtError("formatted float exceeds scratch storage");
 			text[--pos] = (char)('0' + remainder % 10);
 			remainder /= 10;
-			if (!value.count && !remainder) break;
+			if (!count && !remainder) break;
 		}
-	} while (value.count);
-	free(value.words);
+	} while (count);
 	memmove(text, text + pos, capacity - pos);
 	return (Decimal){ text, capacity - pos, tail };
+}
+
+static Decimal decimalFloor (char *text, size_t capacity, Number x, int64_t places, int64_t precision) {
+	int64_t exponent = places < 0 ? -places : places;
+	for (;; precision = refine(precision)) {
+		size_t      n = decimalCapacity(precision);
+		uint32_t    storage[3][n];
+		WordBuffers work  = { storage[0], storage[1], storage[2], n };
+		bool        tail  = false;
+		Number      lower = powerOfFive(work, exponent, precision, false);
+		Magnitude   value = scaledFloor(work, x, places, lower, &tail);
+		if (lower.scale) {
+			// Preserve only the integer part while computing the other bound.
+			uint32_t saved[value.count ? value.count : 1];
+			if (value.count) memcpy(saved, value.words, value.count * sizeof(*saved));
+			Number    upper     = powerOfFive(work, exponent, precision, true);
+			bool      otherTail = false;
+			Magnitude other     = scaledFloor(work, x, places, upper, &otherTail);
+			if (tail != otherTail || order((Magnitude){ saved, value.count }, other) != 0) continue;
+			value = other;
+		}
+		return decimalDigits(text, capacity, value.words, value.count, tail);
+	}
+}
+
+// Fixed notation can spell out millions of integer digits. Shift the
+// significand by at most 31 bits here and put the whole zero words in
+// the final result itself.
+static Decimal expandedInteger (Number x, char *text, size_t capacity) {
+	uint32_t  high[x.significand.count + 1];
+	Magnitude top   = shiftInto((Magnitude){ high, x.significand.count + 1 }, x.significand, x.scale % 32);
+	size_t    zeros = (size_t)(x.scale / 32);
+	if (zeros + top.count > capacity / sizeof(uint32_t)) clothRtError("formatted float exceeds addressable text");
+	memset(text, 0, zeros * sizeof(uint32_t));
+	memcpy(text + zeros * sizeof(uint32_t), top.words, top.count * sizeof(uint32_t));
+	return decimalDigits(text, capacity, text, zeros + top.count, false);
 }
 
 static void increase (Decimal *x) {
@@ -800,18 +836,18 @@ static void roundDigits (Decimal *x, size_t drop) {
 
 // Bound the decimal candidates by the two exact binary midpoints.
 // Below a normal power of two the previous spacing can be half as wide.
-static size_t shortest (Number x, Format f, int64_t places, int64_t precision, Decimal *center) {
+static size_t shortest (Number x, Format f, int64_t places, int64_t precision, Decimal *center, size_t capacity) {
 	bool      closer    = x.scale > 1 - f.bias - f.fraction && !lowBits(x.significand, f.fraction);
 	bool      inclusive = !bit(x.significand, 0);
 	uint32_t  below = closer ? 1 : 2, above = 2;
-	Magnitude scaled = shift(x.significand, 2);
-	Number    lo     = { combine(scaled, (Magnitude){ &below, 1 }, true), x.scale - 2, false, Finite };
-	Number    hi     = { combine(scaled, (Magnitude){ &above, 1 }, false), x.scale - 2, false, Finite };
-	Decimal   lower  = decimalFloor(lo, places, precision);
-	Decimal   upper  = decimalFloor(hi, places, precision);
-	free(scaled.words);
-	free(lo.significand.words);
-	free(hi.significand.words);
+	uint32_t  scaledWords[x.significand.count + 1], edgeWords[x.significand.count + 2];
+	Magnitude scaled = shiftInto((Magnitude){ scaledWords, x.significand.count + 1 }, x.significand, 2);
+	Magnitude edge   = { edgeWords, x.significand.count + 2 };
+	char      low[capacity], high[capacity];
+	Number    midpoint   = { combineInto(edge, scaled, (Magnitude){ &below, 1 }, true), x.scale - 2, false, Finite };
+	Decimal   lower      = decimalFloor(low, capacity, midpoint, places, precision);
+	midpoint.significand = combineInto(edge, scaled, (Magnitude){ &above, 1 }, false);
+	Decimal upper        = decimalFloor(high, capacity, midpoint, places, precision);
 	if (!inclusive || lower.tail) increase(&lower);
 	if (!inclusive && !upper.tail) {
 		size_t i = upper.count;
@@ -838,12 +874,10 @@ static size_t shortest (Number x, Format f, int64_t places, int64_t precision, D
 		memcpy(center->text, best.text, best.count);
 		center->count = best.count;
 	}
-	free(lower.text);
-	free(upper.text);
 	return drop;
 }
 
-ClothFloatDigits clothFloatDecimal (const void *value, uint32_t width, char conversion, int precision) {
+void clothFloatWriteDecimal (const void *value, uint32_t width, char conversion, int precision, ClothFloatWriter writer, void *context) {
 	Format           f = format(width);
 	uint32_t         words[wordCount(width)];
 	Number           x           = unpack(words, value, f);
@@ -851,10 +885,11 @@ ClothFloatDigits clothFloatDecimal (const void *value, uint32_t width, char conv
 	int              limit       = (int)((f.fraction + 1) * logTenOfTwo) + 2;
 	ClothFloatDigits result      = { NULL, 0, limit, x.negative, x.kind != Finite };
 	if (result.special || zero(x)) {
-		result.digits = malloc(4);
-		if (!result.digits) clothRtError("unable to format float");
-		strcpy(result.digits, x.kind == NotNumber ? "nan" : x.kind == Infinity ? "inf" : "0");
-		return result;
+		char special[4];
+		strcpy(special, x.kind == NotNumber ? "nan" : x.kind == Infinity ? "inf" : "0");
+		result.digits = special;
+		writer.write(context, result);
+		return;
 	}
 
 	// The estimate only selects guard digits. The exact digit count
@@ -865,10 +900,23 @@ ClothFloatDigits clothFloatDecimal (const void *value, uint32_t width, char conv
 	if (keep < 1) keep = 1;
 	if (keep > INT32_MAX / 4) clothRtError("formatted float exceeds addressable text");
 	int64_t places = keep + 2 - estimate;
-	int64_t work   = width + 4 * keep + 64;
-	Decimal digits = decimalFloor(x, places, work);
+	// Once all binary fraction bits are represented, additional decimal
+	// places are zero padding. The renderer writes them into the result.
+	if (conversion && places > 0 && places > -x.scale) places = x.scale < 0 ? -x.scale : 0;
+	int64_t needed = places + estimate;
+	if (needed < 1) needed = 1;
+	// Long integers can use the result buffer for both the binary shift
+	// and the decimal expansion.
+	bool expand = !places && needed > ExpandAfter;
+	if (expand && !writer.reserve) clothRtError("missing decimal output storage");
+	if (!expand && needed > MaxDecimalDigits) clothRtError("formatted float exceeds scratch storage");
+	// Allow for the estimate's rounding, both midpoints and a decimal carry.
+	size_t  capacity = (size_t)needed + 8;
+	char    text[expand ? 1 : capacity];
+	int64_t work   = width + 4 * needed + 64;
+	Decimal digits = expand ? expandedInteger(x, writer.reserve(context, capacity), capacity) : decimalFloor(text, capacity, x, places, work);
 	if (!conversion)
-		places -= (int64_t)shortest(x, f, places, work, &digits);
+		places -= (int64_t)shortest(x, f, places, work, &digits, capacity);
 	else {
 		int64_t drop = conversion == 'f' ? places - precision : (int64_t)digits.count - keep;
 		if (drop > 0) {
@@ -880,5 +928,28 @@ ClothFloatDigits clothFloatDecimal (const void *value, uint32_t width, char conv
 	while (digits.count > 1 && digits.text[digits.count - 1] == '0') --digits.count;
 	digits.text[digits.count] = '\0';
 	result.digits             = digits.text;
+	writer.write(context, result);
+}
+
+// The original C interface transfers an independent, caller-owned result.
+static char *reserveDecimal (void *context, size_t size) {
+	ClothFloatDigits *out = context;
+	out->digits           = malloc(size);
+	if (!out->digits) clothRtError("unable to format float");
+	return out->digits;
+}
+
+static void copyDecimal (void *context, ClothFloatDigits value) {
+	ClothFloatDigits *out = context;
+	if (out->digits != value.digits) {
+		size_t size  = strlen(value.digits) + 1;
+		value.digits = memcpy(reserveDecimal(context, size), value.digits, size);
+	}
+	*out = value;
+}
+
+ClothFloatDigits clothFloatDecimal (const void *value, uint32_t width, char conversion, int precision) {
+	ClothFloatDigits result = { 0 };
+	clothFloatWriteDecimal(value, width, conversion, precision, (ClothFloatWriter){ copyDecimal, reserveDecimal }, &result);
 	return result;
 }
