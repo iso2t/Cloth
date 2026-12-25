@@ -69,6 +69,17 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
             m.ret(output(f, "text_substring_v2", text, [address, m.parameter(1), m.parameter(2)]));
         };
         when "string.to_chars" = m.ret(output(f, "text_chars_v2", m.descriptor(), [m.spill(text, m.parameter(0))]));
+        when "string.writer.reserve" = m.ret(output(f, "text_reserve", text, [m.parameter(0)]));
+        when "string.writer.scalar" = {
+            def target := m.spill(text, m.parameter(0));
+            m.ret(m.runtime("text_write_scalar", m.scalar(Scalar.Size), [target, m.parameter(1), m.parameter(2)]));
+        };
+        when "string.writer.part" = {
+            def target := m.spill(text, m.parameter(0));
+            def part := m.spill(text, m.parameter(2));
+            m.ret(m.runtime("text_write_part", m.scalar(Scalar.Size), [target, m.parameter(1), part]));
+        };
+        when "string.writer.finish" = m.ret(output(f, "text_finish", text, [m.spill(text, m.parameter(0))]));
         when "string.split" = {
             def source := m.spill(text, m.parameter(0));
             def separator := m.spill(text, m.parameter(1));

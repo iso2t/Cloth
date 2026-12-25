@@ -104,6 +104,21 @@ def seed_tokens(source):
     return tokens, words, close
 
 
+def seed_text_writer(source):
+    # Only the temporary bridge needs the old scalar-array binding. Leave
+    # the actual case mapping and replacement loops in the standard library.
+    return re.sub(r'    fn<string> reserveText\([^\n]*"string\.writer\.reserve";.*?'
+                  r'    typedef<struct> TextWriter \{.*?\n    \}', '''    fn<string> encodeChars(char[] scalars) = intrinsic "string.encode_chars";
+    typedef<struct> TextWriter {
+        char[] scalars;
+        pub fn<self> measure() = {[]};
+        pub mt appendChar(char scalar) { scalars.append(scalar); }
+        pub mt appendText(string part) { for (char scalar <- part.toChars()) scalars.append(scalar); }
+        pub mt reserve() { scalars = []; }
+        pub mt<string> finish() = encodeChars(scalars);
+    }''', source, flags=re.S)
+
+
 def seed_primitive_receivers(source):
     # Older drivers treat the first written argument as the receiver.
     # Qualify only calls to methods declared in the same primitive family.
@@ -340,10 +355,9 @@ def seed_project(project):
     api.write_text(source, encoding="utf-8")
 
 
-def seed_paths(project, stdlib):
+def seed_paths(library):
     # The older driver imports paths through std::files. Keep its original
     # single-call binding in the temporary library only.
-    library = shutil.copytree(stdlib, project / "stdlib")
     paths = library / "std/paths.co"
     source = paths.read_text(encoding="utf-8")
     source = re.sub(r"    final typedef<class> DirectorySearch \{[^{}]*\}\s*"
@@ -351,7 +365,6 @@ def seed_paths(project, stdlib):
                     '    fn<string[]?> readDirectory(string spelling) = intrinsic "io.path.read_directory";', source)
     source = source.replace("using std::memory;\n", "").replace("std::move(names)", "names")
     paths.write_text(source, encoding="utf-8")
-    return library
 
 
 def legacy_sources(project, library, legacy_matches):
@@ -448,8 +461,22 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
                             "fn<int[]> makeArray() = [42]; "
                             "pub fn replace() { int[] data = []; data = makeArray(); } "
                             "pub fn<char> upper(char ch) = ch.toUpperCase();")
-            supported = accepts(probe_source, "--kind", "library", "--module-name", "Probe", "--stdlib", stdlib,
-                                "--emit", "llvm-ir", "-o", ir)
+            def probe_driver(library):
+                return accepts(probe_source, "--kind", "library", "--module-name", "Probe", "--stdlib", library,
+                               "--emit", "llvm-ir", "-o", ir)
+
+            library = stdlib
+            supported = probe_driver(library)
+            if not supported:
+                # A driver can require explicit moves and still predate the
+                # writer bindings. Probe ownership again with just that change.
+                primitive = Path("std/primitive.co")
+                source = (stdlib / primitive).read_text(encoding="utf-8")
+                adapted = seed_text_writer(source)
+                if adapted != source:
+                    library = shutil.copytree(stdlib, project / "stdlib")
+                    (library / primitive).write_text(adapted, encoding="utf-8")
+                    supported = probe_driver(library)
             module = ir.read_bytes() if supported else b""
             required = (b'c"probe.co\\00"', b"@cloth_rt_object_cleanup(", b"@cloth_rt_object_field(", b"@cloth_rt_object_members(")
             # Previous seeds detached discarded instances instead of destroying them.
@@ -459,10 +486,13 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
             cell_exports = b"@cloth_heap_v1_" in module
             legacy = detaches or cell_exports or not all(marker in module for marker in required)
             copy_project = legacy or b"@cloth_private_v1_" not in module
-            directories = not legacy and accepts("using std::paths;", "--stdlib", stdlib)
-            if copy_project or not directories:
+            directories = not legacy and accepts("using std::paths;", "--stdlib", library)
+            if copy_project or not directories or library != stdlib:
                 print("Building a compatibility driver with the older seed", flush=True)
-                library = stdlib if directories else seed_paths(project, stdlib)
+                if not directories:
+                    if library == stdlib:
+                        library = shutil.copytree(stdlib, project / "stdlib")
+                    seed_paths(library)
                 if copy_project:
                     seed_project(project)
                 if legacy:

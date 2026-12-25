@@ -7,20 +7,20 @@
 #include <stdlib.h>
 #include <string.h>
 
-size_t decimalAllocations;
+size_t formatAllocations;
 
 static void parse (void *bits, uint32_t width, const char *text) {
-	decimalAllocations = 0;
+	formatAllocations = 0;
 	clothFloatParse(bits, width, text);
-	assert(!decimalAllocations);
+	assert(!formatAllocations);
 }
 
 static ClothText render (const void *bits, uint32_t width, const char *format) {
-	ClothText field    = { .data = (const unsigned char *)format, .length = format ? strlen(format) : 0 };
-	ClothText text     = { 0 };
-	decimalAllocations = 0;
+	ClothText field   = { .data = (const unsigned char *)format, .length = format ? strlen(format) : 0 };
+	ClothText text    = { 0 };
+	formatAllocations = 0;
 	clothRtTextFloatBits(&text, format ? &field : NULL, 0, NULL, bits, width);
-	assert(decimalAllocations == 1 && text.owner);
+	assert(formatAllocations == 1 && text.owner);
 	return text;
 }
 
@@ -30,7 +30,7 @@ static void expect (ClothText text, const char *expected) {
 }
 
 static void nested (void *context, ClothFloatDigits value) {
-	assert(!decimalAllocations && !strcmp(value.digits, "125"));
+	assert(!formatAllocations && !strcmp(value.digits, "125"));
 	expect(render(context, 128, "%+.1E"), "+1.2E+00");
 	assert(!strcmp(value.digits, "125"));
 }
@@ -39,11 +39,11 @@ int main (void) {
 	unsigned char bits[8192], again[8192];
 	parse(bits, 128, "1.25");
 	ClothText retained = render(bits, 128, NULL);
-	decimalAllocations = 0;
+	formatAllocations  = 0;
 	clothFloatWriteDecimal(bits, 128, 0, 0, (ClothFloatWriter){ .write = nested }, bits);
-	decimalAllocations     = 0;
+	formatAllocations      = 0;
 	ClothFloatDigits owned = clothFloatDecimal(bits, 128, 0, 0);
-	assert(decimalAllocations == 1);
+	assert(formatAllocations == 1);
 	for (int i = 0; i < 64; ++i) {
 		parse(bits, 128, "0.1");
 		expect(render(bits, 128, NULL), "0.1");
@@ -104,9 +104,9 @@ int main (void) {
 
 	ClothText field = { .data = (const unsigned char *)"%200.2f", .length = 7 };
 	ClothText native;
-	decimalAllocations = 0;
+	formatAllocations = 0;
 	clothRtFormatFloatField(&native, &field, 0, NULL, 1.25);
-	assert(decimalAllocations == 1 && native.length == 200 && !memcmp(native.data + 196, "1.25", 4));
+	assert(formatAllocations == 1 && native.length == 200 && !memcmp(native.data + 196, "1.25", 4));
 	clothTextRelease(&native);
 
 	// The intermediate power and shifted dividend can exceed the largest

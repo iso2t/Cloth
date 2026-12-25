@@ -6,8 +6,8 @@
 
 // Compile the conversion, text and array runtimes with the same counter.
 // This catches intermediate strings and array growth as well as word buffers.
-extern size_t decimalAllocations;
+extern size_t formatAllocations;
 
-#define malloc(size)         (++decimalAllocations, malloc(size))
-#define calloc(count, size)  (++decimalAllocations, calloc(count, size))
-#define realloc(block, size) (++decimalAllocations, realloc(block, size))
+#define malloc(size)         (++formatAllocations, malloc(size))
+#define calloc(count, size)  (++formatAllocations, calloc(count, size))
+#define realloc(block, size) (++formatAllocations, realloc(block, size))

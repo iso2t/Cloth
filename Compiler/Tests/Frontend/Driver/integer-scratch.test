@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{src} = %S/../../../Runtime/src
+# DEFINE: %{build} = %cc -std=c11 -O2 -I "%S/../../../ThirdParty/utf8proc" -DUTF8PROC_STATIC -include "%S/Inputs/format-allocations.h"
+# DEFINE: %{inputs} = "%S/Inputs/integer-scratch.c" "%{src}/text.c" "%{src}/array.c" %runtime -lm
+# RUN: %{build} %{inputs} -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+# RUN: %{build} -DCLOTH_FORCE_DECIMAL_FALLBACK %{inputs} -o "%t.fallback.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.fallback.exe"

@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// REQUIRES: clang
+
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %llvm_readobj --symbols "%t.o" | %filecheck "%s" --check-prefix=OBJECT \
+// RUN:   --implicit-check-not=cloth_rt_text_replace --implicit-check-not=cloth_rt_text_case \
+// RUN:   --implicit-check-not=cloth_rt_text_chars --implicit-check-not=cloth_rt_text_from_chars
+// OBJECT-DAG: cloth_rt_char_case
+// OBJECT-DAG: cloth_rt_text_write_scalar
+// OBJECT-DAG: cloth_rt_text_write_part
+// RUN: %cc -std=c11 -I "%S/../../../ThirdParty/utf8proc" -DUTF8PROC_STATIC \
+// RUN:   -include "%S/Inputs/format-allocations.h" "%S/../../../Runtime/src/text.c" "%S/../../../Runtime/src/array.c" \
+// RUN:   "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+
+interop<C> {
+    #include <stddef.h>
+    size_t formatAllocations;
+}
+
+fn<usize> allocations() = interop<C> {
+    size_t count = formatAllocations;
+    formatAllocations = 0;
+    return count;
+};
+
+pub fn<int> main() {
+    for (def i <- 0..64) {
+        string upper = "ı\0ɑ😀é".toUpperCase();
+        if (upper != "I\0Ɑ😀É" || allocations() != 1) return 1;
+        if ("Ⱥ\0K".toLowerCase() != "ⱥ\0k" || allocations() != 1) return 2;
+        if (upper.toUpperCase() != upper || "".toLowerCase() != "") return 3;
+        if (!" \t".isBlank() || " \0".isBlank() || allocations() != 0) return 4;
+
+        string view = upper.substring(1, 4);
+        string changed = view.replace("Ɑ😀", upper);
+        upper = "";
+        if (changed != "\0I\0Ɑ😀É" || view != "\0Ɑ😀" || allocations() != 1) return 5;
+        if (view.replace("", "é") != "é\0éⱭé😀é" || allocations() != 1) return 6;
+        if ("aaaaa".replace("aa", "😀\0") != "😀\0😀\0a" || allocations() != 1) return 7;
+        if ("aaaaa".replaceFirst("aa", "😀\0") != "😀\0aaa" || allocations() != 1) return 8;
+        if (view.replaceFirst("", "X") != "X\0Ɑ😀" || allocations() != 1) return 9;
+        if (view.replaceFirst(view, changed) != changed || view.replace("?", "") != view) return 10;
+        if ("aaaa".replace("aa", "") != "" || view.replace("Ɑ", "Ɑ") != view || allocations() != 0) return 11;
+        if ("😀É\0ɑ".toUpperCase() != "😀É\0Ɑ" || allocations() != 1) return 12;
+    }
+    return 0;
+}

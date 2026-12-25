@@ -472,14 +472,17 @@ fn<string> example(int when) = "x... { when _ = 1; }";
         typedef<intrinsic "primitive.string"> String {
             mt<bool> example() = contains("mapCase(true)");
         }"""
-        primitive.write_text(methods)
+        writer = (seed.PROJECT / "Stdlib/StandardLibrary/src/std/primitive.co").read_text(encoding="utf-8")
         for compiler, statuses, missing in (
                 (None, [1, 1], "syntax"), (previous, [1, 1], "syntax"), (previous, [1, 0], "syntax"),
                 (previous, [0, 0], "relative paths"), (previous, [0, 0], "locals"),
                 (previous, [0, 0], "fields"), (previous, [0, 0], "aggregates"),
                 (previous, [0, 0], "temporaries"), (previous, [0, 0], "value-only ABI"),
                 (previous, [0, 0], "private bindings"), (previous, [0, 1], "directory search"),
+                (previous, [1, 0, 0], "text writer"),
                 (previous, [0, 0], "array result transfer"), (previous, [0, 0], None)):
+            original = writer if missing == "text writer" else methods
+            primitive.write_text(original, encoding="utf-8")
             needs_bridge = missing is not None
             builds = []
 
@@ -491,7 +494,12 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                     self.assertEqual(args[args.index("--src") + 1].read_text(), "using std::paths;")
                 if code == 0 and "--emit" in args:
                     probe = args[args.index("--src") + 1]
-                    self.assertEqual(args[args.index("--stdlib") + 1], library)
+                    selected = args[args.index("--stdlib") + 1]
+                    if missing == "text writer":
+                        self.assertNotEqual(selected, library)
+                        self.assertNotIn('"string.writer.', (selected / "std/primitive.co").read_text(encoding="utf-8"))
+                    else:
+                        self.assertEqual(selected, library)
                     self.assertIn("using std::collections;", probe.read_text())
                     self.assertIn("ch.toUpperCase()", probe.read_text())
                     self.assertIn("Child? c", probe.read_text())
@@ -536,6 +544,14 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 self.assertEqual(kwargs["env"]["CLOTH_BOOTSTRAP_SOURCE_PREFIX"], str(project.parent) + os.sep)
                 self.assertEqual(kwargs["env"]["CLOTH_BOOTSTRAP_STDLIB_PREFIX"], str(sources) + os.sep)
                 if args[2] == "seed-driver":
+                    if missing == "text writer":
+                        self.assertEqual(project, seed.PROJECT)
+                        self.assertEqual((sources / "std/paths.co").read_text(encoding="utf-8"), owned_search)
+                        self.assertEqual((sources / "std/collections.co").read_text(), forwarding)
+                        adapted = (sources / "std/primitive.co").read_text(encoding="utf-8")
+                        self.assertIn('intrinsic "string.encode_chars"', adapted)
+                        self.assertEqual(adapted.split("pub typedef<intrinsic", 1)[1], writer.split("pub typedef<intrinsic", 1)[1])
+                        return str(bridge)
                     if missing == "array result transfer":
                         self.assertEqual(project, seed.PROJECT)
                         self.assertEqual(sources, library)
@@ -574,7 +590,7 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 self.assertEqual(project, seed.PROJECT)
                 self.assertEqual(sources, library)
                 self.assertEqual(fixture.read_text(), source)
-                self.assertEqual(primitive.read_text(), methods)
+                self.assertEqual(primitive.read_text(encoding="utf-8"), original)
                 self.assertEqual(collections.read_text(), forwarding)
                 self.assertEqual(paths.read_text(encoding="utf-8"), owned_search)
                 return str(driver)
@@ -588,7 +604,7 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 if needs_bridge:
                     self.assertEqual(builds[0][2], "seed-driver")
                     self.assertIn(compiler or seed.SEED / seed.COMPILER, builds[0])
-                    if missing not in ("array result transfer", "directory search"):
+                    if missing not in ("array result transfer", "directory search", "text writer"):
                         self.assertFalse(builds[0][builds[0].index("--manifest-path") + 1].exists())
                 self.assertNotIn("seed-driver", builds[-1])
                 self.assertIn(bridge if needs_bridge else compiler, builds[-1])

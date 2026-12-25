@@ -181,6 +181,26 @@ The `decimal allocation test
 allocations from the first call and round-trips the largest finite
 65,536-bit value.
 
+Integer formatting
+~~~~~~~~~~~~~~~~~~
+
+The `integer formatter <../../../Compiler/Runtime/src/text.c>`_ shares one
+conversion path across ``::str``, ``toStringRadix`` and integer fields in
+``std::format``. Each call copies the magnitude into a stack buffer sized
+from the integer width and radix. For bases 2, 4, 8, 16 and 32, the
+significant bit count gives the exact digit count. The formatter writes
+those digits directly into the result. For other bases the quotient
+shrinks at the front of the buffer as digits fill it from the back.
+
+At 65,536 bits the scratch buffer takes 8 KiB for power-of-two bases,
+21,846 bytes for decimal and at most 64 KiB for any supported radix.
+Signs, prefixes and padding go directly into the returned string, so
+field width and precision do not increase stack usage. The
+`integer allocation test
+<../../../Compiler/Tests/Frontend/Driver/integer-scratch.test>`_ checks
+one allocation per nonempty result and none for an empty field. It runs
+both the 19-digit and 9-digit decimal paths on hosts with 128-bit integers.
+
 Strings and arrays
 ~~~~~~~~~~~~~~~~~~
 
@@ -191,6 +211,44 @@ counts UTF-8 leading bytes up to the stored length, so an embedded zero
 counts as a character. See `string lowering
 <../../../Compiler/Backend/src/lowering/string_value.co>`_ and its `linked tests
 <../../../Compiler/Tests/Frontend/Driver/string-size.test>`_.
+
+The `text runtime <../../../Compiler/Runtime/src/text.c>`_ measures joins
+and UTF-8 encodings before writing into the result's storage.
+The encoder reserves three extra bytes because
+``utf8proc_encode_char`` needs four writable bytes even for a final ASCII
+character. Only the encoded bytes count toward the string length.
+
+The `standard library's string methods
+<../../../Compiler/Stdlib/StandardLibrary/src/std/primitive.co>`_ map case
+and choose non-overlapping matches in Cloth. A private writer runs the
+same loop twice for a changed result. The first pass counts UTF-8 bytes.
+The second encodes scalars and copies replacement strings directly into
+one allocation. Case conversion copies an unchanged prefix as a single
+slice and reuses the input if no scalar changes. ``replaceFirst`` joins
+two slices and the replacement through string interpolation.
+
+The `writer intrinsics
+<../../../Compiler/Backend/src/lowering/text_intrinsics.co>`_ carry the
+reservation in a string with an owner and no readable bytes. The runtime
+checks each append against the owner's next byte offset and capacity.
+Finishing requires a full reservation and seals it against further writes
+through any copy. The returned string retains that same owner. The
+`transformation test <../../../Compiler/Tests/Frontend/Driver/string-transformations.co>`_
+counts both string and array allocations in compiled Cloth code.
+
+Text fields count Unicode scalars for width and precision. Padding
+goes directly into the result. Plain literal segments and field
+specifiers retain slices of the pattern. A literal containing ``%%``
+needs its own storage to collapse the escapes. The `construction test
+<../../../Compiler/Tests/Frontend/Driver/text-construction.test>`_ checks
+allocation counts and releases the pattern before reading its parts.
+
+Console input grows the string's storage while the reader has exclusive
+access. It validates the bytes before returning a string and releases
+them on failure. Once a string can have views, its storage stays at a
+fixed address. The `string lifetime test
+<../../../Compiler/Tests/Frontend/Driver/string-lifetime.co>`_ keeps a
+slice of a resized line across 4,095 subsequent reads.
 
 A fixed array field has two LLVM representations. An SSA struct value
 holds the cells inline. A mutable struct slot uses the checked field
@@ -1013,10 +1071,9 @@ byte zero. The outermost Cloth call clears the cursor when it returns,
 so a native caller can reuse borrowed storage. See the
 `linked traversal test <../../../Compiler/Tests/Frontend/Driver/char-at-traversal.co>`_.
 
-The `Cloth string methods <../../../Compiler/Stdlib/StandardLibrary/src/std/primitive.co>`_
-implement trimming and replacement. Trimming finds the scalar bounds of a
-view. Replacement chooses non-overlapping matches and encodes the resulting
-scalars as UTF-8.
+Trimming finds the scalar bounds of a view. Case conversion and replacement
+use the same cursor to read the input sequentially on each pass.
+See `Strings and arrays`_ for how the library builds the result.
 
 The `file runtime <../../../Compiler/Runtime/src/files.c>`_ borrows a
 reusable buffer for each native path lookup. It copies the UTF-8 bytes

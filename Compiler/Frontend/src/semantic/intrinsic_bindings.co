@@ -49,6 +49,10 @@ fn<IntrinsicSpec> operation(string key) {
         when "string.substring" = {"primitive", "String", [size, size], [text]};
         when "string.to_chars" = {"primitive", "String", [], [CHAR_ARRAY]};
         when "string.split" = {"primitive", "String", [text], [STRING_ARRAY]};
+        when "string.writer.reserve" = {"primitive", "", [size], [text]};
+        when "string.writer.scalar" = {"primitive", "", [text, size, character], [size]};
+        when "string.writer.part" = {"primitive", "", [text, size, text], [size]};
+        when "string.writer.finish" = {"primitive", "", [text], [text]};
         when "string.encode_chars" = {"primitive", "", [CHAR_ARRAY], [text]};
         when "string.concat_parts" = {"primitive", "", [STRING_ARRAY], [text]};
 
@@ -143,6 +147,7 @@ fn<string> siteError(SymbolTable table, Symbol symbol, string key, IntrinsicSpec
     bool generic := unit.first(symbol.declaration, NodeKind.TypeParameter) != null;
     bool ownership := spec.module == "collections" && method;
     if (ownership && (symbol.visible || generic)) return "requires a private method with no method type parameters";
+    if (symbol.visible && key.startsWith("string.writer.")) return "requires a private function";
     bool optional := optionalParameter(table, symbol);
     if (primitive && (generic || optional)) return "requires a primitive member with required parameters and no method type parameters";
     if ((method && (!unit.modifier(owner.declaration, Keyword.KFinal) || (!ownership

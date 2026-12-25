@@ -60,6 +60,10 @@
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.text" --src "%t.text/client.co" 2> "%t.text/error"
 # RUN: %filecheck "%s" --check-prefix=INDEX-TYPE --input-file "%t.text/error"
 # INDEX-TYPE: [C3136] Error: Invalid compiler binding 'string.char_at': expected parameters (usize) and results (char)
+# RUN: echo 'namespace std { pub fn<string> reserve(usize n) = intrinsic "string.writer.reserve"; }' > "%t.text/std/primitive.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.text" --src "%t.text/client.co" 2> "%t.text/error"
+# RUN: %filecheck "%s" --check-prefix=PRIVATE-WRITER --input-file "%t.text/error"
+# PRIVATE-WRITER: [C3136] Error: Invalid compiler binding 'string.writer.reserve': requires a private function
 
 # RUN: mkdir -p "%t/regular" "%t/library/std"
 # RUN: cat %stdlib/std/numeric.co > "%t/library/std/numeric.co"

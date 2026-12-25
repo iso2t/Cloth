@@ -22,19 +22,21 @@ static void checkReleased (void) {
 	}
 }
 
-static void *countTextAllocation (size_t bytes) {
+static void *countTextAllocation (void *pointer, size_t bytes) {
 	if (!registered) {
 		if (atexit(checkReleased)) abort();
 		registered = 1;
 	}
-	if (bytes > 1024 - liveBytes) {
+	TextAllocation *previous = pointer ? (TextAllocation *)pointer - 1 : NULL;
+	const size_t    oldBytes = previous ? previous->bytes : 0;
+	if (bytes > 1024 - (liveBytes - oldBytes)) {
 		fputs("discarded lines still own text storage\n", stderr);
 		_Exit(4);
 	}
-	TextAllocation *allocation = malloc(sizeof(*allocation) + bytes);
+	TextAllocation *allocation = realloc(previous, sizeof(*allocation) + bytes);
 	if (!allocation) return NULL;
 	allocation->bytes = bytes;
-	liveBytes += bytes;
+	liveBytes         = liveBytes - oldBytes + bytes;
 	return allocation + 1;
 }
 
@@ -48,5 +50,6 @@ static void freeTextAllocation (void *pointer) {
 	free(allocation);
 }
 
-#define malloc countTextAllocation
-#define free   freeTextAllocation
+#define malloc(bytes)           countTextAllocation(NULL, bytes)
+#define realloc(pointer, bytes) countTextAllocation(pointer, bytes)
+#define free                    freeTextAllocation

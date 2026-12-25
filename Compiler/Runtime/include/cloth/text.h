@@ -52,6 +52,12 @@ typedef enum CLOTH_C_NAME(text_end) { ClothStart = 1, ClothEnd = 2, ClothBoth = 
 
 CLOTH_RT_API(uint8_t, clothRtDecodeUtf8, decode_utf8, ClothText *result, const ClothArray *bytes);
 CLOTH_RT_API(void, clothRtTextJoin, text_join, ClothText *result, const ClothText *parts, size_t count);
+// Private std::String writer. An empty target measures bytes. A reservation
+// exposes no bytes until finish publishes the fully initialized result.
+CLOTH_RT_API(void, clothRtTextReserve, text_reserve, ClothText *out, size_t capacity);
+CLOTH_RT_API(size_t, clothRtTextWriteScalar, text_write_scalar, const ClothText *target, size_t offset, int32_t scalar);
+CLOTH_RT_API(size_t, clothRtTextWritePart, text_write_part, const ClothText *target, size_t offset, const ClothText *part);
+CLOTH_RT_API(void, clothRtTextFinish, text_finish, ClothText *out, const ClothText *target);
 CLOTH_RT_API(void, clothRtFormatParts, format_parts, ClothArray *out, const ClothText *pattern, size_t count);
 CLOTH_RT_API(void, clothRtFormatTextField, format_text_field, ClothText *out, const ClothText *spec, const ClothText *value);
 CLOTH_RT_API(void, clothRtFormatCharField, format_char_field, ClothText *out, const ClothText *spec, size_t index, const ClothText *type, int32_t scalar);
