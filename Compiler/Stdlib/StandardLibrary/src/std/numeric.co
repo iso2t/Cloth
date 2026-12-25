@@ -47,7 +47,7 @@ namespace std {
         pub mt<usize> leadingZeros() = intrinsic "integer.leading_zeros";
         pub mt<usize> trailingZeros() = intrinsic "integer.trailing_zeros";
         pub mt<string> toStringRadix(int radix) = intrinsic "integer.to_string_radix";
-        pub operator ::str() -> string = toStringRadix(10);
+        pub operator ::str() -> string = intrinsic "integer.format";
     }
 
     pub typedef<intrinsic "primitive.float"> Float : Number {

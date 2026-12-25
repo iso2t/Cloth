@@ -473,6 +473,10 @@ fn<string> example(int when) = "x... { when _ = 1; }";
             mt<bool> example() = contains("mapCase(true)");
         }"""
         writer = (seed.PROJECT / "Stdlib/StandardLibrary/src/std/primitive.co").read_text(encoding="utf-8")
+        bindings = {"numeric": "integer.format", "strings": "text.utf8.encode", "files": "io.file.read_text"}
+        for module in bindings:
+            path = Path("std") / f"{module}.co"
+            (library / path).write_bytes((seed.PROJECT / "Stdlib/StandardLibrary/src" / path).read_bytes())
         for compiler, statuses, missing in (
                 (None, [1, 1], "syntax"), (previous, [1, 1], "syntax"), (previous, [1, 0], "syntax"),
                 (previous, [0, 0], "relative paths"), (previous, [0, 0], "locals"),
@@ -550,7 +554,12 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                         self.assertEqual((sources / "std/collections.co").read_text(), forwarding)
                         adapted = (sources / "std/primitive.co").read_text(encoding="utf-8")
                         self.assertIn('intrinsic "string.encode_chars"', adapted)
-                        self.assertEqual(adapted.split("pub typedef<intrinsic", 1)[1], writer.split("pub typedef<intrinsic", 1)[1])
+                        self.assertIn('split(separator::str)', adapted)
+                        self.assertEqual(adapted.split("pub mt<self> replace(", 1)[1], writer.split("pub mt<self> replace(", 1)[1])
+                        for module, binding in bindings.items():
+                            path = Path("std") / f"{module}.co"
+                            self.assertNotIn(binding, (sources / path).read_text(encoding="utf-8"))
+                            self.assertIn(binding, (library / path).read_text(encoding="utf-8"))
                         return str(bridge)
                     if missing == "array result transfer":
                         self.assertEqual(project, seed.PROJECT)

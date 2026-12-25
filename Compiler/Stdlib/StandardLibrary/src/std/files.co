@@ -2,7 +2,6 @@
 
 using std::system: exit;
 using std::paths;
-using std::strings;
 
 namespace std {
     pub typedef<enum> FileMode { pub { Read, Write; } }
@@ -35,12 +34,12 @@ namespace std {
             return read(usize::max);
         }
 
+        mt<string?, FileError?> readText(usize maxBytes) = intrinsic "io.file.read_text";
         pub mt<string> readString(usize maxBytes) {
-            unsigned int<8>[]? bytes, std::FileError? error = read(maxBytes);
-            if(error != null || bytes == null) std::exit(1, "Could not read file");
-            string? __prog = std::decodeUtf8(bytes);
-            if (__prog == null) std::exit(1, "Could not decode file as UTF-8");
-            return __prog;
+            string? text, FileError? error = readText(maxBytes);
+            if (error != null) std::exit(1, "Could not read file");
+            if (text == null) std::exit(1, "Could not decode file as UTF-8");
+            return text;
         }
 
         pub mt<string> readString() {

@@ -107,6 +107,7 @@ def seed_tokens(source):
 def seed_text_writer(source):
     # Only the temporary bridge needs the old scalar-array binding. Leave
     # the actual case mapping and replacement loops in the standard library.
+    source = source.replace('= intrinsic "string.split_char";', '= split(separator::str);')
     return re.sub(r'    fn<string> reserveText\([^\n]*"string\.writer\.reserve";.*?'
                   r'    typedef<struct> TextWriter \{.*?\n    \}', '''    fn<string> encodeChars(char[] scalars) = intrinsic "string.encode_chars";
     typedef<struct> TextWriter {
@@ -117,6 +118,50 @@ def seed_text_writer(source):
         pub mt reserve() { scalars = []; }
         pub mt<string> finish() = encodeChars(scalars);
     }''', source, flags=re.S)
+
+
+def seed_text_bindings(library):
+    # Keep these fallbacks local to the temporary driver. Both compared
+    # stages import the real bindings and use the newly built runtime.
+    replacements = {
+        "numeric": ('= intrinsic "integer.format";', '= toStringRadix(10);'),
+        "files": ('= intrinsic "io.file.read_text";', '''{
+            unsigned int<8>[]? bytes, FileError? error = read(maxBytes);
+            if (bytes == null) return null, error;
+            return std::decodeUtf8(bytes), error;
+        }'''),
+        "strings": ('= intrinsic "text.utf8.encode";', '''{
+        unsigned int<8>[] bytes = [];
+        bytes.reserve(text::size);
+        for (def i <- 0..text::size) {
+            unsigned int n := text.charAt(i).toInt() -> unsigned int;
+            if (n < 128) {
+                bytes.append(n -> unsigned int<8>);
+                continue;
+            }
+            if (n < 2048) bytes.append((192 + n / 64) -> unsigned int<8>);
+            else {
+                if (n < 65536) bytes.append((224 + n / 4096) -> unsigned int<8>);
+                else {
+                    bytes.append((240 + n / 262144) -> unsigned int<8>);
+                    bytes.append((128 + n / 4096 % 64) -> unsigned int<8>);
+                }
+                bytes.append((128 + n / 64 % 64) -> unsigned int<8>);
+            }
+            bytes.append((128 + n % 64) -> unsigned int<8>);
+        }
+        return bytes;
+    }'''),
+    }
+    for module, (binding, body) in replacements.items():
+        path = library / "std" / f"{module}.co"
+        if not path.is_file():
+            continue
+        source = path.read_text(encoding="utf-8")
+        if binding in source:
+            if module == "files":
+                source = 'using std::strings;\n' + source
+            path.write_text(source.replace(binding, body), encoding="utf-8")
 
 
 def seed_primitive_receivers(source):
@@ -476,6 +521,7 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
                 if adapted != source:
                     library = shutil.copytree(stdlib, project / "stdlib")
                     (library / primitive).write_text(adapted, encoding="utf-8")
+                    seed_text_bindings(library)
                     supported = probe_driver(library)
             module = ir.read_bytes() if supported else b""
             required = (b'c"probe.co\\00"', b"@cloth_rt_object_cleanup(", b"@cloth_rt_object_field(", b"@cloth_rt_object_members(")

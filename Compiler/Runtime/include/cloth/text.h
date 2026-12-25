@@ -51,6 +51,7 @@ typedef enum CLOTH_C_NAME(text_end) { ClothStart = 1, ClothEnd = 2, ClothBoth = 
 #define CLOTH_BOTH            ClothBoth
 
 CLOTH_RT_API(uint8_t, clothRtDecodeUtf8, decode_utf8, ClothText *result, const ClothArray *bytes);
+CLOTH_RT_API(void, clothRtEncodeUtf8, encode_utf8, ClothArray *out, const ClothText *value);
 CLOTH_RT_API(void, clothRtTextJoin, text_join, ClothText *result, const ClothText *parts, size_t count);
 // Private std::String writer. An empty target measures bytes. A reservation
 // exposes no bytes until finish publishes the fully initialized result.
@@ -59,6 +60,20 @@ CLOTH_RT_API(size_t, clothRtTextWriteScalar, text_write_scalar, const ClothText 
 CLOTH_RT_API(size_t, clothRtTextWritePart, text_write_part, const ClothText *target, size_t offset, const ClothText *part);
 CLOTH_RT_API(void, clothRtTextFinish, text_finish, ClothText *out, const ClothText *target);
 CLOTH_RT_API(void, clothRtFormatParts, format_parts, ClothArray *out, const ClothText *pattern, size_t count);
+// Generated code owns this unpublished output as a byte array until finish
+// transfers its allocation to a string. Field slices borrow the pattern.
+CLOTH_RT_API(void, clothRtFormatCheck, format_check, const ClothText *pattern, size_t count);
+CLOTH_RT_API(uint8_t, clothRtFormatNext, format_next, ClothText *spec, ClothArray *buffer, const ClothText *pattern, size_t *offset);
+CLOTH_RT_API(void, clothRtFormatAppend, format_append, ClothArray *buffer, const ClothText *value);
+CLOTH_RT_API(void, clothRtFormatFinish, format_finish, ClothText *out, ClothArray *buffer);
+CLOTH_RT_API(void, clothRtAppendTextField, append_text_field, ClothArray *buffer, const ClothText *field, const ClothText *value);
+CLOTH_RT_API(void, clothRtAppendInteger, append_integer, ClothArray *buffer, const ClothText *field, size_t index, const ClothText *type,
+             const unsigned char *bits, uint32_t width, uint8_t isSigned);
+CLOTH_RT_API(void, clothRtAppendChar, append_char, ClothArray *buffer, const ClothText *field, size_t index, const ClothText *type, int32_t scalar);
+CLOTH_RT_API(void, clothRtAppendFloat, append_float, ClothArray *buffer, const ClothText *field, size_t index, const ClothText *type, double value,
+             uint32_t width);
+CLOTH_RT_API(void, clothRtAppendFloatBits, append_float_bits, ClothArray *buffer, const ClothText *field, size_t index, const ClothText *type, const void *bits,
+             uint32_t width);
 CLOTH_RT_API(void, clothRtFormatTextField, format_text_field, ClothText *out, const ClothText *spec, const ClothText *value);
 CLOTH_RT_API(void, clothRtFormatCharField, format_char_field, ClothText *out, const ClothText *spec, size_t index, const ClothText *type, int32_t scalar);
 CLOTH_RT_API(void, clothRtFormatIntegerField, format_integer_field, ClothText *out, const ClothText *spec, size_t index, const ClothText *type,
@@ -87,6 +102,7 @@ CLOTH_RT_API(void, clothRtTextAffix, text_affix, ClothText *out, const ClothText
 CLOTH_RT_API(void, clothRtTextTrim, text_trim, ClothText *out, const ClothText *value, int32_t ends);
 CLOTH_RT_API(void, clothRtTextChars, text_chars, ClothArray *out, const ClothText *value);
 CLOTH_RT_API(void, clothRtTextSplit, text_split, ClothArray *out, const ClothText *value, const ClothText *separator);
+CLOTH_RT_API(void, clothRtTextSplitChar, text_split_char, ClothArray *out, const ClothText *value, int32_t separator);
 // When there is no match, the result shares the input's storage.
 CLOTH_RT_API(void, clothRtTextReplace, text_replace, ClothText *out, const ClothText *value, const ClothText *search, const ClothText *replacement,
              uint8_t first);
@@ -102,6 +118,8 @@ CLOTH_RT_API(uint8_t, clothRtPathReadDirectory, path_read_directory, ClothArray 
 CLOTH_RT_API(int32_t, clothRtFileOpen, file_open, uint64_t handle, const ClothText *path);
 CLOTH_RT_API(int32_t, clothRtFileOpenWrite, file_open_write, uint64_t handle, const ClothText *path);
 CLOTH_RT_API(int32_t, clothRtFileRead, file_read, uint64_t handle, size_t limit, ClothArray *bytes);
+// A successful byte read can still end inside a UTF-8 sequence.
+CLOTH_RT_API(int32_t, clothRtFileReadText, file_read_text, uint64_t handle, size_t limit, ClothText *out, uint8_t *valid);
 CLOTH_RT_API(int32_t, clothRtFileWrite, file_write, uint64_t handle, const ClothArray *bytes);
 CLOTH_RT_API(int32_t, clothRtFileSeek, file_seek, uint64_t handle, int64_t byteOffset);
 CLOTH_RT_API(int32_t, clothRtFileClose, file_close, uint64_t handle);

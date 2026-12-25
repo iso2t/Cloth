@@ -4,6 +4,7 @@
 // See Documentation/language/objects/States.rst
 // See Documentation/compiler/internals/Backend.rst
 
+#include "runtime_internal.h"
 #include <cloth/array.h>
 #include <cloth/object.h>
 #include <runtime.h>
@@ -70,6 +71,7 @@ struct ObjectSlot {
 	uint8_t              state; // enum Lifetime
 	uint8_t              temporary;
 	uint8_t              cleaning;
+	uint8_t              resourceTag;
 	size_t               references;
 	size_t               position;
 	uint64_t             owner;
@@ -187,12 +189,24 @@ static struct ObjectSlot *lookup (const uint64_t handle, const int access) {
 	return slot;
 }
 
-void clothRtObjectResource (const uint64_t handle, const ClothResourceOperation operation, void *argument, const ClothDispose dispose) {
+static struct ObjectSlot *lockResource (uint64_t handle, ClothDispose dispose) {
 	lockRegistry();
 	struct ObjectSlot *slot = lookup(handle, 0);
 	if (slot->resource && slot->disposeResource != dispose) failLocked("incompatible class resource");
 	slot->disposeResource = dispose;
+	return slot;
+}
+
+void clothRtObjectResource (const uint64_t handle, const ClothResourceOperation operation, void *argument, const ClothDispose dispose) {
+	struct ObjectSlot *slot = lockResource(handle, dispose);
 	operation(&slot->resource, argument);
+	unlockRegistry();
+}
+
+void clothTaggedResource (uint64_t handle, ClothTaggedOperation operation, void *argument, ClothDispose dispose) {
+	struct ObjectSlot *slot = lockResource(handle, dispose);
+	operation(&slot->resource, &slot->resourceTag, argument);
+	if (!slot->resource) slot->resourceTag = 0;
 	unlockRegistry();
 }
 

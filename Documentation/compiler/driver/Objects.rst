@@ -26,12 +26,13 @@ number of arguments.
 
    pub fn<isize> main(string[] args) = args::size -> isize;
 
-Arguments are UTF-8 strings. On Windows the runtime reads the wide
-command line. On Linux it validates the supplied bytes. Invalid input
-produces a runtime error before Cloth enters ``main``. Link a program
-that takes arguments with ``Compiler/Runtime/src/arguments.c``,
-``Compiler/Runtime/src/array.c``, and ``Compiler/Runtime/src/errors.c``. On MinGW add
-``-lshell32``. See the `linked argument examples
+Arguments are UTF-8 strings. On Windows the runtime converts the wide
+command line into owned strings. On Linux it validates and borrows the
+process argument bytes. A retained string stays readable after the
+runtime releases the argument array. Invalid input produces a runtime
+error before Cloth enters ``main``. Link programs that take arguments
+with the runtime library described in `Runtime dependencies`_. On MinGW
+add ``-lshell32``. See the `linked argument examples
 <../../../Compiler/Tests/Frontend/Driver/entry-arguments.test>`_.
 
 A ``void`` entry returns status zero. An ``isize`` or signed ``int``

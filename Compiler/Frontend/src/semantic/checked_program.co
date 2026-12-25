@@ -102,10 +102,11 @@ pub typedef<struct> CallTarget {
     pub usize? collection;
 }
 
-// Mixed format calls retain source evaluation order, including a named
-// pattern written after the values. Only reachable fields need renderers.
+// Keep source order even for a named pattern written after the values.
+// A stored array uses a single renderer for all of its elements.
 pub typedef<struct> FormatCall |pattern < operands::size, renderers::size < operands::size| {
     pub usize context, pub NodeId site, pub NodeId[] operands, pub usize pattern, pub usize[] renderers;
+    pub bool spread;
 }
 
 typedef<struct> StateContracts { pub usize host, pub usize[] methods; }

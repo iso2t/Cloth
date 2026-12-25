@@ -233,15 +233,15 @@ under the selected standard library root. The methods and formatters
 declared by these bindings are available on numeric receivers without
 an import. In a type annotation, ``self`` includes the receiver's exact
 width and integer signedness. In ``smaller``, ``self < other`` compares the
-receiver with the argument. In ``::str``, ``toStringRadix(10)`` formats
-the receiver in base 10.
+receiver with the argument. The ``::str`` provider uses the same base-10
+conversion as ``toStringRadix(10)``.
 
 .. code-block:: text
 
    pub typedef<intrinsic "primitive.integer"> Integer : Number {
        pub mt<self> smaller(self other) = if (self < other) self else other;
        pub mt<string> toStringRadix(int radix) = intrinsic "integer.to_string_radix";
-       pub operator ::str() -> string = toStringRadix(10);
+       pub operator ::str() -> string = intrinsic "integer.format";
    }
 
 ``Float`` binds ``"primitive.float"`` at every floating-point width.

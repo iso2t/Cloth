@@ -43,7 +43,7 @@ pub fn<int> main(string[] args) {
     if (allocations() != 0) return 7;
     def file := File::new(child);
     if (file.open() != null || file.close() != null) return 8;
-    // Only the stream record needs a separate allocation.
-    if (allocations() != 1) return 9;
+    // The file handle and mode both live in the owner's registry slot.
+    if (allocations() != 0) return 9;
     return 0;
 }

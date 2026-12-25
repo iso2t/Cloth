@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: CallTarget, Consumption, FormatCall, Keyword, LocalReference, MemberMove, NodeId, NodeKind, ResolvedType, STRING_ARRAY,
+using Frontend: CallTarget, Consumption, FormatCall, Keyword, LocalReference, MemberMove, NodeId, NodeKind, ResolvedType,
                 SymbolKind, directFunction, isEquality;
 using class_objects: createObject, objectData, stateTag;
 using lowering.object_value: directSelf, handleOf, moveMember;
@@ -11,7 +11,7 @@ using lowering.expressions: expression;
 using lowering.invariants: constructed;
 using lowering.function: FunctionLowering;
 using lowering.struct_receiver: checkReceiver, memberReceiver;
-using lowering.string_value: joinText, output;
+using lowering.text_format: renderFormat;
 using lowering.system_exit: diagnosticSite, reportExit;
 using native_module: exported;
 using value_types: Scalar, StoragePlace, ValueRef;
@@ -76,16 +76,7 @@ fn<bool> reachesCall(FunctionLowering f, NodeId id, CallTarget target) {
     return true;
 }
 
-fn<ValueRef> part(FunctionLowering f, ValueRef data, usize index) {
-    def m := f.module;
-    def text := m.textType();
-    return m.loadBuffer(text, m.cell(text, data, word(f, index), true));
-}
-
-// The runtime splits the pattern
-// only after every operand has completed, in the order it was written.
 fn<ValueRef> formatCall(FunctionLowering f, FormatCall pack) {
-    def m := f.module;
     def program := f.owner.program;
     ResolvedType text := {Keyword.KString.spelling, 0};
     ValueRef pattern = {0, 0};
@@ -93,24 +84,17 @@ fn<ValueRef> formatCall(FunctionLowering f, FormatCall pack) {
     for (def i <- 0..pack.operands::size) {
         def operand := pack.operands[i];
         return expression(f, operand) |!program.expression(f.context, operand).fallsThrough|;
-        def type := if (i == pack.pattern) text else program.signature(pack.renderers[values::size]).parameters[2].type;
-        def value := snapshot(f, operand, type, f.lowerAs(operand, type));
+        def type := if (i == pack.pattern) text else if (pack.spread) f.typeOf(operand)
+                    else program.signature(pack.renderers[values::size]).parameters[2].type;
+        def input := f.lowerAs(operand, type);
+        return {0, 0} |!f.active()|;
+        // A later pattern expression can mutate an array supplied first.
+        def value := if (pack.spread && i != pack.pattern && i > pack.pattern) input else snapshot(f, operand, type, input);
         return {0, 0} |!f.active()|;
         if (i == pack.pattern) pattern = value;
         else values.append(value);
     }
-    def parsed := output(f, "format_parts", m.descriptor(), [m.spill(m.textType(), pattern), word(f, values::size)]);
-    def parts := f.adoptValue(pack.site, {STRING_ARRAY, 0}, parsed);
-    def data := m.extract(parts, 0);
-    m.extract(parts, 1);
-    ValueRef[] rendered = [part(f, data, 0)];
-    for (def i <- 0..values::size) {
-        def helper := f.owner.declare(pack.renderers[i]);
-        def field := m.invoke(helper, [part(f, data, 2 * i + 1), word(f, i + 1), values[i]]);
-        rendered.append(f.adoptValue(pack.site, text, field));
-        rendered.append(part(f, data, 2 * i + 2));
-    }
-    return joinText(f, pack.site, rendered);
+    return renderFormat(f, pack, pattern, values);
 }
 
 fn guardSite(FunctionLowering f, NodeId id) {

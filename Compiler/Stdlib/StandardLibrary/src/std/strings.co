@@ -45,32 +45,6 @@ namespace std {
         return -value;
     }
 
-    fn<unsigned int<8>> continuationByte(unsigned int value) = (0x80 + value % 0x40) -> unsigned int<8>;
-
-    pub fn<unsigned int<8>[]> encodeUtf8(string text) {
-        unsigned int<8>[] bytes = [];
-        usize count := text::size;
-        bytes.reserve(count);
-        for (def i <- 0..count) {
-            (text.charAt(i).toInt() -> unsigned int)... scalar {
-                when < 0x80 = bytes.append(scalar -> unsigned int<8>);
-                when < 0x800 = {
-                    bytes.append((0xC0 + scalar / 0x40) -> unsigned int<8>);
-                    bytes.append(continuationByte(scalar));
-                };
-                when < 0x10000 = {
-                    bytes.append((0xE0 + scalar / 0x1000) -> unsigned int<8>);
-                    bytes.append(continuationByte(scalar / 0x40));
-                    bytes.append(continuationByte(scalar));
-                };
-                when _ = {
-                    bytes.append((0xF0 + scalar / 0x40000) -> unsigned int<8>);
-                    bytes.append(continuationByte(scalar / 0x1000));
-                    bytes.append(continuationByte(scalar / 0x40));
-                    bytes.append(continuationByte(scalar));
-                };
-            }
-        }
-        return bytes;
-    }
+    // Strings already contain UTF-8. Copy once into independent mutable storage.
+    pub fn<unsigned int<8>[]> encodeUtf8(string text) = intrinsic "text.utf8.encode";
 }

@@ -236,12 +236,31 @@ through any copy. The returned string retains that same owner. The
 `transformation test <../../../Compiler/Tests/Frontend/Driver/string-transformations.co>`_
 counts both string and array allocations in compiled Cloth code.
 
-Text fields count Unicode scalars for width and precision. Padding
-goes directly into the result. Plain literal segments and field
-specifiers retain slices of the pattern. A literal containing ``%%``
-needs its own storage to collapse the escapes. The `construction test
-<../../../Compiler/Tests/Frontend/Driver/text-construction.test>`_ checks
-allocation counts and releases the pattern before reading its parts.
+``split`` counts non-overlapping matches, reserves the result array and
+retains views into the original string. A character separator needs at
+most four bytes on the stack. ``encodeUtf8`` copies the stored bytes once
+into an independent mutable array.
+
+For a checked ``FormatCall``, `format lowering
+<../../../Compiler/Backend/src/lowering/text_format.co>`_ evaluates the
+arguments in source order and validates the pattern before rendering.
+A private byte array holds the growing result, including room for the
+string owner. The writer copies literals, collapses ``%%`` and writes
+numeric fields into that storage. Text width and precision count Unicode
+scalars. A custom ``::str`` runs once per field. Its result stays live
+through the append. Finishing transfers the allocation to the returned
+string and clears the array so its cleanup cannot free the result.
+
+Array interpolation uses the same writer. Built-in numeric and character
+formatters can read the original array. A custom formatter can modify
+later elements through an alias, so lowering takes a snapshot first.
+The `compiled output checks
+<../../../Compiler/Tests/Frontend/Driver/runtime-output.co>`_ count
+allocations for formatting, printing, splitting and encoding. The
+ordinary variadic library implementation still uses retained pattern
+slices and a final join. The `construction test
+<../../../Compiler/Tests/Frontend/Driver/text-construction.test>`_
+releases the pattern before reading those slices.
 
 Console input grows the string's storage while the reader has exclusive
 access. It validates the bytes before returning a string and releases
@@ -1082,8 +1101,17 @@ and paths larger than the buffer use separate storage. The runtime
 releases the name as soon as the native call returns.
 
 Each file stream or directory search belongs to its owner's object
-registry slot. For files, lowering maps runtime status codes to the
-checked enum cases by name, so the library can reorder its cases.
+registry slot. A file's slot also stores its read or write mode. Lowering
+maps runtime status codes to the checked enum cases by name, so the
+library can reorder its cases.
+
+``File.readString`` reads into unpublished string storage. The remaining
+size of a regular file gives an initial capacity hint capped at 8 MiB.
+The reader respects the byte limit and probes for more input before
+growing, including on pipes. It checks UTF-8 before publishing the
+string and discards partial storage on a read or decoding failure.
+The library reports those two errors separately.
+
 For ``Path.entries()``, a private ``DirectorySearch`` owns the handle.
 If reading a name fails, the runtime discards the partial array and
 scope cleanup closes the search. After a successful read the library
@@ -1101,8 +1129,10 @@ checked receiver determines the signedness of integer operations and the
 floating-point format in the specialized body. Numeric library intrinsics
 lower to bit counting, radix conversion, floating-point absolute value,
 floating-point formatting, and runtime error reporting. Printing calls the
-selected formatter inside the imported Cloth console function. Its write
-intrinsic passes a string descriptor to ``cloth_rt_text_write_v2`` for standard
+selected formatter inside the imported Cloth console function.
+``println`` writes the newline separately so it can use the original
+string. Its write intrinsic passes a string descriptor to
+``cloth_rt_text_write_v2`` for standard
 output or ``cloth_rt_text_write_error_v2`` for standard error. An integer division
 with a variable divisor needs a failure path for zero. The runtime writes
 the diagnostic and terminates the process. The `runtime dependencies

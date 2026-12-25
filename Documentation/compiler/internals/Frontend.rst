@@ -360,5 +360,16 @@ range operations read.
 `std/console.co <../../../Compiler/Stdlib/StandardLibrary/src/std/console.co>`_.
 Calls to the imported functions use ordinary lexical lookup. The checker diagnoses an
 unprintable argument at the call site and specializes the generic body
-with the inferred payload type. The console module binds its two I/O
-intrinsics to the runtime's UTF-8 write and prompted line-read operations.
+with the inferred payload type. The console module binds its I/O
+intrinsics to the runtime's UTF-8 writes and prompted line reads.
+
+The `format checker <../../../Compiler/Frontend/src/semantic/format.co>`_
+recognizes the standard library's ``format`` declaration and its private
+renderer together. For mixed fields and inferred primitive arguments,
+it records a ``FormatCall`` with operands in source order, the pattern's
+position and the specialized renderers. A stored array supplies a single
+renderer for its elements. The checker validates constant patterns and
+known lengths. The `backend writer <Backend.rst#strings-and-arrays>`_
+checks the runtime pattern and length before rendering. Explicit type
+arguments and homogeneous aggregate values keep the ordinary variadic
+call rules for conversion and ownership.

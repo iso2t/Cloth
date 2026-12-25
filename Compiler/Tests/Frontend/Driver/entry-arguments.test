@@ -6,6 +6,8 @@
 # RUN: %cloth --kind executable --src "%S/Inputs/nullable-entry-arguments.co" --emit object -o "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %python "%S/Inputs/entry_arguments.py" "%t.exe" nullable
+# RUN: %cc -std=c11 "%S/Inputs/argument-lifetime.c" %runtime -lm -o "%t.args.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.args.exe" retained
 
 # A narrow signed result is sign extended. A wider one contributes its low 32 bits.
 # RUN: echo "pub fn<int<7>> main() = -2;" > "%t.co"

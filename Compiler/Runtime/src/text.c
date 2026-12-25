@@ -3,6 +3,7 @@
 // See Documentation/language/expressions/Builtins.rst
 // See Documentation/compiler/internals/Backend.rst
 
+#include "runtime_internal.h"
 #include <cloth/array.h>
 #include <cloth/float.h>
 #include <cloth/format_spec.h>
@@ -19,6 +20,9 @@
 #ifdef _WIN32
 #	include <fcntl.h>
 #	include <io.h>
+#	include <windows.h>
+#	include <stringapiset.h>
+#	include <winnls.h>
 #endif
 
 struct TextStorage {
@@ -139,6 +143,58 @@ uint8_t clothRtDecodeUtf8 (ClothText *result, const ClothArray *bytes) {
 	return 1;
 }
 
+void clothRtEncodeUtf8 (ClothArray *out, const ClothText *value) {
+	clothRtArrayAssign(out, value->data, value->length, 1, 1);
+}
+
+bool clothReadText (FILE *stream, size_t limit, size_t hint, ClothText *out, uint8_t *valid) {
+	struct TextStorage *storage = NULL;
+	size_t              length = 0, capacity = 0;
+	while (length < limit) {
+		// Probe before growing. An empty read and EOF exactly at capacity
+		// should never require another allocation.
+		int first = fgetc(stream);
+		if (first == EOF) break;
+		if (length == maxTextLength) clothRtError("text exceeds addressable memory");
+		capacity = !capacity ? (hint ? hint : 8192) : capacity > maxTextLength / 2 ? maxTextLength : capacity * 2;
+		if (capacity > limit) capacity = limit;
+		storage                 = reserveText(storage, capacity);
+		storage->data[length++] = (unsigned char)first;
+		size_t wanted           = capacity - length;
+		if (wanted) length += fread(storage->data + length, 1, wanted, stream);
+		if (length < capacity) break;
+	}
+	if (limit && ferror(stream)) {
+		free(storage);
+		return false;
+	}
+	ClothText text = storage ? ownText(storage, length) : (ClothText){ 0 };
+	*valid         = validUtf8(text);
+	if (*valid)
+		*out = text;
+	else
+		clothTextRelease(&text);
+	return true;
+}
+
+#ifdef _WIN32
+bool clothArgumentText (ClothText *out, const wchar_t *source) {
+	const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, source, -1, NULL, 0, NULL, NULL);
+	if (!bytes) return false;
+	if (bytes == 1) {
+		*out = (ClothText){ 0 };
+		return true;
+	}
+	struct TextStorage *storage = reserveText(NULL, (size_t)bytes);
+	if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, source, -1, (char *)storage->data, bytes, NULL, NULL) != bytes) {
+		free(storage);
+		return false;
+	}
+	*out = ownText(storage, (size_t)bytes - 1);
+	return true;
+}
+#endif
+
 void clothRtTextJoin (ClothText *result, const ClothText *parts, const size_t count) {
 	if (count > (size_t)PTRDIFF_MAX / sizeof(*parts)) clothRtArrayCapacityOverflow();
 	size_t length = 0;
@@ -150,44 +206,103 @@ void clothRtTextJoin (ClothText *result, const ClothText *parts, const size_t co
 	*result = text;
 }
 
+// While building a result the compiler owns a private byte descriptor.
+// Its allocation already includes the string header. On early return array
+// cleanup frees it, and normal completion moves it into the immutable text.
+static unsigned char *extendText (ClothArray *buffer, size_t length, size_t extra) {
+	const size_t end    = textLength(buffer->length, length);
+	const size_t needed = textLength(end, extra);
+	if (needed > buffer->capacity) {
+		size_t capacity = buffer->capacity ? buffer->capacity : 64;
+		if (capacity < needed && capacity <= maxTextLength / 2) capacity *= 2;
+		if (capacity < needed) capacity = needed;
+		struct TextStorage *storage = reserveText(buffer->owner, capacity);
+		buffer->owner               = storage;
+		buffer->data                = storage->data;
+		buffer->capacity            = capacity;
+	}
+	unsigned char *start = buffer->data ? buffer->data + buffer->length : NULL;
+	buffer->length       = end;
+	return start;
+}
+
+void clothRtFormatAppend (ClothArray *buffer, const ClothText *value) {
+	if (value->length) memcpy(extendText(buffer, value->length, 0), value->data, value->length);
+}
+
+void clothRtFormatFinish (ClothText *out, ClothArray *buffer) {
+	*out    = buffer->owner ? ownText(buffer->owner, buffer->length) : (ClothText){ 0 };
+	*buffer = (ClothArray){ 0 };
+}
+
+// Scalar formatting can target a standalone result or a span of a larger
+// result. Extra bytes allow for snprintf's terminator and UTF-8 encoding.
+struct FieldTarget {
+	ClothText  *single;
+	ClothArray *buffer;
+};
+
+static unsigned char *fieldBytes (struct FieldTarget target, size_t length, size_t extra) {
+	if (target.buffer) return extendText(target.buffer, length, extra);
+	unsigned char *data   = allocateText(target.single, textLength(length, extra));
+	target.single->length = length;
+	return data;
+}
+
 static void appendFormatPart (ClothArray *parts, ClothText part) {
 	clothRtArrayAppend(parts, &part, sizeof(part), _Alignof(ClothText));
 }
 
-static ClothText formatLiteral (ClothText literal, size_t escapes) {
-	if (!escapes) return clothTextRetain(literal);
-	ClothText      text;
-	unsigned char *next = allocateText(&text, literal.length - escapes);
+static void copyLiteral (unsigned char *next, ClothText literal) {
 	for (size_t i = 0; i < literal.length; ++i) {
 		*next++ = literal.data[i];
 		// Every percent in this validated literal starts a %% pair.
 		if (literal.data[i] == '%') ++i;
 	}
-	return text;
 }
 
-void clothRtFormatParts (ClothArray *out, const ClothText *pattern, size_t count) {
-	// Each field consumes at least two bytes and adds two descriptors.
-	if (!out->length && count <= pattern->length / 2) clothRtArrayReserve(out, 2 * count + 1, sizeof(ClothText), _Alignof(ClothText));
-	size_t start = 0, fields = 0, escapes = 0;
-	for (size_t i = 0; i < pattern->length;) {
-		if (pattern->data[i++] != '%') continue;
-		const size_t    percent = i - 1;
+// Scan through escaped percents to the next field. An empty spec marks
+// the trailing literal. Validate the entire pattern before calling ::str.
+static ClothText nextField (ClothText pattern, size_t *offset, ClothText *literal, size_t *escapes) {
+	const size_t start = *offset;
+	*escapes           = 0;
+	while (*offset < pattern.length) {
+		const size_t percent = (*offset)++;
+		if (pattern.data[percent] != '%') continue;
 		ClothFormatSpec spec;
-		const char     *error = clothReadFormatSpec((const char *)pattern->data, pattern->length, &i, &spec);
+		const char     *error = clothReadFormatSpec((const char *)pattern.data, pattern.length, offset, &spec);
 		if (error) {
 			char message[128];
 			snprintf(message, sizeof(message), "format at byte %zu: %s", percent, error);
 			clothRtError(message);
 		}
 		if (spec.conversion == '%') {
-			++escapes;
+			++*escapes;
 			continue;
 		}
-		appendFormatPart(out, formatLiteral(slice(*pattern, start, percent), escapes));
-		appendFormatPart(out, clothTextRetain(slice(*pattern, percent, i)));
-		start   = i;
-		escapes = 0;
+		*literal = slice(pattern, start, percent);
+		return slice(pattern, percent, *offset);
+	}
+	*literal = slice(pattern, start, *offset);
+	return (ClothText){ 0 };
+}
+
+static void parsePattern (ClothArray *parts, const ClothText *pattern, size_t count) {
+	size_t offset = 0, fields = 0;
+	for (;;) {
+		ClothText literal;
+		size_t    escapes;
+		ClothText field = nextField(*pattern, &offset, &literal, &escapes);
+		if (parts) {
+			ClothText text;
+			if (escapes)
+				copyLiteral(allocateText(&text, literal.length - escapes), literal);
+			else
+				text = clothTextRetain(literal);
+			appendFormatPart(parts, text);
+			if (field.length) appendFormatPart(parts, clothTextRetain(field));
+		}
+		if (!field.length) break;
 		++fields;
 	}
 	if (fields != count) {
@@ -195,7 +310,27 @@ void clothRtFormatParts (ClothArray *out, const ClothText *pattern, size_t count
 		snprintf(message, sizeof(message), "format requires %zu argument%s, received %zu", fields, fields == 1 ? "" : "s", count);
 		clothRtError(message);
 	}
-	appendFormatPart(out, formatLiteral(slice(*pattern, start, pattern->length), escapes));
+}
+
+void clothRtFormatParts (ClothArray *out, const ClothText *pattern, size_t count) {
+	if (!out->length && count <= pattern->length / 2) clothRtArrayReserve(out, 2 * count + 1, sizeof(ClothText), _Alignof(ClothText));
+	parsePattern(out, pattern, count);
+}
+
+void clothRtFormatCheck (const ClothText *pattern, size_t count) {
+	parsePattern(NULL, pattern, count);
+}
+
+uint8_t clothRtFormatNext (ClothText *spec, ClothArray *buffer, const ClothText *pattern, size_t *offset) {
+	ClothText literal;
+	size_t    escapes;
+	if (*offset > pattern->length) clothRtError("invalid format offset");
+	*spec = nextField(*pattern, offset, &literal, &escapes);
+	if (escapes)
+		copyLiteral(extendText(buffer, literal.length - escapes, 0), literal);
+	else
+		clothRtFormatAppend(buffer, &literal);
+	return spec->length && spec->data[spec->length - 1] == 's';
 }
 
 void clothRtFormatTypeError (const ClothText *spec, size_t index, const ClothText *type) {
@@ -289,7 +424,7 @@ void clothRtTextFinish (ClothText *out, const ClothText *target) {
 	*out         = clothTextRetain((ClothText){ .data = writer->data, .length = writer->capacity, .owner = &writer->owner });
 }
 
-void clothRtFormatTextField (ClothText *out, const ClothText *field, const ClothText *value) {
+static void formatTextField (struct FieldTarget out, const ClothText *field, const ClothText *value) {
 	const ClothFormatSpec spec = fieldSpec(field);
 	size_t                end = 0, scalars = 0;
 	while (end < value->length && (spec.precision < 0 || scalars < (size_t)spec.precision)) {
@@ -297,32 +432,55 @@ void clothRtFormatTextField (ClothText *out, const ClothText *field, const Cloth
 		++scalars;
 	}
 	if (scalars >= (size_t)spec.width) {
-		*out = clothTextRetain(slice(*value, 0, end));
+		ClothText part = slice(*value, 0, end);
+		if (out.buffer)
+			clothRtFormatAppend(out.buffer, &part);
+		else
+			*out.single = clothTextRetain(part);
 		return;
 	}
 	const size_t         padding = (size_t)spec.width - scalars;
 	const bool           left    = spec.flags & ClothLeft;
 	const unsigned char *source  = value->data;
-	unsigned char       *data    = allocateText(out, textLength(end, padding));
+	unsigned char       *data    = fieldBytes(out, textLength(end, padding), 0);
 	memset(data + (left ? end : 0), ' ', padding);
 	if (end) memcpy(data + (left ? 0 : padding), source, end);
 }
 
-void clothRtFormatCharField (ClothText *out, const ClothText *field, size_t index, const ClothText *type, int32_t scalar) {
-	const ClothFormatSpec spec = fieldSpec(field);
+void clothRtFormatTextField (ClothText *out, const ClothText *field, const ClothText *value) {
+	formatTextField((struct FieldTarget){ .single = out }, field, value);
+}
+
+void clothRtAppendTextField (ClothArray *buffer, const ClothText *field, const ClothText *value) {
+	if (field->length == 2)
+		clothRtFormatAppend(buffer, value);
+	else
+		formatTextField((struct FieldTarget){ .buffer = buffer }, field, value);
+}
+
+static void formatCharField (struct FieldTarget out, const ClothText *field, size_t index, const ClothText *type, int32_t scalar) {
+	const ClothFormatSpec spec = field ? fieldSpec(field) : (ClothFormatSpec){ .conversion = 'c' };
 	if (spec.conversion != 'c') clothRtFormatTypeError(field, index, type);
 	const size_t width = encodedWidth(scalar);
 	if (width && !utf8proc_codepoint_valid(scalar)) clothRtError("invalid string index");
 	const size_t   scalars = width ? 1 : 0;
 	const size_t   padding = (size_t)spec.width > scalars ? (size_t)spec.width - scalars : 0;
 	const bool     left    = spec.flags & ClothLeft;
-	unsigned char *data    = allocateEncoded(out, textLength(width, padding));
+	unsigned char *data    = fieldBytes(out, textLength(width, padding), width ? 3 : 0);
 	if (width) utf8proc_encode_char(scalar, data + (left ? 0 : padding));
 	if (padding) memset(data + (left ? width : 0), ' ', padding);
 }
 
+void clothRtFormatCharField (ClothText *out, const ClothText *field, size_t index, const ClothText *type, int32_t scalar) {
+	formatCharField((struct FieldTarget){ .single = out }, field, index, type, scalar);
+}
+
+void clothRtAppendChar (ClothArray *buffer, const ClothText *field, size_t index, const ClothText *type, int32_t scalar) {
+	formatCharField((struct FieldTarget){ .buffer = buffer }, field, index, type, scalar);
+}
+
 // Write the sign, base prefix and padding once. The caller fills the digit span.
-static unsigned char *reserveIntegerText (ClothText *out, ClothFormatSpec field, bool negative, bool zero, size_t n) {
+static unsigned char *reserveIntegerText (struct FieldTarget out, ClothFormatSpec field, bool negative, bool zero, size_t n) {
 	const char    c     = field.conversion;
 	size_t        zeros = field.precision > 0 && (size_t)field.precision > n ? (size_t)field.precision - n : 0;
 	unsigned char prefix[3];
@@ -342,16 +500,13 @@ static unsigned char *reserveIntegerText (ClothText *out, ClothFormatSpec field,
 	}
 	const size_t used   = prefixSize + zeros + n;
 	const size_t length = (size_t)field.width > used ? (size_t)field.width : used;
-	if (!length) {
-		*out = (ClothText){ 0 };
-		return NULL;
-	}
+	if (!length) return fieldBytes(out, 0, 0);
 	size_t spaces = length - used;
 	if ((field.flags & ClothZero) && !(field.flags & ClothLeft) && field.precision < 0) {
 		zeros += spaces;
 		spaces = 0;
 	}
-	unsigned char *data = allocateText(out, length);
+	unsigned char *data = fieldBytes(out, length, 0);
 	const size_t   left = field.flags & ClothLeft ? 0 : spaces;
 	if (spaces) memset(data + (left ? 0 : used), ' ', spaces);
 	if (prefixSize) memcpy(data + left, prefix, prefixSize);
@@ -359,7 +514,7 @@ static unsigned char *reserveIntegerText (ClothText *out, ClothFormatSpec field,
 	return data + left + prefixSize + zeros;
 }
 
-void clothRtFormatFloatField (ClothText *out, const ClothText *field, size_t index, const ClothText *type, double value) {
+static void formatFloatField (struct FieldTarget out, const ClothText *field, size_t index, const ClothText *type, double value) {
 	const ClothFormatSpec spec = fieldSpec(field);
 	if (!clothFormatFloat(spec.conversion)) clothRtFormatTypeError(field, index, type);
 	char   format[12] = "%";
@@ -377,19 +532,33 @@ void clothRtFormatFloatField (ClothText *out, const ClothText *field, size_t ind
 	const int length = snprintf(local, sizeof(local), format, width, spec.precision, value);
 	if (length < 0) clothRtError("formatted float exceeds addressable text");
 	if ((size_t)length < sizeof(local)) {
-		*out = copyBytes((const unsigned char *)local, (size_t)length);
+		memcpy(fieldBytes(out, (size_t)length, 0), local, (size_t)length);
 		return;
 	}
-	char *buffer = (char *)allocateText(out, (size_t)length + 1);
+	char *buffer = (char *)fieldBytes(out, (size_t)length, 1);
 	if (snprintf(buffer, (size_t)length + 1, format, width, spec.precision, value) != length) clothRtError("unable to format float");
-	out->length = (size_t)length;
+}
+
+void clothRtFormatFloatField (ClothText *out, const ClothText *field, size_t index, const ClothText *type, double value) {
+	formatFloatField((struct FieldTarget){ .single = out }, field, index, type, value);
+}
+
+void clothRtAppendFloat (ClothArray *buffer, const ClothText *field, size_t index, const ClothText *type, double value, uint32_t width) {
+	if (field) {
+		formatFloatField((struct FieldTarget){ .buffer = buffer }, field, index, type, value);
+		return;
+	}
+	char   local[32];
+	size_t length = clothRtFormatFloat(local, value, (int32_t)width);
+	memcpy(extendText(buffer, length, 0), local, length);
 }
 
 struct FloatOutput {
-	ClothText      *out;
-	ClothFormatSpec spec;
-	bool            upper;
-	unsigned char  *expanded;
+	struct FieldTarget out;
+	size_t             reserved;
+	ClothFormatSpec    spec;
+	bool               upper;
+	unsigned char     *expanded;
 };
 
 static char *reserveDecimalText (void *context, size_t capacity) {
@@ -405,7 +574,8 @@ static char *reserveDecimalText (void *context, size_t capacity) {
 		size += 32;
 	}
 	if (size < (size_t)output->spec.width) size = (size_t)output->spec.width;
-	output->expanded = allocateText(output->out, size);
+	output->reserved = size;
+	output->expanded = fieldBytes(output->out, size, 0);
 	return (char *)output->expanded;
 }
 
@@ -433,10 +603,13 @@ static void writeDecimal (void *context, ClothFloatDigits x) {
 	size_t         size  = (size_t)length + pad;
 	unsigned char *data  = output->expanded;
 	if (data) {
-		if (size > output->out->length) clothRtError("formatted float exceeds addressable text");
-		output->out->length = size;
+		if (size > output->reserved) clothRtError("formatted float exceeds addressable text");
+		if (output->out.buffer)
+			output->out.buffer->length -= output->reserved - size;
+		else
+			output->out.single->length = size;
 	} else
-		data = allocateText(output->out, size);
+		data = fieldBytes(output->out, size, 0);
 	size_t         left  = spec.flags & ClothLeft ? 0 : pad;
 	unsigned char *bytes = data + left + (sign != 0);
 	if (x.special) {
@@ -468,7 +641,7 @@ static void writeDecimal (void *context, ClothFloatDigits x) {
 }
 
 // Passing no field selects the normal ::str conversion.
-void clothRtTextFloatBits (ClothText *out, const ClothText *field, size_t index, const ClothText *type, const void *bits, uint32_t width) {
+static void formatFloatBits (struct FieldTarget out, const ClothText *field, size_t index, const ClothText *type, const void *bits, uint32_t width) {
 	struct FloatOutput output = { .out = out };
 	if (field) {
 		output.spec = fieldSpec(field);
@@ -478,6 +651,14 @@ void clothRtTextFloatBits (ClothText *out, const ClothText *field, size_t index,
 	output.upper = output.spec.conversion >= 'A' && output.spec.conversion <= 'Z';
 	if (output.upper) output.spec.conversion += 'a' - 'A';
 	clothFloatWriteDecimal(bits, width, output.spec.conversion, output.spec.precision, (ClothFloatWriter){ writeDecimal, reserveDecimalText }, &output);
+}
+
+void clothRtTextFloatBits (ClothText *out, const ClothText *field, size_t index, const ClothText *type, const void *bits, uint32_t width) {
+	formatFloatBits((struct FieldTarget){ .single = out }, field, index, type, bits, width);
+}
+
+void clothRtAppendFloatBits (ClothArray *buffer, const ClothText *field, size_t index, const ClothText *type, const void *bits, uint32_t width) {
+	formatFloatBits((struct FieldTarget){ .buffer = buffer }, field, index, type, bits, width);
 }
 
 static void writeText (FILE *stream, const ClothText *value, const uint8_t newline) {
@@ -595,7 +776,7 @@ static size_t radixDigits (unsigned char *scratch, size_t pos, size_t used, unsi
 	return pos;
 }
 
-static void formatInteger (ClothText *out, const unsigned char *bits, uint32_t width, bool isSigned, unsigned radix, ClothFormatSpec field) {
+static void formatInteger (struct FieldTarget out, const unsigned char *bits, uint32_t width, bool isSigned, unsigned radix, ClothFormatSpec field) {
 	if (!width || width > 65536) clothRtError("invalid numeric width");
 	// Each digit carries at least floor(log2(radix)) bits. Powers of two
 	// need only the magnitude because their exact digit count is known.
@@ -643,16 +824,26 @@ static void formatInteger (ClothText *out, const unsigned char *bits, uint32_t w
 
 void clothRtTextInteger (ClothText *out, const unsigned char *bits, const uint32_t width, const uint8_t isSigned, const int32_t radix) {
 	if (radix < 2 || radix > 36) clothRtError("integer radix must be between 2 and 36");
-	formatInteger(out, bits, width, isSigned, (unsigned)radix, (ClothFormatSpec){ .precision = -1 });
+	formatInteger((struct FieldTarget){ .single = out }, bits, width, isSigned, (unsigned)radix, (ClothFormatSpec){ .precision = -1 });
 }
 
-void clothRtFormatIntegerField (ClothText *out, const ClothText *spec, size_t index, const ClothText *type, const unsigned char *bits, uint32_t width,
+static void formatIntegerField (struct FieldTarget out, const ClothText *spec, size_t index, const ClothText *type, const unsigned char *bits, uint32_t width,
                                 uint8_t isSigned) {
-	const ClothFormatSpec field = fieldSpec(spec);
+	const ClothFormatSpec field = spec ? fieldSpec(spec) : (ClothFormatSpec){ .conversion = 'i', .precision = -1 };
 	const char            c     = field.conversion;
 	if (!clothFormatInteger(c) || (c == 'u' && isSigned)) clothRtFormatTypeError(spec, index, type);
 	const unsigned radix = c == 'b' ? 2 : c == 'o' ? 8 : c == 'x' || c == 'X' ? 16 : 10;
 	formatInteger(out, bits, width, isSigned, radix, field);
+}
+
+void clothRtFormatIntegerField (ClothText *out, const ClothText *spec, size_t index, const ClothText *type, const unsigned char *bits, uint32_t width,
+                                uint8_t isSigned) {
+	formatIntegerField((struct FieldTarget){ .single = out }, spec, index, type, bits, width, isSigned);
+}
+
+void clothRtAppendInteger (ClothArray *buffer, const ClothText *spec, size_t index, const ClothText *type, const unsigned char *bits, uint32_t width,
+                           uint8_t isSigned) {
+	formatIntegerField((struct FieldTarget){ .buffer = buffer }, spec, index, type, bits, width, isSigned);
 }
 
 void clothRtTextFloat (ClothText *out, const double value, const int32_t width) {
@@ -834,12 +1025,17 @@ void clothRtTextChars (ClothArray *out, const ClothText *value) {
 	}
 }
 
-void clothRtTextSplit (ClothArray *out, const ClothText *value, const ClothText *separator) {
+// Use identical match boundaries for sizing and for retaining the slices.
+static size_t splitText (ClothArray *out, const ClothText *value, const ClothText *separator) {
+	size_t count = 1;
 	size_t start = 0;
 	for (size_t i = 0;;) {
 		if (matches(*value, i, *separator)) {
-			const ClothText part = clothTextRetain(slice(*value, start, i));
-			clothRtArrayAppend(out, &part, sizeof(part), _Alignof(ClothText));
+			if (out) {
+				const ClothText part = clothTextRetain(slice(*value, start, i));
+				clothRtArrayAppend(out, &part, sizeof(part), _Alignof(ClothText));
+			}
+			++count;
 			start = i + separator->length;
 			if (separator->length) {
 				i = start;
@@ -849,8 +1045,25 @@ void clothRtTextSplit (ClothArray *out, const ClothText *value, const ClothText 
 		if (i == value->length) break;
 		i = advance(*value, i);
 	}
-	const ClothText part = clothTextRetain(slice(*value, start, value->length));
-	clothRtArrayAppend(out, &part, sizeof(part), _Alignof(ClothText));
+	if (out) {
+		const ClothText part = clothTextRetain(slice(*value, start, value->length));
+		clothRtArrayAppend(out, &part, sizeof(part), _Alignof(ClothText));
+	}
+	return count;
+}
+
+void clothRtTextSplit (ClothArray *out, const ClothText *value, const ClothText *separator) {
+	const size_t count = splitText(NULL, value, separator);
+	if (count > SIZE_MAX - out->length) clothRtArrayCapacityOverflow();
+	clothRtArrayReserve(out, out->length + count, sizeof(ClothText), _Alignof(ClothText));
+	splitText(out, value, separator);
+}
+
+void clothRtTextSplitChar (ClothArray *out, const ClothText *value, int32_t separator) {
+	unsigned char bytes[4];
+	if (!utf8proc_codepoint_valid(separator)) clothRtError("invalid Unicode scalar");
+	ClothText text = { .data = bytes, .length = (size_t)utf8proc_encode_char(separator, bytes) };
+	clothRtTextSplit(out, value, &text);
 }
 
 // Measure and emit with the same traversal. Empty searches also match

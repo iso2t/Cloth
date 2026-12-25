@@ -60,7 +60,7 @@ namespace std {
         pub mt<self> substring(usize start, usize end) = intrinsic "string.substring";
         pub mt<char[]> toChars() = intrinsic "string.to_chars";
         pub mt<string[]> split(string separator) = intrinsic "string.split";
-        pub mt<string[]> split(char separator) = split(separator::str);
+        pub mt<string[]> split(char separator) = intrinsic "string.split_char";
 
         pub mt<self> replace(string search, string replacement) {
             if (self == search) return replacement;

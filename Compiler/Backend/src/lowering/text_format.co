@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: Keyword, NodeId, NodeKind, Operator, ResolvedType, STRING_ARRAY, SymbolKind;
+using Frontend: FormatCall, Keyword, NodeId, NodeKind, Operator, ResolvedType, BYTE_ARRAY, SymbolKind;
 using lowering.aggregate_storage: allocateLocal, readSlot;
-using lowering.array_cells: initializeCell;
 using lowering.array_storage: snapshot, word;
 using class_objects: objectData;
 using lowering.enum_value: enumName;
@@ -14,23 +13,130 @@ using lowering.string_value: joinText, output;
 using lowering.struct_receiver: memberReceiver, pack, checkReceiver;
 using value_types: Scalar, ValueRef;
 
-fn appendPart(FunctionLowering f, NodeId site, ValueRef parts, ValueRef value) {
+fn appendText(FunctionLowering f, ValueRef buffer, ValueRef value) {
     def m := f.module;
-    def cell := m.allocate(m.textType());
-    initializeCell(f, site, {Keyword.KString.spelling, 0}, cell, value);
-    m.arrayCall("append", [parts, cell], m.textType());
+    m.runtime("format_append", m.scalar(Scalar.Void), [buffer, m.spill(m.textType(), value)]);
 }
 
-// Collect the brackets, separators and recursively formatted elements in
-// an owned array. Release each element's temporaries inside the loop.
-fn<ValueRef> formatArray(FunctionLowering f, NodeId site, ResolvedType type, ValueRef input) {
+fn<ValueRef> finishText(FunctionLowering f, NodeId site, ValueRef buffer) {
+    return f.adoptValue(site, {Keyword.KString.spelling, 0}, output(f, "format_finish", f.module.textType(), [buffer]));
+}
+
+// A null spec selects the primitive's ordinary ::str spelling. Explicit
+// fields also carry their source type and position for runtime diagnostics.
+fn appendScalar(FunctionLowering f, NodeId site, ValueRef buffer, ResolvedType type, ValueRef value, ValueRef spec, ValueRef index) {
     def m := f.module;
-    def value := snapshot(f, site, type, input);
+    def name := m.spill(m.textType(), m.textLiteral(type.spelling()));
+    def voidType := m.scalar(Scalar.Void);
+    if (type.name == Keyword.KCharacter) {
+        m.runtime("append_char", voidType, [buffer, spec, index, name, value]);
+        return;
+    }
+    def width := m.constant(m.integer(), type.width(f.owner.program.sizeBits) -> int<64>);
+    if (type.integer()) {
+        def source := m.spill(f.owner.valueType(f.context, site, type), value);
+        def sign := m.constant(m.integer(8), if (type.unsignedInteger()) 0 else 1);
+        m.runtime("append_integer", voidType, [buffer, spec, index, name, source, width, sign]);
+    } else if (type.softwareFloat()) {
+        def source := m.spill(m.integer(type.width(0)), value);
+        m.runtime("append_float_bits", voidType, [buffer, spec, index, name, source, width]);
+    } else {
+        def wide := m.numericCast(value, m.floating(64), true);
+        m.runtime("append_float", voidType, [buffer, spec, index, name, wide, width]);
+    }
+}
+
+typedef<struct> PatternWriter {
+    pub ValueRef buffer, pub ValueRef pattern, pub ValueRef cursor, pub ValueRef spec;
+
+    pub fn<self> start(FunctionLowering f, ValueRef buffer, ValueRef pattern, ValueRef count) {
+        def m := f.module;
+        def source := m.spill(m.textType(), pattern);
+        def offset := m.spill(m.scalar(Scalar.Size), word(f, 0));
+        m.runtime("format_check", m.scalar(Scalar.Void), [source, count]);
+        return {buffer, source, offset, m.allocate(m.textType())};
+    }
+
+    // Emit the preceding literal, including escaped percent signs. The
+    // last call emits the tail after the final field.
+    pub mt<ValueRef> next(FunctionLowering f) {
+        return f.module.runtime("format_next", f.module.integer(8), [spec, buffer, pattern, cursor]);
+    }
+
+    pub mt field(FunctionLowering f, NodeId site, usize renderer, ValueRef index, ValueRef value) {
+        def m := f.module;
+        def isText := m.compare(Operator.ONotEqual, next(f), m.constant(m.integer(8), 0), false);
+        def original := m.load(spec);
+        def type := f.owner.program.signature(renderer).parameters[2].type;
+        def done := m.block("format.next");
+        if (type.numeric() || type.name == Keyword.KCharacter) {
+            def render := m.block("format.string");
+            def scalar := m.block("format.scalar");
+            // An intrinsic provider can emit a bare %s directly. Text
+            // precision and alignment apply after the ordinary conversion.
+            ValueRef useProvider = isText;
+            ValueRef field = spec;
+            if (builtinScalar(f, type)) {
+                def bare := m.compare(Operator.OEqual, m.extract(original, 1), word(f, 2), false);
+                useProvider = m.select(bare, m.initial(m.integer(1)), isText);
+                field = m.select(isText, m.initial(m.pointer()), spec);
+            }
+            m.branch(useProvider, render, scalar);
+            m.position(scalar);
+            appendScalar(f, site, buffer, type, value, field, index);
+            m.jump(done);
+            m.position(render);
+        }
+        // Invoke a user provider once. Its result only has to survive the append.
+        def scope := f.mark();
+        def helper := f.owner.declare(renderer);
+        // Keep mismatched fields intact for the helper's type diagnostic.
+        def conversion := m.select(isText, m.textLiteral("%s"), original);
+        def result := m.invoke(helper, [conversion, index, value]);
+        def text := f.adoptValue(site, {Keyword.KString.spelling, 0}, result);
+        m.runtime("append_text_field", m.scalar(Scalar.Void), [buffer, spec, m.spill(m.textType(), text)]);
+        f.cleanup(scope);
+        m.jump(done);
+        m.position(done);
+    }
+}
+
+pub fn<ValueRef> renderFormat(FunctionLowering f, FormatCall pack, ValueRef pattern, final ValueRef[] values) {
+    if (pack.spread) {
+        def array := pack.operands[1 - pack.pattern];
+        return formatArray(f, pack.site, f.typeOf(array), values[0], pattern, pack.renderers[0]);
+    }
+    def buffer := f.ownArray(pack.site, {BYTE_ARRAY, 0}, true);
+    def writer := PatternWriter::start(f, buffer, pattern, word(f, values::size));
+    for (def i <- 0..values::size) writer.field(f, pack.site, pack.renderers[i], word(f, i + 1), values[i]);
+    writer.next(f);
+    return finishText(f, pack.site, buffer);
+}
+
+fn<bool> builtinScalar(FunctionLowering f, ResolvedType type) {
+    if (!type.numeric() && type.name != Keyword.KCharacter) return false;
+    def program := f.owner.program;
+    def owner := program.primitiveOwner(type);
+    if (owner == 0) return false;
+    def provider := program.table.member(owner, "str", SymbolKind.Operator);
+    return provider != 0 && program.signature(provider).intrinsic == |("char.format", "integer.format", "float.format");
+}
+
+// A scalar intrinsic cannot change its source array. Preserve a snapshot
+// across user-defined providers, which may mutate the original through aliases.
+fn<ValueRef> formatArray(FunctionLowering f, NodeId site, ResolvedType type, ValueRef input,
+                         ValueRef? pattern ?: null, usize renderer ?: 0) {
+    def m := f.module;
     def dynamic := type.dynamicArray();
+    def element := if (dynamic) type.element().openArray() else type.element();
+    bool direct := builtinScalar(f, element);
+    def value := if (direct) input else snapshot(f, site, type, input);
     def data := if (dynamic) m.extract(value, 0) else m.spill(f.owner.valueType(f.context, site, type), value);
     def length := if (dynamic) m.extract(value, 1) else word(f, type.length() ?: 0);
-    def parts := f.ownArray(site, {STRING_ARRAY, 0}, true);
-    appendPart(f, site, parts, m.textLiteral("["));
+    def buffer := f.ownArray(site, {BYTE_ARRAY, 0}, true);
+    PatternWriter? writer = null;
+    if (pattern == null) appendText(f, buffer, m.textLiteral("["));
+    else writer = PatternWriter::start(f, buffer, pattern, length);
     def test := m.block("format.index");
     def body := m.block("format.element");
     def done := m.block("format.end");
@@ -41,25 +147,28 @@ fn<ValueRef> formatArray(FunctionLowering f, NodeId site, ResolvedType type, Val
     m.branch(m.compare(Operator.OLess, index, length, false), body, done);
     m.position(body);
     def scope := f.mark();
-    def separator := m.textLiteral(", ");
-    def first := m.compare(Operator.OEqual, index, word(f, 0), false);
-    appendPart(f, site, parts, m.select(first, m.initial(m.textType()), separator));
-    def element := if (dynamic) type.element().openArray() else type.element();
+    if (writer == null) {
+        def first := m.compare(Operator.OEqual, index, word(f, 0), false);
+        appendText(f, buffer, m.select(first, m.initial(m.textType()), m.textLiteral(", ")));
+    }
     def storage := if (dynamic) f.owner.slotType(f.context, site, element) else f.owner.valueType(f.context, site, element);
     def address := m.cell(storage, data, index, true);
     def item := if (dynamic) readSlot(f, site, element, address) else m.loadBuffer(storage, address);
-    def text := formatValue(f, site, element, item);
-    return {0, 0} |!f.active()|;
-    appendPart(f, site, parts, text);
-    f.cleanup(scope);
     def step := m.binary(Operator.OPlus, index, word(f, 1), false);
+    if (writer != null) writer.field(f, site, renderer, step, item);
+    else if (direct) appendScalar(f, site, buffer, element, item, m.initial(m.pointer()), index);
+    else {
+        def text := formatValue(f, site, element, item);
+        return {0, 0} |!f.active()|;
+        appendText(f, buffer, text);
+    }
+    f.cleanup(scope);
     m.incoming(index, step, m.current());
     m.jump(test);
     m.position(done);
-    appendPart(f, site, parts, m.textLiteral("]"));
-    def buffer := m.load(parts);
-    def result := output(f, "text_join_v2", m.textType(), [m.extract(buffer, 0), m.extract(buffer, 1)]);
-    return f.adoptValue(site, {Keyword.KString.spelling, 0}, result);
+    if (writer != null) writer.next(f);
+    else appendText(f, buffer, m.textLiteral("]"));
+    return finishText(f, site, buffer);
 }
 
 fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool receiver ?: false, string absentText ?: "null") {
@@ -128,6 +237,8 @@ pub fn<ValueRef> interpolate(FunctionLowering f, NodeId site) {
     ValueRef[] parts = [];
     for (def i <- 0..f.unit.node(site).childCount) {
         def part := f.unit.child(site, i);
+        // A lone interpolation can return its retained value directly.
+        continue |f.unit.node(part).kind == NodeKind.StringSegment, f.unit.node(part).value == ""|;
         def value := if (f.unit.node(part).kind == NodeKind.Interpolation)
             formatExpression(f, f.unit.child(part, 0)) else expression(f, part);
         return {0, 0} |!f.active()|;

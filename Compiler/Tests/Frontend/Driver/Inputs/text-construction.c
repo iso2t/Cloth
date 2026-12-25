@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+#include "../../../../Runtime/src/runtime_internal.h"
 #include <cloth/text.h>
 
 #include <assert.h>
@@ -139,6 +140,28 @@ static void fields (void) {
 	clothRtArrayRelease(&parts);
 }
 
+// Force the streaming path even for a seekable stream. A multibyte scalar
+// straddles the first growth, then invalid bytes exercise partial cleanup.
+static void stream (void) {
+	FILE *file = tmpfile();
+	assert(file);
+	for (size_t i = 0; i < 8191; ++i) assert(fputc('a', file) != EOF);
+	assert(fwrite("😀\xff", 1, 5, file) == 5);
+	rewind(file);
+	uint8_t   valid;
+	ClothText text    = { 0 };
+	formatAllocations = 0;
+	assert(clothReadText(file, 8195, 0, &text, &valid) && valid);
+	assert(formatAllocations == 2 && text.length == 8195 && !memcmp(text.data + 8191, "😀", 4));
+	clothTextRelease(&text);
+	assert(clothReadText(file, SIZE_MAX, 0, &text, &valid) && !valid && !text.owner);
+	rewind(file);
+	formatAllocations = 0;
+	assert(clothReadText(file, 8191, 8191, &text, &valid) && valid && formatAllocations == 1);
+	clothTextRelease(&text);
+	assert(!fclose(file));
+}
+
 static void lines (void) {
 	ClothText text, saved;
 	formatAllocations = 0;
@@ -190,5 +213,6 @@ int main (int argc, char **argv) {
 	writer();
 	transformations();
 	fields();
+	stream();
 	lines();
 }

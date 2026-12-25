@@ -49,6 +49,7 @@ fn<IntrinsicSpec> operation(string key) {
         when "string.substring" = {"primitive", "String", [size, size], [text]};
         when "string.to_chars" = {"primitive", "String", [], [CHAR_ARRAY]};
         when "string.split" = {"primitive", "String", [text], [STRING_ARRAY]};
+        when "string.split_char" = {"primitive", "String", [character], [STRING_ARRAY]};
         when "string.writer.reserve" = {"primitive", "", [size], [text]};
         when "string.writer.scalar" = {"primitive", "", [text, size, character], [size]};
         when "string.writer.part" = {"primitive", "", [text, size, text], [size]};
@@ -58,6 +59,7 @@ fn<IntrinsicSpec> operation(string key) {
 
         when |("integer.leading_zeros", "integer.trailing_zeros") = {"numeric", "Integer", [], [size]};
         when "integer.to_string_radix" = {"numeric", "Integer", [Keyword.KInteger.spelling], [text]};
+        when "integer.format" = {"numeric", "Integer", [], [text]};
         when "float.abs" = {"numeric", "Float", [], [Keyword.KSelf.spelling]};
         when "float.format" = {"numeric", "Float", [], [text]};
         when "numeric.error" = {"numeric", "", [text], []};
@@ -66,6 +68,7 @@ fn<IntrinsicSpec> operation(string key) {
         when "math.atan2" = {"math", "", [FLOAT64, FLOAT64], [FLOAT64]};
 
         when "text.utf8.decode" = {"strings", "", [BYTE_ARRAY], [optionalText]};
+        when "text.utf8.encode" = {"strings", "", [text], [BYTE_ARRAY]};
         when "io.path.directory_status" = {"paths", "", [text], [Keyword.KInteger.spelling]};
         when "io.path.read_directory" = {"paths", "", [text], [STRING_ARRAY + Operator.OQuestion.spelling]};
         when "io.directory.open" = {"paths", "DirectorySearch", [text], [boolean]};
@@ -73,6 +76,7 @@ fn<IntrinsicSpec> operation(string key) {
         when "io.directory.close" = {"paths", "DirectorySearch", [], [boolean]};
         when |("io.file.open", "io.file.open_write") = {"files", "File", [text], [OPTIONAL_FILE_ERROR]};
         when "io.file.read" = {"files", "File", [size], [BYTE_ARRAY + Operator.OQuestion.spelling, OPTIONAL_FILE_ERROR]};
+        when "io.file.read_text" = {"files", "File", [size], [optionalText, OPTIONAL_FILE_ERROR]};
         when "io.file.write" = {"files", "File", [BYTE_ARRAY], [OPTIONAL_FILE_ERROR]};
         when |("io.file.close", "io.file.close_checked") = {"files", "File", [], [OPTIONAL_FILE_ERROR]};
         when "io.file.seek" = {"files", "File", [INT64], [OPTIONAL_FILE_ERROR]};
@@ -131,7 +135,7 @@ fn<string> siteError(SymbolTable table, Symbol symbol, string key, IntrinsicSpec
     bool primitive := spec.owner != "" && spec.module == |("numeric", "primitive");
     bool method := spec.owner != "" && !primitive;
     if (primitive) {
-        bool formatter := key == |("float.format", "char.format");
+        bool formatter := key == |("integer.format", "float.format", "char.format");
         bool member := if (formatter) symbol.kind == SymbolKind.Operator && symbol.name == "str" else symbol.kind == SymbolKind.Method;
         if (!member || !registered || table.familySymbol(spec.owner) != symbol.owner)
             return "requires " + (if (formatter) "operator ::str" else "a method") + #" on the {spec.owner} primitive family in {path}";

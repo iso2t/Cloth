@@ -7,6 +7,7 @@
 #	define _POSIX_C_SOURCE   200809L
 #endif
 
+#include "runtime_internal.h"
 #include <cloth/array.h>
 #include <cloth/object.h>
 #include <cloth/text.h>
@@ -18,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #ifdef _WIN32
 #	include <io.h>
 #	include <limits.h>
@@ -34,7 +36,6 @@ enum { PathCapacity = 32768 };
 #else
 #	include <dirent.h>
 #	include <limits.h>
-#	include <sys/stat.h>
 typedef char NativePathChar;
 #	ifdef PATH_MAX
 enum { PathCapacity = PATH_MAX };
@@ -46,14 +47,11 @@ enum { PathCapacity = 4096 };
 // The emitter maps these results to the checked FileError case tags.
 enum FileResult { Ok, InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed, SeekFailed, WriteFailed };
 
-struct FileStream {
-	FILE *stream;
-	bool  writable;
-};
-
 struct Request {
 	const ClothText  *path;
 	ClothArray       *output;
+	ClothText        *text;
+	uint8_t          *valid;
 	const ClothArray *input;
 	size_t            limit;
 	int64_t           offset;
@@ -61,15 +59,8 @@ struct Request {
 	enum FileResult   result;
 };
 
-static enum FileResult closeStream (struct FileStream *file) {
-	const int             status = fclose(file->stream);
-	const enum FileResult result = file->writable && status != 0 ? WriteFailed : Ok;
-	free(file);
-	return result;
-}
-
 static void disposeFile (void *resource) {
-	(void)closeStream(resource);
+	(void)fclose(resource);
 }
 
 // Borrow the buffer only through the native lookup. Never wait for a
@@ -115,18 +106,18 @@ static enum FileResult copyNativePath (const ClothText path, NativePathChar **ou
 	return Ok;
 }
 
-static enum FileResult openStream (struct FileStream *file, const ClothText path) {
+static enum FileResult openStream (FILE **stream, bool writable, const ClothText path) {
 	NativePathChar       *name;
 	const enum FileResult result = copyNativePath(path, &name);
 	if (result != Ok) return result;
 #ifdef _WIN32
-	file->stream = _wfopen(name, file->writable ? L"wb" : L"rb");
+	*stream = _wfopen(name, writable ? L"wb" : L"rb");
 #else
-	file->stream = fopen(name, file->writable ? "wb" : "rb");
+	*stream = fopen(name, writable ? "wb" : "rb");
 #endif
 	const int error = errno;
 	releasePath(name);
-	if (file->stream) return Ok;
+	if (*stream) return Ok;
 	// POSIX supplies these constants in <errno.h>. glibc defines them in a private kernel header.
 	// NOLINTNEXTLINE(misc-include-cleaner)
 	return error == ENOENT || error == ENOTDIR ? NotFound : error == EACCES || error == EPERM ? PermissionDenied : OpenFailed;
@@ -299,34 +290,53 @@ uint8_t clothRtPathReadDirectory (ClothArray *out, const ClothText *path) {
 	return success;
 }
 
-static void openFile (void **resource, void *argument) {
+static void openFile (void **resource, uint8_t *writable, void *argument) {
 	struct Request *request = argument;
 	if (*resource) {
 		request->result = AlreadyOpen;
 		return;
 	}
-	struct FileStream *file = malloc(sizeof(*file));
-	if (!file) {
-		request->result = OpenFailed;
-		return;
+	FILE *stream    = NULL;
+	request->result = openStream(&stream, request->writable, *request->path);
+	if (request->result == Ok) {
+		*resource = stream;
+		*writable = request->writable;
 	}
-	file->writable  = request->writable;
-	request->result = openStream(file, *request->path);
-	if (request->result == Ok)
-		*resource = file;
-	else
-		free(file);
 }
 
-static void readFile (void **resource, void *argument) {
-	struct Request          *request = argument;
-	const struct FileStream *file    = *resource;
+// Treat the remaining regular-file size as a hint only. Pipes, pseudo-files
+// and files that change during a read still use the streaming path.
+static size_t remainingBytes (FILE *stream) {
+#ifdef _WIN32
+	struct _stat64 info;
+	if (_fstat64(_fileno(stream), &info) || (info.st_mode & _S_IFMT) != _S_IFREG) return 0;
+	const int64_t position = _ftelli64(stream);
+#else
+	struct stat info;
+	if (fstat(fileno(stream), &info) || !S_ISREG(info.st_mode)) return 0;
+	const off_t position = ftello(stream);
+#endif
+	if (position < 0 || info.st_size <= position) return 0;
+	const uint64_t length = (uint64_t)(info.st_size - position);
+	// Bound speculative allocation even for a huge sparse file.
+	const size_t maximum = (size_t)8 * 1024 * 1024;
+	return length > maximum ? maximum : (size_t)length;
+}
+
+static void readFile (void **resource, uint8_t *writable, void *argument) {
+	struct Request *request = argument;
+	FILE           *file    = *resource;
 	if (!file) {
 		request->result = NotOpen;
 		return;
 	}
-	if (file->writable) {
+	if (*writable) {
 		request->result = ReadFailed;
+		return;
+	}
+	if (request->text) {
+		size_t hint = request->limit ? remainingBytes(file) : 0;
+		if (!clothReadText(file, request->limit, hint, request->text, request->valid)) request->result = ReadFailed;
 		return;
 	}
 	unsigned char buffer[8192];
@@ -334,14 +344,14 @@ static void readFile (void **resource, void *argument) {
 	while (bytes->length < request->limit) {
 		const size_t left   = request->limit - bytes->length;
 		const size_t wanted = left < sizeof(buffer) ? left : sizeof(buffer);
-		const size_t size   = fread(buffer, 1, wanted, file->stream);
+		const size_t size   = fread(buffer, 1, wanted, file);
 		if (size) {
 			clothRtArrayReserve(bytes, bytes->length + size, 1, 1);
 			memcpy(bytes->data + bytes->length, buffer, size);
 			bytes->length += size;
 		}
 		if (size < wanted) {
-			if (ferror(file->stream)) {
+			if (ferror(file)) {
 				clothRtArrayRelease(bytes);
 				request->result = ReadFailed;
 			}
@@ -350,26 +360,27 @@ static void readFile (void **resource, void *argument) {
 	}
 }
 
-static void writeFile (void **resource, void *argument) {
-	struct Request          *request = argument;
-	const struct FileStream *file    = *resource;
+static void writeFile (void **resource, uint8_t *writable, void *argument) {
+	struct Request *request = argument;
+	FILE           *file    = *resource;
 	if (!file) {
 		request->result = NotOpen;
 		return;
 	}
-	if (!file->writable) {
+	if (!*writable) {
 		request->result = WriteFailed;
 		return;
 	}
 	const ClothArray *bytes = request->input;
 	if (!bytes->length) return;
-	clearerr(file->stream);
-	if (fwrite(bytes->data, 1, bytes->length, file->stream) != bytes->length || ferror(file->stream)) request->result = WriteFailed;
+	clearerr(file);
+	if (fwrite(bytes->data, 1, bytes->length, file) != bytes->length || ferror(file)) request->result = WriteFailed;
 }
 
-static void seekFile (void **resource, void *argument) {
-	struct Request          *request = argument;
-	const struct FileStream *file    = *resource;
+static void seekFile (void **resource, uint8_t *writable, void *argument) {
+	(void)writable;
+	struct Request *request = argument;
+	FILE           *file    = *resource;
 	if (!file) {
 		request->result = NotOpen;
 		return;
@@ -380,57 +391,65 @@ static void seekFile (void **resource, void *argument) {
 	}
 #ifdef _WIN32
 	// The Windows CRT can report a successful seek on a pipe.
-	const HANDLE handle = (HANDLE)_get_osfhandle(_fileno(file->stream));
-	const int    failed = GetFileType(handle) != FILE_TYPE_DISK || _fseeki64(file->stream, request->offset, SEEK_SET) != 0;
+	const HANDLE handle = (HANDLE)_get_osfhandle(_fileno(file));
+	const int    failed = GetFileType(handle) != FILE_TYPE_DISK || _fseeki64(file, request->offset, SEEK_SET) != 0;
 #else
-	const int failed = fseeko(file->stream, request->offset, SEEK_SET) != 0;
+	const int failed = fseeko(file, request->offset, SEEK_SET) != 0;
 #endif
 	if (failed) request->result = SeekFailed;
 }
 
-static void closeFile (void **file, void *argument) {
+static void closeFile (void **file, uint8_t *writable, void *argument) {
 	enum FileResult *result = argument;
 	if (!*file) {
 		*result = NotOpen;
 		return;
 	}
-	*result = closeStream(*file);
+	*result = fclose(*file) != 0 && *writable ? WriteFailed : Ok;
 	*file   = NULL;
 }
 
 int32_t clothRtFileOpen (const uint64_t handle, const ClothText *path) {
 	struct Request request = { .path = path };
-	clothRtObjectResource(handle, openFile, &request, disposeFile);
+	clothTaggedResource(handle, openFile, &request, disposeFile);
 	return request.result;
 }
 
 int32_t clothRtFileOpenWrite (const uint64_t handle, const ClothText *path) {
 	struct Request request = { .path = path, .writable = true };
-	clothRtObjectResource(handle, openFile, &request, disposeFile);
+	clothTaggedResource(handle, openFile, &request, disposeFile);
 	return request.result;
 }
 
 int32_t clothRtFileRead (const uint64_t handle, const size_t limit, ClothArray *bytes) {
 	struct Request request = { .output = bytes, .limit = limit };
-	clothRtObjectResource(handle, readFile, &request, disposeFile);
+	clothTaggedResource(handle, readFile, &request, disposeFile);
+	return request.result;
+}
+
+int32_t clothRtFileReadText (uint64_t handle, size_t limit, ClothText *out, uint8_t *valid) {
+	*valid                 = 0;
+	*out                   = (ClothText){ 0 };
+	struct Request request = { .text = out, .valid = valid, .limit = limit };
+	clothTaggedResource(handle, readFile, &request, disposeFile);
 	return request.result;
 }
 
 int32_t clothRtFileWrite (const uint64_t handle, const ClothArray *bytes) {
 	struct Request request = { .input = bytes };
-	clothRtObjectResource(handle, writeFile, &request, disposeFile);
+	clothTaggedResource(handle, writeFile, &request, disposeFile);
 	return request.result;
 }
 
 int32_t clothRtFileSeek (const uint64_t handle, const int64_t byteOffset) {
 	struct Request request = { .offset = byteOffset };
-	clothRtObjectResource(handle, seekFile, &request, disposeFile);
+	clothTaggedResource(handle, seekFile, &request, disposeFile);
 	return request.result;
 }
 
 int32_t clothRtFileCloseChecked (const uint64_t handle) {
 	enum FileResult result = Ok;
-	clothRtObjectResource(handle, closeFile, &result, disposeFile);
+	clothTaggedResource(handle, closeFile, &result, disposeFile);
 	return result;
 }
 

@@ -16,11 +16,17 @@ pub fn fileIntrinsic(FunctionLowering f, NodeId site, string key) {
     def handle := m.parameter(0);
     string op := key.removePrefix("io.file.");
     ValueRef data = {0, 0};
+    ValueRef valid = {0, 0};
     // Each operation exposes a prefix of the FileError cases below.
     ValueRef status, usize count = op... {
         when "read" = {
             data = m.spill(m.descriptor(), m.initial(m.descriptor()));
             m.runtime("file_read", word, [handle, m.parameter(1), data]), 7;
+        };
+        when "read_text" = {
+            data = m.spill(m.textType(), m.initial(m.textType()));
+            valid = m.spill(byte, m.initial(byte));
+            m.runtime("file_read_text", word, [handle, m.parameter(1), data, valid]), 7;
         };
         when |("open", "open_write") =
             m.runtime("file_" + op + "_v2", word, [handle, m.spill(m.textType(), m.parameter(1))]), 7;
@@ -50,6 +56,11 @@ pub fn fileIntrinsic(FunctionLowering f, NodeId site, string key) {
     def address := m.cell(array, m.spill(array, m.initialArray(tag, tags)), status);
     def failed := m.boolean(status);
     def error := packNullable(f, m.structure([byte, tag]), m.loadBuffer(tag, address), failed);
+    if (op == "read_text") {
+        def text := packNullable(f, m.structure([byte, m.textType()]), m.load(data), m.load(valid));
+        m.ret(packResults(f, site, results, [text, error]));
+        return;
+    }
     if (op != "read") {
         m.ret(error);
         return;
