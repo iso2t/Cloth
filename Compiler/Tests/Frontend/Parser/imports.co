@@ -20,6 +20,31 @@ pub using ::own::api: *;
 // CHECK-NEXT: Modifier: pub
 // CHECK-NEXT: ImportSelection: *
 
+// The file selection is part of a name. A dot after it starts member access.
+fn<outer::inner::lib.Types#Value> f(int n) {
+    outer::inner::lib.Types#show<int>(value = n);
+    std::console#println(n::str.trim());
+    std::random#Random.seeded(outer::inner::lib.Types#N);
+}
+// CHECK: ReturnType: outer::inner::lib.Types#Value
+// CHECK: CallExpression: outer::inner::lib.Types#show
+// CHECK-NEXT: TypeArgument: int
+// CHECK-NEXT: NamedArgument: value
+// CHECK-NEXT: NameExpression: n
+// CHECK: CallExpression: std::console#println
+// CHECK-NEXT: MemberCallExpression: trim
+// CHECK-NEXT: ProviderExpression: str
+// CHECK-NEXT: NameExpression: n
+// CHECK: MemberCallExpression: seeded
+// CHECK-NEXT: NameExpression: std::random#Random
+// CHECK-NEXT: NameExpression: outer::inner::lib.Types#N
+
+// RUN: echo 'fn f() = std::math#();' > "%t.co"
+// RUN: %expect_exit 1 %cloth -P --src "%t.co" 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=SELECT --input-file "%t.err"
+// SELECT: [C2000] Error: Expected a public declaration name after '#', found '('
+// SELECT: .co:1:20
+
 // RUN: echo 'using math.math::program: add;' > "%t.co"
 // RUN: %expect_exit 1 %cloth -P --src "%t.co" 2> "%t.err"
 // RUN: %filecheck "%s" --check-prefix=ORDER --input-file "%t.err"

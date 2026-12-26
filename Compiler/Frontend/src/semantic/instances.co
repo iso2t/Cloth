@@ -61,7 +61,7 @@ pub typedef<struct> GenericInstance {
             usize owner := if (receiver.symbol != 0) receiver.symbol else program.table.get(symbol).owner;
             result = specializeMember(program, scope, result, receiver, owner);
         }
-        return substitute(result, program.signature(symbol), arguments);
+        return substitute(program.table, result, program.signature(symbol), arguments);
     }
 
     pub mt checkLimit(SymbolTable table, usize count) {

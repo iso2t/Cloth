@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# Fully qualified standard calls need no header and ignore a local namesake.
+# RUN: mkdir -p "%t.dir/lib"
+# RUN: echo "Not Cloth" > "%t.dir/console.co"
+# RUN: echo 'pub fn main() { std::console#println(std::console#input()?.trim() ?: ""); std::console#println(std::math#sqrt(9.0) -> int); }' > "%t.dir/main.co"
+# RUN: %cloth --stdlib "%stdlib" --kind executable --src "%t.dir/main.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+# RUN: echo "  hello" > "%t.in"
+# RUN: %expect_exit --stdout-line hello --stdout-line 3 --empty-stderr 0 "%t.exe" < "%t.in"
+
+# Two files can supply the same overload name. A file reached only by a
+# call can import dependencies and call back into the original file.
+# RUN: echo 'namespace app { pub fn<int> answer() = app::Other#answer() + 1; pub fn<int> seed() = 20; }' > "%t.dir/Tools.co"
+# RUN: echo 'using app::math::lib.Calc: add; namespace app { pub fn<int> answer() = app::math::add<int>(app::Tools#seed(), 1); }' > "%t.dir/Other.co"
+# RUN: echo 'namespace app::math { pub fn<T> add<T: Number>(T a, T b) = a + b; }' > "%t.dir/lib/Calc.co"
+# RUN: echo 'pub fn<int> main() = app::math::lib.Calc#add<int>(b = app::Other#answer(), a = app::Tools#answer());' > "%t.dir/main.co"
+# RUN: %cloth --stdlib "%stdlib" --kind executable --src "%t.dir/main.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 43 "%t.exe"
+
+# The helper uses an imported name for the same inferred type argument.
+# RUN: echo 'namespace app { pub typedef<struct> Item { pub int n; } pub typedef<struct> Box<T> { pub T item; } }' > "%t.dir/lib/Data.co"
+# RUN: echo 'using app::lib.Data; pub fn<int> read(app::Box<app::Item> box) = box.item.n;' > "%t.dir/Reader.co"
+# RUN: echo 'fn<app::lib.Data#Box<T>> wrap<T>(T x) = {x};' > "%t.dir/main.co"
+# RUN: echo 'pub fn<int> main() { app::lib.Data#Item x = {42}; app::lib.Data#Box<app::lib.Data#Item> box = wrap(x); return Reader#read(box); }' >> "%t.dir/main.co"
+# RUN: %cloth --kind executable --src "%t.dir/main.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+# A selective import controls only the shorter names.
+# RUN: echo 'using app::Tools: seed; pub fn<int> main() = app::seed() + app::Tools#answer();' > "%t.dir/main.co"
+# RUN: %cloth --stdlib "%stdlib" --kind executable --src "%t.dir/main.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+# RUN: echo 'using app::Tools: seed; fn<int> f() = app::Tools#answer() + app::answer();' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %cloth --src "%t.dir/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=HIDDEN --input-file "%t.err"
+# HIDDEN: [C3102] Error: Unknown imported name 'answer'
+# RUN: echo 'fn f() { std::console#println(); std::println(); }' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%stdlib" --src "%t.dir/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=SHORT --input-file "%t.err"
+# SHORT: [C3020] Error: Unknown name 'std'
+# RUN: echo 'fn f() { std::console#println(); println(); }' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%stdlib" --src "%t.dir/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=BARE --input-file "%t.err"
+# BARE: [C3020] Error: Unknown name 'println'
+
+# Imported types, local types and values keep their receiver semantics.
+# RUN: echo "Not Cloth" > "%t.dir/str.co"
+# RUN: echo 'using std::random; fn<std::Random> make() = std::Random.seeded(42);' > "%t.dir/main.co"
+# RUN: echo 'fn<string> format(int n) = n::str.trim(); fn<string> local() { int std = std::math#sqrt(9.0) -> int; return std::str.trim(); }' >> "%t.dir/main.co"
+# RUN: echo 'fn<string> first(int[] list) { for (int std <- list) return std::str.trim(); return ""; }' >> "%t.dir/main.co"
+# RUN: echo 'fn<string> matched(int x) = x... n { when _ = n::str.trim(); };' >> "%t.dir/main.co"
+# RUN: echo 'typedef<class> Base { pub def<int> count = 35; } typedef<class> Sub : Base { pub mt<string> format() = count::str.trim(); }' >> "%t.dir/main.co"
+# RUN: echo 'namespace app { pub typedef<struct> Tools { pub fn<int> answer() = 7; } } pub fn<int> main() = app::Tools.answer() + app::Tools#answer();' >> "%t.dir/main.co"
+# RUN: %cloth --stdlib "%stdlib" --kind executable --src "%t.dir/main.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 29 "%t.exe"
+# RUN: echo 'namespace app { pub typedef<struct> Tools {} } fn<int> f() = app::Tools.answer();' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %cloth --src "%t.dir/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=METHOD --input-file "%t.err"
+# METHOD: [C3071] Error: Unknown method 'answer' on Tools
+# RUN: echo 'fn<string> format(int n) = n::str.unavailable();' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%stdlib" --src "%t.dir/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=VALUE --input-file "%t.err"
+# VALUE: [C3071] Error: Unknown method 'unavailable' on string
+
+# Plain dots never create a file dependency.
+# RUN: echo 'fn f() = std::console.input();' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%stdlib" --src "%t.dir/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=SHORT --input-file "%t.err"
+
+# Keep the importer's access checks and report the failing path or name.
+# RUN: echo 'fn f() = std::console#writeText("no");' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%stdlib" --src "%t.dir/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PRIVATE --input-file "%t.err"
+# PRIVATE: [C3103] Error: 'writeText' is private
+# PRIVATE: main.co:1:23
+# RUN: echo 'fn f() = app::lib.Missing#answer();' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %cloth --src "%t.dir/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=MISSING --input-file "%t.err"
+# MISSING: [C3098] Error: Cannot find source for 'app::lib.Missing'
+# MISSING: main.co:1:10

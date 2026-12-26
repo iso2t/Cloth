@@ -37,7 +37,9 @@ fn<TokenSpan> extentSpan(SourceUnit unit, NodeId site, string name, bool lastOnl
 // not fall through to a matching spelling in an outer scope.
 fn<usize> extentSymbol(CheckedProgram program, usize context, string name, NodeId site, TokenSpan where, Body? body) {
     def table := program.table;
-    string root := name.replace(Operator.OColonColon.spelling, Operator.ODot.spelling).split(Operator.ODot.spelling)[0];
+    bool explicit := name.contains(Operator.OPound.spelling);
+    string root := if (explicit) name else name.replace(Operator.OColonColon.spelling, Operator.ODot.spelling)
+        .split(Operator.ODot.spelling)[0];
     string problem := "An array extent requires a declared integer constant";
     if (body != null) {
         usize slot := body.local(root);
@@ -66,7 +68,7 @@ fn<usize> extentSymbol(CheckedProgram program, usize context, string name, NodeI
     }
     usize id := namedSymbol(table, context, name, SymbolKind.Constant);
     if (id == 0) {
-        if (name.contains(Operator.OColonColon.spelling) && !name.contains(Operator.ODot.spelling)) {
+        if (!explicit && name.contains(Operator.OColonColon.spelling) && !name.contains(Operator.ODot.spelling)) {
             string[] path = name.split(Operator.OColonColon.spelling);
             string key := path[path::size - 1];
             path.removeAt(path::size - 1);

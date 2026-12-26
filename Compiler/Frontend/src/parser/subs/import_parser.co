@@ -47,10 +47,12 @@ pub fn parseImport(Parser p) {
                    "For example, 'using program::math.math: add;'");
     }
     string name := p.spelling(path);
+    usize past := p.mark().token;
     if (!opening && (visible || p.at(Operator.OColon))) {
         p.expect(Operator.OColon);
         selections(p);
     }
     p.semicolon(if (opening) "using namespace" else "import");
     p.finish(start, if (opening) NodeKind.NamespaceOpening else NodeKind.ImportDeclaration, name);
+    if (!p.failed) p.unit.modulePaths.append({p.unit.lastId(), path.token + (if (rooted) 1 else 0), past, name});
 }

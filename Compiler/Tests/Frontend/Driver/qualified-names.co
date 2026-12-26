@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --stdlib "%stdlib" --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --stdout-line "6 42" --empty-stderr 0 "%t.exe"
+
+const float<64> TAU = std::math#PI * 2.0;
+
+fn<std::random#Random> make() = std::random#Random.seeded(42);
+fn<T> identity<T>(T value) = value;
+
+pub fn main() {
+    std::random#Random rng = identity<std::random#Random>(make());
+    std::collections#List<int> items = std::collections#List<int>::new;
+    int std = 42;
+    items.append(std);
+    std::console#println(#"{TAU -> int} {items.get(0)}");
+}

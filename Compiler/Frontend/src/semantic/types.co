@@ -303,9 +303,14 @@ pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKin
             return typeSymbol(table, host, baseName(table.unit(host).node(owner).value));
         return 0;
     }
-    string[] parts = name.split(Operator.OColonColon.spelling);
+    // The path through # belongs to the file binding. Only dots after
+    // the selected name can denote nested types or their constants.
+    usize? separator := name.indexOf(Operator.OPound.spelling);
+    string[] parts = if (separator == null) name.split(Operator.OColonColon.spelling)
+                     else [name.substring(separator + 1, name::size)];
     string local := parts[parts::size - 1];
-    string[] path := local.split(Operator.ODot.spelling);
+    string[] path = local.split(Operator.ODot.spelling);
+    if (separator != null) path[0] = name.substring(0, separator + 1) + path[0];
     usize owner = scope;
     bool qualified := parts::size > 1;
     if (qualified) {
@@ -345,10 +350,25 @@ pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKin
 pub fn<ResolvedType> typeNamed(SymbolTable table, usize scope, string name, TokenSpan? use ?: null) {
     string base := baseName(name);
     return plain(name) |primitive(base) || name == |("", Keyword.KNull)|;
-    usize id := namedSymbol(table, scope, base, SymbolKind.Type, use);
+    usize id = namedSymbol(table, scope, base, SymbolKind.Type, use);
+    // Written # references have already passed file-local visibility checks.
+    // A substituted argument can refer to a selection in its declaring file.
+    if (id == 0 && use == null && base.contains(Operator.OPound.spelling))
+        id = table.selectedSymbol(base);
     return plain(name) |id == 0|;
     string suffix := name.removePrefix(CONST_PREFIX).removePrefix(base);
     return {table.get(id).name + suffix, id};
+}
+
+// A generic argument loses its separate symbol when embedded in a type
+// spelling. Keep the path needed to recover it after substitution.
+pub fn<string> argumentName(SymbolTable table, ResolvedType type, string written) {
+    bool width := written.contains(FLOAT_PREFIX);
+    if (type.symbol == 0) return if (width) type.name else written;
+    string? selected := table.selectedType(type.symbol);
+    return written |selected == null && !width && !type.name.contains(Operator.OPound.spelling)|;
+    string prefix := selected ?: baseName(written);
+    return prefix + type.name.removePrefix(table.get(type.symbol).name);
 }
 
 pub fn<ResolvedType> resolveType(SymbolTable table, usize scope, NodeId id) {
@@ -403,7 +423,9 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
         return result |table.failed|;
     }
     string shortName = base;
-    if (base.contains(Operator.OColonColon.spelling)) {
+    usize? separator := base.indexOf(Operator.OPound.spelling);
+    if (separator != null) shortName = base.substring(separator + 1, base::size);
+    else if (base.contains(Operator.OColonColon.spelling)) {
         string[] parts = base.split(Operator.OColonColon.spelling);
         shortName = parts[parts::size - 1];
         if (result.symbol == 0) {
@@ -435,23 +457,16 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
         return concrete |concrete.symbol == 0|;
     }
     usize count = 0;
-    // Propagate normalized float widths through nested argument lists.
-    // Keep the written path for named types so later lookup stays qualified.
-    bool normalize := name.contains(FLOAT_PREFIX);
+    // Propagate normalized float widths and file selections through nested arguments.
+    bool normalize := name.contains(FLOAT_PREFIX) || table.hasTypeSelections();
     string arguments = "";
     for (def i <- 0..n.childCount) {
         NodeId part := u.child(id, i);
         continue |u.node(part).kind != NodeKind.TypeArgument|;
         def argument := resolveType(table, scope, part);
         if (normalize) {
-            string written := u.node(part).value;
             arguments += Operator.OComma.spelling |count != 0|;
-            if (!written.contains(FLOAT_PREFIX)) arguments += written;
-            else if (argument.symbol == 0) arguments += argument.name;
-            else {
-                usize prefix := written.indexOf(Operator.OLess.spelling) ?: written::size;
-                arguments += written.substring(0, prefix) + argument.name.removePrefix(table.get(argument.symbol).name);
-            }
+            arguments += argumentName(table, argument, u.node(part).value);
         }
         count++;
     }
