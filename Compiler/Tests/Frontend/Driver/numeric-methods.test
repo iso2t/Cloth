@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-# RUN: %if target-32 %{ %cloth --kind executable --stdlib "%S/../../../Stdlib/StandardLibrary/src" --src "%S/Inputs/numeric-methods.co" --target-bits 32 --emit-object "%t.32.o" %}
-# RUN: %if target-64 %{ %cloth --kind executable --stdlib "%S/../../../Stdlib/StandardLibrary/src" --src "%S/Inputs/numeric-methods.co" --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %if cross-target %{ %cloth --kind executable --stdlib "%S/../../../Stdlib/StandardLibrary/src" --src "%S/Inputs/numeric-methods.co" --target-bits %cross_bits --emit-object "%t.cross.o" %}
 # RUN: %cloth --kind executable --stdlib "%S/../../../Stdlib/StandardLibrary/src" --src "%S/Inputs/numeric-methods.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
 # RUN: %expect_exit --stdout-line "-1.5 -2.5 -3.5" --stdout-line "[1.5, 0]" --empty-stderr 0 "%t.exe"

@@ -8,6 +8,8 @@ pub fn<int> main() {
     return if (offset(true, 8, 0) != 8 || offset(false, 8, 2) != 5) 3
         else if (!truth(true, 256) || truth(true, 0) || truth(false, 7)) 4
         else if (update(true) != 42 || update(false) != 7) 5
+        else if (early(true) != 42 || early(false) != 7) 6
+        else if (guardedReturn(true, 1, 0) != 42 || guardedReturn(false, 0, 1) != 7) 7
         else answer;
 }
 
@@ -23,3 +25,15 @@ fn<int> update(bool flag) {
     if (flag) { n = 42; } else { return 7; }
     return n;
 }
+fn<int> early(bool flag) {
+    if (flag) { return 42; return 1; } else { return 7; }
+    return 2;
+}
+// The unselected arm would divide by zero in each call.
+fn<int> guardedReturn(bool flag, int left, int right) = if (flag) {
+    int n := 42 / left;
+    return n;
+} else {
+    int n := 7 / right;
+    return n;
+};

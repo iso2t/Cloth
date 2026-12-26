@@ -17,6 +17,12 @@ that compile the compiler modules again. Omit ``BOOTSTRAP_QUICK=1`` to run
 them too. Use ``make -j2 test-bootstrap`` to force a fresh build, compare the
 two stages byte for byte and run the full suite.
 
+The recursive driver fixture compares selected programs across compiler
+stages. For a broader comparison, use the `bootstrap parity tool
+<../../Compiler/Tests/Support/bootstrap_parity.py>`_. It compares LLVM IR,
+assembly and objects for standalone driver examples. Pass ``--strict`` to
+make output differences fail the comparison.
+
 .. list-table::
    :header-rows: 1
 
@@ -120,10 +126,18 @@ empty.
 
    // RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --src "%/s"
 
-Keep native compile, link, and execution commands unconditional. For an
-explicit-width backend check, wrap the command and any reads of its output
-in ``%if target-32 %{ ... %}`` or ``%if target-64 %{ ... %}``. Lit gets the
-available widths from the selected compiler's ``--print-target`` output.
+Keep native compile, link, and execution commands unconditional. If a
+program should also compile at the other pointer width, use one extra
+command. Lit sets ``cross-target`` and ``%cross_bits`` only when the selected
+compiler's ``--print-target`` reports a second target.
+
+.. code-block:: text
+
+   // RUN: %if cross-target %{ %cloth --kind executable --src "%s" --target-bits %cross_bits --emit-object "%t.cross.o" %}
+   // RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+
+For width-specific expectations, wrap the command and any reads of its
+output in ``%if target-32 %{ ... %}`` or ``%if target-64 %{ ... %}``.
 
 Pass the compiler's full status constant to ``%expect_exit``. The helper
 handles the low eight bits visible on POSIX. For example, silent lexing

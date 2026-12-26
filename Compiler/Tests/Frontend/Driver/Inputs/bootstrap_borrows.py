@@ -169,15 +169,12 @@ def check(root, compiler, bootstrap, stdlib, cc, *runtime):
                     "reference_result_writes": 12}.get(name, 42)
         outcome = run(exe)
         assert outcome == (expected, b"", b""), (objects, outcome)
-        results = []
         for mode in MODES.get(name, "").split():
             outcome = run(exe, mode)
             if mode.startswith("default") or (name == "reference_result_writes" and mode == "argument"):
                 assert outcome[0] == (24 if mode == "argument" else 23), (objects, mode, outcome)
             else:
                 assert outcome[0] == 1 and b"Cloth runtime error:" in outcome[2], (objects, mode, outcome)
-            results.append(outcome)
-        return results
 
     host = subprocess.check_output([compiler, "--print-target"])
     for width in ([], ["--target-bits", "32"], ["--target-bits", "64"]):
@@ -210,19 +207,19 @@ def check(root, compiler, bootstrap, stdlib, cc, *runtime):
                 assert outputs[0].read_bytes() == outputs[1].read_bytes(), (name, dependency, target, kind)
             return outputs
 
+        # build() checks byte equality. Link each identical pair only once.
         for name in PROGRAMS:
-            native, boot = build(name)
+            _, boot = build(name)
             if not width:
-                assert exercise(name, native) == exercise(name, boot), name
+                exercise(name, boot)
 
-        # Object equality checks the interface records. Cross-link in both
-        # directions to exercise the descriptor layout and runtime guards.
+        # Link the bootstrap client against the native provider.
         for library, clients in LIBRARIES.items():
-            native_lib, boot_lib = build(library, library=True)
+            native_lib, _ = build(library, library=True)
             for name in clients:
-                native, boot = build(name, dependency=library)
+                _, boot = build(name, dependency=library)
                 if not width:
-                    assert exercise(name, native, boot_lib) == exercise(name, boot, native_lib), (library, name)
+                    exercise(name, boot, native_lib)
 
 
 if __name__ == "__main__":

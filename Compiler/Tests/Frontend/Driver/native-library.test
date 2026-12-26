@@ -110,10 +110,8 @@
 # RUN: %cloth --kind executable --extern "Geometry=%S/Inputs/native-library/geometry.co" --src "%S/Inputs/native-library/geometry-main.co" --emit-object "%t.dir/geometry-main.o"
 # RUN: %cc "%t.dir/geometry-main.o" "%t.dir/geometry.o" -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
-# RUN: %if target-32 %{ %cloth --kind library --module-name Geometry --target-bits 32 --src "%S/Inputs/native-library/geometry.co" --emit-object "%t.dir/geometry32.o" %}
-# RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --extern "Geometry=%S/Inputs/native-library/geometry.co" --src "%S/Inputs/native-library/geometry-main.co" --emit-object "%t.dir/geometry-main32.o" %}
-# RUN: %if target-64 %{ %cloth --kind library --module-name Geometry --target-bits 64 --src "%S/Inputs/native-library/geometry.co" --emit-object "%t.dir/geometry64.o" %}
-# RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --extern "Geometry=%S/Inputs/native-library/geometry.co" --src "%S/Inputs/native-library/geometry-main.co" --emit-object "%t.dir/geometry-main64.o" %}
+# RUN: %if cross-target %{ %cloth --kind library --module-name Geometry --target-bits %cross_bits --src "%S/Inputs/native-library/geometry.co" --emit-object "%t.dir/geometry.cross.o" %}
+# RUN: %if cross-target %{ %cloth --kind executable --target-bits %cross_bits --extern "Geometry=%S/Inputs/native-library/geometry.co" --src "%S/Inputs/native-library/geometry-main.co" --emit-object "%t.dir/geometry-main.cross.o" %}
 
 # Generic result names encode each checked suffix from the element outward.
 # RUN: echo "pub typedef<struct> Tag<T> { pub int code; }" > "%t.dir/shapes.co"

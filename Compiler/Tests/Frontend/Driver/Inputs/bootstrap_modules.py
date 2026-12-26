@@ -19,7 +19,13 @@ def main():
     fixtures = Path(__file__).parent
     native = fixtures / "native-library"
     c = fixtures / "c-interop"
-    host = subprocess.check_output([compiler, "--print-target"], text=True).strip()
+    targets = {None: subprocess.check_output([compiler, "--print-target"], text=True).strip()}
+    for bits in ("32", "64"):
+        target = run(compiler, "--print-target", "--target-bits", bits)
+        if target.returncode == 0:
+            triple = target.stdout.decode().strip()
+            if triple != targets[None]:
+                targets[bits] = triple
 
     def compare(label, path, *flags, bits=None, library=None):
         options = ["--stdlib", stdlib, "--src", path, *flags]
@@ -27,9 +33,8 @@ def main():
             options.extend(["--kind", "library", "--module-name", library])
         else:
             options.extend(["--kind", "executable"])
-        triple = host
+        triple = targets[bits]
         if bits:
-            triple = subprocess.check_output([compiler, "--print-target", "--target-bits", bits], text=True).strip()
             label += "-" + bits
             options.extend(["--target-bits", bits])
         for kind, suffix in (("llvm-ir", "ll"), ("object", "o")):
@@ -102,11 +107,7 @@ def main():
             typedef<struct> Private { pub const int HIDDEN = 42; }
         }
     """)
-    for bits in (None, "32", "64"):
-        if bits:
-            target = run(compiler, "--print-target", "--target-bits", bits)
-            if target.returncode or target.stdout.decode().strip() == host:
-                continue
+    for bits in targets:
         compare("values", values, library="Values", bits=bits)
         compare("namespace-blocks", geometry / "main.co", bits=bits)
         compare("namespace-api", geometry / "Geometry.co", library="Geometry", bits=bits)

@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-# RUN: %if target-32 %{ %cloth --kind executable --src "%S/Inputs/string-size.co" --target-bits 32 --emit object -o "%t.32.o" %}
-# RUN: %if target-64 %{ %cloth --kind executable --src "%S/Inputs/string-size.co" --target-bits 64 --emit object -o "%t.64.o" %}
+# RUN: %if cross-target %{ %cloth --kind executable --src "%S/Inputs/string-size.co" --target-bits %cross_bits --emit object -o "%t.cross.o" %}
 # RUN: %cloth --kind executable --src "%S/Inputs/string-size.co" --emit object -o "%t.o"
 # RUN: %cc "%t.o" -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
+# RUN: %if cross-target %{ %cloth --target-bits %cross_bits --stdlib %stdlib --kind executable --src "%S/Inputs/string-size-values.co" --emit object -o "%t.cross.o" %}
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/string-size-values.co" --emit object -o "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --stdout-line 1 --stdout-line 1 --empty-stderr 42 "%t.exe"

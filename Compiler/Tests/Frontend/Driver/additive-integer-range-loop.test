@@ -1,17 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-# RUN: %if target-32 %{ %cloth --kind executable --src "%S/Inputs/additive-integer-range-loop.co" --target-bits 32 --emit-object "%t.32.o" %}
-# RUN: %if target-64 %{ %cloth --kind executable --src "%S/Inputs/additive-integer-range-loop.co" --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %if cross-target %{ %cloth --kind executable --src "%S/Inputs/additive-integer-range-loop.co" --target-bits %cross_bits --emit-object "%t.cross.o" %}
 # RUN: %cloth --kind executable --src "%S/Inputs/additive-integer-range-loop.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
-# RUN: %if target-32 %{ %cloth --kind executable --src "%S/Inputs/subtractive-integer-range-loop.co" --target-bits 32 --emit-object "%t.32.o" %}
-# RUN: %if target-64 %{ %cloth --kind executable --src "%S/Inputs/subtractive-integer-range-loop.co" --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %if cross-target %{ %cloth --kind executable --src "%S/Inputs/subtractive-integer-range-loop.co" --target-bits %cross_bits --emit-object "%t.cross.o" %}
 # RUN: %cloth --kind executable --src "%S/Inputs/subtractive-integer-range-loop.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
+# RUN: %if cross-target %{ %cloth --target-bits %cross_bits --stdlib %stdlib --kind executable --src "%S/Inputs/additive-integer-range-loop-values.co" --emit-object "%t.cross.o" %}
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/additive-integer-range-loop-values.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --stdout-line 1 --stdout-line 3 --stdout-line 5 --empty-stderr 42 "%t.exe"
@@ -30,14 +29,12 @@
 
 # RUN: echo "typedef<struct> Delta { pub int value; pub operator +(int left, self) -> int = left + value; }" > "%t.co"
 # RUN: echo "pub fn<int> main() { Delta step = { 1 }; int total = 0; for (int n <- 1..=3; n += step) total += n; return total; }" >> "%t.co"
-# RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --kind executable --src "%t.co"
-# RUN: %cloth --kind executable --src "%t.co" --emit-object "%t.o"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 6 "%t.exe"
 
 # RUN: echo "typedef<struct> Delta { pub int value; pub operator -(int left, self) -> int = left - value; }" > "%t.co"
 # RUN: echo "pub fn<int> main() { Delta step = { 1 }; int total = 0; for (int n <- 3..=1; n -= step) total += n; return total; }" >> "%t.co"
-# RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --kind executable --src "%t.co"
-# RUN: %cloth --kind executable --src "%t.co" --emit-object "%t.o"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 6 "%t.exe"

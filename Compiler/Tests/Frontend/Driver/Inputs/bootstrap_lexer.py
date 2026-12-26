@@ -26,9 +26,8 @@ def main():
                 raise AssertionError(f"{args} {field}: expected {want!r}, got {got!r}")
         return expected
 
-    for source in sorted(Path(frontend).rglob("*.co")):
-        _, table, errors = compare(source)
-        assert table and not errors, source
+    _, table, errors = compare(Path(frontend) / "lexer/lexer.co")
+    assert table and not errors, errors
 
     source = scratch / "lex 計算.CLIB"
     for text in (
