@@ -292,7 +292,7 @@ pub fn<bool> statement(FunctionLowering f, NodeId id) {
             if (f.unit.node(site).kind == NodeKind.MatchExpression) conditional(f, site, false);
             else expression(f, site);
         };
-        when _ = f.fail(id, "Unsupported statement in bootstrap lowering");
+        when _ = f.fail(id, "Cannot lower this statement");
     }
     f.cleanup(mark, true);
     return f.active();

@@ -35,20 +35,22 @@ pub fn parseImport(Parser p) {
     p.expect(Keyword.KUsing);
     bool opening := !visible && p.at(Keyword.KNamespace) && p.isToken(TokenType.Identifier, 1);
     if (opening) p.advance();
-    NodeKind kind = if (opening) NodeKind.NamespaceOpening else NodeKind.ImportDeclaration;
     Mark path := p.mark();
-    if (!p.at(Operator.OColonColon)) {
-        string first := p.identifier("an import path identifier");
-        kind = NodeKind.StandardImport |!opening, first == "std", p.at(Operator.OColonColon)|;
-        Operator separator := if (kind == NodeKind.StandardImport) Operator.OColonColon else Operator.ODot;
-        while (!opening && p.take(separator)) p.identifier("an import path identifier");
+    bool rooted := p.at(Operator.OColonColon);
+    if (!rooted) p.identifier("an import path identifier");
+    while (p.take(Operator.OColonColon))
+        p.identifier(if (opening || rooted) "a namespace name after '::'" else "a namespace or module name after '::'");
+    if (!opening && !rooted) {
+        while (p.take(Operator.ODot)) p.identifier("an import path identifier");
+        if (p.at(Operator.OColonColon))
+            p.fail(DiagnosticCode.ExpectedToken, "Write the namespace before the dotted module path", p.peek().span,
+                   "For example, 'using program::math.math: add;'");
     }
-    while (p.take(Operator.OColonColon)) p.identifier("a namespace name after '::'");
     string name := p.spelling(path);
     if (!opening && (visible || p.at(Operator.OColon))) {
         p.expect(Operator.OColon);
         selections(p);
     }
     p.semicolon(if (opening) "using namespace" else "import");
-    p.finish(start, kind, name);
+    p.finish(start, if (opening) NodeKind.NamespaceOpening else NodeKind.ImportDeclaration, name);
 }

@@ -372,7 +372,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
                 || (program.table.file(symbol.file).standard && symbol.owner == program.primitiveOwner(primitive))));
         if ((symbol.kind != SymbolKind.Function && !method) || info.generics::size != 0) {
             program.table.fail(DiagnosticCode.UnsupportedFunctionAbi,
-                               #"Unsupported bootstrap function signature for '{symbol.name}'", symbol.span);
+                               #"Unsupported function signature for '{symbol.name}'", symbol.span);
             return {0, 0};
         }
         bool native := nativeEntry(id);

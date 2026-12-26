@@ -40,12 +40,17 @@ run: $(program)
 
 # Explicitly requesting a seed checks for updates. Incremental builds stay offline.
 seed: $(seed)
+seed_options :=
 ifdef SEED_ARCHIVE
-seed_options := --archive "$(SEED_ARCHIVE)" $(if $(SEED_MANIFEST),--manifest "$(SEED_MANIFEST)")
-else ifneq ($(filter seed,$(MAKECMDGOALS)),)
+seed_options += --archive "$(SEED_ARCHIVE)"
+endif
+ifdef SEED_MANIFEST
+seed_options += --manifest "$(SEED_MANIFEST)"
+endif
+ifneq ($(filter seed,$(MAKECMDGOALS)),)
 .PHONY: check-release
 $(seed): check-release
-seed_options := --update
+seed_options += --update
 endif
 $(seed):
 	"$(PYTHON)" $(seed_tool) fetch $(seed_options)

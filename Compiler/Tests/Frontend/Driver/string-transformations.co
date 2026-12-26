@@ -43,6 +43,11 @@ pub fn<int> main() {
         if (view.replaceFirst(view, changed) != changed || view.replace("?", "") != view) return 10;
         if ("aaaa".replace("aa", "") != "" || view.replace("Ɑ", "Ɑ") != view || allocations() != 0) return 11;
         if ("😀É\0ɑ".toUpperCase() != "😀É\0Ɑ" || allocations() != 1) return 12;
+        string retained = view.replace("absent", "x");
+        view = "";
+        if (retained != "\0Ɑ😀" || allocations() != 0) return 13;
+        if ("é\0😀".replace("", "|") != "|é|\0|😀|" || allocations() != 1) return 14;
+        if ("aaa".replace("aa", "a\0a") != "a\0aa" || allocations() != 1) return 15;
     }
     return 0;
 }

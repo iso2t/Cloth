@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+using std::console;
+using program::math.math: add;
+pub using outer::inner::
+    lib.Types: Value, N;
+using namespace outer::inner;
+pub using ::own::api: *;
+
+// CHECK: ImportDeclaration: std::console
+// CHECK-NEXT: ImportDeclaration: program::math.math
+// CHECK-NEXT: ImportSelection: add
+// CHECK-NEXT: ImportDeclaration: outer::inner::lib.Types
+// CHECK-NEXT: Modifier: pub
+// CHECK-NEXT: ImportSelection: Value
+// CHECK-NEXT: ImportSelection: N
+// CHECK-NEXT: NamespaceOpening: outer::inner
+// CHECK-NEXT: ImportDeclaration: ::own::api
+// CHECK-NEXT: Modifier: pub
+// CHECK-NEXT: ImportSelection: *
+
+// RUN: echo 'using math.math::program: add;' > "%t.co"
+// RUN: %expect_exit 1 %cloth -P --src "%t.co" 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=ORDER --input-file "%t.err"
+// ORDER: [C2000] Error: Write the namespace before the dotted module path
+// ORDER: .co:1:16
+// ORDER: using program::math.math: add;

@@ -20,9 +20,11 @@ def main(compiler, stdlib, consumers, bits):
         relative = path.relative_to(stdlib)
         source = path
         if path != entry:
-            parts = relative.with_suffix("").parts
+            module = ".".join(relative.with_suffix("").parts)
+            if module.startswith("std."):
+                module = "std::" + module.removeprefix("std.")
             source = consumers / f"import-{index}.co"
-            source.write_text(f"using {'::'.join(parts)};\n", encoding="utf-8")
+            source.write_text(f"using {module};\n", encoding="utf-8")
 
         result = subprocess.run(
             [compiler, "--kind", "library", "--stdlib", stdlib, "--target-bits", bits, "--src", source],

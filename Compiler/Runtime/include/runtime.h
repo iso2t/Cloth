@@ -57,7 +57,6 @@ CLOTH_RT_API(_Noreturn void, clothRtAmbiguousEquality, ambiguous_equality, void)
 CLOTH_RT_API(_Noreturn void, clothRtArrayIndexOutOfBounds, array_index_out_of_bounds, void);
 CLOTH_RT_API(_Noreturn void, clothRtArrayLengthMismatch, array_length_mismatch, void);
 CLOTH_RT_API(_Noreturn void, clothRtArrayCapacityOverflow, array_capacity_overflow, void);
-CLOTH_RT_API(_Noreturn void, clothRtIdentityExhausted, identity_exhausted, void);
 CLOTH_RT_API(_Noreturn void, clothRtArrayAllocationFailed, array_allocation_failed, void);
 CLOTH_RT_API(_Noreturn void, clothRtStalledRange, stalled_range, void);
 
@@ -69,7 +68,6 @@ CLOTH_RT_API(void, clothRtDivmodWords, divmod_words, uint32_t *dividend, uint32_
 CLOTH_RT_API(struct CLOTH_C_NAME(text) *, clothRtProcessArguments, process_arguments, int argc, char **argv, size_t *count);
 CLOTH_RT_API(void, clothRtReleaseArguments, release_arguments, struct CLOTH_C_NAME(text) * arguments, size_t count);
 
-CLOTH_RT_API(void, clothRtReportExit, report_exit, int32_t status, const unsigned char *report, size_t length);
 CLOTH_RT_API(void, clothRtReportExitAt, report_exit_at, int32_t status, const char *code, const char *file, const char *text, size_t length, size_t line,
              size_t start, size_t end);
 CLOTH_RT_API(_Noreturn void, clothRtExit, exit, int32_t status);

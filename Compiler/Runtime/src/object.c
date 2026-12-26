@@ -36,13 +36,13 @@ enum Lifetime { Vacant, Live, Destroying, BoxedNumber, ConstrainedNumber };
 struct NumberEntry {
 	struct NumberEntry *next, **link;
 	uint64_t            handle;
+	size_t              references;
 };
 
 struct NumberBox {
-	struct NumberEntry     entry;
-	const ClothNumberType *type;
-	ClothNumberLess        less;
-	unsigned char         *value;
+	struct NumberEntry            entry;
+	const ClothOrderedNumberType *descriptor;
+	unsigned char                *value;
 };
 
 // The state body reads this payload using the standard library NumberBounds layout.
@@ -88,7 +88,6 @@ struct ObjectSlot {
 	uint8_t              temporary;
 	uint8_t              cleaning;
 	uint8_t              resourceTag;
-	size_t               references;
 	size_t               position;
 	uint64_t             owner;
 	const uint64_t      *binding;
@@ -201,8 +200,7 @@ static struct ObjectSlot *matchingSlot (const uint64_t handle) {
 
 static struct ObjectSlot *lookup (const uint64_t handle, const int access) {
 	struct ObjectSlot *slot = matchingSlot(handle);
-	if (!slot)
-		failLocked(access == ClothBorrowHeapCell ? "access to a released heap allocation" : "access to a deleted class instance");
+	if (!slot) failLocked("access to a deleted class instance");
 	if (slot->state == Destroying && access != ClothBorrowDirectSelf) failLocked("access to a class instance during destruction");
 	return slot;
 }
@@ -270,7 +268,6 @@ uint64_t clothRtObjectCreate (const size_t bytes, const size_t alignment, const 
 	const uint32_t     index = reserveSlot();
 	struct ObjectSlot *slot  = &slots[index - 1];
 	slot->state              = Live;
-	slot->references         = 1;
 	slot->types              = types;
 	slot->destroy            = destroy;
 	slot->dispose            = dispose;
@@ -282,16 +279,6 @@ uint64_t clothRtObjectCreate (const size_t bytes, const size_t alignment, const 
 
 uint64_t clothRtNewIdentity (void) {
 	return clothRtObjectCreate(0, 1, NULL, NULL, NULL);
-}
-
-uint64_t clothRtHeapCreate (size_t bytes, size_t alignment, ClothDispose dispose) {
-	return clothRtObjectCreate(bytes, alignment, NULL, NULL, dispose);
-}
-
-void clothRtHeapRelease (uint64_t *owner) {
-	const uint64_t cell = *owner;
-	*owner              = 0;
-	clothRtObjectDelete(cell, 0);
 }
 
 // Attach only after the entire constructor chain completes. The guard
@@ -396,46 +383,42 @@ static void recycleSlot (uint64_t handle, struct ObjectSlot *slot) {
 	}
 }
 
-static void linkNumber (struct NumberEntry **bucket, struct NumberEntry *entry, uint64_t handle, int owned) {
-	*entry = (struct NumberEntry){ .next = *bucket, .link = bucket, .handle = handle };
+static void linkNumber (struct NumberEntry **bucket, struct NumberEntry *entry, uint64_t handle) {
+	*entry = (struct NumberEntry){ .next = *bucket, .link = bucket, .handle = handle, .references = 1 };
 	if (entry->next) entry->next->link = &entry->next;
-	*bucket                 = entry;
-	struct ObjectSlot *slot = matchingSlot(handle);
-	slot->storage           = entry;
-	slot->references        = owned;
+	*bucket                       = entry;
+	matchingSlot(handle)->storage = entry;
 }
 
-// Zero references marks a legacy box. A legacy caller can also look up
-// an existing owned box and keep the handle indefinitely.
-static void retainNumber (uint64_t handle, int owned) {
+static struct NumberEntry *numberEntry (const struct ObjectSlot *slot) {
+	return slot && (slot->state == BoxedNumber || slot->state == ConstrainedNumber) ? slot->storage : NULL;
+}
+
+static void retainNumber (uint64_t handle) {
 	if (handle <= LAST_INLINE_INT) return;
-	struct ObjectSlot *slot = matchingSlot(handle);
-	if (!slot || (slot->state != BoxedNumber && slot->state != ConstrainedNumber) || !slot->references) return;
-	if (!owned) {
-		slot->references = 0;
-		return;
-	}
-	if (slot->references == SIZE_MAX) failLocked("too many numeric references");
-	++slot->references;
+	struct NumberEntry *entry = numberEntry(matchingSlot(handle));
+	if (!entry) return;
+	if (entry->references == SIZE_MAX) failLocked("too many numeric references");
+	++entry->references;
 }
 
 void clothRtNumberRetain (uint64_t handle) {
 	if (handle <= LAST_INLINE_INT) return;
 	lockRegistry();
-	retainNumber(handle, 1);
+	retainNumber(handle);
 	unlockRegistry();
 }
 
 void clothRtNumberDrop (uint64_t handle) {
 	if (handle <= LAST_INLINE_INT) return;
 	lockRegistry();
-	struct ObjectSlot *slot = matchingSlot(handle);
-	if (!slot || (slot->state != BoxedNumber && slot->state != ConstrainedNumber) || !slot->references || --slot->references) {
+	struct ObjectSlot  *slot  = matchingSlot(handle);
+	struct NumberEntry *entry = numberEntry(slot);
+	if (!entry || --entry->references) {
 		unlockRegistry();
 		return;
 	}
-	struct NumberEntry *entry = slot->storage;
-	*entry->link              = entry->next;
+	*entry->link = entry->next;
 	if (entry->next) entry->next->link = entry->link;
 	// Copy the handles before publishing the free cell. Another call
 	// can reuse its storage as soon as we release the lock.
@@ -478,8 +461,9 @@ static struct ConstrainedBox *constraintStorage (struct ObjectSlot *slot) {
 	return allocateBlock(&slot->blocks, sizeof(struct ConstrainedBox), _Alignof(struct ConstrainedBox));
 }
 
-static uint64_t boxNumber (const ClothNumberType *type, ClothNumberLess less, const void *value, uint8_t present, int owned) {
+uint64_t clothRtNumberBoxOwned (const ClothOrderedNumberType *descriptor, const void *value, uint8_t present) {
 	if (!present) return 0;
+	const ClothNumberType *type = &descriptor->type;
 	lockRegistry();
 	if (type->bytes > (size_t)PTRDIFF_MAX - sizeof(struct NumberBox)) failLocked("numeric value exceeds addressable memory");
 	const unsigned char *bytes = value;
@@ -488,9 +472,9 @@ static uint64_t boxNumber (const ClothNumberType *type, ClothNumberLess less, co
 	struct NumberEntry **bucket = &numberBuckets[hash % (sizeof(numberBuckets) / sizeof(*numberBuckets))];
 	for (const struct NumberEntry *entry = *bucket; entry; entry = entry->next) {
 		const struct NumberBox *box = (const struct NumberBox *)entry;
-		if (box->type == type && !memcmp(box->value, value, type->bytes)) {
+		if (box->descriptor == descriptor && !memcmp(box->value, value, type->bytes)) {
 			const uint64_t handle = entry->handle;
-			retainNumber(handle, owned);
+			retainNumber(handle);
 			unlockRegistry();
 			return handle;
 		}
@@ -499,29 +483,16 @@ static uint64_t boxNumber (const ClothNumberType *type, ClothNumberLess less, co
 	struct ObjectSlot *slot   = &slots[index - 1];
 	struct NumberBox  *box    = numberStorage(slot, type->bytes);
 	const uint64_t     handle = ((uint64_t)slot->generation << 32) | index;
-	box->type                 = type;
-	box->less                 = less;
+	box->descriptor           = descriptor;
 	memcpy(box->value, value, type->bytes);
 	slot->state = BoxedNumber;
 	slot->types = type->views;
-	linkNumber(bucket, &box->entry, handle, owned);
+	linkNumber(bucket, &box->entry, handle);
 	unlockRegistry();
 	return handle;
 }
 
-uint64_t clothRtNumberBox (const ClothNumberType *type, const void *value, const uint8_t present) {
-	return boxNumber(type, NULL, value, present, 0);
-}
-
-uint64_t clothRtNumberBoxOrdered (const ClothOrderedNumberType *type, const void *value, const uint8_t present) {
-	return boxNumber(&type->type, type->less, value, present, 0);
-}
-
-uint64_t clothRtNumberBoxOwned (const ClothOrderedNumberType *type, const void *value, uint8_t present) {
-	return boxNumber(&type->type, type->less, value, present, 1);
-}
-
-static uint64_t constrainNumber (uint64_t value, const void *tag, uint64_t lower, uint64_t upper, uint8_t inclusive, int owned) {
+uint64_t clothRtNumberConstrainOwned (uint64_t value, const void *tag, uint64_t lower, uint64_t upper, uint8_t inclusive) {
 	if (!value) return 0;
 	lockRegistry();
 	const uint64_t       hash   = (value * 31 + lower) * 31 + upper;
@@ -531,7 +502,7 @@ static uint64_t constrainNumber (uint64_t value, const void *tag, uint64_t lower
 		if (box->value == value && box->active.tag == tag && box->bounds.lower == lower && box->bounds.upper == upper &&
 		    box->bounds.upperInclusive == inclusive) {
 			const uint64_t handle = entry->handle;
-			retainNumber(handle, owned);
+			retainNumber(handle);
 			unlockRegistry();
 			return handle;
 		}
@@ -543,23 +514,15 @@ static uint64_t constrainNumber (uint64_t value, const void *tag, uint64_t lower
 	*box                          = (struct ConstrainedBox){ .value = value, .active = { .tag = tag }, .bounds = { lower, upper, inclusive } };
 	// A bounds snapshot owns these three references once, even if several
 	// handles share the snapshot or its endpoints coincide.
-	retainNumber(value, 1);
-	retainNumber(lower, 1);
-	retainNumber(upper, 1);
+	retainNumber(value);
+	retainNumber(lower);
+	retainNumber(upper);
 	slot->state = ConstrainedNumber;
-	linkNumber(bucket, &box->entry, handle, owned);
+	linkNumber(bucket, &box->entry, handle);
 	box->activation = (struct Activation){ .state = &box->active, .payload = &box->bounds, .entered = 1 };
 	slot->active    = &box->activation;
 	unlockRegistry();
 	return handle;
-}
-
-uint64_t clothRtNumberConstrain (uint64_t value, const void *tag, uint64_t lower, uint64_t upper, uint8_t inclusive) {
-	return constrainNumber(value, tag, lower, upper, inclusive, 0);
-}
-
-uint64_t clothRtNumberConstrainOwned (uint64_t value, const void *tag, uint64_t lower, uint64_t upper, uint8_t inclusive) {
-	return constrainNumber(value, tag, lower, upper, inclusive, 1);
 }
 
 struct NumberValue {
@@ -579,7 +542,8 @@ static struct NumberValue numberValue (uint64_t handle, const uint8_t directSelf
 }
 
 static uint8_t equalNumbers (struct NumberValue a, struct NumberValue b) {
-	if (a.box && b.box && a.box->type == b.box->type && a.box->type->equal) return a.box->type->equal(a.box->value, b.box->value);
+	if (a.box && b.box && a.box->descriptor == b.box->descriptor && a.box->descriptor->type.equal)
+		return a.box->descriptor->type.equal(a.box->value, b.box->value);
 	return a.handle == b.handle;
 }
 
@@ -609,8 +573,8 @@ uint8_t clothRtNumberOrdered (uint64_t left, uint64_t right, const uint8_t inclu
 		left  = a.handle;
 		right = b.handle;
 		if (left > LAST_INLINE_INT || right > LAST_INLINE_INT) {
-			if (!a.box || !b.box || a.box->type != b.box->type || !a.box->less) return 0;
-			return a.box->less(a.box->value, b.box->value) || (inclusive && equalNumbers(a, b));
+			if (!a.box || !b.box || a.box->descriptor != b.box->descriptor || !a.box->descriptor->less) return 0;
+			return a.box->descriptor->less(a.box->value, b.box->value) || (inclusive && equalNumbers(a, b));
 		}
 	}
 	if (!left || !right) return 0;
@@ -663,30 +627,6 @@ static void destroyLocked (const uint64_t handle, struct ObjectSlot *slot) {
 	recycleSlot(handle, slot);
 	unlockRegistry();
 	freeStorage(&retired);
-}
-
-// Explicit deletion invalidates every alias. Copying or cleaning up a
-// stale handle must leave a later occupant of the slot alone.
-void clothRtObjectRetain (const uint64_t handle) {
-	if (handle <= LAST_INLINE_INT) return;
-	lockRegistry();
-	struct ObjectSlot *slot = matchingSlot(handle);
-	if (slot && slot->state == Live) {
-		if (slot->references == SIZE_MAX) failLocked("too many class references");
-		++slot->references;
-	}
-	unlockRegistry();
-}
-
-void clothRtObjectDrop (const uint64_t handle) {
-	if (handle <= LAST_INLINE_INT) return;
-	lockRegistry();
-	struct ObjectSlot *slot = matchingSlot(handle);
-	if (slot && slot->state == Live && !--slot->references && !slot->owner) {
-		destroyLocked(handle, slot);
-		return;
-	}
-	unlockRegistry();
 }
 
 // A cleanup slot's address identifies its owner. The registry never
@@ -1232,15 +1172,6 @@ uint8_t clothRtObjectBeginInitial (const uint64_t self, const void *concreteType
 	const uint8_t            begin   = slot->types[0] == concreteType && initial && !initial->entered;
 	unlockRegistry();
 	return begin;
-}
-
-const void *clothRtObjectState (const uint64_t self, const uint8_t directSelf) {
-	if (self <= LAST_INLINE_INT) return NULL;
-	lockRegistry();
-	const struct ObjectSlot *slot = lookup(self, directSelf);
-	const void              *tag  = slot->active ? slot->active->state->tag : NULL;
-	unlockRegistry();
-	return tag;
 }
 
 uint8_t clothRtObjectHasState (const uint64_t self, const void *tag, const uint8_t directSelf) {

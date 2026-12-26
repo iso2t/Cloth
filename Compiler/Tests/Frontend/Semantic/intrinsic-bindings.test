@@ -82,7 +82,7 @@
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --target-bits 64 --stdlib . --src user.co
 
 # RUN: cat "%t/library/std/strings.co" > "%t/regular/strings.co"
-# RUN: echo "using strings::std: decodeUtf8;" > "%t/regular/user.co"
+# RUN: echo "using strings: std;" > "%t/regular/user.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --target-bits 32 --stdlib "%t/library" --src "%t/regular/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=ORIGIN --input-file "%t.err"
 # RUN: %expect_exit --empty-stdout 1 %cloth --target-bits 64 --stdlib "%t/library" --src "%t/regular/user.co" 2> "%t.err"
@@ -93,7 +93,7 @@
 # ORIGIN: strings.co:{{[0-9]+}}:
 # ORIGIN: binding declared here
 
-# RUN: echo "using Other::std: decode;" > "%t/library/user.co"
+# RUN: echo "using Other: std;" > "%t/library/user.co"
 # RUN: cat "%/S/Inputs/boundaries/library/std/strings.co" > "%t/library/Other.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/library/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=SITE --input-file "%t.err"
@@ -217,28 +217,28 @@
 # RUN: echo 'pub final typedef<class> File { mt<FileError?> open(string path) = intrinsic "io.file.open"; } }' >> "%t/library/std/files.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CASES --input-file "%t.err"
-# RUN: echo 'namespace std { pub typedef<enum> FileError { InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed; } }' > "%t/library/Errors.co"
-# RUN: echo 'using Errors::std: FileError;' > "%t/library/std/files.co"
+# RUN: echo 'namespace std { pub typedef<enum> FileError { InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed; } }' > "%t/library/std/Errors.co"
+# RUN: echo 'using std::Errors: FileError;' > "%t/library/std/files.co"
 # RUN: echo 'namespace std { pub final typedef<class> File { mt<FileError?> open(string path) = intrinsic "io.file.open"; } }' >> "%t/library/std/files.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CASES --input-file "%t.err"
 # CASES: [C3136] Error:
 # CASES-SAME: requires the library FileError enum with its registered cases
 
-# RUN: cat "%t/library/Errors.co" > "%t/library/std/files.co"
+# RUN: cat "%t/library/std/Errors.co" > "%t/library/std/files.co"
 # RUN: echo 'namespace std { pub final typedef<class> File { mt<FileError?, unsigned int<8>[]?> read(usize limit) = intrinsic "io.file.read"; } }' >> "%t/library/std/files.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=READ --input-file "%t.err"
 # READ: [C3136] Error:
 # READ-SAME: expected parameters (usize) and results (unsigned int<8>[]?, FileError?)
 
-# RUN: cat "%t/library/Errors.co" > "%t/library/std/files.co"
+# RUN: cat "%t/library/std/Errors.co" > "%t/library/std/files.co"
 # RUN: echo 'namespace std { pub final typedef<class> File { mt<FileError?> close(usize limit) = intrinsic "io.file.close"; } }' >> "%t/library/std/files.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CLOSE --input-file "%t.err"
 # CLOSE: [C3136] Error: Invalid compiler binding 'io.file.close': expected parameters () and results (FileError?)
 
-# RUN: cat "%t/library/Errors.co" > "%t/library/std/files.co"
+# RUN: cat "%t/library/std/Errors.co" > "%t/library/std/files.co"
 # RUN: echo 'namespace std { pub final typedef<class> File { mt<FileError?> seek(int<64> offset) = intrinsic "io.file.seek"; } }' >> "%t/library/std/files.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CASES --input-file "%t.err"

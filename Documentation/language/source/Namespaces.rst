@@ -7,6 +7,11 @@ A namespace groups declarations under a name such as ``program``. Each file
 chooses which other files supply the namespace members it uses. Put ``using``
 directives in the file header, before the first declaration.
 
+Write the namespace first, then ``::`` and the file path without its extension.
+For example, ``using program::Tools: add;`` selects ``add`` from ``namespace program``
+in ``Tools.co``. Call it as ``program::add``. The same order applies to the
+standard library, as in ``using std::console: println;``.
+
 One namespace across files
 --------------------------
 
@@ -34,8 +39,8 @@ Import from each file that supplies a member you want to call.
 .. code-block:: text
 
    // src/main.co
-   using math.math::program: add;
-   using foo.bar::program: subtract;
+   using program::math.math: add;
+   using program::foo.bar: subtract;
    using std::console;
 
    pub fn main() {
@@ -43,29 +48,35 @@ Import from each file that supplies a member you want to call.
        std::println(program::subtract(5, 2));
    }
 
-This prints ``4`` and then ``3``. In the first import, ``math.math`` selects
-``math/math.co``, ``::program`` selects the namespace declared there, and
-``: add`` selects its public ``add`` overloads. The second import makes
+This prints ``4`` and then ``3``. In the first import, ``program`` names the
+namespace, ``math.math`` selects ``math/math.co``, and ``: add`` selects its
+public ``add`` overloads. The second import makes
 ``subtract`` available through the same ``program::`` qualifier in ``main.co``.
 
 Importing from a namespace
 --------------------------
+
+Everything before the last ``::`` names the namespace. Use ``::`` between
+nested namespace names and ``.`` between parts of the file path. For example,
+``using geometry::grid::lib.Points: Point;`` selects ``geometry::grid::Point``
+from ``lib/Points.co``. Omit the selection or use ``: *`` to import every
+public member of that namespace in the file.
 
 .. list-table::
    :header-rows: 1
 
    * - Import in ``src/main.co``
      - Members available from ``src/math/math.co``
-   * - ``using math.math::program: add;``
+   * - ``using program::math.math: add;``
      - ``program::add``
-   * - ``using math.math::program: add, twice;``
+   * - ``using program::math.math: add, twice;``
      - ``program::add`` and ``program::twice``
-   * - ``using math.math::program;`` or ``using math.math::program: *;``
+   * - ``using program::math.math;`` or ``using program::math.math: *;``
      - Every public member of ``program`` in that file
 
 The wildcard applies to one namespace in one file. If ``math/math.co``
 also declares ``namespace stats``, its members have their own import,
-``using math.math::stats;``. Calling ``program::subtract`` still requires
+``using stats::math.math;``. Calling ``program::subtract`` still requires
 an import from ``foo.bar``. Each consuming file has its own imports.
 
 Add ``using namespace program;`` to the header of the example to call
@@ -104,7 +115,7 @@ can use the file's private members, such as ``STEP``, and add overloads.
 Opening ``geometry::grid`` in its declaring file also makes ``STEP``
 available there by its short name. If these blocks live in ``Geometry.co``,
 another file can write
-``using Geometry::geometry::grid: advance;`` and call
+``using geometry::grid::Geometry: advance;`` and call
 ``geometry::grid::advance(3)``. Add ``using namespace geometry::grid;``
 to call ``advance(3)`` directly. See the `namespace block example
 <../../../Compiler/Tests/Frontend/Driver/Inputs/namespace-blocks/Geometry.co>`_
@@ -141,7 +152,7 @@ For example, ``src/Arithmetic.co`` can contain this header.
 .. code-block:: text
 
    // src/Arithmetic.co
-   pub using math.math::program: add;
+   pub using program::math.math: add;
 
 Code in ``Arithmetic.co`` can call ``program::add(1, 3)``. A client that
 imports ``using Arithmetic;`` can call ``Arithmetic::add(1, 3)``. Use
@@ -156,8 +167,9 @@ in ``math/math.co`` also exports ``add`` at file level. A client with
 Standard library components
 ---------------------------
 
-``using std::math;`` selects ``std/math.co`` under the configured standard
-library root. That file declares ``namespace std``, so its public members
+For ``std``, the compiler looks up the file under ``std/`` in the configured
+standard library. For example, ``using std::math;`` selects ``std/math.co``.
+That file declares ``namespace std``, so its public members
 include ``std::sqrt`` and ``std::PI``. To import just ``sqrt``, write
 ``using std::math: sqrt;`` and call ``std::sqrt(9.0)``. Adding
 ``using namespace std;`` also lets you call ``sqrt(9.0)`` directly.

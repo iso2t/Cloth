@@ -5,7 +5,7 @@ using token.token: Keyword, Operator, Token, TokenSpan, TokenType;
 
 pub typedef<enum> NodeKind {
     pub {
-        SourceUnit, ImportDeclaration, StandardImport, NamespaceOpening, ImportSelection,
+        SourceUnit, ImportDeclaration, NamespaceOpening, ImportSelection,
         CPreamble, NamespaceDeclaration, PublicBlock, Modifier, ConstantDeclaration,
         FunctionDeclaration, MethodDeclaration, ConstructorDeclaration, DestructorDeclaration,
         OperatorDeclaration, StructDeclaration, ClassDeclaration, EnumDeclaration, EnumCase,

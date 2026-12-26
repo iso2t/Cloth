@@ -3,9 +3,17 @@
 #include <cloth/object.h>
 
 #include <assert.h>
+#include <string.h>
+
+static uint8_t less (const void *left, const void *right) {
+	uint64_t a, b;
+	memcpy(&a, left, sizeof(a));
+	memcpy(&b, right, sizeof(b));
+	return a < b;
+}
 
 static const char                   concrete, number, constraint;
-static const ClothOrderedNumberType type = { .type = { .views = { &concrete, &number }, .bytes = sizeof(uint64_t) } };
+static const ClothOrderedNumberType type = { .type = { .views = { &concrete, &number }, .bytes = sizeof(uint64_t) }, .less = less };
 
 static uint64_t box (uint64_t value) {
 	return clothRtNumberBoxOwned(&type, &value, 1);
@@ -25,7 +33,8 @@ int main (void) {
 	clothRtNumberDrop(value);
 	clothRtNumberDrop(bounded);
 	assert(clothRtNumberIs(same, &concrete, 0, 0));
-	assert(clothRtObjectState(same, 0) == &constraint);
+	assert(clothRtObjectHasState(same, &constraint, 0));
+	assert(!clothRtObjectHasState(same, &number, 0));
 	clothRtNumberDrop(same);
 	uint64_t next = box(7);
 	assert(next != value);
@@ -45,13 +54,18 @@ int main (void) {
 		clothRtNumberDrop(current);
 	}
 
-	// Older code can keep a previously managed box without releasing it.
-	uint64_t bits    = 123;
-	uint64_t managed = box(bits);
-	uint64_t old     = clothRtNumberBoxOrdered(&type, &bits, 1);
-	assert(old == managed);
-	clothRtNumberDrop(managed);
-	clothRtNumberDrop(old);
-	assert(clothRtNumberIs(old, &concrete, 0, 0));
+	// Both constructors and explicit copies own a reference until dropped.
+	uint64_t first = box(123), second = box(123), higher = box(124);
+	assert(first == second);
+	clothRtNumberRetain(first);
+	clothRtNumberDrop(first);
+	clothRtNumberDrop(second);
+	assert(clothRtNumberOrdered(first, higher, 0));
+	assert(!clothRtNumberOrdered(higher, first, 1));
+	clothRtNumberDrop(higher);
+	clothRtNumberDrop(first);
+	uint64_t fresh = box(123);
+	assert(fresh != first);
+	clothRtNumberDrop(fresh);
 	return 0;
 }

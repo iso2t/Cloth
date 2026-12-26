@@ -96,6 +96,7 @@ The native output fixtures use ``llvm-as`` to assemble LLVM IR to bitcode,
 Use ``%llvm_as``, ``%llc``, ``%llvm_mc``, ``%llvm_readobj``, and ``%cc``
 in lit directives. The LLVM tools come from the configured LLVM installation.
 Add ``%runtime`` to the link command for programs that call Cloth runtime helpers.
+Use ``%rt_archive`` to inspect the runtime archive with ``%llvm_readobj``.
 
 On x86-64 Ubuntu, install ``libc6-dev-i386`` so Clang can compile the C
 headers used by ``std::time`` during the 32-bit standard library check.

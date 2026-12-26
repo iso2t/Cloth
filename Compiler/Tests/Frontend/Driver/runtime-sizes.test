@@ -12,6 +12,7 @@
 # RUN: %{capacity} array-alignment
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array index out of bounds" 1 "%t.exe" shift-index
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: class storage exceeds addressable memory" 1 "%t.exe" class-overflow
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" stale-borrow
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid numeric width" 1 "%t.exe" integer-width-zero
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid numeric width" 1 "%t.exe" integer-width-overflow
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid numeric width" 1 "%t.exe" integer-count-overflow

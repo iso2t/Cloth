@@ -355,7 +355,9 @@ reachable source library compiles once per executable build. For an
 existing object, build its named target for the same machine width and
 add ``prebuilt=#true`` to the ``dependency`` node. Keep its manifest,
 API source and imports beside the artifact for type checking and generic
-specialization.
+specialization. Check `runtime compatibility
+<../Documentation/compiler/driver/Objects.rst#runtime-compatibility>`_
+before reusing objects from an older compiler.
 
 Before linking a prebuilt, Shuttle checks the native interfaces recorded in
 the object against the source checked for this executable. For example,

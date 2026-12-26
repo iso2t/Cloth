@@ -212,6 +212,10 @@ It also reads payloads from case arguments and header defaults.
 Emit a program
 --------------
 
+Use Cloth 0.1.4 or newer to generate objects for this runtime. See
+`runtime compatibility <../Documentation/compiler/driver/Objects.rst#runtime-compatibility>`_
+before reusing prebuilt libraries.
+
 From the repository root, compile `a two-argument call <Tests/Backend/Inputs/bootstrap_add.co>`_
 and link the resulting object. The program returns 42.
 
@@ -1062,6 +1066,8 @@ directly to exercise the LLVM bindings in isolation.
 Install the first seed
 ----------------------
 
+This checkout requires `cloth-0.1.4
+<https://github.com/iso2t/Cloth/releases/tag/cloth-0.1.4>`_ or newer.
 On a fresh checkout, ``make`` installs the seed from the `latest full release
 <https://github.com/iso2t/Cloth/releases>`_. Run ``make seed`` to
 install or update just the seed. Subsequent builds reuse it offline.
@@ -1070,26 +1076,36 @@ The `seed tool <Bootstrap/seed.py>`_ downloads the release's ``seeds.json``
 and its attestation. It uses `GitHub CLI
 <https://cli.github.com/manual/gh_attestation_verify>`_ to verify that the
 Bootstrap seeds workflow on ``master`` signed the manifest at the stated
-commit. It checks the release ZIP and inner ZIP against the signed hashes,
-checks the packaged files, revision, host and LLVM version, then compiles,
-links and runs a small program before installing at ``Compiler/build/self-host/``.
+commit. It checks the release ZIP and inner ZIP against the signed hashes
+and verifies the packaged files, revision, host and versions of Cloth and
+LLVM. It then compiles, links and runs a small program before installing
+at ``Compiler/build/self-host/``.
 The executable is named ``Bootstrap`` (``Bootstrap.exe`` on Windows).
 
-An update keeps the old installation in place until these checks pass and
-prints its backup path on success. Move a locally built seed aside before
-switching to a release. If GitHub has no full release yet, fresh installs
-use the `original prerelease manifest <Bootstrap/seeds.json>`_. A missing
-asset or failed signature check stops installation.
+If GitHub has no full release, an asset is missing or verification fails,
+installation stops. An update keeps the existing seed in place until the
+checks pass and prints its backup path on success. Only seeds installed
+from a release carry the ``release.sha256`` marker. Move an installation
+without this marker aside before switching to a release.
 
-For an offline installation, bring the release ZIP for this host and
-an independently verified copy of the corresponding release manifest.
-The original prerelease ZIP can use the manifest in the checkout.
+Install a seed offline
+~~~~~~~~~~~~~~~~~~~~~~
+
+For a published release, bring the host's outer ZIP and an independently
+verified copy of ``seeds.json`` from the same release. Supply both paths
+to install or update the seed without contacting GitHub.
 
 .. code-block:: sh
 
    make seed SEED_ARCHIVE=/path/to/asset.zip SEED_MANIFEST=/path/to/seeds.json
 
-For a separately built seed, use the inner ZIP and its trusted SHA-256 digest.
+The equivalent ``seed.py fetch`` options are ``--archive`` and ``--manifest``.
+The installer checks both ZIP hashes and the release revision before
+running the compiler.
+
+For a separately built seed, use the inner ZIP and its trusted SHA-256
+digest. The destination directory must not already exist. This command
+installs a local seed without a release marker.
 
 .. code-block:: sh
 
@@ -1104,48 +1120,17 @@ and C runtime to Shuttle. Its intermediate executable goes under
 ``Compiler/build/<target>/``. The `linker driver <Bootstrap/llvm-link>`_
 links against the selected LLVM installation and embeds the target triple.
 
-The compiler uses `match expressions
-<../Documentation/language/statements/ControlFlow.rst#match-expressions-and-statements>`_
-in `main.co <Frontend/src/main.co>`_ and the compiler libraries. Use a
-seed from ``Cloth_0.0.4`` or later. If an older seed reports
-``Unsupported operator '...'``, run ``make seed`` before rebuilding.
+Shuttle builds the compiler directly from the checkout. Both the installed
+seed and a starter passed with ``--compiler`` must support the current sources.
+The `bootstrap script <Bootstrap/seed.py>`_ checks the starter's
+``--version`` before invoking Shuttle. If you have a development compiler
+that reported 0.1.4 before the release, run ``make seed`` followed by
+``make bootstrap`` to rebuild from the released compiler.
 
 Compiler builds record runtime diagnostic paths relative to the checkout
 or the bundled standard library. For example, a failed AST child lookup
 points to `Compiler/Frontend/src/ast/source_unit.co <Frontend/src/ast/source_unit.co>`_.
 This keeps the seed reproducible when another checkout builds it again.
-
-The `bootstrap script <Bootstrap/seed.py>`_ checks whether the seed supports
-the compiler's match syntax, precondition lists, implicit receivers in
-primitive methods, relative diagnostic paths and automatic cleanup of
-class instances in locals, fields, aggregates and temporary expressions.
-If any check fails, the script builds a temporary driver from a copy
-of the compiler and standard library sources.
-
-The script also checks whether a public class can call a private C
-binding across a native module boundary. For seeds without that support,
-only the temporary driver exposes the three ``NativeBuffer`` bindings.
-If this is the only missing feature, the driver uses the current
-standard library and needs no other source changes.
-
-The driver imports ``std::paths`` through ``std::files``. If the seed
-cannot check the directory search methods, the temporary driver uses
-a copy of the library with the original ``io.path.read_directory``
-binding. Both compared stages build the current library unchanged.
-
-For older language syntax, the script adds ``self.`` to calls that rely on
-an implicit primitive receiver. It evaluates each named match subject once
-in a local binding. It turns trailing guarded wildcards into an ``if`` chain
-inside the fallback arm and wraps direct jumps in blocks. It joins the
-conditions in each guard with ``&&`` to preserve short-circuit evaluation
-and rewrites guarded loops, jumps and assignments using ``if`` statements.
-It omits function and method preconditions and struct and class invariants
-from the temporary driver. Keep these compiler checks free of side effects
-and handle invalid source input through the usual diagnostics.
-For seeds that predate ``when``, it also translates the arms themselves
-and expands quantified comparisons.
-The temporary driver compiles the original sources, including all
-contracts, for stage 1.
 
 Rebuild the compiler with itself
 --------------------------------
@@ -1153,9 +1138,6 @@ Rebuild the compiler with itself
 Run ``make bootstrap`` to build from the installed seed, use the resulting
 compiler to build itself again, and compare the executables. Only matching
 stages replace the normal compiler. The installed seed stays unchanged.
-When an older compiler still copies returned arrays on assignment, the
-bootstrap builds a compatibility driver first. Both compared stages
-then use the new rules for transferring buffers.
 Use ``make test-bootstrap`` to run the `regression suite
 <../Documentation/contributing/Testing.rst>`_ after the comparison.
 
@@ -1181,4 +1163,3 @@ and runs ``python Compiler/Bootstrap/seed.py verify`` with the freshly built
 Shuttle. The rebuild must match the packaged executable byte for byte.
 After all four hosts pass, the publish job generates and signs ``seeds.json``
 and publishes the archives, manifest and attestation as the latest release.
-The checkout's original prerelease manifest stays unchanged.

@@ -70,6 +70,46 @@ format. Linux uses ELF and Windows uses COFF. The default width is the
 native pointer width. The choice also affects `integer size and alignment
 <../storage/Integers.rst>`_.
 
+Runtime compatibility
+---------------------
+
+Cloth 0.1.4 is the oldest supported compiler for object files linked
+with this runtime. Before relinking, rebuild older Cloth objects,
+including those in prebuilt libraries and static archives. This also
+applies to development builds that reported 0.1.4 before the release.
+Existing executables keep their statically linked runtime.
+
+The native interface record identifies the target, module and exports.
+It carries no compiler version, so some older objects may still link.
+An undefined symbol such as ``cloth_rt_rows_assign`` can indicate a stale
+object. Rebuild the library that references it as well as the executable.
+
+When updating C callers, use the current `runtime headers
+<../../../Compiler/Runtime/include/>`_.
+
+* Pass a ``ClothRowLayout`` to rectangular array operations.
+* For owned class storage, initialize a ``uint64_t owner`` to zero. Bind
+  the result of ``cloth_rt_object_create`` with
+  ``cloth_rt_object_bind(&owner, handle, 1)``. Keep the slot at the same
+  address until ``cloth_rt_object_cleanup(&owner, 0)`` destroys the instance
+  and clears the slot. See the `native cleanup test
+  <../../../Compiler/Tests/Frontend/Driver/Inputs/runtime-sizes.c>`_.
+* Query a specific active state with ``cloth_rt_object_has_state`` and
+  its tag. An object can have several active states at once.
+* Use ``cloth_rt_number_box_owned`` and ``cloth_rt_number_constrain_owned``
+  for numeric boxes. Each nonzero result owns one reference, even when
+  two calls return the same handle. Use ``cloth_rt_number_retain`` for an
+  extra copy and ``cloth_rt_number_drop`` for each reference you release.
+* Use ``cloth_rt_text_substring`` with character indices to extract a string
+  slice. The `standard library
+  <../../../Compiler/Stdlib/StandardLibrary/src/std/primitive.co>`_ handles
+  trimming, prefix and suffix removal, case conversion and replacement.
+  The `native text test
+  <../../../Compiler/Tests/Frontend/Driver/Inputs/text-construction.c>`_
+  shows how to measure the UTF-8 result and fill one reservation with
+  mapped scalars and slices.
+* Pass the source location to ``cloth_rt_report_exit_at`` for exit diagnostics.
+
 Calling C functions
 -------------------
 
@@ -448,10 +488,6 @@ See the `boxing example
 <../../../Compiler/Tests/Frontend/Driver/Inputs/boxed-number.co>`_ and
 `Querying the Constrained state
 <../../language/statements/Bindings.rst#querying-the-constrained-state>`_.
-
-The runtime still supports the original C boxing functions for older
-objects. Those functions request a process-lifetime handle. Recompile
-older Cloth code to use automatic box cleanup.
 
 For a virtual or interface call, the receiver's concrete class supplies
 the implementation. The type at the call site supplies the argument

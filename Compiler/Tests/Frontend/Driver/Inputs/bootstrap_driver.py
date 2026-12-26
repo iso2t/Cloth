@@ -51,7 +51,7 @@ def main():
         (work / "Other.co").write_text(
             'namespace std { pub fn<string?> decode(unsigned int<8>[] data) = intrinsic "text.utf8.decode"; }'
         )
-        (work / "main.co").write_text("using Other::std: decode;")
+        (work / "main.co").write_text("using Other: std;")
         sources = ["main.co", "./main.co"]
         if sys.platform == "win32":
             sources.append(r".\main.co")
