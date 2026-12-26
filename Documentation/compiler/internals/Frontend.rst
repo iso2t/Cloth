@@ -19,6 +19,25 @@ code generation. The driver owns the entry file and its ``SourceUnit``.
 For an import, the loader moves both objects into ``SymbolTable.imports``
 after collecting declarations.
 
+The parser records module paths for both header imports and
+`fully qualified names <../../language/source/Namespaces.rst#fully-qualified-names>`_
+on the source unit. Rewinding a speculative parse also discards its paths.
+Before signature checking, the `import resolver
+<../../../Compiler/Frontend/src/semantic/imports.co>`_ follows these paths
+and binds each ``#`` selection under its complete spelling in the consuming
+file. For example, ``std::console#input()`` is a ``CallExpression`` named
+``std::console#input``. The usual call checker sees the public overloads.
+A type such as ``std::random#Random`` resolves to the same declaration
+as ``std::Random`` after a header import.
+
+Generic argument lists store type names as text. The
+`type resolver <../../../Compiler/Frontend/src/semantic/types.co>`_ and
+`generic substitution <../../../Compiler/Frontend/src/semantic/calls.co>`_
+use the same qualified spelling for a selected type. This preserves its
+identity when a caller and a callee use different spellings. The
+`qualified name tests <../../../Compiler/Tests/Frontend/Semantic/qualified-names.test>`_
+cover both matching arguments and distinct types with the same short name.
+
 The `parser <../../../Compiler/Frontend/src/parser/parser.co>`_ uses the
 same path for both kinds of file. The lexer owns the raw token array.
 The `source unit <../../../Compiler/Frontend/src/ast/source_unit.co>`_

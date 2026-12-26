@@ -120,7 +120,7 @@ pub final typedef<class> Parser(pub SourceUnit unit, pub Identifiers identifiers
     pub mt<Node> last() = unit.last();
 
     pub mt rewind(Mark start) {
-        unit.rewind(start.base);
+        unit.rewind(start.base, start.token);
         index = start.token;
         failed = false;
     }

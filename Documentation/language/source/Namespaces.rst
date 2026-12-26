@@ -34,7 +34,7 @@ available to other files.
        pub fn<int> subtract(int x, int y) = x - y;
    }
 
-Import from each file that supplies a member you want to call.
+Import from each file to call its functions through a short namespace name.
 
 .. code-block:: text
 
@@ -52,6 +52,55 @@ This prints ``4`` and then ``3``. In the first import, ``program`` names the
 namespace, ``math.math`` selects ``math/math.co``, and ``: add`` selects its
 public ``add`` overloads. The second import makes
 ``subtract`` available through the same ``program::`` qualifier in ``main.co``.
+
+Fully qualified names
+---------------------
+
+Use ``#`` to select a public function, type or constant directly from a
+file. Everything before ``#`` is the same path you would write in a
+``using`` directive. No header import is required. With the files above,
+this version of ``src/main.co`` also prints ``4`` and ``3``.
+
+.. code-block:: text
+
+   pub fn main() {
+       std::console#println(program::math.math#add(1, 3));
+       std::console#println(program::foo.bar#subtract(5, 2));
+   }
+
+In ``program::math.math#add``, ``program`` is the namespace, ``math.math``
+selects ``math/math.co``, and ``add`` names the function. For a public
+declaration at file scope, use just the module path before ``#``, as in
+``lib.Raw#WIDTH``.
+
+A dot after the selected name accesses a member. For example,
+``std::random#Random.seeded(42)`` selects the ``Random`` type in
+``std/random.co`` and calls its ``seeded`` function. The same type can
+appear in a signature. A constant such as ``std::math#PI`` can appear
+in another constant's initializer.
+
+.. code-block:: text
+
+   const float<64> TAU = std::math#PI * 2.0;
+
+   fn<std::random#Random> make() = std::random#Random.seeded(42);
+
+The same rule applies to generic types and their arguments. For example,
+``std::collections#List<std::random#Random>`` names the same type as
+``std::List<std::Random>`` after importing both components.
+
+Local names cannot redirect an explicit file path. For example,
+``app::Tools#answer()`` selects ``answer`` from the ``app`` namespace in
+``Tools.co`` even when ``app::Tools`` is a visible type.
+``app::Tools.answer()`` calls the function on that type.
+
+A fully qualified name introduces no shorter names. Two files can supply
+functions with the same name without creating a conflict. After
+``using program::math.math: add;``, you can still write
+``program::math.math#twice(3)``. To use ``program::twice(3)``, include
+``twice`` in the selection. See the
+`runnable example <../../../Compiler/Tests/Frontend/Driver/qualified-names.co>`_
+and the `qualified call tests <../../../Compiler/Tests/Frontend/Driver/fully-qualified-calls.test>`_.
 
 Importing from a namespace
 --------------------------
@@ -174,10 +223,11 @@ include ``std::sqrt`` and ``std::PI``. To import just ``sqrt``, write
 ``using std::math: sqrt;`` and call ``std::sqrt(9.0)``. Adding
 ``using namespace std;`` also lets you call ``sqrt(9.0)`` directly.
 
-Import each component a file uses. For example, calling ``std::println``
-requires ``using std::console;``. Standard library components resolve their
-own imports from the selected library root. A project can therefore use
-its own ``math.co`` alongside ``std::math``. See the
+You can call ``std::console#input()`` directly. To use the shorter
+``std::input()``, import ``std::console`` or select ``input`` from it.
+Standard library components resolve their own imports from the selected
+library root. A project can therefore use its own ``math.co`` alongside
+``std::math``. See the
 `standard library guide <../../../Compiler/Stdlib/README.rst>`_.
 
 Standard library prelude

@@ -17,11 +17,33 @@ pub fn<bool> named(Parser p, usize i ?: 0) = p.isToken(TokenType.Identifier, i) 
 
 // These lookaheads return the first offset beyond a candidate, or zero on
 // mismatch. They never consume tokens or diagnose an ambiguous expression.
-fn<usize> nameEnd(Parser p, usize start) {
+fn<usize> pathEnd(Parser p, usize start) {
     usize i = start + 1;
     while (p.at(Operator.OColonColon, i) && p.isToken(TokenType.Identifier, i + 1)) i += 2;
     while (p.at(Operator.ODot, i) && p.isToken(TokenType.Identifier, i + 1)) i += 2;
     return i;
+}
+
+fn<usize> nameEnd(Parser p, usize start) {
+    usize i = pathEnd(p, start);
+    if (p.at(Operator.OPound, i) && p.isToken(TokenType.Identifier, i + 1)) {
+        i += 2;
+        while (p.at(Operator.ODot, i) && p.isToken(TokenType.Identifier, i + 1)) i += 2;
+    }
+    return i;
+}
+
+// Use the same path grammar for value and type names. Leave the selected
+// identifier for the caller so generic arguments and postfixes parse normally.
+pub fn<bool> filePrefix(Parser p) {
+    usize end := pathEnd(p, 0);
+    return false |!p.at(Operator.OPound, end)|;
+    Mark start := p.mark();
+    for (def i <- 0..end) p.advance();
+    p.unit.modulePaths.append({null, start.token, start.token + end, p.spelling(start)});
+    p.advance();
+    if (!p.isToken(TokenType.Identifier)) p.expected("a public declaration name after '#'");
+    return true;
 }
 
 fn<usize> angleEnd(Parser p, usize start) {
@@ -34,7 +56,7 @@ fn<usize> angleEnd(Parser p, usize start) {
         if (s == Operator.OLess) depth++;
         else if (s == Operator.OGreater) depth--;
         else if (t.type != &(.Identifier, .Keyword, .IntegerLiteral)
-            && s != &(Operator.OComma, Operator.ODot, Operator.OColonColon, Operator.OQuestion,
+            && s != &(Operator.OComma, Operator.ODot, Operator.OColonColon, Operator.OPound, Operator.OQuestion,
                       Operator.OBracketOpen, Operator.OBracketClose, Operator.OUnderscore)) return 0;
         i++;
     }
@@ -84,6 +106,8 @@ pub fn<bool> namedCheck(Parser p) {
     if (p.at(Operator.OBracketOpen, i))
         return past != 0 && !p.at(Operator.ODot, past) && !p.at(Operator.OSafeDot, past);
     return typeEnd(p, past) |p.at(Operator.OLess, i)|;
+    if (p.at(Operator.OPound, pathEnd(p, 0)) && !p.at(Operator.OParenOpen, i)
+        && !p.at(Operator.OColonColon, i) && !p.at(Operator.OSafeDot, i)) return true;
     return p.at(Operator.OQuestion, i);
 }
 
@@ -129,9 +153,11 @@ pub fn parseArguments(Parser p) {
 }
 
 fn qualifiedName(Parser p) {
-    while (p.isToken(TokenType.Identifier) && p.at(Operator.OColonColon, 1) && p.isToken(TokenType.Identifier, 2)) {
-        p.advance();
-        p.advance();
+    if (!filePrefix(p)) {
+        while (p.isToken(TokenType.Identifier) && p.at(Operator.OColonColon, 1) && p.isToken(TokenType.Identifier, 2)) {
+            p.advance();
+            p.advance();
+        }
     }
     p.identifier("a type name");
     while (p.take(Operator.ODot)) p.identifier("a nested type name");

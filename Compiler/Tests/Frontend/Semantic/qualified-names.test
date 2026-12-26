@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: mkdir -p "%t.dir/lib"
+# RUN: echo 'namespace demo::api { pub const int SIZE = 3; const int SECRET = 1;' > "%t.dir/lib/Types.co"
+# RUN: echo 'pub typedef<struct> Box<T> { pub T value; } typedef<struct> Hidden {}' >> "%t.dir/lib/Types.co"
+# RUN: echo 'pub typedef<struct> Outer { pub typedef<struct> Inner { pub int n; } } }' >> "%t.dir/lib/Types.co"
+# DEFINE: %{check} = %cloth --src "%t.dir/main.co"
+
+# The type or constant alone can introduce a dependency. A qualified type
+# has the same identity as one selected by an import.
+# RUN: echo 'fn<demo::api::lib.Types#Box<int>> copy(demo::api::lib.Types#Box<int> x) = x;' > "%t.dir/main.co"
+# RUN: %{check}
+# RUN: echo 'const int LIMIT = demo::api::lib.Types#SIZE; fn<int[3]> values(int demo) { int[demo::api::lib.Types#SIZE] a = [1, 2, 3]; return a; }' > "%t.dir/main.co"
+# RUN: echo 'fn<bool> inside(int n) = n is demo::api::lib.Types#SIZE..5;' >> "%t.dir/main.co"
+# RUN: %{check}
+# RUN: echo 'using demo::api::lib.Types: Box; fn<demo::api::Box<int>> copy(demo::api::lib.Types#Box<int> x) = x;' > "%t.dir/main.co"
+# RUN: echo 'fn<int> read(demo::api::lib.Types#Outer.Inner item) = item.n;' >> "%t.dir/main.co"
+# RUN: echo 'fn<bool> same(demo::api::Box<int> x) = x is demo::api::lib.Types#Box<int>;' >> "%t.dir/main.co"
+# RUN: %{check}
+
+# Preserve the declaration's identity inside a generic, including two
+# different types with the same name in the same namespace.
+# RUN: echo 'using std::random; using std::collections; fn<std::List<std::Random>> f(std::collections#List<std::random#Random> x) = x;' > "%t.dir/main.co"
+# RUN: %{check} --stdlib "%stdlib"
+# RUN: echo 'namespace demo::api { pub typedef<struct> Outer {} }' > "%t.dir/lib/Other.co"
+# RUN: echo 'fn<demo::api::lib.Types#Box<demo::api::lib.Types#Outer>> f(demo::api::lib.Types#Box<demo::api::lib.Other#Outer> x) = x;' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=DIFFERENT --input-file "%t.err"
+# DIFFERENT: [C3032] Error: Expected Box<demo::api::lib.Types#Outer>, found Box<demo::api::lib.Other#Outer>
+
+# File-level declarations use the same path as a file-level selection.
+# RUN: echo 'pub const int WIDTH = 4; pub typedef<struct> Row { pub int value; }' > "%t.dir/lib/Raw.co"
+# RUN: echo 'fn<int> read(lib.Raw#Row row) = row.value + lib.Raw#WIDTH;' > "%t.dir/main.co"
+# RUN: %{check}
+
+# RUN: echo 'fn f(demo::api::lib.Types#Hidden x) {}' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=TYPE --input-file "%t.err"
+# TYPE: [C3103] Error: 'Hidden' is private
+# TYPE: main.co:1:27
+# RUN: echo 'const int LIMIT = demo::api::lib.Types#SECRET;' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CONST --input-file "%t.err"
+# CONST: [C3103] Error: 'SECRET' is private
+# RUN: echo 'fn f() { demo::api::lib.Types#SIZE = 1; }' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=WRITE --input-file "%t.err"
+# WRITE: [C3002] Error: Cannot assign to a constant
+# RUN: echo 'fn<int> f() = demo::api::lib.Types#SIZE + SIZE;' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=BARE --input-file "%t.err"
+# BARE: [C3020] Error: Unknown name 'SIZE'

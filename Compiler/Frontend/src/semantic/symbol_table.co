@@ -61,6 +61,10 @@ typedef<struct> PrimitiveFamily {
     pub usize symbol; 
 }
 
+typedef<struct> TypeSelection {
+    pub usize target, pub string name;
+}
+
 // Imports add a name to a scope without copying its declaration or members.
 pub typedef<struct> Entry |target != 0| {
     pub string name, 
@@ -91,6 +95,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
     pub mt<usize> invariant(usize owner) =
         if (!hasInvariants || owner == 0 || owner > invariants::size) 0 else invariants[owner - 1];
     def<PrimitiveFamily[]> primitives = [];
+    def<TypeSelection[]> selections = [];
     pub def<usize> numberInterface = 0;
     pub def<usize> owningList = 0;
 
@@ -102,6 +107,26 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
     pub mt<usize> size() = symbols::size;
 
     pub mt<usize> fileCount() = files::size;
+
+    pub mt<bool> hasTypeSelections() = selections::size != 0;
+
+    // A nested generic argument is stored as text. Keep a consistent
+    // spelling when the same declaration appears in several signatures.
+    pub mt<string?> selectedType(usize target) {
+        for (def item <- selections) |item.target == target| return item.name;
+        return null;
+    }
+
+    // A generic can cross a file boundary. Recover its selected type only
+    // when the spelling is unambiguous across source module mappings.
+    pub mt<usize> selectedSymbol(string name) {
+        usize target = 0;
+        for (def item <- selections) |identifiers.same(item.name, name)| {
+            return 0 |target != 0 && target != item.target|;
+            target = item.target;
+        }
+        return target;
+    }
 
     pub mt<SourceScope> file(usize index) = files[index];
 
@@ -268,7 +293,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
     pub mt<usize[]> scopeMembers(usize owner, string name, TokenSpan where, bool local) {
         usize[] group := find(owner, name, !local);
         return group |group::size != 0|;
-        if (name == "free" && get(owner).name == "std") {
+        if (name == "free" && owner != 0 && get(owner).name == "std") {
             retiredFree(where);
             return [];
         }
@@ -296,6 +321,8 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
 
     pub mt bind(usize scope, string name, usize target, bool exported, bool local ?: true)
         |scope != 0, scope <= symbols::size, target != 0, target <= symbols::size| {
+        if (name.contains(Operator.OPound.spelling) && get(target).kind == SymbolKind.Type)
+            selections.append({target, name});
         entries.append({name, target, exported, local, asciiName(name), 0});
         usize tail := tails[scope - 1];
         if (tail == 0) heads[scope - 1] = entries::size;

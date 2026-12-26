@@ -31,6 +31,12 @@ pub typedef<enum> NodeKind {
 // range in the edge array. Token ranges are half open.
 pub typedef<struct> NodeId { pub usize index; }
 
+// Header imports and # selections both name dependencies. A selection
+// inside a type or expression has no header node. Its path ends at #.
+pub typedef<struct> ModulePath {
+    pub NodeId? header, pub usize first, pub usize past, pub string value;
+}
+
 pub typedef<struct> Node |firstToken <= pastToken| {
     pub NodeKind kind, pub string value, pub TokenSpan span,
     pub usize firstToken, pub usize pastToken, pub usize firstChild, pub usize childCount;
@@ -49,6 +55,7 @@ pub final typedef<class> SourceUnit |tokens::size != 0| {
     def<Node[]> nodes = [];
     def<NodeId[]> edges = [];
     def<NodeId[]> pending = [];
+    pub def<ModulePath[]> modulePaths = [];
 
     pub SourceUnit(Lexer lexer) : () {
         usize count := lexer.tokenCount();
@@ -144,6 +151,8 @@ pub final typedef<class> SourceUnit |tokens::size != 0| {
                 index = part.pastToken |part.pastToken > index|;
                 next++;
             } else {
+                if (item.kind == |(.NameExpression, .CallExpression) && token(index).op == Operator.OPound)
+                    return token(index + 1).span;
                 if (token(index).lexeme == item.value) return token(index).span;
                 index++;
             }
@@ -159,7 +168,9 @@ pub final typedef<class> SourceUnit |tokens::size != 0| {
 
     // Each pending root ends a complete postorder subtree. A speculative
     // production only appends nodes and edges above its saved stack height.
-    pub mt rewind(usize base) |base <= pending::size| {
+    pub mt rewind(usize base, usize firstToken) |base <= pending::size| {
+        while (modulePaths::size != 0 && modulePaths[modulePaths::size - 1].first >= firstToken)
+            modulePaths.removeAt(modulePaths::size - 1);
         usize keep := if (base == 0) 0 else pending[base - 1].index + 1;
         while (pending::size > base) pending.removeAt(pending::size - 1);
         while (nodes::size > keep) nodes.removeAt(nodes::size - 1);

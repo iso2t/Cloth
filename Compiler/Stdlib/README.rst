@@ -5,7 +5,8 @@ Cloth Standard Library
 
 The standard library's `build.k <build.k>`_ declares the
 `StandardLibrary module <StandardLibrary/module.k>`_. Its source root is
-``StandardLibrary/src/``. Import the components each file uses. For example,
+``StandardLibrary/src/``. Use ``std::math#sqrt(9.0)``, ``std::math#PI`` or
+``std::console#input()`` without any imports. For shorter names,
 ``using std::math;`` makes ``std::sqrt`` and ``std::PI`` available.
 Add ``using namespace std;`` to use the imported names directly. See
 `Namespaces and imports <../../Documentation/language/source/Namespaces.rst#standard-library-components>`_.
