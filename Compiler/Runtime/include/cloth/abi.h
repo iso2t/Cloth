@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/compiler/driver/Objects.rst#runtime-compatibility
+
 #pragma once
 
 typedef struct ClothDiagnosticSite ClothDiagnosticSite;
@@ -20,16 +22,12 @@ typedef struct ClothDiagnosticSite ClothDiagnosticSite;
 #define cloth_rt_text_float            cloth_rt_text_float_v2
 #define cloth_rt_text_char             cloth_rt_text_char_v2
 #define cloth_rt_text_from_chars       cloth_rt_text_from_chars_v2
-#define cloth_rt_text_case             cloth_rt_text_case_v2
 #define cloth_rt_text_at               cloth_rt_text_at_v2
 #define cloth_rt_text_substring        cloth_rt_text_substring_v2
 #define cloth_rt_text_find             cloth_rt_text_find_v2
 #define cloth_rt_text_matches          cloth_rt_text_matches_v2
-#define cloth_rt_text_affix            cloth_rt_text_affix_v2
-#define cloth_rt_text_trim             cloth_rt_text_trim_v2
 #define cloth_rt_text_chars            cloth_rt_text_chars_v2
 #define cloth_rt_text_split            cloth_rt_text_split_v2
-#define cloth_rt_text_replace          cloth_rt_text_replace_v2
 #define cloth_rt_path_directory_status cloth_rt_path_directory_status_v2
 #define cloth_rt_path_read_directory   cloth_rt_path_read_directory_v2
 #define cloth_rt_directory_open        cloth_rt_directory_open_v2

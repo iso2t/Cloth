@@ -7,7 +7,7 @@
 # RUN: %python -c "from pathlib import Path; Path(r'%t.in').write_bytes(b'first\0line\r\n\r\n\n' + b'a'*63 + bytes.fromhex('f09f9880') + b'\n\xff\nlast\r')"
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe" < "%t.in"
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: text exceeds addressable memory" 1 "%t.exe" join
-# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: text exceeds addressable memory" 1 "%t.exe" replace
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: text exceeds addressable memory" 1 "%t.exe" measure
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: text exceeds addressable memory" 1 "%t.exe" reserve
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid text writer" 1 "%t.exe" immutable
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid Unicode scalar" 1 "%t.exe" scalar

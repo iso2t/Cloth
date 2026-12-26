@@ -2,7 +2,7 @@ using std::console;
 using std::math;
 using std::random;
 
-using math.math::program: add;
+using program::math.math: add;
 
 pub fn<isize> main() {
     std::clear();

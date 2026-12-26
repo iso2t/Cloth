@@ -21,3 +21,8 @@
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.dir/api/api.co" --source-module "Missing.Raw=%t.dir/generated.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=OWNER --input-file "%t.err"
 # OWNER: --source-module requires a checked source and a declared --extern for a qualified owner
+
+# A namespace selection looks up the mapped file by its module name.
+# RUN: echo "namespace meter { pub fn<int> value() = 42; }" > "%t.dir/generated.co"
+# RUN: echo "using meter::Raw: value; pub fn<int> main() = meter::value();" > "%t.dir/app/main.co"
+# RUN: %cloth --kind executable --src "%t.dir/app/main.co" --source-module "Raw=%t.dir/generated.co"

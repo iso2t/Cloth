@@ -9,6 +9,12 @@
 # RUN: %cc "%t.client.o" "%t.lib.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 36 "%t.exe"
 
+# The module name after the namespace selects the external interface.
+# RUN: echo "using other::math::Geometry: square; pub fn<int> main() = other::math::square(6);" > "%t.co"
+# RUN: %cloth --kind executable --extern "Geometry=%S/Inputs/namespace-blocks/Geometry.co" --src "%t.co" --emit-object "%t.client.o"
+# RUN: %cc "%t.client.o" "%t.lib.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 6 "%t.exe"
+
 # RUN: echo "namespace std::math { fn<int> square(int x) = x * x; } fn<int> f() = square(6);" > "%t.co"
 # RUN: %expect_exit 1 %cloth --src "%t.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=BARE --input-file "%t.err"

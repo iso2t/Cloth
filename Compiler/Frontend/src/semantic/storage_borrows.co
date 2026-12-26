@@ -227,17 +227,13 @@ pub fn<Origin[]> origin(Body b, NodeId id, bool address, usize index ?: 0) {
                 if (!address && !b.captureBorrows) return item.targets;
                 break;
             }
-            // The release seed mischecks the nested field when the bridge
-            // translates it as a loop guard. Check it in the body instead.
             // Don't ask me why this cant be a guard. I have no idea.
             // Without the guard, checks pass, with it, everything fails.
             // iso2t - 12/23/26
-            for (def binding <- b.locals) {
-                usize declaration := binding.declaration.index;
-                if (declaration == root) {
-                    usize reads := if (!address && b.captureBorrows && binding.type.payload().pointer()) 1 else 0;
-                    return [{binding.depth, root, 0, reads}];
-                }
+            // 12/26/26 - nvm i fixed it
+            for (def binding <- b.locals) |binding.declaration.index == root| {
+                usize reads := if (!address && b.captureBorrows && binding.type.payload().pointer()) 1 else 0;
+                return [{binding.depth, root, 0, reads}];
             }
             [{1, root, 0, 0}];
         };

@@ -23,9 +23,24 @@ struct RowTwo {
 _Static_assert(sizeof(struct RowTwo) == sizeof(ClothArray) + 2 * sizeof(size_t), "rank-two layout");
 
 static unsigned char cell;
+static int           disposed;
 
 static void disposeCell (void *value) {
 	(void)value;
+	++disposed;
+}
+
+static uint64_t checkObjectCleanup (void) {
+	uint64_t       owner  = 0;
+	const uint64_t handle = clothRtObjectCreate(64, 64, NULL, NULL, disposeCell);
+	clothRtObjectBind(&owner, handle, 1);
+	assert(owner == handle && owner);
+	assert(((uintptr_t)clothRtObjectData(owner, 0) & 63) == 0);
+	clothRtObjectCleanup(&owner, 0);
+	assert(!owner && disposed == 1);
+	clothRtObjectCleanup(&owner, 0);
+	assert(disposed == 1);
+	return handle;
 }
 
 int main (int argc, char **argv) {
@@ -60,7 +75,9 @@ int main (int argc, char **argv) {
 		ClothArray empty = { 0 };
 		clothRtObjectShift(&empty, NULL, 0, SIZE_MAX, 2, &cell, 0, 0);
 	} else if (!strcmp(mode, "class-overflow")) {
-		clothRtHeapCreate((size_t)PTRDIFF_MAX, 64, NULL);
+		clothRtObjectCreate((size_t)PTRDIFF_MAX, 64, NULL, NULL, NULL);
+	} else if (!strcmp(mode, "stale-borrow")) {
+		clothRtObjectCheckBorrow(checkObjectCleanup(), ClothBorrowOrdinary);
 	} else if (!strcmp(mode, "integer-width-zero")) {
 		ClothText result;
 		clothRtTextInteger(&result, &cell, 0, 0, 10);
@@ -91,9 +108,7 @@ int main (int argc, char **argv) {
 		clothRtRowsReserveLayout(&row, 2, &layout);
 		assert(row.capacity >= 2);
 		clothRtRowsReleaseLayout(&row, &layout);
-		uint64_t owner = clothRtHeapCreate(64, 64, NULL);
-		clothRtHeapRelease(&owner);
-		assert(owner == 0);
+		checkObjectCleanup();
 		const uint8_t bits[] = { 42, 0 };
 		assert(clothRtIntegerZeros(bits, 9, 0) == 1 && clothRtIntegerZeros(bits, 9, 1) == 3);
 		uint32_t product = 0, left = 3, right = 7;

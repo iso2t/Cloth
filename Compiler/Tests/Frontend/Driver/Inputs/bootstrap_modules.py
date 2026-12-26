@@ -70,8 +70,8 @@ def main():
     """)
     source("Extra", "namespace outer::math { pub const int BASE = 20; }")
     merged = source("merged", """
-        using Extra::outer::math: BASE;
-        using Core::outer;
+        using outer::math::Extra: BASE;
+        using outer::Core;
         using namespace outer;
         using Core;
         pub fn<int> main() {

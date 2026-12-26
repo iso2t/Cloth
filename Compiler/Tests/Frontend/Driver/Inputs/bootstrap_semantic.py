@@ -835,8 +835,8 @@ fn test(OwningList<Object> list, OwningList<Object> other, Object owner, bool fl
             fn hidden() {}
         }
     """)
-    (root / "Facade.co").write_text("pub using Names::outer::inner: Cell, WIDTH;")
-    (root / "Consumer.co").write_text("using Names::outer::inner: pick; pub fn<int> run() = outer::inner::pick(3);")
+    (root / "Facade.co").write_text("pub using outer::inner::Names: Cell, WIDTH;")
+    (root / "Consumer.co").write_text("using outer::inner::Names: pick; pub fn<int> run() = outer::inner::pick(3);")
     (root / "Extra.co").write_text("namespace outer::inner { pub const int OFFSET = 3; }")
     compare("using Names; using Facade; fn<bool> f(Facade::Cell c) = c is Names::outer::inner::Cell;")
     compare("using Names; fn f(int[Names::outer::inner::WIDTH] x) {}")
@@ -850,11 +850,11 @@ fn test(OwningList<Object> list, OwningList<Object> other, Object owner, bool fl
     compare("using Names; fn f() { def x := Names::outer::inner::get; }", "C3027")
     compare("using Consumer; fn f() = Consumer::outer::inner::pick(3);", "C3102")
     compare("using Consumer: outer;", "C3102")
-    compare("pub using Names::outer::inner: WIDTH; fn<int> f() = WIDTH;", "C3020")
-    compare("using Names::outer::inner: WIDTH; using namespace outer; fn f() = inner::pick(1);", "C3102")
-    compare("using Names: outer; using Extra::outer::inner: OFFSET; using Names; "
+    compare("pub using outer::inner::Names: WIDTH; fn<int> f() = WIDTH;", "C3020")
+    compare("using outer::inner::Names: WIDTH; using namespace outer; fn f() = inner::pick(1);", "C3102")
+    compare("using Names: outer; using outer::inner::Extra: OFFSET; using Names; "
             "fn<int> f() = Names::outer::inner::OFFSET;", "C3102")
-    compare("using namespace outer::inner; using Extra::outer::inner: OFFSET; using Names::outer; "
+    compare("using namespace outer::inner; using outer::inner::Extra: OFFSET; using outer::Names; "
             "fn<int> f() = WIDTH + OFFSET;")
     compare("using namespace std;", "C3020")
 

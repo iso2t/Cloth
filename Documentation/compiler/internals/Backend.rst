@@ -382,8 +382,9 @@ method reads that payload. See the `state definition
 <../../../Compiler/Stdlib/StandardLibrary/src/std/numeric.co>`_ and the
 `numeric box implementation <../../../Compiler/Runtime/src/object.c>`_.
 
-Each owned boxing operation returns one reference. The lookup table
-shares a live box by type and bits without keeping it alive. A constrained
+Each boxing operation that returns a box gives the caller one reference.
+The box stores its reference count in its lookup entry. The table shares
+a live box by type and bits without keeping it alive. A constrained
 snapshot retains its value and each endpoint once, including when the
 handles coincide. The last release unlinks the entry under the registry
 lock and advances the slot generation before releasing the snapshot's
@@ -391,7 +392,7 @@ dependencies. The runtime reuses eight cells for values up to 128 bits
 and four for constraints. Larger values and additional live boxes get
 individual backing allocations. The `native box tests
 <../../../Compiler/Tests/Frontend/Driver/number-boxes.test>`_ exercise
-slot reuse, table growth and the original C entry points.
+slot reuse, table growth, state queries and the last release of a shared box.
 
 The `copy and disposal helpers
 <../../../Compiler/Backend/src/lowering/buffer_ownership.co>`_ visit

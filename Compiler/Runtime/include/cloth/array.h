@@ -88,29 +88,6 @@ CLOTH_RT_API(void, clothRtRowsReserveLayout, rows_reserve_layout, void *descript
 CLOTH_RT_API(void, clothRtRowsClearLayout, rows_clear_layout, void *descriptor, const ClothRowLayout *layout);
 CLOTH_RT_API(void, clothRtRowsReleaseLayout, rows_release_layout, void *descriptor, const ClothRowLayout *layout);
 
-// Rectangular descriptors place the inner extents between length and capacity.
-CLOTH_RT_API(void, clothRtRowsAssign, rows_assign, void *destination, const void *source, size_t rank, size_t stride, size_t alignment);
-CLOTH_RT_API(void, clothRtRowsFromFlat, rows_from_flat, void *destination, const void *source, const void *shape, size_t rank, size_t stride, size_t alignment);
-CLOTH_RT_API(void, clothRtRowsToFlat, rows_to_flat, void *destination, const void *source, const void *shape, size_t rank, size_t stride);
-CLOTH_RT_API(void, clothRtRowsInsert, rows_insert, void *array, size_t index, const void *row, size_t rank, size_t stride, size_t alignment);
-CLOTH_RT_API(void, clothRtRowsSet, rows_set, void *array, size_t index, const void *row, size_t rank, size_t stride, size_t alignment);
-CLOTH_RT_API(void, clothRtRowsRemove, rows_remove, void *array, size_t index, void *row, size_t rank);
-CLOTH_RT_API(void, clothRtRowsReserve, rows_reserve, void *array, size_t minimum, size_t rank);
-CLOTH_RT_API(void, clothRtRowsClear, rows_clear, void *array, size_t rank);
-CLOTH_RT_API(void, clothRtRowsRelease, rows_release, void *array, size_t rank);
-
-// These variants copy and dispose owned leaf values using their Cloth type's cell operations.
-CLOTH_RT_API(void, clothRtRowsAssignCells, rows_assign_cells, void *destination, const void *source, size_t rank, size_t stride, size_t alignment,
-             const ClothCellOperations *cells);
-CLOTH_RT_API(void, clothRtRowsFromFlatCells, rows_from_flat_cells, void *destination, const void *source, const void *shape, size_t rank, size_t stride,
-             size_t alignment, const ClothCellOperations *cells);
-CLOTH_RT_API(void, clothRtRowsInsertCells, rows_insert_cells, void *array, size_t index, const void *row, size_t rank, size_t stride, size_t alignment,
-             const ClothCellOperations *cells);
-CLOTH_RT_API(void, clothRtRowsSetCells, rows_set_cells, void *array, size_t index, const void *row, size_t rank, size_t stride, size_t alignment,
-             const ClothCellOperations *cells);
-CLOTH_RT_API(void, clothRtRowsClearCells, rows_clear_cells, void *array, size_t rank, const ClothCellOperations *cells);
-CLOTH_RT_API(void, clothRtRowsReleaseCells, rows_release_cells, void *array, size_t rank, const ClothCellOperations *cells);
-
 #ifdef __cplusplus
 }
 #endif

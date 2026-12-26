@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# Check the whole archive, including members that a particular program may never link.
+# RUN: %llvm_readobj --symbols %rt_archive > "%t.symbols"
+# RUN: %filecheck %s --check-prefix=CURRENT < "%t.symbols"
+# RUN: %filecheck %s --check-prefix=REMOVED < "%t.symbols"
+
+# CURRENT-DAG: cloth_rt_rows_assign_layout
+# CURRENT-DAG: cloth_rt_rows_from_values
+# CURRENT-DAG: cloth_rt_rows_to_values
+# CURRENT-DAG: cloth_rt_object_create
+# CURRENT-DAG: cloth_rt_object_bind
+# CURRENT-DAG: cloth_rt_object_cleanup
+# CURRENT-DAG: cloth_rt_object_has_state
+# CURRENT-DAG: cloth_rt_number_box_owned
+# CURRENT-DAG: cloth_rt_number_constrain_owned
+# CURRENT-DAG: cloth_rt_number_retain
+# CURRENT-DAG: cloth_rt_number_drop
+# CURRENT-DAG: cloth_rt_text_matches_v2
+# CURRENT-DAG: cloth_rt_char_case
+# CURRENT-DAG: cloth_rt_text_reserve
+# CURRENT-DAG: cloth_rt_text_write_scalar
+# CURRENT-DAG: cloth_rt_text_write_part
+# CURRENT-DAG: cloth_rt_text_finish
+# CURRENT-DAG: cloth_rt_report_exit_at
+
+# Match complete names so the 0.1.4 layout and diagnostic entry points remain valid.
+# REMOVED: Symbols [
+# REMOVED-NOT: cloth_rt_rows_{{(assign|clear|from_flat|insert|release|set)(_cells)?([^[:alnum:]_]|$)}}
+# REMOVED-NOT: cloth_rt_rows_{{(remove|reserve|to_flat)([^[:alnum:]_]|$)}}
+# REMOVED-NOT: cloth_rt_heap_{{(create|release)([^[:alnum:]_]|$)}}
+# REMOVED-NOT: cloth_rt_object_{{(retain|drop|state)([^[:alnum:]_]|$)}}
+# REMOVED-NOT: cloth_rt_number_{{(box|box_ordered|constrain)([^[:alnum:]_]|$)}}
+# REMOVED-NOT: cloth_rt_text_{{(affix|trim|case|replace)_v2}}
+# REMOVED-NOT: cloth_rt_report_exit{{([^[:alnum:]_]|$)}}
+# REMOVED-NOT: cloth_rt_identity_exhausted

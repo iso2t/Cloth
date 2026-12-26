@@ -63,10 +63,6 @@ _Noreturn void clothRtArrayCapacityOverflow (void) {
 	clothRtError("array capacity exceeds addressable storage");
 }
 
-_Noreturn void clothRtIdentityExhausted (void) {
-	clothRtError("object identity space exhausted");
-}
-
 _Noreturn void clothRtArrayAllocationFailed (void) {
 	clothRtError("unable to allocate array storage");
 }

@@ -10,7 +10,7 @@ using file.source_file: SourceFile, normalizeSeparators, readSource, sameFile, s
 using parser.parser: parse;
 using semantic.symbol_table: Entry, SourceScope, Symbol, SymbolKind, SymbolTable;
 using std::memory;
-using token.token: Keyword, Operator, TokenSpan;
+using token.token: Keyword, Operator, Token, TokenSpan;
 
 pub fn<string> directoryOf(string path) {
     string normalized := normalizeSeparators(path);
@@ -42,10 +42,10 @@ pub fn<string> defaultLibrary(CompilerPaths paths) {
 }
 
 typedef<struct> Import {
-    pub usize file, pub NodeId id, pub usize target, pub TokenSpan span;
-    // Depth zero binds a module or a selection at file scope. Install
-    // complete parent namespaces before extending their children.
-    pub usize depth;
+    pub usize file, pub NodeId id, pub usize target;
+    // The namespace occupies the first 'depth' identifiers of the path.
+    // Bind whole modules and parent namespaces before extending children.
+    pub usize first, pub usize depth, pub bool component;
 }
 
 pub typedef<struct> SourceModule {
@@ -89,16 +89,7 @@ fn<usize> load(SymbolTable table, CompilerPaths paths, string requested, string 
     return result;
 }
 
-fn<usize> pathStart(SourceUnit u, NodeId id) {
-    usize index = u.node(id).firstToken + 1;
-    index++ |u.modifier(id, Keyword.KPublic)|;
-    index++ |u.node(id).kind == NodeKind.NamespaceOpening|;
-    return index;
-}
-
-fn<TokenSpan> pathSpan(SourceUnit u, NodeId id) {
-    Node n := u.node(id);
-    usize index = pathStart(u, id);
+fn<TokenSpan> pathSpan(SourceUnit u, Node n, usize index) {
     TokenSpan span = u.token(index).span;
     while (index < n.pastToken && u.token(index).lexeme != &(Operator.OColon, Operator.OSemicolon)) {
         span.end = u.token(index).span.end;
@@ -107,15 +98,12 @@ fn<TokenSpan> pathSpan(SourceUnit u, NodeId id) {
     return span;
 }
 
-fn<usize> locate(SymbolTable table, CompilerPaths paths, SourceScope file, NodeId id, TokenSpan span, string library,
+fn<usize> locate(SymbolTable table, CompilerPaths paths, SourceScope file, Import edge, string module, string library,
                  string[] modules, final SourceModule[] mappings, ModuleDirectories directories) {
-    def n := file.unit.node(id);
-    return file.globals |n.kind == NodeKind.NamespaceOpening || n.value.startsWith(Operator.OColonColon.spelling)|;
-    bool standard := n.kind == NodeKind.StandardImport;
-    string module := if (standard) n.value.replace(Operator.OColonColon.spelling, "/")
-        else n.value.split(Operator.OColonColon.spelling)[0];
+    Node n := file.unit.node(edge.id);
+    TokenSpan span := pathSpan(file.unit, n, edge.first);
     string registered = "";
-    if (!standard && !file.standard) {
+    if (!edge.component && !file.standard) {
         for (def mapping <- mappings) |file.sourceOwner == mapping.owner, table.identifiers.same(mapping.name, module)|
             registered = mapping.path;
         for (string mapping <- modules) {
@@ -132,23 +120,26 @@ fn<usize> locate(SymbolTable table, CompilerPaths paths, SourceScope file, NodeI
             return root;
         }
     }
-    string relative := module.replace(Operator.ODot.spelling, "/");
+    // Only the standard library includes the namespace in its filesystem path.
+    string relative = module.replace(Operator.ODot.spelling, "/");
+    relative = "std/" + relative |edge.component|;
+    usize start := if (edge.component) edge.first else edge.first + 2 * edge.depth;
     string[] parts := relative.split("/");
     // A bare entry filename and ./file.co have the same source root.
     // If it is also the library root, search it once as a library.
     string root := if (file.directory == "") "." else file.directory;
-    bool libraryOnly := standard || (library != "" && (root == library || directory(paths.resolve(root)) == library));
+    bool libraryOnly := edge.component || (library != "" && (root == library || directory(paths.resolve(root)) == library));
     string[] roots := [file.directory, library];
     for (def index <- 0..roots::size) {
         continue |index == 0, libraryOnly|;
-        continue |index == 1, (library == "" || module == "std")|;
+        continue |index == 1, (library == "" || n.value == "std")|;
         string parent = roots[index];
         bool missing = false;
         string ambiguous := "Multiple filesystem entries have the same normalized module name";
         for (def i <- 0..parts::size - 1) {
             string folder, bool conflict = directories.find(parent, parts[i], true);
             if (conflict) {
-                table.fail(DiagnosticCode.AmbiguousImportSource, ambiguous, file.unit.token(pathStart(file.unit, id) + 2 * i).span);
+                table.fail(DiagnosticCode.AmbiguousImportSource, ambiguous, file.unit.token(start + 2 * i).span);
                 return 0;
             }
             if (folder == "") { missing = true; break; }
@@ -176,7 +167,7 @@ fn<usize> locate(SymbolTable table, CompilerPaths paths, SourceScope file, NodeI
         return load(table, paths, path, file.directory, "", file.sourceOwner);
     }
     if (registered != "") return load(table, paths, registered, file.directory, "", file.sourceOwner);
-    string message := if (module == "std") "Import a standard library component such as 'using std::math;'"
+    string message := if (n.value == "std") "Import a standard library component such as 'using std::math;'"
                       else #"Cannot find source for '{n.value}'";
     table.fail(DiagnosticCode.ImportedSourceNotFound, message, span);
     return 0;
@@ -238,50 +229,39 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
     SourceUnit u := file.unit;
     Node n := u.node(edge.id);
     bool opening := n.kind == NodeKind.NamespaceOpening;
-    bool component := n.kind == NodeKind.StandardImport;
     bool rooted := n.value.startsWith(Operator.OColonColon.spelling);
     bool privateAccess = (rooted && !u.modifier(edge.id, Keyword.KPublic)) || opening;
     usize destination = file.globals;
     usize source = edge.target;
-    string[] parts := if (component) ["std"] else n.value.split(Operator.OColonColon.spelling);
-    usize i = if (opening || component) 0 else 1;
-    usize start := pathStart(u, edge.id);
-    usize part = start;
-    if (!opening && !component) {
-        if (!rooted) part += parts[0].split(Operator.ODot.spelling)::size * 2 - 1;
-        part++;
-    }
-    while (i < parts::size) {
-        def where := u.token(part).span;
-        usize next = table.member(source, parts[i], SymbolKind.Namespace, !privateAccess);
-        next = table.member(source, parts[i], SymbolKind.File) |opening, i == 0, next == 0|;
-        if (next == 0 && !component) {
+    for (def i <- 0..edge.depth) {
+        Token part := u.token(edge.first + 2 * i);
+        usize next = table.member(source, part.lexeme, SymbolKind.Namespace, !privateAccess);
+        next = table.member(source, part.lexeme, SymbolKind.File) |opening, i == 0, next == 0|;
+        if (next == 0 && !edge.component) {
             return false |pending|;
-            if (opening && i == 0 && parts[i] == "std" && table.find(source, "std")::size == 0)
-                table.fail(DiagnosticCode.UnknownName, "Opening 'std' requires a component import such as 'using std::math;'", where);
-            else table.fail(DiagnosticCode.UnknownName, #"Unknown namespace '{parts[i]}'", where);
+            if (opening && i == 0 && part.lexeme == "std" && table.find(source, "std")::size == 0)
+                table.fail(DiagnosticCode.UnknownName, "Opening 'std' requires a component import such as 'using std::math;'", part.span);
+            else table.fail(DiagnosticCode.UnknownName, #"Unknown namespace '{part.lexeme}'", part.span);
             return false;
         }
         source = next;
         privateAccess = false |privateAccess, table.get(source).file != edge.file|;
-        if (!opening && !publish) destination = table.namespaceAt(destination, edge.id, parts[i], where);
+        if (!opening && !publish) destination = table.namespaceAt(destination, edge.id, part.lexeme, part.span);
         return false |table.failed|;
-        part += 2;
-        i++;
     }
     NodeId? first := u.first(edge.id, NodeKind.ImportSelection);
-    if (first == null && n.kind == NodeKind.ImportDeclaration && parts::size == 1) {
-        string[] path := n.value.split(Operator.ODot.spelling);
-        return install(table, destination, path[path::size - 1], source, false, u.token(part - 2).span);
+    if (first == null && edge.depth == 0) {
+        Token qualifier := u.token(n.pastToken - 2);
+        return install(table, destination, qualifier.lexeme, source, false, qualifier.span);
     }
     // A component contributes its std block and its public selections,
     // without exposing ordinary declarations at the file root.
-    usize forwards := if (component) edge.target else 0;
+    usize forwards := if (edge.component) edge.target else 0;
     bool changed = false;
     if (first == null || u.node(first).value == Operator.OMul) {
         def use := u.token(n.firstToken).span;
         changed = selectAll(table, source, destination, use, publish, privateAccess);
-        if (component && selectAll(table, forwards, destination, use, publish, false, true)) changed = true;
+        if (edge.component && selectAll(table, forwards, destination, use, publish, false, true)) changed = true;
     } else {
         for (def j <- 0..n.childCount) {
             Node item := u.childNode(edge.id, j);
@@ -306,14 +286,23 @@ fn<Import[], usize> discover(SymbolTable table, CompilerPaths paths, string libr
         for (def j <- 0..u.node(u.root()).childCount) {
             NodeId id := u.child(u.root(), j);
             Node n := u.node(id);
-            continue |n.kind != &(.ImportDeclaration, .StandardImport, .NamespaceOpening)|;
-            TokenSpan span := pathSpan(u, id);
-            usize target := locate(table, paths, file, id, span, library, modules, mappings, directories);
+            continue |n.kind != &(.ImportDeclaration, .NamespaceOpening)|;
+            bool opening := n.kind == NodeKind.NamespaceOpening;
+            bool rooted := n.value.startsWith(Operator.OColonColon.spelling);
+            usize first = n.firstToken + 1;
+            first++ |u.modifier(id, Keyword.KPublic)|;
+            first++ |opening || rooted|;
+            // Openings have only namespace names. A rooted path starts with
+            // an empty part, and an external path ends with its module.
+            string[] parts := n.value.split(Operator.OColonColon.spelling);
+            usize depth := if (opening) parts::size else parts::size - 1;
+            bool component := !opening && depth == 1 && parts[0] == "std";
+            Import edge = {i, id, file.globals, first, depth, component};
+            if (!opening && !rooted)
+                edge.target = locate(table, paths, file, edge, parts[depth], library, modules, mappings, directories);
             if (table.failed) return imports, maxDepth;
-            usize depth := if (n.kind == NodeKind.StandardImport) 1
-                else n.value.split(Operator.OColonColon.spelling)::size - 1;
             maxDepth = depth |depth > maxDepth|;
-            imports.append({i, id, target, span, depth});
+            imports.append(edge);
         }
         i++;
     }

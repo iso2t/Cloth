@@ -34,15 +34,14 @@ typedef void (*ClothMembers)(void *storage, void *context);
 typedef void (*ClothMethod)(void);
 typedef void (*ClothResourceOperation)(void **resource, void *argument);
 
-// Access modes carried by a borrowed storage address.
+// Access modes carried by a borrowed storage address. Value 2 is reserved.
 enum ClothBorrowAccess {
 	ClothBorrowOrdinary      = 0,
 	ClothBorrowDirectSelf    = 1,
-	ClothBorrowHeapCell      = 2,
 	ClothBorrowArrayReceiver = 3,
 	ClothBorrowObjectField   = 4,
 	ClothBorrowSelfField     = 5,
-	ClothBorrowMember        = 8,  // flag on a struct field, array element or heap payload
+	ClothBorrowMember        = 8,  // flag on a struct field or array element
 	ClothRequireMember       = 16, // skip indirect stores to other locations
 	ClothBorrowLocal         = 32  // owner points at the local's cleanup slot
 };
@@ -89,18 +88,14 @@ CLOTH_RT_API(void, clothRtObjectResource, object_resource, const uint64_t handle
 CLOTH_RT_API(uint64_t, clothRtObjectCreate, object_create, size_t bytes, size_t alignment, const void *const *types, ClothDestructor destroy,
              ClothDispose dispose);
 CLOTH_RT_API(uint64_t, clothRtNewIdentity, new_identity, void);
-CLOTH_RT_API(uint64_t, clothRtHeapCreate, heap_create, size_t bytes, size_t alignment, ClothDispose dispose);
-CLOTH_RT_API(void, clothRtHeapRelease, heap_release, uint64_t *owner);
 CLOTH_RT_API(void *, clothRtObjectData, object_data, uint64_t handle, uint8_t directSelf);
 CLOTH_RT_API(void, clothRtObjectCheckBorrow, object_check_borrow, uint64_t owner, uint8_t access);
 CLOTH_RT_API(void *, clothRtObjectBacking, object_backing, uint64_t handle, size_t bytes, size_t alignment);
 CLOTH_RT_API(uint8_t, clothRtObjectIs, object_is, uint64_t handle, const void *type, uint8_t directSelf);
-// Older objects borrow these results for the lifetime of the process.
-CLOTH_RT_API(uint64_t, clothRtNumberBox, number_box, const ClothNumberType *type, const void *value, uint8_t present);
-CLOTH_RT_API(uint64_t, clothRtNumberBoxOrdered, number_box_ordered, const ClothOrderedNumberType *type, const void *value, uint8_t present);
-CLOTH_RT_API(uint64_t, clothRtNumberConstrain, number_constrain, uint64_t value, const void *tag, uint64_t lower, uint64_t upper, uint8_t inclusive);
-// Owned constructors borrow their inputs and return one reference. Copies
-// retain boxes only. Inline ints and class handles keep their usual lifetime.
+
+// Constructors borrow their inputs. Each nonzero result owns one reference,
+// even when reusing a box. The descriptor must outlive the box. Inline ints
+// and class handles keep their usual lifetime.
 CLOTH_RT_API(uint64_t, clothRtNumberBoxOwned, number_box_owned, const ClothOrderedNumberType *type, const void *value, uint8_t present);
 CLOTH_RT_API(uint64_t, clothRtNumberConstrainOwned, number_constrain_owned, uint64_t value, const void *tag, uint64_t lower, uint64_t upper, uint8_t inclusive);
 CLOTH_RT_API(void, clothRtNumberRetain, number_retain, uint64_t handle);
@@ -108,8 +103,6 @@ CLOTH_RT_API(void, clothRtNumberDrop, number_drop, uint64_t handle);
 CLOTH_RT_API(uint8_t, clothRtNumberOrdered, number_ordered, uint64_t left, uint64_t right, uint8_t inclusive);
 CLOTH_RT_API(uint8_t, clothRtNumberIs, number_is, uint64_t value, const void *type, uint8_t matchesInt, uint8_t directSelf);
 CLOTH_RT_API(uint8_t, clothRtNumberEqual, number_equal, uint64_t left, uint64_t right, uint8_t leftSelf, uint8_t rightSelf);
-CLOTH_RT_API(void, clothRtObjectRetain, object_retain, uint64_t handle);
-CLOTH_RT_API(void, clothRtObjectDrop, object_drop, uint64_t handle);
 CLOTH_RT_API(void, clothRtObjectBind, object_bind, uint64_t *owner, uint64_t handle, uint8_t fresh);
 CLOTH_RT_API(void, clothRtObjectTemporary, object_temporary, const uint64_t *owner, uint8_t temporary);
 CLOTH_RT_API(void, clothRtObjectField, object_field, uint64_t parent, uint64_t *owner, uint64_t handle);
@@ -135,8 +128,7 @@ CLOTH_RT_API(ClothMethod, clothRtObjectMethod, object_method, uint64_t self, siz
 CLOTH_RT_API(ClothMethod, clothRtNumberStateMethod, number_state_method, uint64_t self, size_t index, uint8_t directSelf, const void *tag,
              ClothMethod boxedMethod);
 CLOTH_RT_API(uint8_t, clothRtObjectBeginInitial, object_begin_initial, uint64_t self, const void *concreteType);
-// Compatibility query for the most recently entered state that is still active.
-CLOTH_RT_API(const void *, clothRtObjectState, object_state, uint64_t self, uint8_t directSelf);
+// Several states may be active at once. Check the requested tag.
 CLOTH_RT_API(uint8_t, clothRtObjectHasState, object_has_state, uint64_t self, const void *tag, uint8_t directSelf);
 CLOTH_RT_API(void, clothRtObjectLeave, object_leave, uint64_t self, const void *tag);
 CLOTH_RT_API(void *, clothRtObjectEnter, object_enter, uint64_t self, const void *tag, size_t bytes, size_t alignment, ClothDispose dispose);

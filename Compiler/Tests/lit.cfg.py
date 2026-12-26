@@ -87,6 +87,7 @@ config.substitutions.extend([
     ("%llc", tool_path(params.get("llc", "llc"))),
     ("%cc", params.get("cc", "gcc" if sys.platform == "win32" else "cc")),
     ("%stdlib", tool_path(suite.parent / "Stdlib/StandardLibrary/src")),
+    ("%rt_archive", tool_path(params["runtime"])),
     ("%runtime", "-I " + tool_path(suite.parent / "Runtime/include") + " " + tool_path(params["runtime"]) + (
         " -lshell32" if sys.platform == "win32" else "")),
     ("%host_os", sys.platform),

@@ -3,11 +3,14 @@
 How To Build
 ============
 
-Run GNU Make from the repository root. A clean build installs the latest
-verified release seed, builds Shuttle and the C runtime, then uses the seed to
-compile the `Cloth compiler <../../Compiler/README.rst>`_. Subsequent
-builds reuse the installed seed and rebuild changed inputs. Run ``make seed``
-to check for a newer release and install it.
+Run GNU Make from the repository root. Building Cloth requires
+``cloth-0.1.4`` or newer. If you have an older seed, run ``make seed``
+to update it before rebuilding.
+
+A clean build installs the latest verified release seed, builds Shuttle
+and the C runtime, then uses the seed to compile the
+`Cloth compiler <../../Compiler/README.rst>`_. Subsequent builds reuse
+the installed seed and rebuild changed inputs.
 
 For local compiler development, run ``make selfhost`` to force one rebuild
 with the current ``build/cloth``. This lets you use compiler speedups before
@@ -60,8 +63,8 @@ versions.
 
 See the `CI setup <../../.github/actions/cloth-toolchain/action.yml>`_
 for the exact tools used on each runner. For a local seed or a previously
-downloaded archive, see `installing a seed
-<../../Compiler/README.rst#install-the-first-seed>`_.
+downloaded archive, see `installing a seed offline
+<../../Compiler/README.rst#install-a-seed-offline>`_.
 
 Using the build
 ---------------

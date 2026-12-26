@@ -8,6 +8,12 @@
 # RUN: echo 'using namespace std; using std::math; fn<int> f() = root() + std::root();' > "%t/app/main.co"
 # RUN: %cloth --stdlib "%t/lib" --src "%t/app/main.co"
 
+# Dots in the file path also select subdirectories below the library's std/ root.
+# RUN: mkdir -p "%t/lib/std/io"
+# RUN: echo 'namespace std { pub fn<int> read() = 42; }' > "%t/lib/std/io/input.co"
+# RUN: echo 'using std::io.input: read; fn<int> f() = std::read();' > "%t/app/main.co"
+# RUN: %cloth --stdlib "%t/lib" --src "%t/app/main.co"
+
 # Only declarations inside the component's std block contribute to the namespace.
 # RUN: echo 'using std::math: outside;' > "%t/app/main.co"
 # RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
@@ -34,6 +40,13 @@
 # RUN: echo 'using Facade; fn<int> f() = Facade::root();' > "%t/app/main.co"
 # RUN: %cloth --stdlib "%t/lib" --src "%t/app/main.co"
 
+# A file called std.co in an ordinary import is distinct from the std namespace.
+# RUN: echo 'using program::std: value;' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=FILE --input-file "%t.err"
+# FILE: [C3098] Error: Cannot find source for 'program::std'
+# RUN: echo 'namespace program { pub const int value = 42; }' > "%t/lib/std.co"
+# RUN: %cloth --stdlib "%t/lib" --src "%t/app/main.co"
 # RUN: echo 'using std;' > "%t/app/main.co"
 # RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=COMPONENT --input-file "%t.err"

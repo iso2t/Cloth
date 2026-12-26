@@ -892,29 +892,6 @@ void clothRtTextFromChars (ClothText *out, const int32_t *scalars, const size_t 
 	}
 }
 
-static size_t mapCase (ClothText value, uint8_t upper, unsigned char *data) {
-	size_t length = 0;
-	for (size_t i = 0; i < value.length;) {
-		int32_t      scalar = 0;
-		const size_t width  = decode(value, i, &scalar);
-		if (!width) clothRtError("invalid string index");
-		i += width;
-		scalar = clothRtCharCase(scalar, upper);
-		if (data)
-			length += (size_t)utf8proc_encode_char(scalar, data + length);
-		else
-			length = textLength(length, encodedWidth(scalar));
-	}
-	return length;
-}
-
-void clothRtTextCase (ClothText *out, const ClothText *value, const uint8_t upper) {
-	const ClothText text   = *value;
-	const size_t    length = mapCase(text, upper, NULL);
-	unsigned char  *data   = allocateEncoded(out, length);
-	if (data) mapCase(text, upper, data);
-}
-
 static size_t advanceBy (const ClothText value, size_t at, size_t count) {
 	while (count--) at = advance(value, at);
 	return at;
@@ -981,34 +958,6 @@ uint8_t clothRtTextMatches (const ClothText *value, const ClothText *search, con
 	return search->length <= value->length && matches(*value, end == ClothStart ? 0 : value->length - search->length, *search);
 }
 
-void clothRtTextAffix (ClothText *out, const ClothText *value, const ClothText *search, const int32_t end) {
-	*out = clothTextRetain(!clothRtTextMatches(value, search, end) ? *value :
-	                       end == ClothStart                       ? slice(*value, search->length, value->length) :
-	                                                                 slice(*value, 0, value->length - search->length));
-}
-
-void clothRtTextTrim (ClothText *out, const ClothText *value, const int32_t ends) {
-	if (!ends) {
-		*out = clothTextRetain(*value);
-		return;
-	}
-	size_t first = value->length, last = 0;
-	for (size_t i = 0; i < value->length;) {
-		int32_t      scalar = 0;
-		const size_t start  = i;
-		i += decode(*value, i, &scalar);
-		if (!clothRtCharTest(scalar, ClothWhitespace)) {
-			if (first == value->length) first = start;
-			last = i;
-		}
-	}
-	if (first == value->length) {
-		*out = (ClothText){ 0 };
-		return;
-	}
-	*out = clothTextRetain(slice(*value, ends & ClothStart ? first : 0, ends & ClothEnd ? last : value->length));
-}
-
 void clothRtTextChars (ClothArray *out, const ClothText *value) {
 	// Each non-continuation byte starts one scalar, including embedded NUL.
 	if (!out->length && out->capacity < value->length) {
@@ -1064,40 +1013,4 @@ void clothRtTextSplitChar (ClothArray *out, const ClothText *value, int32_t sepa
 	if (!utf8proc_codepoint_valid(separator)) clothRtError("invalid Unicode scalar");
 	ClothText text = { .data = bytes, .length = (size_t)utf8proc_encode_char(separator, bytes) };
 	clothRtTextSplit(out, value, &text);
-}
-
-// Measure and emit with the same traversal. Empty searches also match
-// after the last scalar, and a replacement is never searched again.
-static size_t replaceText (unsigned char *data, ClothText value, ClothText search, ClothText replacement, uint8_t first) {
-	size_t length = 0, start = 0;
-	bool   matched = false;
-	for (size_t i = 0;;) {
-		if (matches(value, i, search)) {
-			matched = true;
-			length  = writePart(data, length, slice(value, start, i));
-			length  = writePart(data, length, replacement);
-			start   = i + search.length;
-			if (first) break;
-			if (search.length) {
-				i = start;
-				continue;
-			}
-		}
-		if (i == value.length) break;
-		i = advance(value, i);
-	}
-	if (!matched) return SIZE_MAX;
-	return writePart(data, length, slice(value, start, value.length));
-}
-
-void clothRtTextReplace (ClothText *out, const ClothText *value, const ClothText *search, const ClothText *replacement, const uint8_t first) {
-	const size_t length = replaceText(NULL, *value, *search, *replacement, first);
-	if (length == SIZE_MAX) {
-		*out = clothTextRetain(*value);
-		return;
-	}
-	ClothText      text;
-	unsigned char *data = allocateText(&text, length);
-	if (data) replaceText(data, *value, *search, *replacement, first);
-	*out = text;
 }

@@ -81,31 +81,30 @@ static void writer (void) {
 	formatAllocations = 0;
 }
 
-static void transformations (void) {
-	ClothText text;
-	// Simple mappings can both grow and shrink the UTF-8 spelling.
-	clothRtTextCase(&text, &TEXT("ı\0ɑ😀"), 1);
-	expect(&text, TEXT("I\0Ɑ😀"));
-	clothRtTextCase(&text, &TEXT("Ⱥ\0K"), 0);
-	expect(&text, TEXT("ⱥ\0k"));
-	clothRtTextCase(&text, &TEXT(""), 1);
-	expect(&text, TEXT(""));
-	clothRtTextReplace(&text, &TEXT("é\0😀"), &TEXT(""), &TEXT("|"), 0);
-	expect(&text, TEXT("|é|\0|😀|"));
-	clothRtTextReplace(&text, &TEXT("é😀"), &TEXT(""), &TEXT("x"), 1);
-	expect(&text, TEXT("xé😀"));
-	clothRtTextReplace(&text, &TEXT("aaa"), &TEXT("aa"), &TEXT("a\0a"), 0);
-	expect(&text, TEXT("a\0aa"));
-	clothRtTextReplace(&text, &TEXT("aa"), &TEXT("a"), &TEXT(""), 0);
-	expect(&text, TEXT(""));
-	ClothText original;
-	clothRtTextJoin(&original, &TEXT("original"), 1);
+static void transformedSlices (void) {
+	ClothText source, prefix, suffix, target = { 0 }, text;
+	clothRtTextJoin(&source, &TEXT("é\0ɑK😀"), 1);
+	const size_t at = clothRtTextFind(&source, &TEXT("ɑK"), 0);
+	assert(at == 2);
+	const int32_t upper = clothRtCharCase(clothRtTextAt(&source, at), 1);
+	const int32_t lower = clothRtCharCase(clothRtTextAt(&source, at + 1), 0);
+	clothRtTextSubstring(&prefix, &source, 0, at);
+	clothRtTextSubstring(&suffix, &source, at + 2, 5);
+	clothTextRelease(&source);
+	// The mapped scalars grow and shrink in UTF-8. Measure before reserving.
 	formatAllocations = 0;
-	clothRtTextReplace(&text, &original, &TEXT("absent"), &TEXT("x"), 0);
-	assert(!formatAllocations && text.owner == original.owner);
-	clothTextRelease(&original);
-	check(text, TEXT("original"));
-	clothTextRelease(&text);
+	for (int pass = 0; pass < 2; ++pass) {
+		size_t end = clothRtTextWritePart(&target, 0, &prefix);
+		end        = clothRtTextWriteScalar(&target, end, upper);
+		end        = clothRtTextWriteScalar(&target, end, lower);
+		end        = clothRtTextWritePart(&target, end, &suffix);
+		if (!pass) clothRtTextReserve(&target, end);
+	}
+	clothTextRelease(&prefix);
+	clothTextRelease(&suffix);
+	clothRtTextFinish(&text, &target);
+	clothTextRelease(&target);
+	expect(&text, TEXT("é\0Ɑk😀"));
 }
 
 static void fields (void) {
@@ -188,9 +187,11 @@ int main (int argc, char **argv) {
 		ClothText out, huge = { .length = PTRDIFF_MAX / 2 };
 		if (!strcmp(argv[1], "join"))
 			clothRtTextJoin(&out, (ClothText[]){ huge, huge }, 2);
-		else if (!strcmp(argv[1], "replace"))
-			clothRtTextReplace(&out, &TEXT("xx"), &TEXT("x"), &huge, 0);
-		else if (!strcmp(argv[1], "reserve"))
+		else if (!strcmp(argv[1], "measure")) {
+			const ClothText target = { 0 };
+			const size_t    end    = clothRtTextWritePart(&target, 0, &huge);
+			clothRtTextWritePart(&target, end, &huge);
+		} else if (!strcmp(argv[1], "reserve"))
 			clothRtTextReserve(&out, SIZE_MAX);
 		else if (!strcmp(argv[1], "immutable"))
 			clothRtTextWriteScalar(&TEXT("abc"), 0, 'X');
@@ -211,7 +212,7 @@ int main (int argc, char **argv) {
 	}
 	construction();
 	writer();
-	transformations();
+	transformedSlices();
 	fields();
 	stream();
 	lines();

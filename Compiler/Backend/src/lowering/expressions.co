@@ -123,7 +123,7 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
 }
 
 fn<ValueRef> unsupported(FunctionLowering f, NodeId id) {
-    f.fail(id, "Unsupported expression in bootstrap lowering");
+    f.fail(id, "Cannot lower this expression");
     return {0, 0};
 }
 
