@@ -376,11 +376,32 @@ could have changed. See the `native borrow tests
 The local keeps its scalar representation. When a constrained local
 converts to ``Number``, `numeric boxing
 <../../../Compiler/Backend/src/lowering/number_box.co>`_ captures its current value and both
-endpoints. ``cloth_rt_number_constrain`` packages them with the state tag
+endpoints. ``cloth_rt_number_constrain_owned`` packages them with the state tag
 and inclusion flag in an immutable snapshot. The ``Constrained`` state
 method reads that payload. See the `state definition
 <../../../Compiler/Stdlib/StandardLibrary/src/std/numeric.co>`_ and the
 `numeric box implementation <../../../Compiler/Runtime/src/object.c>`_.
+
+Each owned boxing operation returns one reference. The lookup table
+shares a live box by type and bits without keeping it alive. A constrained
+snapshot retains its value and each endpoint once, including when the
+handles coincide. The last release unlinks the entry under the registry
+lock and advances the slot generation before releasing the snapshot's
+dependencies. The runtime reuses eight cells for values up to 128 bits
+and four for constraints. Larger values and additional live boxes get
+individual backing allocations. The `native box tests
+<../../../Compiler/Tests/Frontend/Driver/number-boxes.test>`_ exercise
+slot reuse, table growth and the original C entry points.
+
+The `copy and disposal helpers
+<../../../Compiler/Backend/src/lowering/buffer_ownership.co>`_ visit
+``Number`` and ``Object`` handles in locals, fields and array cells.
+An ``Object`` can carry the same box after a conversion from ``Number``.
+The runtime ignores inline integers and class handles in these helpers.
+Class ownership therefore still travels through the separate owner
+slot. A conditional result preserves the selected box before cleaning
+up its arm. Function arguments borrow their input and each return
+transfers a reference to the caller.
 
 .. _growable-integer-locals:
 .. _growable-scalar-locals:

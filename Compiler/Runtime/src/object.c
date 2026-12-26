@@ -31,12 +31,18 @@ struct Activation {
 
 enum Lifetime { Vacant, Live, Destroying, BoxedNumber, ConstrainedNumber };
 
+// The index borrows the boxes. A link points into a bucket or another
+// stable allocation, never into the resizable slot table.
+struct NumberEntry {
+	struct NumberEntry *next, **link;
+	uint64_t            handle;
+};
+
 struct NumberBox {
-	struct NumberBox      *next;
+	struct NumberEntry     entry;
 	const ClothNumberType *type;
 	ClothNumberLess        less;
-	uint64_t               handle;
-	unsigned char          value[];
+	unsigned char         *value;
 };
 
 // The state body reads this payload using the standard library NumberBounds layout.
@@ -46,17 +52,27 @@ struct NumberBounds {
 };
 
 struct ConstrainedBox {
-	struct ConstrainedBox *next;
-	uint64_t               handle, value;
-	ClothState             active;
-	struct NumberBounds    bounds;
+	struct NumberEntry  entry;
+	uint64_t            value;
+	ClothState          active;
+	struct NumberBounds bounds;
+	struct Activation   activation;
 };
+
+// Small, stable cells cover two operands with independent bounds. Only a
+// live slot reserves a cell. Wider values and additional live boxes use
+// the ordinary backing allocator. All access to the free cells is locked.
+static struct {
+	struct NumberBox box;
+	unsigned char    bytes[16];
+} smallNumbers[8];
+static struct ConstrainedBox smallConstraints[4];
 
 // Ordinary object handles have a nonzero generation and a nonzero slot.
 // The 2^32 handles from 1 through 2^32 encode every signed int without allocating.
-static const uint64_t         LAST_INLINE_INT = UINT64_C(1) << 32;
-static struct NumberBox      *numberBuckets[1021];
-static struct ConstrainedBox *constraintBuckets[1021];
+static const uint64_t      LAST_INLINE_INT = UINT64_C(1) << 32;
+static struct NumberEntry *numberBuckets[1021];
+static struct NumberEntry *constraintBuckets[1021];
 
 // A binding identifies an owning local, class field or aggregate cell.
 // A list has a parent handle without a binding.
@@ -152,6 +168,8 @@ static void removeActivation (struct Activation **link) {
 
 static void freeStorage (struct ObjectSlot *slot) {
 	if (slot->resource) slot->disposeResource(slot->resource);
+	// A constrained primitive's only state is embedded in its box.
+	if (slot->state == ConstrainedNumber) slot->active = NULL;
 	while (slot->active) removeActivation(&slot->active);
 	if (slot->dispose && slot->storage) slot->dispose(slot->storage);
 	while (slot->blocks) {
@@ -368,69 +386,180 @@ uint8_t clothRtObjectIs (const uint64_t handle, const void *type, const uint8_t 
 	return found;
 }
 
-static uint64_t boxNumber (const ClothNumberType *type, ClothNumberLess less, const void *value, const uint8_t present) {
+static void recycleSlot (uint64_t handle, struct ObjectSlot *slot) {
+	const uint32_t generation = slot->generation;
+	*slot                     = (struct ObjectSlot){ .generation = generation };
+	if (generation != UINT32_MAX) {
+		++slot->generation;
+		slot->nextFree = freeHead;
+		freeHead       = (uint32_t)handle;
+	}
+}
+
+static void linkNumber (struct NumberEntry **bucket, struct NumberEntry *entry, uint64_t handle, int owned) {
+	*entry = (struct NumberEntry){ .next = *bucket, .link = bucket, .handle = handle };
+	if (entry->next) entry->next->link = &entry->next;
+	*bucket                 = entry;
+	struct ObjectSlot *slot = matchingSlot(handle);
+	slot->storage           = entry;
+	slot->references        = owned;
+}
+
+// Zero references marks a legacy box. A legacy caller can also look up
+// an existing owned box and keep the handle indefinitely.
+static void retainNumber (uint64_t handle, int owned) {
+	if (handle <= LAST_INLINE_INT) return;
+	struct ObjectSlot *slot = matchingSlot(handle);
+	if (!slot || (slot->state != BoxedNumber && slot->state != ConstrainedNumber) || !slot->references) return;
+	if (!owned) {
+		slot->references = 0;
+		return;
+	}
+	if (slot->references == SIZE_MAX) failLocked("too many numeric references");
+	++slot->references;
+}
+
+void clothRtNumberRetain (uint64_t handle) {
+	if (handle <= LAST_INLINE_INT) return;
+	lockRegistry();
+	retainNumber(handle, 1);
+	unlockRegistry();
+}
+
+void clothRtNumberDrop (uint64_t handle) {
+	if (handle <= LAST_INLINE_INT) return;
+	lockRegistry();
+	struct ObjectSlot *slot = matchingSlot(handle);
+	if (!slot || (slot->state != BoxedNumber && slot->state != ConstrainedNumber) || !slot->references || --slot->references) {
+		unlockRegistry();
+		return;
+	}
+	struct NumberEntry *entry = slot->storage;
+	*entry->link              = entry->next;
+	if (entry->next) entry->next->link = entry->link;
+	// Copy the handles before publishing the free cell. Another call
+	// can reuse its storage as soon as we release the lock.
+	uint64_t            value  = 0;
+	struct NumberBounds bounds = { 0 };
+	if (slot->state == ConstrainedNumber) {
+		const struct ConstrainedBox *box = slot->storage;
+		value                            = box->value;
+		bounds                           = box->bounds;
+	}
+	*entry                    = (struct NumberEntry){ 0 };
+	struct ObjectSlot retired = *slot;
+	recycleSlot(handle, slot);
+	unlockRegistry();
+
+	if (retired.state == ConstrainedNumber) {
+		clothRtNumberDrop(value);
+		clothRtNumberDrop(bounds.lower);
+		clothRtNumberDrop(bounds.upper);
+	}
+	freeStorage(&retired);
+}
+
+static struct NumberBox *numberStorage (struct ObjectSlot *slot, size_t bytes) {
+	if (bytes <= sizeof(smallNumbers[0].bytes)) {
+		for (size_t i = 0; i < sizeof(smallNumbers) / sizeof(*smallNumbers); ++i) {
+			if (smallNumbers[i].box.entry.handle) continue;
+			smallNumbers[i].box.value = smallNumbers[i].bytes;
+			return &smallNumbers[i].box;
+		}
+	}
+	struct NumberBox *box = allocateBlock(&slot->blocks, sizeof(*box) + bytes, _Alignof(struct NumberBox));
+	box->value            = (unsigned char *)(box + 1);
+	return box;
+}
+
+static struct ConstrainedBox *constraintStorage (struct ObjectSlot *slot) {
+	for (size_t i = 0; i < sizeof(smallConstraints) / sizeof(*smallConstraints); ++i)
+		if (!smallConstraints[i].entry.handle) return &smallConstraints[i];
+	return allocateBlock(&slot->blocks, sizeof(struct ConstrainedBox), _Alignof(struct ConstrainedBox));
+}
+
+static uint64_t boxNumber (const ClothNumberType *type, ClothNumberLess less, const void *value, uint8_t present, int owned) {
 	if (!present) return 0;
 	lockRegistry();
 	if (type->bytes > (size_t)PTRDIFF_MAX - sizeof(struct NumberBox)) failLocked("numeric value exceeds addressable memory");
 	const unsigned char *bytes = value;
 	uint32_t             hash  = (uint32_t)(uintptr_t)type->views[0];
 	for (size_t i = 0; i < type->bytes; ++i) hash = (hash ^ bytes[i]) * UINT32_C(16777619);
-	struct NumberBox **bucket = &numberBuckets[hash % (sizeof(numberBuckets) / sizeof(*numberBuckets))];
-	for (const struct NumberBox *box = *bucket; box; box = box->next) {
+	struct NumberEntry **bucket = &numberBuckets[hash % (sizeof(numberBuckets) / sizeof(*numberBuckets))];
+	for (const struct NumberEntry *entry = *bucket; entry; entry = entry->next) {
+		const struct NumberBox *box = (const struct NumberBox *)entry;
 		if (box->type == type && !memcmp(box->value, value, type->bytes)) {
-			const uint64_t handle = box->handle;
+			const uint64_t handle = entry->handle;
+			retainNumber(handle, owned);
 			unlockRegistry();
 			return handle;
 		}
 	}
 	const uint32_t     index  = reserveSlot();
 	struct ObjectSlot *slot   = &slots[index - 1];
-	struct NumberBox  *box    = allocateBlock(&slot->blocks, sizeof(*box) + type->bytes, _Alignof(struct NumberBox));
+	struct NumberBox  *box    = numberStorage(slot, type->bytes);
 	const uint64_t     handle = ((uint64_t)slot->generation << 32) | index;
-	*box                      = (struct NumberBox){ .next = *bucket, .type = type, .less = less, .handle = handle };
+	box->type                 = type;
+	box->less                 = less;
 	memcpy(box->value, value, type->bytes);
-	*bucket       = box;
-	slot->state   = BoxedNumber;
-	slot->types   = type->views;
-	slot->storage = box;
+	slot->state = BoxedNumber;
+	slot->types = type->views;
+	linkNumber(bucket, &box->entry, handle, owned);
 	unlockRegistry();
 	return handle;
 }
 
 uint64_t clothRtNumberBox (const ClothNumberType *type, const void *value, const uint8_t present) {
-	return boxNumber(type, NULL, value, present);
+	return boxNumber(type, NULL, value, present, 0);
 }
 
 uint64_t clothRtNumberBoxOrdered (const ClothOrderedNumberType *type, const void *value, const uint8_t present) {
-	return boxNumber(&type->type, type->less, value, present);
+	return boxNumber(&type->type, type->less, value, present, 0);
 }
 
-uint64_t clothRtNumberConstrain (const uint64_t value, const void *tag, const uint64_t lower, const uint64_t upper, const uint8_t inclusive) {
+uint64_t clothRtNumberBoxOwned (const ClothOrderedNumberType *type, const void *value, uint8_t present) {
+	return boxNumber(&type->type, type->less, value, present, 1);
+}
+
+static uint64_t constrainNumber (uint64_t value, const void *tag, uint64_t lower, uint64_t upper, uint8_t inclusive, int owned) {
 	if (!value) return 0;
 	lockRegistry();
-	const uint64_t          hash   = (value * 31 + lower) * 31 + upper;
-	struct ConstrainedBox **bucket = &constraintBuckets[hash % (sizeof(constraintBuckets) / sizeof(*constraintBuckets))];
-	for (const struct ConstrainedBox *box = *bucket; box; box = box->next) {
+	const uint64_t       hash   = (value * 31 + lower) * 31 + upper;
+	struct NumberEntry **bucket = &constraintBuckets[hash % (sizeof(constraintBuckets) / sizeof(*constraintBuckets))];
+	for (const struct NumberEntry *entry = *bucket; entry; entry = entry->next) {
+		const struct ConstrainedBox *box = (const struct ConstrainedBox *)entry;
 		if (box->value == value && box->active.tag == tag && box->bounds.lower == lower && box->bounds.upper == upper &&
 		    box->bounds.upperInclusive == inclusive) {
-			const uint64_t handle = box->handle;
+			const uint64_t handle = entry->handle;
+			retainNumber(handle, owned);
 			unlockRegistry();
 			return handle;
 		}
 	}
 	const uint32_t         index  = reserveSlot();
 	struct ObjectSlot     *slot   = &slots[index - 1];
-	struct ConstrainedBox *box    = allocateBlock(&slot->blocks, sizeof(*box), _Alignof(struct ConstrainedBox));
+	struct ConstrainedBox *box    = constraintStorage(slot);
 	const uint64_t         handle = ((uint64_t)slot->generation << 32) | index;
-	*box        = (struct ConstrainedBox){ .next = *bucket, .handle = handle, .value = value, .active = { .tag = tag }, .bounds = { lower, upper, inclusive } };
-	*bucket     = box;
+	*box                          = (struct ConstrainedBox){ .value = value, .active = { .tag = tag }, .bounds = { lower, upper, inclusive } };
+	// A bounds snapshot owns these three references once, even if several
+	// handles share the snapshot or its endpoints coincide.
+	retainNumber(value, 1);
+	retainNumber(lower, 1);
+	retainNumber(upper, 1);
 	slot->state = ConstrainedNumber;
-	slot->storage            = box;
-	struct Activation *entry = activate(slot, &box->active);
-	entry->payload           = &box->bounds;
-	entry->entered           = 1;
+	linkNumber(bucket, &box->entry, handle, owned);
+	box->activation = (struct Activation){ .state = &box->active, .payload = &box->bounds, .entered = 1 };
+	slot->active    = &box->activation;
 	unlockRegistry();
 	return handle;
+}
+
+uint64_t clothRtNumberConstrain (uint64_t value, const void *tag, uint64_t lower, uint64_t upper, uint8_t inclusive) {
+	return constrainNumber(value, tag, lower, upper, inclusive, 0);
+}
+
+uint64_t clothRtNumberConstrainOwned (uint64_t value, const void *tag, uint64_t lower, uint64_t upper, uint8_t inclusive) {
+	return constrainNumber(value, tag, lower, upper, inclusive, 1);
 }
 
 struct NumberValue {
@@ -531,13 +660,7 @@ static void destroyLocked (const uint64_t handle, struct ObjectSlot *slot) {
 	lockRegistry();
 	slot = lookup(handle, 1);
 	struct ObjectSlot retired = *slot;
-	const uint32_t generation = slot->generation;
-	*slot                     = (struct ObjectSlot){ .generation = generation };
-	if (generation != UINT32_MAX) {
-		++slot->generation;
-		slot->nextFree = freeHead;
-		freeHead       = (uint32_t)handle;
-	}
+	recycleSlot(handle, slot);
 	unlockRegistry();
 	freeStorage(&retired);
 }

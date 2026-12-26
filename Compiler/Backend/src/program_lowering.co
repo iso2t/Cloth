@@ -77,11 +77,16 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         return null;
     }
 
+    // A conversion to Object can erase a Number's static interface while
+    // leaving the same boxed primitive in the handle.
+    pub mt<bool> canHoldBox(ResolvedType type) = type.name == "Object" || program.isNumber(type);
+
     // Field layouts are complete before any of their values can be used.
     pub mt<bool> ownsBuffers(ResolvedType type) {
         def payload := type.payload();
         return payload.name... {
             when Keyword.KString.spelling = true;
+            when _ |canHoldBox(payload)| = true;
             when _ |payload.array()| = !payload.dynamicArray() && ownsBuffers(payload.element());
             when _ |program.isStruct(payload), !program.isRange(payload)| = {
                 usize? i := layout(payload);

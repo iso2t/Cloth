@@ -6,6 +6,7 @@ using lowering.array_cells: assignCells, dropCells;
 using lowering.array_shape: capacityIndex, tracksShape;
 using lowering.array_storage: word;
 using lowering.function: FunctionLowering;
+using lowering.object_value: handleOf;
 using lowering.string_value: referenceText;
 using value_types: Scalar, StoragePlace, TypeRef, ValueRef;
 
@@ -44,6 +45,15 @@ fn visitFixedCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef 
 // helper walks the owned descriptors in declaration order.
 fn visit(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, ValueRef source,
          StoragePlace place, CellCleanup cleanup) {
+    if (f.owner.canHoldBox(type.payload())) {
+        return |cleanup == CellCleanup.Transfer|;
+        def m := f.module;
+        def storage := f.owner.valueType(f.context, site, type);
+        def handle := handleOf(f, m.loadBuffer(storage, dest), type.nullable());
+        if (source.handle == 0) m.storeBuffer(storage, dest, m.initial(storage));
+        m.runtime(if (source.handle == 0) "number_drop" else "number_retain", m.scalar(Scalar.Void), [handle]);
+        return;
+    }
     if (type.payload().name == Keyword.KString) {
         if (cleanup != CellCleanup.Transfer) referenceText(f, dest, source.handle != 0, type.nullable());
         return;

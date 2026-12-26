@@ -283,7 +283,11 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (!transfer) {
             FunctionRef dispose = {0, 0};
             if (owner.ownsBuffers(type)) dispose = owner.bufferHelper(self, site, type, false, place);
-            owners.append({slot, temporary, dispose, {0, 0}, null, visitor(self, site, type, place), {0, 0}, {0, 0}});
+            // A Number may hold a class. Its single owner uses the separate
+            // object slot, while this slot retains only immutable boxes.
+            ValueRef walk = {0, 0};
+            if (!owner.canHoldBox(type.payload())) walk = visitor(self, site, type, place);
+            owners.append({slot, temporary, dispose, {0, 0}, null, walk, {0, 0}, {0, 0}});
         }
         return slot;
     }
@@ -611,9 +615,10 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
     pub mt<ValueRef> adoptValue(NodeId site, ResolvedType type, ValueRef value) {
         return value |!active()|;
-        if (owner.program.isObject(type.payload()))
+        if (owner.program.isObject(type.payload())) {
+            if (owner.canHoldBox(type.payload())) module.store(value, ownStruct(site, type, true));
             bindObject(objectSlot(site, true), handleOf(self, value, type.nullable()));
-        else if (type.payload().dynamicArray() || owner.ownsBuffers(type) || containsObjects(type)) {
+        } else if (type.payload().dynamicArray() || owner.ownsBuffers(type) || containsObjects(type)) {
             def slot := if (type.payload().dynamicArray()) ownArray(site, type, true) else ownStruct(site, type, true);
             module.store(value, slot);
             owners[owners::size - 1].result = value;
@@ -1192,6 +1197,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         ValueRef[] outgoing = [];
         for (def i <- 0..types::size) {
             if (owner.program.isObject(types[i].payload())) {
+                if (owner.canHoldBox(types[i].payload())) values[i] = snapshot(self, id, types[i], values[i], true);
                 continue |pending.handle != 0|;
                 def slot := module.allocate(module.integer(64), true);
                 transferObject(handleOf(self, values[i], types[i].nullable()), slot, 0);

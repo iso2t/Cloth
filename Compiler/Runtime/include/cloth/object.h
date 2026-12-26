@@ -95,9 +95,16 @@ CLOTH_RT_API(void *, clothRtObjectData, object_data, uint64_t handle, uint8_t di
 CLOTH_RT_API(void, clothRtObjectCheckBorrow, object_check_borrow, uint64_t owner, uint8_t access);
 CLOTH_RT_API(void *, clothRtObjectBacking, object_backing, uint64_t handle, size_t bytes, size_t alignment);
 CLOTH_RT_API(uint8_t, clothRtObjectIs, object_is, uint64_t handle, const void *type, uint8_t directSelf);
+// Older objects borrow these results for the lifetime of the process.
 CLOTH_RT_API(uint64_t, clothRtNumberBox, number_box, const ClothNumberType *type, const void *value, uint8_t present);
 CLOTH_RT_API(uint64_t, clothRtNumberBoxOrdered, number_box_ordered, const ClothOrderedNumberType *type, const void *value, uint8_t present);
 CLOTH_RT_API(uint64_t, clothRtNumberConstrain, number_constrain, uint64_t value, const void *tag, uint64_t lower, uint64_t upper, uint8_t inclusive);
+// Owned constructors borrow their inputs and return one reference. Copies
+// retain boxes only. Inline ints and class handles keep their usual lifetime.
+CLOTH_RT_API(uint64_t, clothRtNumberBoxOwned, number_box_owned, const ClothOrderedNumberType *type, const void *value, uint8_t present);
+CLOTH_RT_API(uint64_t, clothRtNumberConstrainOwned, number_constrain_owned, uint64_t value, const void *tag, uint64_t lower, uint64_t upper, uint8_t inclusive);
+CLOTH_RT_API(void, clothRtNumberRetain, number_retain, uint64_t handle);
+CLOTH_RT_API(void, clothRtNumberDrop, number_drop, uint64_t handle);
 CLOTH_RT_API(uint8_t, clothRtNumberOrdered, number_ordered, uint64_t left, uint64_t right, uint8_t inclusive);
 CLOTH_RT_API(uint8_t, clothRtNumberIs, number_is, uint64_t value, const void *type, uint8_t matchesInt, uint8_t directSelf);
 CLOTH_RT_API(uint8_t, clothRtNumberEqual, number_equal, uint64_t left, uint64_t right, uint8_t leftSelf, uint8_t rightSelf);

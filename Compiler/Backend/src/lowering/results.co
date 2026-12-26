@@ -82,24 +82,27 @@ pub fn<ValueRef[]> lowerValues(FunctionLowering f, NodeId id, final ResolvedType
 
 // Conditional arms and returns from a deferred block share a merge
 // point. Every managed result needs its own owner outside the arms.
+pub typedef<struct> ResultBuffer { pub ValueRef slot, pub ValueRef box; }
 pub typedef<struct> ResultExit |phi.handle == 0 || buffers::size == types::size| {
     pub ResolvedType[] types, pub BlockRef end, pub ValueRef phi,
-    pub ValueRef[] buffers, pub usize mark;
+    pub ResultBuffer[] buffers, pub usize mark;
 }
 
 pub fn<ResultExit> resultExit(FunctionLowering f, NodeId site, ResolvedType[] types, BlockRef end) {
     def m := f.module;
-    ValueRef[] buffers = [];
+    ResultBuffer[] buffers = [];
     ValueRef phi = {0, 0};
     if (types::size != 0) {
         def result := f.owner.resultsType(f.context, site, types);
         if (f.valid()) {
             for (def type <- types) {
-                if (type.payload().dynamicArray()) buffers.append(f.ownArray(site, type, true));
-                else if (f.owner.ownsBuffers(type)) buffers.append(f.ownStruct(site, type, true));
-                else if (f.owner.program.isObject(type.payload())) buffers.append(f.objectSlot(site, true));
-                else if (f.containsObjects(type)) buffers.append(f.ownStruct(site, type, true));
-                else buffers.append({0, 0});
+                ResultBuffer buffer = {{0, 0}, {0, 0}};
+                if (type.payload().dynamicArray()) buffer.slot = f.ownArray(site, type, true);
+                else if (f.owner.program.isObject(type.payload())) {
+                    if (f.owner.canHoldBox(type.payload())) buffer.box = f.ownStruct(site, type, true);
+                    buffer.slot = f.objectSlot(site, true);
+                } else if (f.owner.ownsBuffers(type) || f.containsObjects(type)) buffer.slot = f.ownStruct(site, type, true);
+                buffers.append(buffer);
             }
             def saved := m.current();
             m.position(end);
@@ -114,10 +117,11 @@ pub fn yieldResults(FunctionLowering f, NodeId site, ResultExit exit, ValueRef[]
     |values::size == exit.buffers::size| {
     def pending := f.protectMembers(site, exit.types, values, exit.mark);
     for (def i <- 0..values::size) {
-        def slot := exit.buffers[i];
+        def slot := exit.buffers[i].slot;
         continue |slot.handle == 0|;
         def type := exit.types[i];
         if (f.owner.program.isObject(type.payload())) {
+            if (exit.buffers[i].box.handle != 0) assignStruct(f, site, type, exit.buffers[i].box, values[i]);
             continue |pending.handle != 0|;
             def handle := handleOf(f, values[i], type.nullable());
             f.transferObject(handle, slot, exit.mark);
@@ -138,7 +142,7 @@ pub fn yieldResults(FunctionLowering f, NodeId site, ResultExit exit, ValueRef[]
         bool separate := f.separateResults(exit.types);
         for (def i <- 0..values::size) {
             def type := exit.types[i];
-            def slot := exit.buffers[i];
+            def slot := exit.buffers[i].slot;
             if (separate && f.containsObjects(type)) f.selectReturned(site, type, values[i], i);
             if (f.owner.program.isObject(type.payload())) f.bindObject(slot, handleOf(f, values[i], type.nullable()));
             else if (f.containsObjects(type))

@@ -8,6 +8,13 @@ that receives the new instance owns it. Copies are aliases and do not
 keep the instance alive. For constructor arguments and visibility, see
 `Constructors <../expressions/Calls.rst#constructors>`_.
 
+An interface value of type ``Number`` can hold a primitive number or a
+class instance. A copy of a primitive preserves the value and any
+captured bounds. Cloth releases its shared storage automatically when
+the last copy goes away. A copy of a class instance through ``Number``
+stays an alias and follows the original owner's lifetime. See the
+`boxed number examples <../../../Compiler/Tests/Frontend/Driver/number-lifetime.co>`_.
+
 Temporary instances
 -------------------
 

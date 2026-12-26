@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// REQUIRES: clang
+
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc -std=c11 "%S/Inputs/number-lifetime.c" "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+
+using std::memory;
+using std::numeric;
+
+interop<C> {
+    #include <stddef.h>
+    extern size_t liveNumbers(void);
+    extern size_t formatAllocations;
+    static int destructions;
+}
+
+fn<usize> live() = interop<C> { return liveNumbers(); };
+fn<usize> allocations() = interop<C> { return formatAllocations; };
+fn destroyed() = interop<C> { ++destructions; };
+fn<int> drops() = interop<C> { return destructions; };
+
+typedef<struct> Pair { pub Number first, pub Number? second; }
+typedef<class> Holder(pub def<Number> value);
+typedef<class> Item : Number {
+    pub ~Item { destroyed(); }
+}
+
+fn<Number> box<T: Number>(T value) = value;
+fn<Number> pass(Number value) = value;
+fn<Object> erase(Number value) = value;
+fn<bool> bounded(Number value) = value is Constrained;
+fn<Number> replace(Holder holder) {
+    holder.value = box(99 -> int<256>);
+    return box(17 -> int<256>);
+}
+fn<Number> withDefault(Number first, Number second ?: first) = second;
+fn<Number> early(bool stop) {
+    return withDefault(box(17 -> int<256>), if (stop) { return box(4.5); } else box(1));
+}
+fn<Number> constrained(int<64> n) {
+    int<64> local |0..10000| = n;
+    return local;
+}
+fn<Number, Number?> pair(bool select) {
+    Number a = box(17 -> int<256>);
+    Number b = box(2.5 -> float<128>);
+    return if (select) a else b, a;
+}
+
+fn<int> values() {
+    Number first, Number? alias = pair(true);
+    if (alias == null || first != alias || live() != 1) return 1;
+    alias = null;
+    Number chosen = if (true) pass(first) else box(3.5);
+    first = box(4.5);
+    if (chosen != box(17 -> int<256>) || live() != 2) return 2;
+    Object erased = erase(chosen);
+    chosen = first;
+    if (!(erased is Number) || live() != 2) return 3;
+    Number saved = constrained(17);
+    if (!(saved is Constrained) || !saved::accepts(42 -> int<64>) || saved::accepts(10000 -> int<64>)) return 4;
+    return 0;
+}
+
+fn<int> aggregates() {
+    Number[] items = [];
+    for (def i <- 0..128) items.append(box(i -> int<256>));
+    if (live() != 128) return 5;
+    Number[] copy = items;
+    items.clear();
+    if (live() != 128) return 6;
+    Number[] moved = std::move(copy);
+    Pair original = {moved[4], moved[8]};
+    Pair saved = original;
+    original = {box(1), null};
+    def holder := Holder::new(moved[42]);
+    moved.clear();
+    if (live() != 3 || holder.value != box(42 -> int<256>)) return 7;
+    holder.value = saved.first;
+    if (live() != 2 || saved.second != box(8 -> int<256>)) return 8;
+    return 0;
+}
+
+fn<int> edges() {
+    Number value = withDefault(box(17 -> int<256>));
+    def holder := Holder::new(value);
+    value = box(3);
+    if (holder.value != replace(holder) || holder.value != box(99 -> int<256>)) return 17;
+    if (early(true) != box(4.5)) return 18;
+    Number?[] list = [value, null, constrained(8)];
+    Number? removed = list.removeAt(2);
+    list.clear();
+    if (removed == null || !removed::accepts(8 -> int<64>)) return 19;
+    Number[2] pair = [value, removed];
+    Number[2] copy = pair;
+    pair[1] = value;
+    removed = null;
+    if (!bounded(copy[1]) || copy[1] != box(8 -> int<64>)) return 20;
+    return 0;
+}
+
+fn<int> instances() {
+    def owner := Item::new();
+    Number view = pass(owner);
+    Number copy = view;
+    view = box(0.5);
+    return if (copy is Item && drops() == 0) 0 else 9;
+}
+
+// Keep more snapshots alive than the runtime can store in reusable cells.
+fn<bool> manyBounds() {
+    Number[] values = [];
+    for (def i <- 0..100) {
+        int<256> n |0..200| = i -> int<256>;
+        values.append(n);
+    }
+    Number[] copy = values;
+    values.clear();
+    for (def i <- 0..100) {
+        Number item = copy.removeAt(0);
+        if (!bounded(item) || !item::accepts(50 -> int<256>) || item != box(i -> int<256>)) return false;
+    }
+    return true;
+}
+
+pub fn<int> main() {
+    if (pass(1) != 1 || allocations() != 0) return 10;
+    // Warm the registry and hold no boxes across iterations.
+    constrained(1);
+    usize baseline = allocations();
+    if (baseline != 1) return 22;
+    for (def i <- 0..10000) {
+        if (!(box(i -> int<64>) is int<64>)) return 11;
+        if (!bounded(constrained(i -> int<64>))) return 12;
+    }
+    if (live() != 0 || allocations() != baseline) return 13;
+    int result = values();
+    if (result != 0) return result;
+    if (live() != 0) return 14;
+    result = aggregates();
+    if (result != 0) return result;
+    if (live() != 0 || allocations() <= baseline) return 15;
+    result = instances();
+    if (result != 0) return result;
+    if (live() != 0 || drops() != 1) return 16;
+    result = edges();
+    if (result != 0) return result;
+    if (live() != 0) return 21;
+    if (!manyBounds() || live() != 0) return 23;
+    return 0;
+}

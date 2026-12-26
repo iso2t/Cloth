@@ -432,17 +432,26 @@ Two boxed primitives compare equal when their concrete types match and their
 values compare equal under that type's ``==`` operator, even if their bounds
 differ.
 
-A plain signed 32-bit ``int`` fits directly in the interface handle. For
-other plain primitive numbers the runtime shares one immutable box per
-distinct type and bit pattern until the process exits. Boxing a constrained
-local preserves a snapshot of its value and bounds. A class that implements
-``Number`` uses its existing object handle. When both operands hold class
+A plain signed 32-bit ``int`` fits directly in the interface handle. Other
+primitive numbers share an immutable box while copies of the same type
+and bit pattern are live. The last release removes the box from the
+lookup table and makes its slot reusable. Boxing a constrained local
+keeps a snapshot of its value and both bounds alive for as long as the
+snapshot is used. See the `compiled lifetime checks
+<../../../Compiler/Tests/Frontend/Driver/number-lifetime.co>`_.
+
+A class that implements ``Number`` uses its existing object handle.
+When both operands hold class
 instances, ``==`` and ``!=`` use the concrete left receiver's public
 `comparison operators <../../language/expressions/Operators.rst#default-equality>`_.
 See the `boxing example
 <../../../Compiler/Tests/Frontend/Driver/Inputs/boxed-number.co>`_ and
 `Querying the Constrained state
 <../../language/statements/Bindings.rst#querying-the-constrained-state>`_.
+
+The runtime still supports the original C boxing functions for older
+objects. Those functions request a process-lifetime handle. Recompile
+older Cloth code to use automatic box cleanup.
 
 For a virtual or interface call, the receiver's concrete class supplies
 the implementation. The type at the call site supplies the argument

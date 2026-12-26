@@ -68,7 +68,8 @@ fn<ValueRef> box(FunctionLowering f, NodeId site, ValueRef input, ResolvedType s
         value = m.integerCast(value, storage, false) |bits % 8 != 0|;
         def data := m.spill(storage, value);
         def layout := descriptor(f, site, type, target.payload(), bytes);
-        value = m.runtime("number_box_ordered", m.integer(64), [layout, data, tag]);
+        value = m.runtime("number_box_owned", m.integer(64), [layout, data, tag]);
+        m.store(value, f.ownStruct(site, target.payload(), true));
     }
     if (constrain && f.owner.program.numberState != 0) {
         ValueRef? bounds := f.numberBounds(site, type);
@@ -97,7 +98,8 @@ fn<ValueRef> constrainBox(FunctionLowering f, NodeId site, ValueRef value, Resol
     def start := box(f, site, limits.start, type, number, false);
     def finish := box(f, site, limits.finish, type, number, false);
     def inclusive := m.integerCast(limits.inclusive, m.integer(8), false);
-    def result := m.runtime("number_constrain", m.integer(64), [value, tag, start, finish, inclusive]);
+    def result := m.runtime("number_constrain_owned", m.integer(64), [value, tag, start, finish, inclusive]);
+    m.store(result, f.ownStruct(site, number, true));
     return result |merge.handle == 0|;
     def end := m.jump(merge);
     m.position(merge);

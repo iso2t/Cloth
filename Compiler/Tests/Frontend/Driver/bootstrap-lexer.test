@@ -426,7 +426,7 @@
 # RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.rows-tracked.exe"
 # RUN: %cc "%t.lower/array-capture.o" %runtime -o "%t.capture.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.capture.exe"
-# RUN: %cc "%t.lower/mixed-array-fields.o" "%t.tracked-array.o" \
+# RUN: %cc "%t.lower/mixed-array-fields.o" "%t.tracked-array.o" -DCLOTH_TEST_ALLOCATION_BALANCE_ONLY \
 # RUN:   -I "%S/Inputs" -I "%{root}/Runtime/include" "%S/Inputs/growable-array-allocator.c" %runtime -o "%t.mixed.exe"
 # RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.mixed.exe"
 # RUN: %cc "%t.lower/mixed-array-fields.o" %runtime -o "%t.mixed-error.exe"

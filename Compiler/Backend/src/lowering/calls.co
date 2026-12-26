@@ -194,7 +194,8 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         else if (method) args.append(memberReceiver(f, f.unit.child(id, 0)));
         else if (numberState) args.append(f.lowerAs(receiver, f.owner.program.receiver(target.body)));
         else args.append(expression(f, receiver));
-        if (primitiveType != null) args[0] = snapshot(f, receiver, primitiveType, args[0]);
+        if (numberState) args[0] = snapshot(f, receiver, f.owner.program.receiver(target.body), args[0]);
+        else if (primitiveType != null) args[0] = snapshot(f, receiver, primitiveType, args[0]);
         return {0, 0} |!f.active()|;
     }
     bool direct := object && (implicit || directSelf(f, receiver));

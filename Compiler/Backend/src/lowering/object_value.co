@@ -105,10 +105,11 @@ pub fn<ValueRef> equalObjects(FunctionLowering f, ValueRef x, ValueRef y, bool l
 pub fn<ValueRef> objectComparison(FunctionLowering f, NodeId a, NodeId b, string op) {
     ValueRef left = expression(f, a);
     return {0, 0} |!f.active()|;
+    def x := f.typeOf(a);
+    if (f.owner.canHoldBox(x.payload())) left = snapshot(f, a, x, left);
     usize before := f.effects;
     ValueRef right = expression(f, b);
     return {0, 0} |!f.active()|;
-    def x := f.typeOf(a);
     def y := f.typeOf(b);
     def program := f.owner.program;
     bool number := program.isNumber(x.payload()) || program.isNumber(y.payload());
