@@ -7,11 +7,6 @@
 # RUN: echo 'typedef<class> C {} fn<C> f() = new(C::new);' > "%t.co"
 # RUN: %{reject} --check-prefix=NEW
 # NEW: [C2014] Error: Standalone 'new(value)' has been removed. Initialize the binding with the value directly
-# RUN: echo 'typedef<class> C {} fn f() { C::new()::delete; }' > "%t.co"
-# RUN: %{reject} --check-prefix=DELETE
-# RUN: echo 'typedef<class> C {} fn f(C? c) { c::delete; }' > "%t.co"
-# RUN: %{reject} --check-prefix=DELETE
-# DELETE: [C2014] Error: Explicit '::delete' has been removed. Use a narrower scope for earlier cleanup
 # RUN: echo 'using std::memory; fn f(int x) { std::free(x); }' > "%t.co"
 # RUN: %{reject} --check-prefix=FREE
 # RUN: echo 'using std::memory; using namespace std; fn f(int x) { free(x); }' > "%t.co"

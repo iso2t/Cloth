@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-# RUN: %if target-32 %{ %cloth --kind executable --src "%S/Inputs/nullable-enum.co" --target-bits 32 --emit-object "%t.32.o" %}
-# RUN: %if target-64 %{ %cloth --kind executable --src "%S/Inputs/nullable-enum.co" --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %if cross-target %{ %cloth --kind executable --src "%S/Inputs/nullable-enum.co" --target-bits %cross_bits --emit-object "%t.cross.o" %}
 # RUN: %cloth --kind executable --src "%S/Inputs/nullable-enum.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
+# RUN: %if cross-target %{ %cloth --target-bits %cross_bits --stdlib %stdlib --kind executable --src "%S/Inputs/nullable-enum-values.co" --emit-object "%t.cross.o" %}
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/nullable-enum-values.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --stdout-line 1 --stdout-line 2 --stdout-line 3 --empty-stderr 42 "%t.exe"

@@ -194,7 +194,7 @@ fn<int> test() = Device::new()::read();
 EXPECT: OK
 typedef<class> C (pub def<int> n) { ~C { def copy = self.n; } }
 
-EXPECT: C2014
+EXPECT: C3043
 typedef<class> C { ~C { self::delete; } }
 
 EXPECT: C3092

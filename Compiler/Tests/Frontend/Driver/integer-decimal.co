@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// RUN: %if cross-target %{ %cloth --target-bits %cross_bits --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.cross.o" %}
 // RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
 // RUN: %python -c "import math; print(math.factorial(1000))" > "%t.expected"
 // RUN: %cc "%t.o" %runtime -o "%t.exe"

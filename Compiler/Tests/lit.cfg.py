@@ -75,6 +75,9 @@ for bits in (32, 64):
         config.substitutions.append((f"%triple_{bits}", target.stdout.strip()))
         if target.stdout.strip() == native_triple:
             native_bits = bits
+        else:
+            config.available_features.add("cross-target")
+            config.substitutions.append(("%cross_bits", str(bits)))
 if native_bits is None:
     lit_config.fatal(f"Neither pointer width matches the compiler's native target '{native_triple}'.")
 config.substitutions.extend([

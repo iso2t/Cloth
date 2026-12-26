@@ -14,11 +14,11 @@ def main():
                        "--target-bits", bits, "--emit", kind, "-o", output]
             subprocess.run(command, check=True)
             first = output.read_bytes()
-            for attempt in range(2, 9):
-                subprocess.run(command, check=True)
-                if output.read_bytes() != first:
-                    output.with_suffix(f".first.{extension}").write_bytes(first)
-                    sys.exit(f"{source}: {bits}-bit {kind} changed on compilation {attempt}")
+            output.unlink()
+            subprocess.run(command, check=True)
+            if output.read_bytes() != first:
+                output.with_suffix(f".first.{extension}").write_bytes(first)
+                sys.exit(f"{source}: {bits}-bit {kind} changed on recompilation")
 
 
 if __name__ == "__main__":

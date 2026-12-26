@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+
+// DEFINE: %{reject} = %expect_exit --empty-stdout 1 %cloth --kind executable --src "%t.co" --emit-object "%t.invalid.o"
+// RUN: echo "pub fn<int> main() = +2147483648;" > "%t.co"
+// RUN: %{reject} 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=RANGE --input-file "%t.err"
+// RUN: echo "pub fn<int> main() = -2147483649;" > "%t.co"
+// RUN: %{reject} 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=RANGE --input-file "%t.err"
+// RUN: echo "pub fn<int> main() = ~1.0;" > "%t.co"
+// RUN: %{reject} 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=OPERAND --input-file "%t.err"
+// RANGE: [C3004] Error: Integer literal is outside int
+// OPERAND: [C3006] Error: Operator '~' requires an integer operand
+
+fn<int> add(int left, int right) = left + right;
+fn<int> subtract(int left, int right) = left - right;
+fn<int> multiply(int left, int right) = left * right;
+fn<int> positive(int value) = +value;
+fn<int> negate(int value) = -value;
+fn<int> invert(int value) = ~value;
+
+pub fn<int> main() {
+    if (add(40, 2) != 42 || add(int::max, 1) != int::min) return 1;
+    if (subtract(44, 2) != 42 || subtract(int::min, 1) != int::max) return 2;
+    if (multiply(6, 7) != 42 || multiply(int::max, 2) != -2) return 3;
+    if (positive(42) != 42 || positive(-42) != -42) return 4;
+    if (negate(-42) != 42 || negate(int::min) != int::min) return 5;
+    if (invert(-43) != 42 || invert(int::max) != int::min) return 6;
+    return 0;
+}

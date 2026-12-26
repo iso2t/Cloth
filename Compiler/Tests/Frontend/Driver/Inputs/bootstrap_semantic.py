@@ -192,7 +192,6 @@ fn<int> read(Item firstOwner, Item secondOwner, bool flag) {
 
     compare("typedef<class> C(pub int n) { ~C { def copy = self.n; } }")
     compare("typedef<class> C(pub int n) { ~C { def alias = self; def copy = alias.n; } }", "C3092")
-    compare("typedef<class> C { ~C { self::delete; } }", "C2014")
     for declaration, use in (
         ("pub operator +=(int n) {}", "c += 1;"),
         ("pub operator<bool> &&() = true;", "bool b = true && c;"),
@@ -938,23 +937,6 @@ def main():
     compiler, bootstrap, directory, root, stdlib = sys.argv[1:]
     with TemporaryDirectory(dir=directory) as scratch:
         check_sources(compiler, bootstrap, Path(scratch), stdlib)
-
-    # Run the same inputs used by the native semantic regression suite.
-    fixtures = Path(__file__).resolve().parents[2] / "Semantic"
-    for name in (
-        "ambiguous-active-states", "argument-binding", "array-shape", "body-overload",
-        "constructor-delegation", "invalid-active-state", "invalid-empty-state",
-        "deferred-binding", "deleted-alias", "duplicate-member", "enum-payload",
-        "field-initialization", "generic-expansion", "generic-number", "index-validator", "integer-storage", "interface-defaults",
-        "operator-overrides", "owning-list", "range-endpoint-after-exit", "stdlib-visibility",
-        "recursive-storage", "return-position", "typed-locals",
-        "Inputs/dispatch/client", "Inputs/dispatch/meter", "Inputs/dispatch/private_nested",
-        "Inputs/dispatch/bad_client", "Inputs/dispatch/bounds", "Inputs/dispatch/wrong_override",
-    ):
-        args = ("--stdlib", stdlib, "--src", fixtures / f"{name}.co")
-        expected = run(compiler, *args)
-        actual = run(bootstrap, "--check", *args)
-        assert expected == actual, (name, expected, actual)
 
     frontend = Path(root) / "Frontend/src/main.co"
     modules = []

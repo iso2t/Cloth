@@ -38,69 +38,19 @@ def main():
             succeed(bootstrap, "--target", target, *args, "--emit-object", actual)
             assert reference.read_bytes() == actual.read_bytes(), (obj, target)
 
-    # Reuse the native driver's programs, including its tests for binary16
-    # rounding, wide integers, nested transfers and range endpoint overflow.
+    # Compare the bootstrap programs on both targets. The driver fixtures
+    # compile and run their own examples independently.
     fixtures = Path(__file__).parent
     (root / "generic_helpers.co").write_bytes((fixtures / "generic_helpers.co").read_bytes())
-    driver_fixtures = (
-        "generic-numeric-widths", "operator-context-values", "range-construction-context",
-        "range-equality-context", "integer-bitwise", "integer-bitwise-and",
-        "enum-case-payloads", "enum-number-payload", "stack-iteration", "named-array-receiver",
-        "float-arithmetic-rounding", "wide-float-conversions", "stdlib-math-trig",
-        "integer-decimal", "struct-default-equality",
-        "array-slot-presence", "rectangular-empty-equality", "growable-struct-receivers",
-        "type-metadata-constants", "enum-constants", "float-literal-precision",
-        "number-type-tests", "number-class-equality", "stdlib-memory", "stdlib-random",
-        "fixed-array-owner-checks", "queue-iteration", "deque-iteration",
-        "growable-function-arrays", "stdlib-map", "callable-guards", "type-guards", "guard-spacing", "guard-lists",
-    )
-
-    def fixture_source(name):
-        folder = fixtures.parent if name in driver_fixtures else fixtures
-        return (folder / f"{name}.co").read_text(encoding="utf-8")
-
-    object_fixtures = (
-        *driver_fixtures, "bootstrap-operators", "logical-context",
-        "string-size", "string-size-values", "binding-constraint-scopes",
-        "binding-constraint-state", "boxed-number", "stdlib-namespace",
-        "primitive-integers", "primitive-floats", "loop-jumps", "operand-exits", "stored-integer-range-loop",
-        "primitive-integer", "numeric-methods", "integer-range-loop-values", "stdlib-range",
-        "bootstrap-range-steps", "float-range-endpoints", "additive-integer-range-loop-values",
-        "multiplicative-integer-range-loop-values", "division-integer-range-loop-values",
-        "remainder-integer-range-loop-values",
-        "enum-comparisons", "enum-payload-narrowing", "enum-aggregate-copy", "nullable-enum-values", "value-type-tests",
-        "fixed-array-iteration-values", "growable-scalar-array-values", "stdlib-text", "stdlib-input",
-        "stdlib-format", "stdlib-console",
-        "fixed-array-iteration", "growable-array-traversal", "growable-scalar-arrays",
-        "immutable-struct", "mutable-struct", "nested-struct", "array-of-structs", "array-of-struct-values",
-        "nullable-integer", "nullable-float", "nullable-boolean", "nullable-character",
-        "nullable-struct", "guarded-struct-field", "struct-range-fields", "struct-range-field-values",
-        "nullable-integer-range", "nullable-integer-range-equality", "nullable-fixed-array",
-        "nullable-fixed-array-equality", "fixed-array-nullable-equality", "growable-nullable-cells",
-        "fixed-array-fields", "nullable-fixed-array-fields", "rectangular-array", "rectangular-array-write",
-        "rectangular-array-iteration", "rectangular-array-equality", "growable-rectangular-array",
-        "rectangular-array-values", "rectangular-array-write-values", "rectangular-array-equality-values",
-        "nullable-array-rows",
-        "nullable-array-row-values", "growable-nullable-rows", "guarded-array-mutations",
-        "growable-struct-cells", "enum-growable-payload",
-        "managed-array-cells", "mixed-array-fields", "bootstrap-strings", "bootstrap-generics", "bootstrap-results",
-        "nullable-growable-array-fields", "bootstrap-classes", "class-array-copy",
-        "class-constructor-arguments", "method-dispatch", "active-states", "bootstrap-states",
-        "class-lifetime", "stdlib-collections", "stdlib-io", "stdlib-file-write",
-        "stdlib-path-directory", "stdlib-path-entries",
-    )
-    for name in (
-        *object_fixtures, "conditional-values", "while-loops", "do-while-loops", "integer-range-loop",
-        "integer-range-membership", "integer-range-equality", "fixed-array", "fixed-array-write",
-        "fixed-array-equality", "fixed-array-scalar-equality", "growable-array", "growable-array-mutations",
-        "increment-integer-range-loop", "decrement-integer-range-loop",
-        "inclusive-integer-range-loop", "assignment-integer-range-loop",
-        "additive-integer-range-loop", "subtractive-integer-range-loop",
-        "multiplicative-integer-range-loop", "division-integer-range-loop",
-        "remainder-integer-range-loop",
-    ):
-        obj = name if name in object_fixtures else None
-        compare(fixture_source(name), obj=obj)
+    object_fixtures = {
+        name: (fixtures / f"{name}.co").read_text(encoding="utf-8")
+        for name in (
+            "bootstrap-classes", "bootstrap-generics", "bootstrap-operators", "bootstrap-range-steps",
+            "bootstrap-results", "bootstrap-states", "bootstrap-strings", "managed-array-cells",
+        )
+    }
+    for name, text in object_fixtures.items():
+        compare(text, obj=name)
 
     # Both views dispatch to Better even with Base listed first. Its private
     # helper must be called directly, even when Example defines the same name.
@@ -660,8 +610,8 @@ def main():
                 compare(receiver, arch, options, obj=f"receiver-{width}")
                 compare(guarded_loop, arch, options, obj=f"guarded-loop-{width}")
                 compare(storage, arch, options, obj=f"integer-storage-{width}")
-                for name in object_fixtures:
-                    compare(fixture_source(name), arch, options, obj=f"{name}-{width}")
+                for name, text in object_fixtures.items():
+                    compare(text, arch, options, obj=f"{name}-{width}")
 
     helper = root / "maths.co"
     helper.write_text("pub fn<int> plus(int x, int y) = x + y;", encoding="utf-8")

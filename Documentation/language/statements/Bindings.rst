@@ -9,7 +9,7 @@ one. A function name also works as an initializer. See
 `Storing a named function <../expressions/Calls.rst#storing-a-named-function>`_.
 The following program returns 42 because ``saved`` keeps the value
 it had when it was bound. See the `local assignment examples
-<../../../Compiler/Tests/Frontend/Driver/mutable-locals.test>`_.
+<../../../Compiler/Tests/Frontend/Driver/local-bindings.co>`_.
 
 .. code-block:: text
 

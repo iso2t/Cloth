@@ -74,9 +74,9 @@
 # RUN: %cc "%t.returns.o" "%t.api.o" "%t.registry.o" %runtime -o "%t.returns.exe"
 # RUN: %expect_exit --empty-stderr --stdout-line "recursive and generic 1/0" --stdout-line "temporary results 3/3" \
 # RUN:   --stdout-line "interrupted 4/4" --stdout-line "conditional results 7/7" 42 "%t.returns.exe"
-# RUN: %if target-32 %{ %cloth --kind library --target-bits 32 --module-name ValueApi --stdlib "%t.stdlib" --src "%S/Inputs/value-ownership-api.co" --emit-object "%t.api32.o" %}
-# RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 %{api} --src "%S/Inputs/value-ownership-calls.co" --emit-object "%t.calls32.o" %}
-# RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 %{api} --src "%S/Inputs/value-ownership-returns.co" --emit-object "%t.returns32.o" %}
+# RUN: %if cross-target %{ %cloth --kind library --target-bits %cross_bits --module-name ValueApi --stdlib "%t.stdlib" --src "%S/Inputs/value-ownership-api.co" --emit-object "%t.api.cross.o" %}
+# RUN: %if cross-target %{ %cloth --kind executable --target-bits %cross_bits %{api} --src "%S/Inputs/value-ownership-calls.co" --emit-object "%t.calls.cross.o" %}
+# RUN: %if cross-target %{ %cloth --kind executable --target-bits %cross_bits %{api} --src "%S/Inputs/value-ownership-returns.co" --emit-object "%t.returns.cross.o" %}
 
 # References to a class field follow the instance. References to aggregate
 # slots stay with the original storage when the aggregate is moved.

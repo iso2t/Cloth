@@ -331,9 +331,7 @@ fn postfix(Parser p, Mark start) {
                 if (p.take(Keyword.KNew)) {
                     if (p.at(Operator.OParenOpen)) parseCallArguments(p);
                     p.finish(start, NodeKind.NewExpression, op + Keyword.KNew.spelling);
-                } else if (p.peek().lexeme == "delete" && !p.at(Operator.OParenOpen, 1))
-                    p.fail(DiagnosticCode.RetiredMemoryOperation,
-                        "Explicit '::delete' has been removed. Use a narrower scope for earlier cleanup", p.peek().span);
+                }
                 else member(p, start, op);
             };
             when .OSafeDot = {

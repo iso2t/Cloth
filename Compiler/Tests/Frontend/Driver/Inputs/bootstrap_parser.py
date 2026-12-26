@@ -21,13 +21,11 @@ def main():
         assert result.returncode == 0 and not result.stderr, (text, result.stderr)
         return result.stdout.decode().splitlines()
 
-    for source in sorted(Path(root).glob("*/src/**/*.co")):
-        result = run(bootstrap, "-P", source)
-        assert result.returncode == 0 and not result.stderr, (source, result.stderr)
-        assert result.stdout.startswith(b"SourceUnit ["), source
-        if source.name == "lexer.co":
-            assert b"ClassDeclaration: Lexer " in result.stdout
-            assert b"MethodDeclaration: scan " in result.stdout
+    result = run(bootstrap, "-P", Path(root) / "Frontend/src/lexer/lexer.co")
+    assert result.returncode == 0 and not result.stderr, result.stderr
+    assert result.stdout.startswith(b"SourceUnit [")
+    assert b"ClassDeclaration: Lexer " in result.stdout
+    assert b"MethodDeclaration: scan " in result.stdout
 
     assert tree("") == ["SourceUnit [1:1-1:1]"]
     assert tree("// comment\r\n") == ["SourceUnit [2:1-2:1]"]

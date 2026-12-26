@@ -21,8 +21,7 @@
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a class instance during destruction" 1 "%t.objects.exe" self
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.objects.exe" stale
 
-# RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/ownership-reentrant-list.co" --target-bits 32 --emit-object "%t.list.32.o" %}
-# RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/ownership-reentrant-list.co" --target-bits 64 --emit-object "%t.list.64.o" %}
+# RUN: %if cross-target %{ %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/ownership-reentrant-list.co" --target-bits %cross_bits --emit-object "%t.list.cross.o" %}
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/ownership-reentrant-list.co" --emit-object "%t.list.o"
 # RUN: %cc "%t.list.o" %runtime -o "%t.list.exe"
 # RUN: %expect_exit --empty-stderr --stdout-line 1 --stdout-line 3 --stdout-line 2 42 "%t.list.exe"

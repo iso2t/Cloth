@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+# RUN: %if cross-target %{ %cloth --target-bits %cross_bits --kind executable --src "%S/Inputs/stdlib-namespace.co" --emit-object "%t.cross.o" %}
 # RUN: %cloth --kind executable --src "%S/Inputs/stdlib-namespace.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
 # RUN: %expect_exit --stdout-line 3 --empty-stderr 0 "%t.exe"

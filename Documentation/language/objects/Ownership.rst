@@ -298,11 +298,13 @@ See the `automatic cleanup test
 <../../../Compiler/Tests/Frontend/Driver/automatic-memory.test>`_.
 
 When updating older code, replace standalone ``new(value)`` with the value
-itself. Remove ``std::free(owner)`` and ``owner::delete``. Cloth diagnoses
-these retired operations with ``C2014``. Class construction keeps its scoped
-spelling, including ``Type::new``, ``Type::new(...)``, ``self::new(...)`` and
-``T::new(...)``. Generic constructor bounds such as ``T: new(int value)``
-still describe what a type must provide.
+itself and remove ``std::free(owner)``. Cloth diagnoses both forms with
+``C2014``. Remove ``owner::delete`` as well. Cloth treats ``delete`` as an
+unknown provider (``C3043``).
+
+Class construction keeps its scoped spelling, including ``Type::new``,
+``Type::new(...)``, ``self::new(...)`` and ``T::new(...)``. Generic constructor
+bounds such as ``T: new(int value)`` still describe what a type must provide.
 
 If code depended on a stable address, check which storage a reference
 designates. A reference to a binding follows its slot. An alias to a
