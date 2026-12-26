@@ -26,7 +26,10 @@ pub typedef<struct> CBinding {
 }
 
 fn<CType?> classify(ResolvedType type) {
-    return null |type.symbol != 0|;
+    // A C binding cannot carry a Cloth visitor, nullable tag, or owner
+    // across the native boundary. Its only address-bearing argument is
+    // the separately checked read-only byte snapshot.
+    return null |type.symbol != 0 || type.borrowed() || type.nullable()|;
     return type.name... {
         when Keyword.KBoolean.spelling = CType.Bool;
         when Keyword.KUsize.spelling = CType.Size;

@@ -244,5 +244,4 @@ pub fn checkDependencies(CheckedProgram program, TemplateUse[] uses) {
             queue.append(item);
         }
     }
-    pool::delete;
 }

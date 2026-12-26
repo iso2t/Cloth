@@ -23,7 +23,6 @@ fn<bool> classCopy(Row row) {
     holder.box.rows[0] = change(row);
     Row? result := holder.box.rows[0];
     holder.box = {[null, row]};
-    holder::delete;
     return result != null && result.pair == [7, 2] && result.cells == [42, 9];
 }
 

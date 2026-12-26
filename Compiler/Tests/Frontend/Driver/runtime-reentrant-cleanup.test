@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: %cc -std=c11 -O2 "%S/Inputs/runtime-reentrant-cleanup.c" %runtime -o "%t.arrays.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.arrays.exe" nested
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.arrays.exe" replace
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.arrays.exe" release
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.arrays.exe" row-clear
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.arrays.exe" row-release
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.arrays.exe" row-replace
+# DEFINE: %{mutation} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: cannot mutate an array during cleanup" 1 "%t.arrays.exe"
+# RUN: %{mutation} recursive
+# RUN: %{mutation} append
+# RUN: %{mutation} row-recursive
+# RUN: %{mutation} row-set
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.arrays.exe" stale
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.arrays.exe" row-stale
+
+# RUN: %cc -std=c11 -O2 "%S/Inputs/runtime-reentrant-objects.c" %runtime -o "%t.objects.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.objects.exe" replacement
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.objects.exe" nested
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a class instance during destruction" 1 "%t.objects.exe" self
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.objects.exe" stale
+
+# RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/ownership-reentrant-list.co" --target-bits 32 --emit-object "%t.list.32.o" %}
+# RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/ownership-reentrant-list.co" --target-bits 64 --emit-object "%t.list.64.o" %}
+# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/ownership-reentrant-list.co" --emit-object "%t.list.o"
+# RUN: %cc "%t.list.o" %runtime -o "%t.list.exe"
+# RUN: %expect_exit --empty-stderr --stdout-line 1 --stdout-line 3 --stdout-line 2 42 "%t.list.exe"
+# RUN: %expect_exit --stdout-line 1 --stderr-line "Cloth runtime error: cannot mutate an owning list during cleanup" 1 "%t.list.exe" recurse

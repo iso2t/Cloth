@@ -187,6 +187,15 @@ element alignment, and the owner points to the allocation the runtime
 must free. A fresh empty descriptor has all four words zero. An empty
 array with reserved storage can have a nonzero capacity.
 
+An exact move from an unaliased local can transfer all four words,
+including spare capacity. The compiler clears the source descriptor
+and releases any buffer the destination previously owned. If a saved
+address still needs the source storage, the destination gets a separate
+buffer. Moving a flat array out of a field invalidates references to
+its old elements before the replacement is installed. The `allocation
+test <../../../Compiler/Tests/Frontend/Driver/Inputs/move-buffer-counts.co>`_
+counts both live buffers and allocations between moves.
+
 In a growable array of structs, each live cell uses the checked struct
 layout. If a struct contains array fields, the compiler supplies copy
 and disposal functions for its cell type. A copy gets its own backing
@@ -196,6 +205,11 @@ moves their existing owners. Clearing or releasing the array disposes
 each live cell. The `struct cell regression
 <../../../Compiler/Tests/Frontend/Driver/growable-struct-cells.test>`_ also checks
 that removing a cell preserves its value after the array is cleared.
+The runtime sets the visible length to zero and invalidates element
+borrows before invoking cell disposers. A thread-local cleanup frame rejects
+mutations of that descriptor until its old cells are gone. Rectangular
+descriptors follow the same order when releasing rows or replacing an
+outer buffer.
 
 In a rectangular growable local, each outer cell holds the descriptor
 of one row. Each row owns its child buffer. Inner extents in the outer
@@ -234,14 +248,24 @@ exercise these layouts across insertion, removal, and copying.
 
 A class or interface reference occupies eight bytes on both pointer
 widths. Array assignment copies that handle into each destination cell.
+The object registry records the address of the owning cell. An array
+element or struct field needs no additional storage for ownership.
+See `Arrays and struct fields
+<../../language/objects/Ownership.rst#arrays-and-struct-fields>`_.
+
 The low 32 bits identify a registry slot and the high 32 bits identify
 its generation. Deletion advances the generation before the slot can be
 reused. The `object runtime <../../../Compiler/Runtime/src/object.c>`_ retires a
 slot when its generation reaches the limit. Zero denotes an absent
 handle at the runtime boundary.
 
-Before allocating, the runtime checks that capacity times stride, plus
-the padding needed to align the data pointer, fits ``PTRDIFF_MAX``.
+Before lowering an allocation or cell address, the compiler checks each
+nested field and fixed array against the target's signed pointer range.
+This prevents a byte size that fits the compiler host from being
+truncated to ``usize`` on a 32-bit target. The runtime checks that
+capacity times stride, plus the padding needed to align the data
+pointer, fits ``PTRDIFF_MAX``. It also checks row descriptor sizes,
+flat row strides and offsets before indexing, copying or disposing cells.
 A grow operation
 preserves the existing cells. Insertion shifts the suffix right if
 capacity is available. When growing the buffer, it copies the prefix,
@@ -250,7 +274,9 @@ selected cell into the caller's output slot before shifting the suffix
 left. Growable locals retain their allocation and capacity across removals
 and ``clear()``, including when their length reaches zero. Releasing the
 descriptor frees its owner and clears all four words. See the `array runtime
-<../../../Compiler/Runtime/src/array.c>`_ and `integer storage layout <Integers.rst>`_.
+<../../../Compiler/Runtime/src/array.c>`_, the `size boundary tests
+<../../../Compiler/Tests/Frontend/Driver/runtime-sizes.test>`_, and
+`integer storage layout <Integers.rst>`_.
 
 The `storage layout implementation <../../../Compiler/Backend/src/lowered_module.co>`_
 calculates field offsets and array storage sizes. The `layout tests

@@ -124,10 +124,8 @@ pub fn<int> main() {
     if (optional(null) != -1 || optional(42) != 42 || optional(-1) != 0) return 6;
     def player := Player::new(42);
     if (level(player) != 42) return 7;
-    player::delete;
     def buffer := Buffer::new([42]);
     if (original(buffer)[0] != 42 || buffer.values[0] != 0) return 8;
-    buffer::delete;
     if (sum() != 9) return 9;
     int a, int b = pair(0);
     if (a != 10 || b != 20) return 10;

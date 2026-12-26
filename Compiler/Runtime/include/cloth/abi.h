@@ -32,6 +32,8 @@ typedef struct ClothDiagnosticSite ClothDiagnosticSite;
 #define cloth_rt_text_replace          cloth_rt_text_replace_v2
 #define cloth_rt_path_directory_status cloth_rt_path_directory_status_v2
 #define cloth_rt_path_read_directory   cloth_rt_path_read_directory_v2
+#define cloth_rt_directory_open        cloth_rt_directory_open_v2
+#define cloth_rt_directory_read        cloth_rt_directory_read_v2
 #define cloth_rt_file_open             cloth_rt_file_open_v2
 #define cloth_rt_file_open_write       cloth_rt_file_open_write_v2
 #define cloth_rt_process_arguments     cloth_rt_process_arguments_v2

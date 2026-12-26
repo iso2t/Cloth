@@ -1,13 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using ast.source_unit: NodeKind, SourceUnit;
+using file.source_file: SourceFile;
+using lexer.lexer: Lexer;
 using parser.cursor: Mark, Parser;
 using parser.subs.declaration_parser: parseItems;
 using parser.subs.import_parser: parseImport;
+using util.unicode_identifier: Identifiers;
 using token.token: Keyword, TokenType;
 
-pub fn<bool> parse(SourceUnit unit) {
-    def p = Parser::new(unit);
+// The caller owns the source referenced by spans. Only the normalized
+// tokens need to survive into parsing.
+fn<SourceUnit?> scanUnit(SourceFile source) {
+    def lexer := Lexer::new(source);
+    return null |!lexer.scan()|;
+    return SourceUnit::new(lexer);
+}
+
+pub fn<SourceUnit?> parse(SourceFile source, Identifiers identifiers) {
+    SourceUnit? unit := scanUnit(source);
+    return null |unit == null|;
+    def p = Parser::new(unit, identifiers);
     Mark start := p.mark();
     while (p.at(Keyword.KUsing) || (p.at(Keyword.KPublic) && p.at(Keyword.KUsing, 1))) parseImport(p);
     if (p.at(Keyword.KInterop)) {
@@ -18,7 +31,6 @@ pub fn<bool> parse(SourceUnit unit) {
     }
     parseItems(p);
     p.finish(start, NodeKind.SourceUnit);
-    bool ok := !p.failed;
-    p::delete;
-    return ok;
+    return null |p.failed|;
+    return unit;
 }

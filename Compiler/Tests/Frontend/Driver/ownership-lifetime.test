@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{build} = %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/ownership-lifetime.co"
+# RUN: %if target-32 %{ %{build} --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %{build} --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %{build} --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+
+# An interrupted call drops its first argument before its source list.
+# Normal return cleans up the list, then the parent and its remaining fields.
+# RUN: %expect_exit --empty-stderr --stdout-line 14 --stdout-line 15 --stdout-line 300 --stdout-line 17 \
+# RUN:   --stdout-line 103 --stdout-line 2 --stdout-line 203 --stdout-line 3 --stdout-line 1 42 "%t.exe"
+# std::exit stops the process with live owners in scope.
+# RUN: %expect_exit --empty-stderr --stdout-line 300 0 "%t.exe" exit
+# println uses the platform line ending. The exit message preserves its literal LF.
+# RUN: %python -c "import os, sys; from pathlib import Path; Path(sys.argv[1]).write_bytes(('300' + os.linesep + 'done\n').encode('ascii'))" "%t.stdout"
+# RUN: %expect_exit --stdout-file "%t.stdout" 7 "%t.exe" reason 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=EXIT --input-file "%t.err"
+# EXIT: [C5000] Error: std::exit requested status 7
+
+# A destructor can publish a handle but cannot bring the instance back to life.
+# DEFINE: %{stale} = %expect_exit --stderr-line "Cloth runtime error: access to a deleted class instance"
+# RUN: %{stale} --stdout-line 9 1 "%t.exe" escaped
+# RUN: %expect_exit --empty-stderr --stdout-line 12 42 "%t.exe" live
+# RUN: %{stale} --stdout-line 12 1 "%t.exe" ref
+# RUN: %{stale} --stdout-line 12 1 "%t.exe" chain
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.exe" invalidated
+
+# A visitor can point back to the root. Making the same edge own the
+# root closes a cycle through a state payload, a struct and an array.
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" visitor
+# DEFINE: %{field} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: class fields cannot form an ownership cycle" 1 "%t.exe"
+# DEFINE: %{aggregate} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: aggregate members cannot form an ownership cycle" 1 "%t.exe"
+# RUN: %{field} field
+# RUN: %{field} mixed
+# RUN: %{aggregate} array
+# RUN: %{aggregate} state

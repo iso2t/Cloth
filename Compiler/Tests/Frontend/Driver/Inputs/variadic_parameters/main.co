@@ -60,7 +60,6 @@ pub fn<int> main() {
     Batch batch := Batch::new(1, 2);
     Counter counter := batch;
     int result := counter.plus(3, 4);
-    batch::delete;
     if (result != 10) return 32;
     return sum(1, 2, 3, 4);
 }

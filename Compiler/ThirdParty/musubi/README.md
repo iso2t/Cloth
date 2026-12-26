@@ -4,4 +4,6 @@ The standalone C core comes from [starwing/musubi at b5a6470](https://github.com
 
 The vendored header fixes the Windows default charset symbol and includes exact line starts in its byte-to-line search. The multiline and per-line label sorts skip arrays with fewer than two entries. An empty array can be null, for example when the only label appears in the margin.
 
+`mu_lslice` leaves the end pointer equal to the start for empty slices. This avoids pointer arithmetic on the null slices used by `mu_reset` during report cleanup.
+
 The build compiles `src/musubi_impl.c` as C and defines `MU_API` to support static linking on Windows.

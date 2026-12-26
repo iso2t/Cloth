@@ -3,31 +3,40 @@
 
 # DEFINE: %{root} = %S/../../..
 # DEFINE: %{api} = %{root}/Diagnostics/src/api.co
+# DEFINE: %{support} = %{root}/Support/src/api.co
+# DEFINE: %{buffers} = --extern "Support=%{support}"
 # DEFINE: %{front} = %{root}/Frontend/src/api.co
 # DEFINE: %{back} = %{root}/Backend/src/api.co
-# DEFINE: %{deps} = --extern "Diagnostics=%{api}" --extern "Frontend=%{front}"
+# DEFINE: %{deps} = %{buffers} --extern "Diagnostics=%{api}" --extern "Frontend=%{front}"
+# RUN: %cloth --stdlib %stdlib --kind library --module-name Support --src "%{support}" \
+# RUN:   --c-include "%{root}/Support/include" --emit-object "%t.support.o"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Diagnostics --src "%{api}" \
-# RUN:   --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.diag.o"
+# RUN:   %{buffers} --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.diag.o"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Frontend --src "%{front}" \
-# RUN:   --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.front.o"
+# RUN:   %{buffers} --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" \
+# RUN:   --c-include "%{root}/Runtime/include" --c-include "%{root}/Support/include" --emit-object "%t.front.o"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/token-comparisons.co" %{deps} --emit-object "%t.tokens.o"
-# RUN: %cc "%t.tokens.o" "%t.front.o" "%t.diag.o" %runtime -lm -o "%t.tokens.exe"
+# RUN: %cc "%t.tokens.o" "%t.front.o" "%t.diag.o" "%t.support.o" %runtime -lm -o "%t.tokens.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.tokens.exe"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Backend --src "%{back}" \
-# RUN:   %{deps} %llvm_includes --emit-object "%t.backend.o"
+# RUN:   %{deps} --c-include "%{root}/Support/include" %llvm_includes --emit-object "%t.backend.o"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%{root}/Frontend/src/main.co" \
-# RUN:   %{deps} --extern "Backend=%{back}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.o"
+# RUN:   %{deps} --extern "Backend=%{back}" --c-include "%{root}/ThirdParty" \
+# RUN:   --c-include "%{root}/Runtime/include" --c-include "%{root}/Support/include" --emit-object "%t.o"
 # RUN: %cc -DCLOTH_TOOLCHAIN_TRIPLE='"%native_triple"' -c "%{root}/Bootstrap/toolchain.c" -o "%t.toolchain.o"
-# RUN: %llvm_linker "%t.o" "%t.front.o" "%t.backend.o" "%t.diag.o" "%t.toolchain.o" %runtime %llvm_libs -o "%t.exe"
-# Rebuild the compiler's three library objects with the new compiler.
+# RUN: %llvm_linker "%t.o" "%t.front.o" "%t.backend.o" "%t.diag.o" "%t.support.o" "%t.toolchain.o" %runtime %llvm_libs -o "%t.exe"
+# Rebuild the compiler's four library objects with the new compiler.
 # DEFINE: %{boot} = "%t.exe" --stdlib %stdlib --target %native_triple
+# RUN: %{boot} --kind library --module-name Support --src "%{support}" \
+# RUN:   --c-include "%{root}/Support/include" --emit-object "%t.self.support.o"
 # RUN: %{boot} --kind library --module-name Diagnostics --src "%{api}" \
-# RUN:   --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.self.diag.o"
+# RUN:   %{buffers} --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.self.diag.o"
 # RUN: %{boot} --kind library --module-name Frontend --src "%{front}" \
-# RUN:   --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.self.front.o"
+# RUN:   %{buffers} --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" \
+# RUN:   --c-include "%{root}/Runtime/include" --c-include "%{root}/Support/include" --emit-object "%t.self.front.o"
 # RUN: %{boot} --kind library --module-name Backend --src "%{back}" \
-# RUN:   %{deps} %llvm_includes --emit-object "%t.self.backend.o"
-# RUN: %python -c "from pathlib import Path; assert all(Path(r'%t.' + name).read_bytes() == Path(r'%t.self.' + name).read_bytes() for name in ('diag.o', 'front.o', 'backend.o'))"
+# RUN:   %{deps} --c-include "%{root}/Support/include" %llvm_includes --emit-object "%t.self.backend.o"
+# RUN: %python -c "from pathlib import Path; assert all(Path(r'%t.' + name).read_bytes() == Path(r'%t.self.' + name).read_bytes() for name in ('support.o', 'diag.o', 'front.o', 'backend.o'))"
 # RUN: %python "%S/Inputs/bootstrap_driver.py" %cloth "%t.exe" %stdlib
 # RUN: %python "%S/Inputs/bootstrap_borrows.py" %cloth "%t.exe" %stdlib %cc %runtime
 # RUN: %python "%S/Inputs/bootstrap_modules.py" %cloth "%t.exe" "%t.modules" %stdlib
@@ -43,12 +52,12 @@
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.type-functions.exe"
 # RUN: %cc "%t.modules/merged.boot.o" %runtime -lm -o "%t.merged.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.merged.exe"
-# RUN: %cc "%t.modules/HeapApi.boot.o" "%t.modules/heap-borrows.native.o" %runtime -lm -o "%t.heap-provider.exe"
-# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.heap-provider.exe"
-# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: binding constraint violated" 1 "%t.heap-provider.exe" result-bounds
-# RUN: %cc "%t.modules/HeapApi.native.o" "%t.modules/heap-borrows.boot.o" %runtime -lm -o "%t.heap-client.exe"
-# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.heap-client.exe"
-# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a released heap allocation" 1 "%t.heap-client.exe" released-result
+# RUN: %cc "%t.modules/ValueApi.boot.o" "%t.modules/value-borrows.native.o" %runtime -lm -o "%t.value-provider.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.value-provider.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: binding constraint violated" 1 "%t.value-provider.exe" result-bounds
+# RUN: %cc "%t.modules/ValueApi.native.o" "%t.modules/value-borrows.boot.o" %runtime -lm -o "%t.value-client.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.value-client.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.value-client.exe" released-result
 # RUN: %cc "%t.modules/Build.boot.o" "%t.modules/Build-client.native.o" %runtime -o "%t.const-provider.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.const-provider.exe"
 # RUN: %cc "%t.modules/Bounds.native.o" "%t.modules/Bounds-client.boot.o" %runtime -o "%t.const-client.exe"
@@ -95,9 +104,9 @@
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.guarded-loop.exe"
 # RUN: %cc "%t.lower/integer-storage.o" %runtime -lm -o "%t.integer-storage.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.integer-storage.exe"
-# RUN: %cc "%t.lower/conditional-delete.o" %runtime -lm -o "%t.conditional-delete.exe"
-# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.conditional-delete.exe"
-# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.conditional-delete.exe" delete
+# RUN: %cc "%t.lower/conditional-release.o" %runtime -lm -o "%t.conditional-release.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.conditional-release.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.conditional-release.exe" delete
 # RUN: %cc "%t.lower/receiver.o" %runtime -lm -o "%t.receiver.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.receiver.exe"
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.receiver.exe" argument
@@ -122,10 +131,10 @@
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.boxed.exe"
 # RUN: %cc "%t.lower/stdlib-memory.o" %runtime -lm -o "%t.memory.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.memory.exe"
-# RUN: %cc "%t.lower/heap-transfer.o" %runtime -lm -o "%t.transfer.exe"
+# RUN: %cc "%t.lower/value-transfer.o" %runtime -lm -o "%t.transfer.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.transfer.exe"
-# RUN: %cc "%t.lower/heap-entry.o" %runtime -lm -o "%t.heap-entry.exe"
-# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.heap-entry.exe"
+# RUN: %cc "%t.lower/value-entry.o" %runtime -lm -o "%t.value-entry.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.value-entry.exe"
 # RUN: %cc "%t.lower/number-type-tests.o" %runtime -lm -o "%t.number-types.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.number-types.exe"
 # RUN: %cc "%t.lower/number-interface.o" %runtime -lm -o "%t.number-interface.exe"
@@ -391,7 +400,7 @@
 # RUN: %expect_exit --stdout-line 1 --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class-lifetime-errors.exe"
 # RUN: %expect_exit --stdout-line 9 --stderr-line "Cloth runtime error: access to a class instance during destruction" 1 "%t.class-lifetime-errors.exe" a b c d e
 # RUN: %expect_exit --stdout-line 1 --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class-lifetime-errors.exe" a b c d e f g h
-# RUN: %expect_exit --stdout-line 42 --empty-stderr 42 "%t.class-lifetime-errors.exe" a b c d e f g h i j
+# RUN: %expect_exit --stdout-line 42 --stdout-line 7 --empty-stderr 42 "%t.class-lifetime-errors.exe" a b c d e f g h i j
 # RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/Inputs/println.co" --emit-object "%t.hello.o"
 # RUN: %cc "%t.hello.o" %runtime -lm -o "%t.hello.exe"
 # RUN: %expect_exit --stdout-line "Hello, world!" --empty-stderr 0 "%t.hello.exe"
@@ -417,7 +426,7 @@
 # RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.rows-tracked.exe"
 # RUN: %cc "%t.lower/array-capture.o" %runtime -o "%t.capture.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.capture.exe"
-# RUN: %cc "%t.lower/mixed-array-fields.o" "%t.tracked-array.o" \
+# RUN: %cc "%t.lower/mixed-array-fields.o" "%t.tracked-array.o" -DCLOTH_TEST_ALLOCATION_BALANCE_ONLY \
 # RUN:   -I "%S/Inputs" -I "%{root}/Runtime/include" "%S/Inputs/growable-array-allocator.c" %runtime -o "%t.mixed.exe"
 # RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.mixed.exe"
 # RUN: %cc "%t.lower/mixed-array-fields.o" %runtime -o "%t.mixed-error.exe"

@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: clang
+
+# DEFINE: %{build} = %cloth --kind executable --stdlib %stdlib
+# DEFINE: %{src} = %S/Inputs/storage_refs
+
+# RUN: %{build} --src "%{src}/fixed_array_borrows.co" --emit llvm-ir -o "%t.fixed.ll"
+# RUN: clang -Wno-override-module -x ir -O0 -c "%t.fixed.ll" -o "%t.fixed.O0.o"
+# RUN: clang -Wno-override-module -x ir -O3 -c "%t.fixed.ll" -o "%t.fixed.O3.o"
+# RUN: %cc "%t.fixed.O0.o" %runtime -o "%t.fixed.O0.exe"
+# RUN: %cc "%t.fixed.O3.o" %runtime -o "%t.fixed.O3.exe"
+
+# RUN: %{build} --src "%{src}/fixed_matrix_borrows.co" --emit llvm-ir -o "%t.matrix.ll"
+# RUN: clang -Wno-override-module -x ir -O0 -c "%t.matrix.ll" -o "%t.matrix.O0.o"
+# RUN: clang -Wno-override-module -x ir -O3 -c "%t.matrix.ll" -o "%t.matrix.O3.o"
+# RUN: %cc "%t.matrix.O0.o" %runtime -o "%t.matrix.O0.exe"
+# RUN: %cc "%t.matrix.O3.o" %runtime -o "%t.matrix.O3.exe"
+
+# RUN: %{build} --src "%{src}/array_borrows.co" --emit llvm-ir -o "%t.array.ll"
+# RUN: clang -Wno-override-module -x ir -O0 -c "%t.array.ll" -o "%t.array.O0.o"
+# RUN: clang -Wno-override-module -x ir -O3 -c "%t.array.ll" -o "%t.array.O3.o"
+# RUN: %cc "%t.array.O0.o" %runtime -o "%t.array.O0.exe"
+# RUN: %cc "%t.array.O3.o" %runtime -o "%t.array.O3.exe"
+
+# RUN: %{build} --src "%{src}/class_borrows.co" --emit llvm-ir -o "%t.class.ll"
+# RUN: clang -Wno-override-module -x ir -O0 -c "%t.class.ll" -o "%t.class.O0.o"
+# RUN: clang -Wno-override-module -x ir -O3 -c "%t.class.ll" -o "%t.class.O3.o"
+# RUN: %cc "%t.class.O0.o" %runtime -o "%t.class.O0.exe"
+# RUN: %cc "%t.class.O3.o" %runtime -o "%t.class.O3.exe"
+
+# RUN: %{build} --src "%{src}/runtime_invalidation.co" --emit llvm-ir -o "%t.lifetime.ll"
+# RUN: clang -Wno-override-module -x ir -O0 -c "%t.lifetime.ll" -o "%t.lifetime.O0.o"
+# RUN: clang -Wno-override-module -x ir -O3 -c "%t.lifetime.ll" -o "%t.lifetime.O3.o"
+# RUN: %cc "%t.lifetime.O0.o" %runtime -o "%t.lifetime.O0.exe"
+# RUN: %cc "%t.lifetime.O3.o" %runtime -o "%t.lifetime.O3.exe"
+
+# RUN: %{build} --src "%S/Inputs/optimization-guards.co" --emit llvm-ir -o "%t.wide.ll"
+# RUN: clang -Wno-override-module -x ir -O0 -c "%t.wide.ll" -o "%t.wide.O0.o"
+# RUN: clang -Wno-override-module -x ir -O3 -c "%t.wide.ll" -o "%t.wide.O3.o"
+# RUN: %cc "%t.wide.O0.o" %runtime -o "%t.wide.O0.exe"
+# RUN: %cc "%t.wide.O3.o" %runtime -o "%t.wide.O3.exe"
+
+# RUN: %{build} --src "%S/Inputs/growable-array-traversal.co" --emit llvm-ir -o "%t.traversal.ll"
+# RUN: clang -Wno-override-module -x ir -O0 -c "%t.traversal.ll" -o "%t.traversal.O0.o"
+# RUN: clang -Wno-override-module -x ir -O3 -c "%t.traversal.ll" -o "%t.traversal.O3.o"
+# RUN: %cc "%t.traversal.O0.o" %runtime -o "%t.traversal.O0.exe"
+# RUN: %cc "%t.traversal.O3.o" %runtime -o "%t.traversal.O3.exe"
+
+# RUN: %{build} --src "%S/Inputs/rectangular-array-equality.co" --emit llvm-ir -o "%t.equality.ll"
+# RUN: clang -Wno-override-module -x ir -O0 -c "%t.equality.ll" -o "%t.equality.O0.o"
+# RUN: clang -Wno-override-module -x ir -O3 -c "%t.equality.ll" -o "%t.equality.O3.o"
+# RUN: %cc "%t.equality.O0.o" %runtime -o "%t.equality.O0.exe"
+# RUN: %cc "%t.equality.O3.o" %runtime -o "%t.equality.O3.exe"
+
+# RUN: %python "%S/Inputs/optimization-guards.py" "%t"

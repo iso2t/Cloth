@@ -13,7 +13,7 @@ PROGRAMS = ("references", "pointers", "pointer_parameters", "nullable_pointers",
             "fixed_array_borrows", "fixed_array_field_borrows", "fixed_struct_field_borrows", "array_borrows",
             "reference_results", "reference_result_writes", "constrained_borrows", "nullable_storage",
             "fixed_matrix_borrows", "fixed_row_cell_borrows", "read_only_pointers", "read_only_references",
-            "class_borrows", "class-header-fields")
+            "class_borrows", "nested_borrows", "repeated_borrows", "class-header-fields")
 LIBRARIES = {
     "helpers": ("references",),
     "pointer_helpers": ("pointer_parameters",),
@@ -21,7 +21,7 @@ LIBRARIES = {
     "nullable_storage_helpers": ("nullable_storage",),
     "read_only_helpers": ("read_only_references",),
     "read_only_pointer_helpers": ("read_only_pointers",),
-    "pointer_results_api": ("pointer_results",),
+    "pointer_results_api": ("pointer_results", "repeated_borrows"),
     "reference_results_api": ("reference_results", "reference_result_writes", "fixed_array_borrows",
                               "fixed_array_field_borrows", "fixed_struct_field_borrows",
                               "fixed_matrix_borrows", "fixed_row_cell_borrows"),
@@ -95,7 +95,9 @@ MODES = {
     "reference_result_writes": "constraint assign increment decrement redirect-constraint array field operator-owner default argument",
     "constrained_borrows": ("reset reference-compound reference-step pointer-compound pointer-step returned chain "
                             "group-first group-last direct-after-call direct-after-join direct-after-deferred loop captured wide nan"),
-    "array_borrows": "reserve append remove insert clear replace later rhs index field bounds owner",
+    "array_borrows": "reserve append remove insert clear replace later rhs compound index field bounds owner",
+    "nested_borrows": "outer middle inner shift index argument rhs group result",
+    "repeated_borrows": "reuse registry parent owner",
     "fixed_array_borrows": "past-end negative empty",
     "fixed_array_field_borrows": "past-end negative empty",
     "fixed_struct_field_borrows": "past-end negative empty",
@@ -170,7 +172,7 @@ def check(root, compiler, bootstrap, stdlib, cc, *runtime):
         results = []
         for mode in MODES.get(name, "").split():
             outcome = run(exe, mode)
-            if mode.startswith("default") or mode == "argument":
+            if mode.startswith("default") or (name == "reference_result_writes" and mode == "argument"):
                 assert outcome[0] == (24 if mode == "argument" else 23), (objects, mode, outcome)
             else:
                 assert outcome[0] == 1 and b"Cloth runtime error:" in outcome[2], (objects, mode, outcome)

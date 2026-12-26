@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::console;
+using ValueApi: fresh;
+using std::memory;
+using namespace std;
+
+typedef<class> Item(pub def<int> value);
+fn<Item> make(int n ?: fresh()) = Item::new(n);
+fn<Item> forwarded(int depth) = recurse(depth);
+fn<Item> recurse(int depth) {
+    if (depth == 0) return make();
+    return forwarded(depth - 1);
+}
+
+fn<T> relay<T>(T value) = move(value);
+fn<int> sum(Item first, int second) = first.value + second;
+fn<int> interrupted(bool stop) = sum(make(), if (stop) { return 42; } else 0);
+fn<Item> choose(bool keep, Item value) = if (keep) move(value) else {
+    def other := make();
+    move(other);
+};
+
+pub fn<int> main() {
+    if (true) {
+        def answer := relay(forwarded(3));
+        if (answer.value != 42) return 1;
+        checkpoint("recursive and generic");
+    }
+    make();
+    if (make(41).value + 1 != 42) return 2;
+    checkpoint("temporary results");
+    if (interrupted(true) != 42) return 3;
+    checkpoint("interrupted");
+    if (true) {
+        def original := make(1);
+        def earlier := original;
+        def chosen := choose(true, move(original));
+        chosen.value = 42;
+        if (earlier.value != 42 || choose(false, make(1)).value != 42) return 4;
+    }
+    checkpoint("conditional results");
+    return 42;
+}

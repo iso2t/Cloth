@@ -31,9 +31,9 @@
 # ABI-DAG: call i32 @__cloth_c_binding_{{[^(]+}}(i1 {{[^,]*}}[[ARG]] {{[^,]*}}, i32 {{[^,]*}}, i1 {{[^,]*}}[[ARG]]
 # ABI-DAG: call [[RET]] @meter_invert(i1 {{[^,]*}}[[ARG]]
 # SCOPE-LABEL: define i8 @{{[^ (]+}}(i8
-# SCOPE: [[PREVIOUS:%[0-9]+]] = call i8 @cloth_rt_set_text_indexing(i8 1)
+# SCOPE: [[PREVIOUS:%[0-9]+]] = call {{(zeroext )?}}i8 @cloth_rt_set_text_indexing(i8 {{(zeroext )?}}1)
 # SCOPE: call [[RET]] @__cloth_c_binding_
-# SCOPE: call i8 @cloth_rt_set_text_indexing(i8 [[PREVIOUS]])
+# SCOPE: call {{(zeroext )?}}i8 @cloth_rt_set_text_indexing(i8 {{(zeroext )?}}[[PREVIOUS]])
 # SCOPE-NEXT: ret i8
 # SCOPE-LABEL: define {{.*}}@meter_invert(
 # SCOPE-NOT: @cloth_rt_set_text_indexing

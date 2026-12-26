@@ -267,7 +267,7 @@ fn unused<T: int>() {}
 
 EXPECT: OK
 fn<bool> eq<T: new()>(T a, T b) = a == b;
-fn drop<T: new()>(T item) = item::delete;
+fn<T> build<T: new()>() = T::new;
 
 EXPECT: OK
 typedef<class> Base { pub mt<int> count() = 1; }

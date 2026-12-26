@@ -65,8 +65,5 @@ pub fn<int> main(string[] args) {
     if (recorder::Ready::echo(11) != 11 || recorder::Recording::echo(13) != 13) return 9;
     meter -> Loaded(41);
     if (meter::adjusted(idle(alias)) != 42) return 8;
-    recorder::delete;
-    alternate::delete;
-    meter::delete;
     return 42;
 }

@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using class_owner_api: Item, borrow, fresh;
+using std::console;
+using std::memory;
+using namespace std;
+
+typedef<class> Box(pub def<Item?> child) {
+    pub mt<Item> take() = move(child);
+    pub ~Box { if (child == null) println(100); }
+}
+typedef<class> Parent(pub def<Item> child) {
+    pub ~Parent { println(100 + child.id); }
+}
+typedef<struct> Row { pub Item? item; }
+typedef<class> Node { pub def<Node?> child = null; }
+typedef<class> Guarded(pub def<Item?> child) |child != null|;
+
+typedef<class> Bin(pub def<Item[]> items) {
+    pub def<int> reads = 0;
+    pub mt<int> index() { reads++; return 0; }
+    pub mt<Item> grow() { items.reserve(1024); return fresh(10); }
+}
+typedef<class> Grid(pub def<Item[][]> rows) {
+    pub mt<Item> reset() { rows = [[fresh(12)]]; return fresh(13); }
+    pub mt<Item> drop() { rows.clear(); return fresh(22); }
+}
+
+fn fields() {
+    def box := Box::new(fresh(1));
+    Item? view := box.child;
+    def first := std::move(box.child);
+    if (box.child != null) println(900);
+    box.child = fresh(2);
+    def second := box.take();
+    move(box);
+    if (view != null) println(200 + view.id);
+    println(200 + first.id + second.id);
+    def parent := Parent::new(fresh(3));
+    def next := fresh(4);
+    def prior := move(parent.child, move(next));
+    move(parent);
+    println(200 + prior.id);
+}
+
+fn elements() {
+    Item?[] items = [fresh(5), fresh(6)];
+    def first := std::move<Item>(type = items[0]);
+    if (items::size != 2 || items[0] != null) println(901);
+    items[0] = move(items[1]);
+    if (items[1] != null) println(902);
+    items.clear();
+    Item[1] fixed = [fresh(7)];
+    def prior := move(fixed[0], replacement = fresh(8));
+    println(200 + first.id + prior.id + fixed[0].id);
+}
+
+fn coordinates() {
+    def bin := Bin::new([fresh(9)]);
+    def item := move(bin.items[bin.index()], bin.grow());
+    println(200 + bin.reads);
+    move(bin);
+    println(200 + item.id);
+    def grid := Grid::new([[fresh(11)]]);
+    def taken := move(grid.rows[0][0], grid.reset());
+    move(grid);
+    println(200 + taken.id);
+    Row[] rows = [{fresh(14)}];
+    def child := move(rows[0].item);
+    if (rows[0].item != null) println(903);
+    rows.clear();
+    println(200 + child.id);
+}
+
+fn interrupted(bool stop) {
+    def parent := Parent::new(fresh(15));
+    move(parent.child, if (stop) { return; } else fresh(16));
+}
+
+fn<Item> erase(Parent parent) {
+    return fresh(22);
+}
+
+fn invalid(string mode) {
+    if (mode == "empty") {
+        def box := Box::new(fresh(17));
+        move(box.child);
+        move(box.child);
+    } else if (mode == "alias") {
+        def owner := fresh(18);
+        def box := Box::new(owner);
+        move(box.child);
+    } else if (mode == "copy") {
+        Item?[] items = [fresh(19)];
+        Item?[] copy = items;
+        move(copy[0]);
+    } else if (mode == "replacement") {
+        def parent := Parent::new(fresh(20));
+        def owner := fresh(21);
+        move(parent.child, borrow(owner));
+    } else if (mode == "bounds") {
+        def grid := Grid::new([[fresh(21)]]);
+        move(grid.rows[0][0], grid.drop());
+    } else if (mode == "deleted") {
+        def parent := Parent::new(fresh(21));
+        move(parent.child, erase(move(parent)));
+    } else if (mode == "cycle") {
+        def root := Node::new;
+        root.child = Node::new;
+        def alias := root;
+        move(alias.child, move(root));
+    } else if (mode == "guard") {
+        def box := Guarded::new(fresh(23));
+        move(box.child);
+    }
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) { invalid(args[0]); return 1; }
+    fields();
+    elements();
+    coordinates();
+    interrupted(true);
+    interrupted(false);
+    return 42;
+}

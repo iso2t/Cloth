@@ -3,7 +3,7 @@
 // See Documentation/compiler/internals/Backend.rst
 
 using Frontend: ConstantValue, CallTarget, IndexedAccess, Keyword, NodeId, NodeKind, Operator, ResolvedType, SymbolKind,
-                floatingValue, isEquality, isLogical, isOrdering, isRangeOperator, isShift;
+                isEquality, isLogical, isOrdering, isRangeOperator, isShift;
 using lowering.array_access: mutate, readIndex;
 using lowering.array_iteration: arrayComparison;
 using lowering.array_storage: arraySize, literal, snapshot, word;
@@ -17,7 +17,7 @@ using lowering.index_operators: indexed;
 using lowering.state_value: stateExpression;
 using lowering.guarded_access: guardedAccess;
 using lowering.operator_value: projectOperand, reverseOperator, unaryOperator;
-using lowering.object_value: deleteObject, objectComparison, readObjectField;
+using lowering.object_value: objectComparison, readObjectField;
 using lowering.nullable_value: fallback, typeTest;
 using lowering.nullable_equality: liftedEquality, nullableEquality;
 using lowering.results: resultList;
@@ -277,10 +277,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         when .StructLiteral = if (f.owner.program.isRange(f.typeOf(id))) rangeValue(f, id) else structLiteral(f, id);
         when .NullLiteral = f.module.initial(f.llvmType(id));
         when .ResultList = resultList(f, id);
-        when .NewExpression |n.value != ""| = call(f, id);
-        // A non-returning initializer never creates a cell.
-        when .NewExpression |!f.owner.program.expression(f.context, id).fallsThrough| = expression(f, f.unit.child(id, 0));
-        when .DeleteExpression = deleteObject(f, id);
+        when .NewExpression = call(f, id);
         when .StateExpression = f.view(id, f.statePayload);
         when .ElvisExpression |f.owner.program.callTarget(f.context, id) == null| = fallback(f, id);
         when |(.BinaryExpression, .ElvisExpression) = binary(f, id, n.value);
@@ -317,7 +314,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
             return {0, 0} |!f.valid()|;
             if (n.kind == NodeKind.FloatLiteral) {
                 def source := f.typeOf(id);
-                if (source.softwareFloat()) return f.module.realValue(type, floatingValue(n.value, source.width(0)));
+                if (source.softwareFloat()) return f.module.realValue(type, f.owner.program.floats.parse(n.value, source.width(0)));
                 return f.module.real(type, n.value);
             }
             if (n.kind == NodeKind.BooleanLiteral) return f.module.constant(type, if (n.value == Keyword.KTrue) 1 else 0);

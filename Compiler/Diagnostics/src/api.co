@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using Support: NativeBuffer;
 using std::console;
 using std::strings;
 
@@ -8,7 +9,6 @@ interop<C> {
     #include <cde/render.h>
     #include <stdint.h>
     #include <stdio.h>
-    #include <stdlib.h>
 
     static int writeReport(void *output, const char *text, size_t length) {
         return fwrite(text, 1, length, output) == length ? MU_OK : MU_ERRFILE;
@@ -55,6 +55,7 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         UnsupportedGenericSyntax("C2011"),
         GenericArgumentNesting("C2012"),
         ExpectedSemicolon("C2013"),
+        RetiredMemoryOperation("C2014"),
         DuplicateBinding("C3001"),
         ImmutableBinding("C3002"),
         TypeMismatch("C3003"),
@@ -186,7 +187,7 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         InvalidCBinding("C3145"),
         InvalidStorageReference("C3146"),
         PointerLifetime("C3147"),
-        InvalidHeapOwnership("C3148"),
+        // C3148 is reserved for the former heap-cell ownership check.
         ShiftCountOutOfRange("C3149"),
         InvalidConstant("C3150"),
         ConstantCycle("C3151"),
@@ -199,6 +200,7 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         InvalidInvariant("C3158"),
         InvariantViolation("C3159"),
         InvariantBorrow("C3160"),
+        InvalidValueMove("C3161"),
         UnsupportedTarget("C4000"),
         LlvmTarget("C4020"),
         LlvmEmission("C4021"),
@@ -217,14 +219,10 @@ pub typedef<enum> DiagnosticCode(pub string code) {
 pub fn error(string code, string message) = std::eprintln(#"[{code}] Error: {message}");
 
 // The packaged runtime already contains the CDE renderer and Musubi.
-fn<usize> allocateLabels(usize count) = interop<C> {
-    return (uintptr_t)calloc(count, sizeof(CdeLabel));
-};
+fn<usize> labelSize() = interop<C> { return sizeof(CdeLabel); };
 
 fn setSpan(usize storage, usize index, usize start, usize end) = interop<C> {
-    CdeLabel *label = &((CdeLabel *)storage)[index];
-    label->start = start;
-    label->end = end;
+    ((CdeLabel *)storage)[index] = (CdeLabel){ .start = start, .end = end };
 };
 
 fn<bool> render(final unsigned int<8>[] code, final unsigned int<8>[] message,
@@ -279,7 +277,8 @@ fn<bool> render(final unsigned int<8>[] code, final unsigned int<8>[] message,
         .sources = sources, .sourceCount = sourceCount, .labels = labels, .labelCount = count
     };
     bool written = cdeRenderReport(&report, true, writeReport, stderr);
-    free(labels);
+    // Captions point into byte snapshots that expire on return.
+    for (size_t i = 0; i < count; ++i) labels[i].text = (mu_Slice){0};
     return written;
 };
 
@@ -340,7 +339,8 @@ pub fn report(string code, string message, string path, final unsigned int<8>[] 
         adjusted[5] = external[1];
     }
     usize count := adjusted::size / 2;
-    usize storage := allocateLabels(count);
+    def labels := NativeBuffer::new;
+    usize storage := labels.reserve(count, labelSize());
     if (storage == 0) { error(code, message); return; }
     for (def i <- 0..count) setSpan(storage, i, adjusted[2 * i], adjusted[2 * i + 1]);
     if (!render(std::encodeUtf8(code), std::encodeUtf8(message), std::encodeUtf8(path), text, storage, count,

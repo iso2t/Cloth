@@ -20,6 +20,9 @@ it had when it was bound. See the `local assignment examples
        return saved;
    }
 
+For class instances, see `Local owners <../objects/Ownership.rst#local-owners>`_
+for the difference between receiving a new instance and copying an alias.
+
 A mutable numeric local also accepts ``+=``, ``-=``, ``*=``, ``/=``,
 ``%=``, and standalone ``++`` or ``--``. Integers also accept ``&=``,
 ``|=``, ``^=``, ``<<=``, and ``>>=`` for
@@ -85,55 +88,37 @@ that violates a declared range or type guard remains an error. See the
 `executable examples <../../../Compiler/Tests/Frontend/Driver/assignment-guards.co>`_
 and `checking examples <../../../Compiler/Tests/Frontend/Semantic/assignment-guard-cases.test>`_.
 
-Heap-backed locals
-------------------
+Local storage and ownership
+---------------------------
 
-Write ``int x = new(42);`` to give ``x`` its own heap cell. Cloth evaluates
-the initializer once and allocates storage sized and aligned for the declared
-type. Reading ``x`` copies its value. Assigning to ``x`` updates the cell.
+Initialize a local with its value. Cloth chooses storage and releases
+resources when the owner leaves scope. Returning or moving an owned
+value can extend its lifetime. A copied class handle is an alias.
+See `Automatic cleanup <../objects/Ownership.rst#automatic-cleanup>`_.
+
+A saved address still designates the original storage when an array or
+struct moves. For example, this function returns 42.
 
 .. code-block:: text
 
    using std::memory;
 
-   pub fn<int> main() {
-       int x = new(42);
-       int saved := x;
-       int& view = x;
-       x = 7;
-       int y = std::move(x);
-       view += 2;
-       return 1 |y != 9|;
-       std::free(y);
-       return saved;
+   fn<int> moved() {
+       int[] values = [41];
+       int& first = values[0];
+       int[] result = std::move(values);
+       result[0]++;
+       if (first != 41) return 1;
+       return result[0];
    }
 
-This program returns 42. The reference ``view`` still points to the same
-integer after ``y`` takes ownership. The call ``std::free(y)`` releases the cell
-immediately. The earlier copy ``saved`` keeps its value. Access through
-``view`` after the release produces a runtime error.
-
-A live owner releases its cell automatically when its block ends, including
-on ``return``, ``break``, and ``continue``. Each path releases the cell once.
-An owned array or struct also releases its backing buffers. If the cell
-holds a class handle, another copy of that handle can still access the
-instance and destroy it with ``::delete``. See `Object ownership
-<../objects/Ownership.rst>`_.
-
-Use ``new(value)`` or ``move(owner)`` in a single eager local initializer,
-as a value argument to a direct Cloth call, or as the return value of an
-ordinary function. A move preserves the
-cell's declared type, address, and numeric constraint. Both ``move`` and
-``free`` require a binding that owns a live heap
-cell. Using that binding again produces ``C3148``, including when the move
-or release happened on just one path leading to the use. The diagnostic
-points to the operation that consumed the owner. For a copy, write
-``int y = x;``. Passing ``x`` to a value parameter or returning ``x``
-also copies the payload. See `Passing heap ownership
-<../expressions/Calls.rst#passing-heap-ownership>`_, `Returning heap ownership
-<../expressions/Calls.rst#returning-heap-ownership>`_, the
-`Memory example <../../../Compiler/Tests/Frontend/Driver/stdlib-memory.co>`_
-and the `scope-exit tests <../../../Compiler/Tests/Frontend/Driver/Inputs/heap-ownership-scopes.co>`_.
+The reference keeps access to the original element while its slot lives.
+Cloth can reuse the buffer when there is no such reference. To update a
+caller's scalar in place, pass a reference or pointer. To transfer a class
+instance, array or struct, use ``std::move``. A subsequent use of the
+consumed binding produces ``C3161``. See the `memory example
+<../../../Compiler/Tests/Frontend/Driver/stdlib-memory.co>`_ and the
+`storage tests <../../../Compiler/Tests/Frontend/Driver/value-ownership.test>`_.
 
 Local references and pointers
 -----------------------------
@@ -237,6 +222,28 @@ pointer. For writable pointer chains, the inner pointer slots must
 agree on the scope of the targets they can hold. An ``int**?`` local
 initialized from another pointer chain keeps its inner slot's lifetime.
 Initializing it to ``null`` uses the local's scope for that lifetime.
+
+When a pointer can select several slots, a write must be valid for
+every possible destination. For example, ``*dst`` below could be the
+caller's slot. The compiler reports ``C3147`` at ``&n`` because that
+slot could still hold the address after ``n`` goes out of scope.
+
+.. code-block:: text
+
+   fn store(int** out, bool pick) {
+       int n = 1;
+       int* p = &n;
+       int** dst = if (pick) out else &p;
+       *dst = &n;
+   }
+
+For a single assignment, Cloth selects the destination before evaluating
+the right side. Redirecting ``dst`` during that evaluation leaves the
+selected slot unchanged. Multiple assignment evaluates all results
+before writing them, so ``p, q = q, p;`` exchanges the two addresses.
+The lifetime check considers changes made on earlier loop iterations
+and applies a deferred block's writes when its value is read.
+
 For ``T& cell = items[i];`` and ``def p := &items[i];``, see
 `Borrowing fixed-size array elements <../types/Arrays.rst#borrowing-fixed-size-array-elements>`_
 and `Borrowing growable array elements <../types/Arrays.rst#borrowing-growable-array-elements>`_.

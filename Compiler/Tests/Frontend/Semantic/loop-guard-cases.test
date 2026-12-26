@@ -52,11 +52,11 @@ fn<int> f() { while (true) |false| break; }
 # Ownership changes only on paths that enter the body.
 EXPECT: OK
 using std::memory; using namespace std;
-fn f() { int x = new(1); do |false| free(x); while (false); free(x); }
+fn f() { int[] x = [1]; do |false| move(x); while (false); move(x); }
 
-EXPECT: C3148
+EXPECT: C3161
 using std::memory; using namespace std;
-fn f(bool run) { int x = new(1); do |run| free(x); while (false); free(x); }
+fn f(bool run) { int[] x = [1]; do |run| move(x); while (false); move(x); }
 
 # Match and loop guards use the same spacing rules.
 EXPECT: OK

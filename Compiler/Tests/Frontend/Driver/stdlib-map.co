@@ -25,7 +25,6 @@ fn<bool> pointKeys() {
     labels.set({7, 1}, "updated");
     if (labels.size() != 2 || labels.get({7, 1}) != "updated" || !labels.remove({7, 2})) return false;
     bool result = labels.containsKey({7, 1}) && !labels.containsKey({7, 2});
-    labels::delete;
     return result;
 }
 
@@ -45,7 +44,6 @@ fn<bool> equalKeys() {
     if (!records.remove(alias) || !records.isEmpty() || records.remove(first)) return false;
     records.set(alias, {1});
     if (!records.remove(first) || records.containsKey(alias)) return false;
-    records::delete;
     return true;
 }
 
@@ -61,7 +59,6 @@ fn<bool> nullableValues() {
     if (!counts.containsKey(null) || counts.get(null) != null || !counts.remove(null)) return false;
     counts.clear();
     if (!counts.isEmpty() || counts.containsKey("a\0b")) return false;
-    counts::delete;
     return true;
 }
 
@@ -88,7 +85,6 @@ fn<bool> snapshotOrder() {
     keys = 0;
     for (def entry <- values) keys = keys * 10 + entry.key;
     if (keys != 134 || values.get(3) != 99) return false;
-    values::delete;
     return true;
 }
 
@@ -106,7 +102,6 @@ fn<bool> arrayCopies() {
     rows.set([1, 2], [42]);
     rows.set([], []);
     if (rows.size() != 2 || rows.get([1, 2]) != [42] || rows.get([]) != []) return false;
-    rows::delete;
     return true;
 }
 

@@ -11,6 +11,7 @@ typedef<struct> Sample {
 const string FLOAT_FIELD = "%.2f";
 
 fn<int> next(int& count) { count++; return count; }
+fn<string> mutate(int& item) { item = 99; return "%i/%i"; }
 fn<string> specifier(int& calls) { calls++; return "i"; }
 fn<string> dynamicFormat(string pattern, int n) = format(pattern, n);
 fn<string> conditionalFormat(bool text) = format(if (text) "%s" else "%i", "ok");
@@ -68,5 +69,9 @@ pub fn<int> main(string[] args) {
     bool text = false;
     text = true;
     if (format(if (text) "%s" else "%i", "ok") != "ok") return 27;
+    int[] items = [1, 2];
+    if (format(values = items, pattern = mutate(items[0])) != "1/2" || items[0] != 99) return 28;
+    string padded = format("%%%0100i/%i%%", 42, 17);
+    if (padded::size != 105 || !padded.startsWith("%000") || !padded.endsWith("042/17%")) return 29;
     return 0;
 }

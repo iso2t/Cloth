@@ -43,9 +43,8 @@ pub fn checkConstant(CheckedProgram program, usize id, TokenSpan? use ?: null) {
     b.require(type, scalar(b, initializer, type), b.node(initializer).span);
     if (!b.failed()) {
         ConstantValue? result := evaluateConstant(program, id, initializer, true);
-        if (result != null) program.recordConstant(id, converted(result, type));
+        if (result != null) program.recordConstant(id, converted(program, result, type));
     }
-    b::delete;
     program.checkState[id - 1] = 2;
 }
 
@@ -225,7 +224,6 @@ fn checkGuard(Body b) {
         b.tracksStates = true;
         for (def i <- 0..b.locals::size) b.locals[i].states = view.locals[i].states;
     }
-    view::delete;
 }
 
 fn checkCallable(Body b) {
@@ -264,6 +262,7 @@ fn checkCallable(Body b) {
             b.require(expected, scalar(b, expr, expected), b.node(expr).span);
             b.defaultParameter = null;
             b.beforeInitialization = false;
+            if (!b.failed() && !b.stopped) b.program.ownership.passOwner(b, b.context, i, b.unit.ungroup(expr), expected);
             if (!b.failed() && !b.stopped && p.type.payload().pointer()) checkAddressReturn(b, expr, p.type, i);
             // An explicit argument bypasses even a non-returning default.
             b.stopped = false;
@@ -271,7 +270,7 @@ fn checkCallable(Body b) {
         ResolvedType type := b.concrete(valueType(p.boundType()));
         b.bind(p.node, type, p.immutable, true);
         if (p.boundType().reference() || type.payload().pointer())
-            b.borrows.append({p.node.index, p.boundType().reference(), {0, p.node.index, i + 1}});
+            b.borrows.append({p.node.index, p.boundType().reference(), [{0, p.node.index, i + 1, 0}]});
         return |b.failed()|;
     }
     checkGuard(b);
@@ -390,7 +389,6 @@ pub fn checkEnumSource(CheckedProgram program, usize item, usize field, usize so
     }
     def b = bodyFor(program, source);
     checkPayloadValue(b, field, site);
-    b::delete;
 }
 
 fn checkField(Body b, usize target) {
@@ -457,7 +455,6 @@ pub fn checkBorrowContract(CheckedProgram program, usize id, TokenSpan use) {
     program.checkState[id - 1] = 1;
     def b = bodyFor(program, id);
     checkCallable(b);
-    b::delete;
     program.checkState[id - 1] = 2;
 }
 
@@ -496,7 +493,6 @@ pub fn checkInstance(CheckedProgram program, usize id) {
     program.checkState[id - 1] = 1;
     def instance = bodyFor(program, id);
     checkCallable(instance);
-    instance::delete;
     if (!program.table.failed) program.checkInstanceSignature(id);
     program.checkState[id - 1] = 2;
 }
@@ -510,7 +506,6 @@ fn checkDeclaredBody(CheckedProgram program, usize id, Symbol s) {
         when .EnumCase = checkCase(b);
         when _ = checkCallable(b);
     }
-    b::delete;
     program.checkState[id - 1] = 2;
 }
 

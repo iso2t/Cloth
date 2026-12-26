@@ -2,6 +2,7 @@
 
 using compiler_options: COptions, Mode, parseOptions, printHelp;
 using driver: runDriver;
+using util.unicode_identifier: Identifiers;
 using std::console;
 using std::format;
 
@@ -9,7 +10,8 @@ const string NAME = "Cloth Compiler";
 const string VERSION = "0.1.4";
 
 pub fn<isize> main(string[] args) {
-    COptions? options := parseOptions(args);
+    def identifiers := Identifiers::new;
+    COptions? options := parseOptions(args, identifiers);
     return 1 |options == null|;
     return options.mode... {
         when .Help = {
@@ -20,7 +22,7 @@ pub fn<isize> main(string[] args) {
             std::println(std::format("%s v%s", [NAME, VERSION]));
             0;
         };
-        when |(.Tree, .Symbols, .Check) = runDriver(options, true);
-        when |(.Tokens, .SilentScan, .PrintScan, .PrintTarget) = runDriver(options, false);
+        when |(.Tree, .Symbols, .Check) = runDriver(options, identifiers, true);
+        when |(.Tokens, .SilentScan, .PrintScan, .PrintTarget) = runDriver(options, identifiers, false);
     };
 }

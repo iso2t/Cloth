@@ -3,6 +3,7 @@ project "cloth" version="0.1.0" {
     include "Backend"
     include "Diagnostics"
     include "Frontend"
+    include "Support"
     target "executable" entry="Frontend/src/main.co" {
         uses "Backend"
     }

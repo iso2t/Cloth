@@ -16,10 +16,6 @@ fn<int> throughCollections() {
     def stack = Stack<int>::new;
     stack.push(queue.dequeue());
     def value = stack.pop();
-    stack::delete;
-    queue::delete;
-    deque::delete;
-    list::delete;
     return value;
 }
 
@@ -29,8 +25,6 @@ fn<bool> fileAccess(string spelling) {
     def other = File::new(path.spelling);
     FileError? opened = file.open();
     unsigned int<8>[]? _, FileError? error = other.read(0);
-    other::delete;
-    file::delete;
     return opened == null && error == FileError.NotOpen;
 }
 

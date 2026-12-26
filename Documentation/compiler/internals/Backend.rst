@@ -15,6 +15,54 @@ Each `function body <../../../Compiler/Backend/src/lowering/function.co>`_
 borrows the module's LLVM builder and tracks its own locals, loop targets,
 and array lifetimes.
 
+LLVM reference buffers
+----------------------
+
+Each `LoweredModule <../../../Compiler/Backend/src/lowered_module.co>`_
+owns two reusable `native buffers <../../../Compiler/Support/src/api.co>`_.
+The `backend <../../../Compiler/Backend/src/function_abi.co>`_ packs LLVM
+references into these buffers as arrays of host pointers, even when
+compiling for a different target width. LLVM owns the types and values
+those pointers refer to. The buffers own only the storage.
+
+Check each reference against the module's context before filling the
+array. Pass the address to one synchronous LLVM operation and finish
+using it before reusing the buffer. An empty list always passes a null
+pointer. Dispatch tables need methods and rows at once, and indirect
+calls need arguments and their types at once. Use the second buffer for
+the other array, as in the `backend test
+<../../../Compiler/Tests/Backend/Inputs/bootstrap_llvm.co>`_.
+
+The `native helper <../../../Compiler/Support/include/cloth/native_buffer.h>`_
+receives a stable handle and reserves space in bytes using the element
+count and host element width. The allocation can move. Initialize every
+element before reading it, including the words used to pack a floating
+constant. If growth fails, the owner keeps the previous allocation.
+Its destructor releases the largest allocation when the module leaves
+scope. The `buffer test <../../../Compiler/Tests/Backend/native-buffer.test>`_
+checks reuse, overflow and recovery after a failed resize.
+
+The module's builder can also emit C adapter bodies and floating-point
+helpers. Save the caller's insertion block before switching functions
+and restore it before returning. Lowering appends at the end of a block.
+The target layout and LLVM strings such as normalized target triples
+have local owners that release them when setup finishes.
+
+The `C interop pass <../../../Compiler/Backend/src/c_interop.co>`_ owns
+a separate pair of buffers for the duration of the pass. The first
+holds Clang's argument pointers. Clear them before the input snapshot
+expires. Between launches, the `C adapter
+<../../../Compiler/Backend/src/llvm/c_binding.co>`_ uses that space for
+the call arguments and then for each attribute list.
+
+On Windows the second buffer holds the quoted command and its UTF-16
+conversion. Once Clang exits, the `driver
+<../../../Compiler/Backend/src/clang_driver.co>`_ reads the bitcode into
+that buffer on every platform. LLVM borrows the bytes through a scoped
+view. Destroy the view before reusing the buffer for another file.
+Use the current byte count, excluding the trailing NUL, even if a
+previous file required more space.
+
 Separate compilation
 --------------------
 
@@ -27,6 +75,15 @@ top-level functions and their default argument thunks. Private helpers
 and ordinary source imports enter the queue when reached. A call to
 another native library creates an external LLVM declaration. Generic
 instances continue to use the requesting object's specialization cache.
+
+The consumer also lowers methods and destructors of imported classes.
+Only the provider compiles their C preamble. When a concrete member of
+a public type directly calls a private C binding in the library entry
+file, the provider defines a hidden ``cloth_private_v1`` symbol. Both
+objects record its signature so Shuttle can check the link. Cloth
+callers cannot import the binding. The `NativeBuffer test
+<../../../Compiler/Tests/Frontend/Driver/native-buffer.co>`_ links a
+separate consumer and checks that all three raw imports fail.
 
 The ``cloth_v1`` link name encodes the normalized module and function
 names as UTF-8 hex components. Parameter and result types
@@ -96,8 +153,56 @@ in addition to the caller's storage.
 
 The `allocation test <../../../Compiler/Tests/Frontend/Driver/float-scratch.co>`_
 rejects heap allocations in the arithmetic helpers from the first call.
-Parsing decimal literals and formatting text can require additional
-digits and use separate dynamically sized storage.
+
+Decimal conversion
+~~~~~~~~~~~~~~~~~~
+
+The `decimal converter <../../../Compiler/Runtime/src/float.c>`_ reuses three
+stack buffers for powers of five, products and quotients. Each call owns
+its buffers, so a nested conversion preserves the outer digits. Precision
+determines the buffer sizes. Each buffer holds at most 16,384 32-bit words
+(64 KiB). Separate space holds the input, rounding bounds and decimal
+digits. The public integer operations keep their 4,096-word limit.
+
+For long literals the parser rounds both ends of the interval represented
+by a prefix. If the results disagree, it reads more digits. The parser
+accounts for any nonzero suffix when an endpoint falls exactly halfway
+between two values. The converter reports an error if a result needs
+more precision than the bounded workspace can supply.
+
+The `text formatter <../../../Compiler/Runtime/src/text.c>`_ borrows digits
+while the converter is active and writes the final string in one allocation.
+For a very large integer expansion the binary words and decimal digits
+share that allocation. The conversion consumes words from the front and
+writes digits from the back. The C function ``clothFloatDecimal`` still
+returns independently owned digits for callers that need to keep them.
+The `decimal allocation test
+<../../../Compiler/Tests/Frontend/Driver/decimal-scratch.test>`_ counts
+allocations from the first call and round-trips the largest finite
+65,536-bit value.
+
+Integer formatting
+~~~~~~~~~~~~~~~~~~
+
+The `integer formatter <../../../Compiler/Runtime/src/text.c>`_ shares one
+conversion path across ``::str``, ``toStringRadix`` and integer fields in
+``std::format``. Each call copies the magnitude into a stack buffer sized
+from the integer width and radix. For bases 2, 4, 8, 16 and 32, the
+significant bit count gives the exact digit count. The formatter writes
+those digits directly into the result. For other bases the quotient
+shrinks at the front of the buffer as digits fill it from the back.
+
+At 65,536 bits the scratch buffer takes 8 KiB for power-of-two bases,
+21,846 bytes for decimal and at most 64 KiB for any supported radix.
+Signs, prefixes and padding go directly into the returned string, so
+field width and precision do not increase stack usage. The
+`integer allocation test
+<../../../Compiler/Tests/Frontend/Driver/integer-scratch.test>`_ checks
+one allocation per nonempty result and none for an empty field. It runs
+both the 19-digit and 9-digit decimal paths on hosts with 128-bit integers.
+
+Strings and arrays
+~~~~~~~~~~~~~~~~~~
 
 A string value holds a data pointer, a target-sized UTF-8 byte length,
 and a storage owner. A literal's bytes live in a private constant global
@@ -106,6 +211,63 @@ counts UTF-8 leading bytes up to the stored length, so an embedded zero
 counts as a character. See `string lowering
 <../../../Compiler/Backend/src/lowering/string_value.co>`_ and its `linked tests
 <../../../Compiler/Tests/Frontend/Driver/string-size.test>`_.
+
+The `text runtime <../../../Compiler/Runtime/src/text.c>`_ measures joins
+and UTF-8 encodings before writing into the result's storage.
+The encoder reserves three extra bytes because
+``utf8proc_encode_char`` needs four writable bytes even for a final ASCII
+character. Only the encoded bytes count toward the string length.
+
+The `standard library's string methods
+<../../../Compiler/Stdlib/StandardLibrary/src/std/primitive.co>`_ map case
+and choose non-overlapping matches in Cloth. A private writer runs the
+same loop twice for a changed result. The first pass counts UTF-8 bytes.
+The second encodes scalars and copies replacement strings directly into
+one allocation. Case conversion copies an unchanged prefix as a single
+slice and reuses the input if no scalar changes. ``replaceFirst`` joins
+two slices and the replacement through string interpolation.
+
+The `writer intrinsics
+<../../../Compiler/Backend/src/lowering/text_intrinsics.co>`_ carry the
+reservation in a string with an owner and no readable bytes. The runtime
+checks each append against the owner's next byte offset and capacity.
+Finishing requires a full reservation and seals it against further writes
+through any copy. The returned string retains that same owner. The
+`transformation test <../../../Compiler/Tests/Frontend/Driver/string-transformations.co>`_
+counts both string and array allocations in compiled Cloth code.
+
+``split`` counts non-overlapping matches, reserves the result array and
+retains views into the original string. A character separator needs at
+most four bytes on the stack. ``encodeUtf8`` copies the stored bytes once
+into an independent mutable array.
+
+For a checked ``FormatCall``, `format lowering
+<../../../Compiler/Backend/src/lowering/text_format.co>`_ evaluates the
+arguments in source order and validates the pattern before rendering.
+A private byte array holds the growing result, including room for the
+string owner. The writer copies literals, collapses ``%%`` and writes
+numeric fields into that storage. Text width and precision count Unicode
+scalars. A custom ``::str`` runs once per field. Its result stays live
+through the append. Finishing transfers the allocation to the returned
+string and clears the array so its cleanup cannot free the result.
+
+Array interpolation uses the same writer. Built-in numeric and character
+formatters can read the original array. A custom formatter can modify
+later elements through an alias, so lowering takes a snapshot first.
+The `compiled output checks
+<../../../Compiler/Tests/Frontend/Driver/runtime-output.co>`_ count
+allocations for formatting, printing, splitting and encoding. The
+ordinary variadic library implementation still uses retained pattern
+slices and a final join. The `construction test
+<../../../Compiler/Tests/Frontend/Driver/text-construction.test>`_
+releases the pattern before reading those slices.
+
+Console input grows the string's storage while the reader has exclusive
+access. It validates the bytes before returning a string and releases
+them on failure. Once a string can have views, its storage stays at a
+fixed address. The `string lifetime test
+<../../../Compiler/Tests/Frontend/Driver/string-lifetime.co>`_ keeps a
+slice of a resized line across 4,095 subsequent reads.
 
 A fixed array field has two LLVM representations. An SSA struct value
 holds the cells inline. A mutable struct slot uses the checked field
@@ -214,11 +376,32 @@ could have changed. See the `native borrow tests
 The local keeps its scalar representation. When a constrained local
 converts to ``Number``, `numeric boxing
 <../../../Compiler/Backend/src/lowering/number_box.co>`_ captures its current value and both
-endpoints. ``cloth_rt_number_constrain`` packages them with the state tag
+endpoints. ``cloth_rt_number_constrain_owned`` packages them with the state tag
 and inclusion flag in an immutable snapshot. The ``Constrained`` state
 method reads that payload. See the `state definition
 <../../../Compiler/Stdlib/StandardLibrary/src/std/numeric.co>`_ and the
 `numeric box implementation <../../../Compiler/Runtime/src/object.c>`_.
+
+Each owned boxing operation returns one reference. The lookup table
+shares a live box by type and bits without keeping it alive. A constrained
+snapshot retains its value and each endpoint once, including when the
+handles coincide. The last release unlinks the entry under the registry
+lock and advances the slot generation before releasing the snapshot's
+dependencies. The runtime reuses eight cells for values up to 128 bits
+and four for constraints. Larger values and additional live boxes get
+individual backing allocations. The `native box tests
+<../../../Compiler/Tests/Frontend/Driver/number-boxes.test>`_ exercise
+slot reuse, table growth and the original C entry points.
+
+The `copy and disposal helpers
+<../../../Compiler/Backend/src/lowering/buffer_ownership.co>`_ visit
+``Number`` and ``Object`` handles in locals, fields and array cells.
+An ``Object`` can carry the same box after a conversion from ``Number``.
+The runtime ignores inline integers and class handles in these helpers.
+Class ownership therefore still travels through the separate owner
+slot. A conditional result preserves the selected box before cleaning
+up its arm. Function arguments borrow their input and each return
+transfers a reference to the caller.
 
 .. _growable-integer-locals:
 .. _growable-scalar-locals:
@@ -282,22 +465,176 @@ operands. Array equality consults the checked element operator selection.
 Construction evaluates the checked arguments and defaults, allocates one
 instance, and passes its handle as a hidden parameter through constructor
 delegation. The concrete base occupies the prefix of the instance's
-storage. Each class's remaining fields follow their declared order. Lowering checks the combined field sizes and
+storage. Each class's remaining fields follow their declared order.
+Lowering checks the combined field sizes and
 alignment padding against the target's addressable size before emitting
 the allocation. Fixed array backing storage inside a stored
 aggregate belongs to the instance. Growable fields own their buffers.
 See `class layout and callbacks <../../../Compiler/Backend/src/class_objects.co>`_.
 
+The `function lowerer <../../../Compiler/Backend/src/lowering/function.co>`_
+records class owners on the same cleanup stack as buffers.
+An entry-block slot holds the generation-checked handle separately from
+the binding's value. Zero means that this slot has nothing to destroy.
+The registry records the address of the current owner slot as an identity
+and never reads through that address. Destruction retires the handle.
+The registry increments the slot generation on retirement. A cleanup
+slot holding the old handle cannot affect the next occupant.
+
+For ``std::move(local)`` on a class instance, ``clothRtObjectMove`` checks
+the live handle against the local's cleanup slot and the registry's
+binding. It clears that slot and transfers the handle to a temporary slot
+in one registry operation. Constructors, stores, returns and statement
+cleanup then follow their usual paths. The `class move tests
+<../../../Compiler/Tests/Frontend/Driver/class-moves.test>`_ cover both
+local moves and moves of results returned by a later declaration.
+
+For a constructed or moved instance, the caller keeps its temporary
+through argument and default evaluation. Just before dispatch,
+``clothRtObjectPass`` clears the temporary and records the parameter
+index on the live object. ``clothRtObjectParameter`` claims the instance
+for that parameter's cleanup slot. The index keeps an earlier alias of
+the same handle from taking ownership. A call or conditional that produced
+an alias or null leaves its cleanup slot empty, so the handoff skips it.
+This handoff uses the existing handle ABI and requires no allocation.
+The `ownership checker <../../../Compiler/Frontend/src/semantic/ownership.co>`_
+records which class parameters are consumed. It checks direct calls
+once all the bodies have been checked, including specializations.
+See the `parameter move tests
+<../../../Compiler/Tests/Frontend/Driver/parameter-moves.test>`_ and the
+`temporary argument tests
+<../../../Compiler/Tests/Frontend/Driver/temporary-parameters.test>`_.
+
+For a field or element, the `object lowerer
+<../../../Compiler/Backend/src/lowering/object_value.co>`_ captures the
+destination as it would for assignment. After evaluating a replacement
+it resolves the saved indices against the current buffers.
+``clothRtObjectMoveMember`` checks the owning address and transfers the
+old instance to a temporary. Any replacement inherits the original parent
+after a cycle check. Lowering writes the new value or clears the nullable
+tag, then checks the container's invariants. See the `member move tests
+<../../../Compiler/Tests/Frontend/Driver/member-moves.test>`_.
+
+At the end of a statement, lowering walks the temporary entries in
+reverse order. The runtime destroys an instance only if its binding
+still matches the cleanup slot. A reference to a mutable class local
+carries its cleanup slot so a fresh value can transfer to the caller.
+See the
+`temporary lifetime tests <../../../Compiler/Tests/Frontend/Driver/class-temporaries.test>`_.
+
+Each direct class or interface field, including a nullable field, stores
+its usual value at offset zero followed by a 64-bit cleanup slot. Both
+live in the parent's allocation. The registry tracks which instances are
+still temporary so a field can take ownership of a fresh constructor
+argument without taking ownership of a named argument. On acquisition
+the registry records the parent handle and the field's cleanup slot.
+Cycle checks follow parent handles through fields, aggregate members,
+state payloads and owning lists. A visitor creates no parent link.
+
+The `field store <../../../Compiler/Backend/src/lowering/object_value.co>`_
+installs the new value and ownership before running the old child's
+destructor. A reference or pointer to a direct object field carries a
+distinct access mode so an indirect store can find the cleanup slot.
+Array elements and struct fields use the value address itself as the
+binding. See the `field ownership tests
+<../../../Compiler/Tests/Frontend/Driver/class-fields.test>`_.
+
+The `aggregate ownership pass
+<../../../Compiler/Backend/src/lowering/aggregate_ownership.co>`_ emits
+a function per aggregate layout to visit its class and interface handles.
+It skips absent nullable payloads and follows the live cells of each
+array descriptor. Only the address registered for a handle can release
+it. Copying a struct or array therefore copies the handle without giving
+the destination a second owner. When the array runtime moves a range of
+cells, the registry updates matching addresses in the opposite direction
+to the shift. A duplicate alias cannot move the same owner twice.
+
+When a move changes the addresses of owning cells, ``ClothPass`` records
+each owned handle's position in the source walk. ``ClothClaim`` binds it to the
+corresponding address in the destination. These walks agree even when
+one side stores a fixed array inline and the other uses a descriptor.
+``ClothLocate`` counts handles across nested literal inputs, skipping
+absent nullable payloads. An alias before its owner therefore stays an
+alias when the literal becomes part of a larger value.
+
+Moving a growable array to a fresh local can skip both walks. Transferring
+the descriptor leaves the cells at their registered addresses. If a saved
+address needs the original storage, lowering copies the buffers and binds
+the owners to the new cells. Assigning a moved value or a complete
+function result can reuse its buffers. The destination still collects
+its previous owners. For a move into a class field,
+``ClothReceive`` restores the owning positions and ``ClothInstall`` checks
+the new parent for cycles before displaced children run their destructors.
+See the `move assignment tests
+<../../../Compiler/Tests/Frontend/Driver/move-assignments.test>`_.
+
+An exact aggregate move into an internal function or a statically
+selected class or struct method can select a ``.slots`` entry point.
+Its aggregate parameters receive pointers to stack slots. Other
+parameters keep their usual representation. The caller can clean up
+each slot until dispatch. The callee releases or forwards the buffers
+and clears their slots before returning. Virtual calls, function values
+and exported calls use the ordinary value ABI and match each transferred
+handle by parameter index and position. Constructors expose the matching
+parameter's owners as each field is installed. See the `move tests
+<../../../Compiler/Tests/Frontend/Driver/aggregate-moves.test>`_ and the
+`buffer lifetime checks
+<../../../Compiler/Tests/Frontend/Driver/value-ownership.test>`_.
+
+The `standard collections
+<../../../Compiler/Stdlib/StandardLibrary/src/std/collections.co>`_ use
+the private ``collections.forward`` intrinsic to consume a value parameter
+without requiring an owner from every caller. For a class, lowering
+transfers only the parameter's matching cleanup slot to the temporary.
+An empty slot leaves the result borrowed. Arrays and structs use the
+aggregate move path. The list's index setter stages the replacement
+until the second index check succeeds, then passes it to the setter
+using the same parameter index as a method call. See the
+`collection ownership tests
+<../../../Compiler/Tests/Frontend/Driver/collection-owners.test>`_.
+
+``OwningList.append`` saves a visitor and uses ``std::move`` on its value
+parameter. This checks the exact cleanup slot before ``clothRtObjectAcquire``
+can attach the instance to the list. The array stores only the visitor.
+``clothRtObjectRelease`` puts ownership in transit for the return from
+``removeAt``. During ``clear``, the list detaches its array before invoking
+destructors and rejects reentrant mutation. See the `owning list tests
+<../../../Compiler/Tests/Frontend/Driver/owning-list.test>`_.
+
+Before a replacement, the runtime links the displaced owners by registry
+index using a stack slot for the head. After the write it binds fresh
+instances and reclaims any previous owners present in the new value.
+Only then does it destroy the remaining children, outside the registry
+lock. A transfer by a destructor unlinks the affected child. See the `aggregate ownership tests
+<../../../Compiler/Tests/Frontend/Driver/aggregate-owners.test>`_.
+
+On a return edge, lowering moves matching owners into result slots before
+cleaning up the remaining locals. It offers those instances to the caller
+only after destructor calls finish. A destructor can therefore call a
+helper that returns an alias without taking ownership of the result.
+When aggregates participate, the compiler first visits eligible owner
+slots in the scopes being exited. It protects matching handles in the
+result until cleanup finishes, including handles reached through aliases.
+For multiple results, ``ClothReserve`` records which result produced an
+owner. ``ClothSelect`` makes it available when that destination is ready.
+This keeps ``return items, std::move(items);`` from handing ownership to
+the first copy. A discarded owner stays on the temporary cleanup stack.
+Conditional arms transfer only owners created inside the arm. A borrowed
+result carries the same handle and leaves its owner unchanged. See the
+`class scope tests <../../../Compiler/Tests/Frontend/Driver/class-owners.test>`_.
+
 The runtime validates the slot and generation before exposing its data.
 For a direct method call, the backend captures the receiver and applies
 the required checks before evaluating arguments and when accessing
 the receiver. A field write retains its receiver through evaluation of
-the source expression. Deletion marks the instance as being destroyed,
-invokes the concrete destructor chain, releases native field storage,
-and retires the handle. Direct destructor access to ``self`` is permitted
-during that chain. An immediate read of a fixed matrix with local indices
+the source expression. Cleanup marks the instance as being destroyed,
+invokes the concrete destructor chain, then cleans up owned fields in
+reverse declaration order from the derived class through its bases.
+The runtime retires the handle and releases native field storage.
+Direct destructor access to ``self`` is permitted during the chain.
+An immediate read of a fixed matrix with local indices
 checks the owner when it selects the field. During an indexed write,
-a subscript can delete the owner, so lowering rechecks it before selecting
+a subscript can destroy the owner, so lowering rechecks it before selecting
 the next cell. See the `runtime ABI <../../../Compiler/Runtime/include/cloth/object.h>`_,
 the `linked lifetime tests <../../../Compiler/Tests/Frontend/Driver/class-lifetime.test>`_,
 and the `matrix owner check test <../../../Compiler/Tests/Frontend/Driver/fixed-array-owner-checks.co>`_.
@@ -323,7 +660,7 @@ state. The runtime scans active rows for a unique implementation. A
 qualified slot has entries only for its named state. A separate state
 definition attached to two hosts can require two bodies, each using its
 host's checked attachment facts. Re-entry replaces one state's payload,
-leaving releases it, and deleting the object releases every remaining
+leaving releases it, and destroying the object releases every remaining
 payload. A running method holds a snapshot of the payload it received.
 See the
 `object runtime <../../../Compiler/Runtime/src/object.c>`_.
@@ -384,20 +721,25 @@ Otherwise the word points to a function-local record containing the slot
 address. Programs that borrow object fields also carry the owner handle
 and permission to access a field during destruction. Growable array
 element borrows carry the buffer's integer address and borrow generation.
-The runtime retires that generation when a structural change invalidates
-the cells. Checking
-the recorded pair before access also detects reuse of the same allocation
-address. A fixed-size local array keeps its cells in place. A borrow site
-outside repeated control flow needs one record in the function's entry
-block, even when both indices in ``rows[i].cells[j]`` are computed.
-When a loop can revisit the site with different indices, the local slot,
-field declarations, and literal indices identify a record table.
-Address selection returns the bounds-checked indices in outer-to-inner
-order. Borrow lowering uses them to select the record for each captured cell,
-so pointers saved on earlier iterations still reach their original cells.
+Each enclosing growable buffer has its own record in the borrow's owner
+chain. The runtime retires a generation when a structural change
+invalidates its cells. Checking the recorded pairs before access also
+detects reuse of an allocation address. A fixed-size local array keeps
+its cells in place.
+
+A borrow site outside repeated control flow uses one record in the
+function's entry block. Within a loop, the site reserves enough stack
+records for the pointer bindings and values currently being evaluated,
+plus one free record. It selects a record that no saved pointer names.
+Each nested owner or invariant link uses the same selected index in its
+own table. The record remains intact while an earlier call argument or
+assignment destination is in use, even if a later expression redirects
+the pointer binding. Stack usage is bounded by the borrow sites,
+pointers in scope and nesting of expressions. Repeated iterations
+use these same records.
 See `borrow record construction <../../../Compiler/Backend/src/lowering/storage_borrows.co>`_,
 the `single-record IR test <../../../Compiler/Tests/Frontend/Driver/fixed-array-borrow-record.co>`_,
-and the `fixed-array borrow test <../../../Compiler/Tests/Frontend/Driver/fixed-array-borrows.test>`_.
+and the `reference invalidation tests <../../../Compiler/Tests/Frontend/Driver/reference-invalidation.test>`_.
 
 A native interface with borrowed parameters uses the full version 3
 record. It includes pointers to a numeric binding's range and the
@@ -405,6 +747,58 @@ invariants of the enclosing values. Returning
 or forwarding a caller's pointer passes the original record. Its storage
 lives in the frame that captured the address. See the `storage borrow test
 <../../../Compiler/Tests/Frontend/Driver/storage-references.test>`_.
+
+Thread confinement
+------------------
+
+The current generated ownership and borrow checks assume one designated
+thread executes Cloth code. The object registry lock protects slot
+metadata; ``clothRtObjectData`` releases it before the generated load or
+store. The array-borrow lock likewise protects generations only while
+checking them. Another thread could retire storage between either check
+and its use, or race with a field or element write. A ``final`` binding
+does not make nested storage immutable. Neither lock turns a visitor into
+permission for concurrent access.
+
+Supporting shared Cloth storage will require a guard held from validation
+through the complete read or write, synchronization of every mutation,
+and reclamation that waits for active guards before freeing memory. Array
+growth and destruction must invalidate future visits while preserving
+storage used by an in-flight guard. The `current thread rule
+<../../language/objects/Ownership.rst#thread-boundaries>`_ keeps those
+operations outside the supported surface until those mechanisms exist.
+
+Lifetime and bounds check elision
+--------------------------------
+
+Lowering can extract a constant fixed-array cell directly only after
+emitting its bounds guard. A dynamic array index is compared at its full
+signed or unsigned width before conversion to a pointer-sized offset.
+When a later argument or right-hand side can change a growable buffer,
+the saved coordinate is checked again against its current length. Array
+element GEPs do not carry LLVM's ``inbounds`` promise.
+Array traversal snapshots a mutable source before the body can clear it;
+fixed-shape equality uses its known cell count only for inline storage.
+
+A class receiver check can be omitted for a frontend-proven live handle
+until an effect that may destroy it. Calls recheck that receiver after
+effectful arguments. Direct ``self`` access during its destructor uses the
+still-registered identity. A borrowed address skips its owner check only when
+it has no owner or a constant zero owner; any array generation it carries
+is still checked. An immutable independent local can avoid a buffer
+snapshot because it cannot be rebound during index evaluation. The
+`optimization guard test
+<../../../Compiler/Tests/Frontend/Driver/optimization-guards.test>`_
+compares exact results and runtime diagnostics from the same generated IR
+compiled at LLVM O0 and O3.
+
+Runtime calls with byte-sized C parameters or results carry LLVM
+``zeroext`` attributes on the declaration and the call where the target C
+ABI requires them. This matters when an optimized C runtime reads the full
+argument register: an ``i8`` type alone does not promise the upper bits are
+zero. The `sanitizer test
+<../../../Compiler/Tests/Frontend/Driver/sanitizer-model.test>`_
+checks these attributes in generated IR and runs with ASan and UBSan.
 
 Zero results use LLVM ``void``, one uses its value type, and several use
 an LLVM struct in declaration order. A grouped write captures the source
@@ -717,17 +1111,36 @@ byte zero. The outermost Cloth call clears the cursor when it returns,
 so a native caller can reuse borrowed storage. See the
 `linked traversal test <../../../Compiler/Tests/Frontend/Driver/char-at-traversal.co>`_.
 
-The `Cloth string methods <../../../Compiler/Stdlib/StandardLibrary/src/std/primitive.co>`_
-implement trimming and replacement. Trimming finds the scalar bounds of a
-view. Replacement chooses non-overlapping matches and encodes the resulting
-scalars as UTF-8.
+Trimming finds the scalar bounds of a view. Case conversion and replacement
+use the same cursor to read the input sequentially on each pass.
+See `Strings and arrays`_ for how the library builds the result.
 
-The intrinsic binding identifies a registered file
-or decoder operation. A file handle belongs to its object registry slot.
-The lowering maps runtime status codes to the checked enum cases by name,
-so the library can reorder its cases. See the `file runtime
-<../../../Compiler/Runtime/src/files.c>`_ and the `linked consumers
-<../../../Compiler/Tests/Frontend/Driver/stdlib-native.test>`_.
+The `file runtime <../../../Compiler/Runtime/src/files.c>`_ borrows a
+reusable buffer for each native path lookup. It copies the UTF-8 bytes
+on POSIX and converts them to UTF-16 on Windows. Overlapping lookups
+and paths larger than the buffer use separate storage. The runtime
+releases the name as soon as the native call returns.
+
+Each file stream or directory search belongs to its owner's object
+registry slot. A file's slot also stores its read or write mode. Lowering
+maps runtime status codes to the checked enum cases by name, so the
+library can reorder its cases.
+
+``File.readString`` reads into unpublished string storage. The remaining
+size of a regular file gives an initial capacity hint capped at 8 MiB.
+The reader respects the byte limit and probes for more input before
+growing, including on pipes. It checks UTF-8 before publishing the
+string and discards partial storage on a read or decoding failure.
+The library reports those two errors separately.
+
+For ``Path.entries()``, a private ``DirectorySearch`` owns the handle.
+If reading a name fails, the runtime discards the partial array and
+scope cleanup closes the search. After a successful read the library
+checks the close result before moving the names to the caller. The
+close operation clears the slot even on failure, so cleanup never
+retries a close. See the `resource lifetime test
+<../../../Compiler/Tests/Frontend/Driver/runtime-paths.co>`_ and the
+`linked consumers <../../../Compiler/Tests/Frontend/Driver/stdlib-native.test>`_.
 
 Runtime calls and object output
 -------------------------------
@@ -737,8 +1150,10 @@ checked receiver determines the signedness of integer operations and the
 floating-point format in the specialized body. Numeric library intrinsics
 lower to bit counting, radix conversion, floating-point absolute value,
 floating-point formatting, and runtime error reporting. Printing calls the
-selected formatter inside the imported Cloth console function. Its write
-intrinsic passes a string descriptor to ``cloth_rt_text_write_v2`` for standard
+selected formatter inside the imported Cloth console function.
+``println`` writes the newline separately so it can use the original
+string. Its write intrinsic passes a string descriptor to
+``cloth_rt_text_write_v2`` for standard
 output or ``cloth_rt_text_write_error_v2`` for standard error. An integer division
 with a variable divisor needs a failure path for zero. The runtime writes
 the diagnostic and terminates the process. The `runtime dependencies
@@ -756,17 +1171,26 @@ data pointer and target-sized byte length to ``cloth_rt_exit_message``.
 A null reason supplies a zero-length span. The
 `process runtime <../../../Compiler/Runtime/src/process.c>`_ writes exactly that
 span, including embedded zeros. Both exit helpers are non-returning.
+They bypass the cleanup instructions on normal return edges. Registry
+shutdown releases storage without invoking user destructors.
 The `linked exit tests <../../../Compiler/Tests/Frontend/Driver/process-exit.test>`_
 check observable argument effects, output bytes and process status.
 
 The `output module <../../../Compiler/Backend/src/lowered_module.co>`_ verifies the LLVM
 module before emission. For ``--emit llvm-ir`` it prints that module as text.
-For object and assembly output it invokes the target machine. The `driver's writer
-<../../../Compiler/Frontend/src/file/output_file.co>`_ checks that the requested
-destination cannot overwrite an input source. It writes and closes an
-exclusively created temporary file in the destination directory before
-renaming it over the output. A failed check or write preserves a previous
-output file. The `driver test <../../../Compiler/Tests/Frontend/Driver/emit.test>`_
+For object and assembly output it invokes the target machine. The
+`driver <../../../Compiler/Frontend/src/driver.co>`_ checks that the requested
+destination cannot overwrite an input source. The `writer
+<../../../Compiler/Frontend/src/file/output_file.co>`_ borrows the bytes
+from ``OutputBuffer``, which owns the LLVM result independently of the
+module. The driver releases the lowering state and module before the
+writer reserves a temporary filename in a native buffer.
+On Windows a second buffer keeps the wide destination path alive
+through the rename. The writer creates a new file in the destination
+directory, retrying with another name if the file already exists.
+It writes the bytes and closes the file before renaming it over the output.
+A failed check or write preserves a previous output file.
+The `driver test <../../../Compiler/Tests/Frontend/Driver/emit.test>`_
 checks output names and assembles and runs the emitted code. The
 `IR test <../../../Compiler/Tests/Frontend/Driver/emit-llvm-ir.test>`_ assembles both
 target widths with ``llvm-as`` and checks their triples. The

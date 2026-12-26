@@ -74,8 +74,6 @@ fn<bool> objectTests() {
     bool ok := nullableItem(child, true) && nullableItem(plain, false) && nullableItem(null, true)
         && matches<Object, Tagged?>(child) && !matches<Object?, Tagged?>(plain)
         && matches<Object?, Tagged?>(null) && !matches<Object?, Item>(null);
-    child::delete;
-    plain::delete;
     return ok;
 }
 

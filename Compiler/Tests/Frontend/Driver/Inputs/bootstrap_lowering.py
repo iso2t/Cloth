@@ -120,7 +120,6 @@ def main():
         pub fn<int> main() {
             Example item := Example::new(0);
             int result := if (fromBase(item) == 42) fromNeeds(item) else 0;
-            item::delete;
             return result;
         }
     """, obj="interface-defaults")
@@ -146,8 +145,6 @@ def main():
             def inner := Pair<int, bool>::new(42, true);
             def outer := Pair<string, Pair<int, bool>>::new("a", inner);
             bool same := outer::type::str == "Pair<string, Pair<int, bool>>";
-            outer::delete;
-            inner::delete;
             return if (same) 42 else 1;
         }
     """, obj="nested-type-name")
@@ -208,6 +205,7 @@ def main():
     # Validate the owner before reloading a nested cell. A call can
     # invalidate both the owner and a proof about its nullable field.
     receiver = """
+        using std::memory;
         typedef<struct> Row { pub int n, pub int[] cells; }
         typedef<class> Bag(pub def<Row[]> rows, pub def<Row?> cached) {
             pub Bag(Row row) : ([row], row) { cached = row; }
@@ -218,7 +216,7 @@ def main():
             }
         }
         fn clear(Bag bag) { bag.cached = null; }
-        fn<int> erase(Bag bag) { bag::delete; return 0; }
+        fn<int> erase(Bag bag) { return 0; }
         fn<int> value(Row? item) = if (item != null) item.n else 0;
         pub fn<int> main(string[] args) {
             Row item = {40, [0]};
@@ -227,8 +225,8 @@ def main():
             clear(bag);
             if (value(bag.cached) != 0) return 2;
             if (args::size != 0) {
-                if (args[0] == "argument") return bag.read(erase(bag));
-                bag.rows[0].n = erase(bag);
+                if (args[0] == "argument") return bag.read(erase(std::move(bag)));
+                bag.rows[0].n = erase(std::move(bag));
                 return 3;
             }
             bag.update();
@@ -274,36 +272,37 @@ def main():
     """
     compare(storage, obj="integer-storage")
 
-    # Mix pending transfers with ordinary arguments. An interrupted call
-    # leaves its cells with the caller. A completed call forwards the
-    # original array and its borrows, even through a conditional return.
+    # A saved reference still points to the source after an aggregate
+    # move. An interrupted call must clean up its pending argument.
     compare("""
         using std::memory;
         using namespace std;
-        fn<int[]> choose(bool keep, int[] a) = if (keep) move(a) else new([0]);
+        fn<int[]> choose(bool keep, int[] a) = if (keep) move(a) else [0];
         fn<int> add(int first, int second ?: first) = first + second;
-        fn<int> stop(bool early) = add(new(1), if (early) { return 21; } else 0);
+        fn<int> read(int[] values, int n) = values[0] + n;
+        fn<int> stop(bool early) {
+            int[] source = [1];
+            return read(move(source), if (early) { return 21; } else 0);
+        }
         pub fn<int> main() {
-            int[] data = (new([1]));
+            int[] data = [1];
             int& first = data[0];
             int[] result = choose(true, move((data)));
             result[0] += 20;
-            int copy := first;
-            free(result);
-            if (stop(true) != copy) return 1;
-            return add(new(copy));
+            if (stop(true) != result[0] || first != 1) return 1;
+            return add(result[0]);
         }
-    """, obj="heap-transfer")
+    """, obj="value-transfer")
     compare("""
         using std::memory;
-        fn<int> supply() {
-            int x |0..=42| = new(41);
-            int y = std::move(x);
-            y = 42;
+        fn<int[]> supply() {
+            int[] x = [41];
+            int[] y = std::move(x);
+            y[0]++;
             return std::move(y);
         }
-        pub fn<int> main() = supply();
-    """, obj="heap-entry")
+        pub fn<int> main() = supply()[0];
+    """, obj="value-entry")
 
     # Equal values can have different bounds. Grouping preserves a
     # binding, while an arithmetic expression or a plain copy drops it.
@@ -342,7 +341,6 @@ def main():
             Reading item := Reading::new(1);
             item -> Constrained({0, 4, false});
             int value := if (item is std::Constrained) read(item) else 2;
-            item::delete;
             return value;
         }
     """, obj="number-interface")
@@ -413,7 +411,6 @@ def main():
             if (check(null, null) != 0) return 2;
             Box b := Box::new([]);
             int result := check({[], [{41}]}, b);
-            b::delete;
             return result;
         }
     """, obj="guarded-array-fields")
@@ -446,24 +443,29 @@ def main():
         typedef<class> Ticket { pub Ticket(int n ?: exit(7)) : () {} }
         fn<int> main() { Ticket::new(); return 0; }
     """)
-    # Only one path deletes the receiver. The field read still needs its runtime check.
+    # Only one path releases the receiver. The field read still needs its runtime check.
     compare("""
+        using std::memory;
         typedef<class> Item(pub int value);
         fn<int> read(Item item, bool remove) {
             def alias = item;
-            if (remove) item::delete;
+            if (remove) std::move(item);
             return alias.value;
         }
         pub fn<int> main(string[] args) = read(Item::new(42), args::size != 0);
-    """, obj="conditional-delete")
+    """, obj="conditional-release")
 
-    # The next iteration must check a receiver deleted through an alias.
+    # The next iteration must check a receiver after its owner expires.
     compare("""
+        using std::collections;
+        using std::memory;
         typedef<class> Item { pub mt<int> read() = 42; }
-        fn erase(Item alias) { alias::delete; }
         fn<int> main() {
-            def item = Item::new();
-            for (def i <- 0..2) { item.read(); erase(item); }
+            def owner = Item::new();
+            def item := owner;
+            def list := std::OwningList<Item>::new;
+            list.append(std::move(owner));
+            for (def i <- 0..2) { item.read(); list.clear(); }
             return 0;
         }
     """)
@@ -473,8 +475,7 @@ def main():
         typedef<class> Box { pub state<int> Loaded; }
         fn<int> main() {
             def box = Box::new();
-            box -> Loaded(if (true) { box::delete; return 42; } else 0);
-            box::delete;
+            box -> Loaded(if (true) { return 42; } else 0);
             return 1;
         }
     """)
@@ -484,7 +485,6 @@ def main():
             def box = Box::new();
             if (args::size == 0) box -> Loaded(42);
             int result = box::read();
-            box::delete;
             return result;
         }
     """)
@@ -540,7 +540,6 @@ def main():
         fn<int> main() {
             def item = build<Product>();
             int value = item.value;
-            item::delete;
             return value;
         }
     """)

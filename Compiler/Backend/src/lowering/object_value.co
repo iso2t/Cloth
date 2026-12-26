@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: Keyword, Operator, classEqualityMayCall, NodeId, NodeKind, ResolvedType, SymbolKind;
-using class_objects: objectData, objectField;
+using Frontend: Keyword, MemberMove, Operator, classEqualityMayCall, NodeId, NodeKind, ResolvedType, SymbolKind;
+using class_objects: fieldOwner, objectData, objectField;
 using lowered_module: BlockRef;
-using lowering.aggregate_storage: initializeField, readSlot;
-using lowering.array_storage: assignArray;
+using lowering.aggregate_storage: initializeField, readSlot, writeSlot;
+using lowering.aggregate_ownership: MemberAction, members, visitor;
+using lowering.array_place: destination, payloadAddress, refresh;
+using lowering.array_shape: SlotAddress;
+using lowering.array_storage: assignArray, snapshot;
 using lowering.calls: call;
 using lowering.expressions: expression;
-using lowering.function: FunctionLowering;
+using lowering.function: FunctionLowering, ObjectAccess;
+using lowering.invariants: mutated;
 using lowering.nullable_equality: compareOptional;
 using lowering.number_box: equalNumbers;
+using lowering.rectangular: RowWrite, rowAddress, writeRow;
 using lowering.state_value: initializeState;
-using value_types: Scalar, ValueRef;
+using lowering.statements: store;
+using lowering.storage_borrows: unpackBorrow;
+using value_types: Scalar, StoragePlace, ValueRef;
 
 // The list is the authority for deleting a child it owns. The delete
 // runtime call takes the child first, unlike acquire and release.
@@ -98,10 +105,11 @@ pub fn<ValueRef> equalObjects(FunctionLowering f, ValueRef x, ValueRef y, bool l
 pub fn<ValueRef> objectComparison(FunctionLowering f, NodeId a, NodeId b, string op) {
     ValueRef left = expression(f, a);
     return {0, 0} |!f.active()|;
+    def x := f.typeOf(a);
+    if (f.owner.canHoldBox(x.payload())) left = snapshot(f, a, x, left);
     usize before := f.effects;
     ValueRef right = expression(f, b);
     return {0, 0} |!f.active()|;
-    def x := f.typeOf(a);
     def y := f.typeOf(b);
     def program := f.owner.program;
     bool number := program.isNumber(x.payload()) || program.isNumber(y.payload());
@@ -126,18 +134,120 @@ pub fn<ValueRef> objectComparison(FunctionLowering f, NodeId a, NodeId b, string
     return f.module.integerCast(test, f.module.integer(8), false);
 }
 
-pub fn<ValueRef> deleteObject(FunctionLowering f, NodeId site) {
+fn storeFieldOwner(FunctionLowering f, NodeId id, ResolvedType type, ValueRef parent, ValueRef address, ValueRef value) {
     def m := f.module;
-    NodeId source := f.unit.child(site, 0);
-    def type := f.typeOf(source);
-    if (!f.owner.program.isObject(type.payload())) {
-        f.fail(site, "Expected a class handle for deletion");
-        return {0, 0};
+    def slot := fieldOwner(f, id, type, address);
+    m.runtime("object_field", m.scalar(Scalar.Void), [parent, slot, handleOf(f, value, type.nullable())]);
+}
+
+// A member stays addressable after the exchange. A flat array can
+// detach its buffer. Snapshot rows and nested storage so that replacing
+// the member invalidates all the old element references.
+fn<ValueRef> exchangeAggregate(FunctionLowering f, MemberMove move, ResolvedType type, SlotAddress place,
+                                RowWrite? row, ValueRef next) {
+    def m := f.module;
+    def id := move.source;
+    def stored := if (row != null) type.openArray() else type;
+    bool embedded := row == null && type.nullable() && type.payload().array() && !type.payload().dynamicArray()
+        && (place.witness.handle != 0 || f.unit.node(id).kind == NodeKind.IndexExpression);
+    def value := readSlot(f, id, stored, place.operand, embedded);
+    if (type.nullable()) {
+        def empty := m.block("move.empty");
+        def present := m.block("move.present");
+        m.branch(m.extract(value, 0), present, empty);
+        m.position(empty);
+        m.runtime("error", m.scalar(Scalar.Void), [m.errorLabel("cannot move from an empty field or array element")]);
+        m.unreachable();
+        m.position(present);
     }
-    def value := expression(f, source);
+    def payload := type.payload();
+    def prior := f.convertValue(id, if (type.nullable()) m.extract(value, 1) else value, stored.payload(), payload);
+    bool detach := row == null && payload.dynamicArray() && f.owner.flatCell(f.context, id, payload.element());
+    def result := if (detach) prior else snapshot(f, id, payload, prior, true);
+    if (f.containsObjects(type)) {
+        def visit := visitor(f, id, stored, if (embedded) StoragePlace.Embedded else StoragePlace.Slot);
+        members(f, place.operand, visit, MemberAction.Pass);
+    }
+    if (detach) {
+        // Clear expires borrows without freeing the data held by prior.
+        // The replacement must not reuse that capacity.
+        def slot := payloadAddress(f, id, place);
+        def storage := f.owner.slotType(f.context, id, payload);
+        m.arrayCall("clear", [slot]);
+        m.storeBuffer(storage, slot, m.initial(storage));
+    }
+    if (row != null) writeRow(f, id, row, next);
+    else store(f, id, type, place, next);
+    def taken := f.adoptValue(move.site, payload, result);
+    mutated(f, id);
+    return taken;
+}
+
+pub fn<ValueRef> moveMember(FunctionLowering f, MemberMove move) {
+    def id := move.source;
+    def m := f.module;
+    // Capture the receiver and indices once. A replacement expression can
+    // delete the receiver or move the element buffer before the exchange.
+    def dest := destination(f, id, true);
     return {0, 0} |!f.active()|;
+    def type := f.declaredType(id);
+    NodeId? replacement := move.replacement;
+    def next := if (replacement == null) m.initial(f.owner.valueType(f.context, id, type))
+                else f.lowerAs(replacement, type);
+    return {0, 0} |!f.active()|;
+    f.checkReceiverAccess(id);
+    SlotAddress place = dest.place;
+    RowWrite? row = dest.row;
+    if (replacement != null) {
+        if (row != null) {
+            row.place = refresh(f, dest) |dest.path::size != 0|;
+            place.operand = rowAddress(f, row);
+        } else place = refresh(f, dest);
+    }
+    if (f.owner.program.isAggregate(type)) return exchangeAggregate(f, move, type, place, row, next);
+    def address := place.operand;
+    def handle := handleOf(f, readSlot(f, id, type, address), type.nullable());
+    // Class fields have a separate cleanup slot. Aggregate ownership is
+    // keyed by the address of the handle, past any nullable tag.
+    ValueRef owner = address;
+    if (f.classField(id)) owner = fieldOwner(f, id, type, address);
+    else if (type.nullable()) owner = m.field(f.owner.slotType(f.context, id, type), address, 1);
+    m.runtime("object_move_member", m.scalar(Scalar.Void),
+              [owner, handle, handleOf(f, next, type.nullable()), f.objectSlot(move.site, true)]);
+    writeSlot(f, id, type, address, next);
     f.effects++;
-    return m.runtime("object_delete", m.scalar(Scalar.Void), [handleOf(f, value, type.nullable()), m.constant(m.integer(64), 0)]);
+    mutated(f, id);
+    return handle;
+}
+
+// The store has committed the new value. A replaced child's destructor
+// may inspect it, or even invalidate the captured parent.
+pub fn updateFieldOwner(FunctionLowering f, NodeId id, ResolvedType type, ValueRef address, ValueRef value) {
+    id = f.unit.ungroup(id);
+    def m := f.module;
+    if (f.classField(id)) {
+        ObjectAccess? access := f.fieldAccess(id);
+        if (access == null) { f.fail(id, "Expected the captured class field receiver"); return; }
+        f.effects++;
+        storeFieldOwner(f, id, type, access.handle, address, value);
+        return;
+    }
+    return |!f.owner.program.objectBorrows|;
+    def descriptor := f.borrowDescriptor(id);
+    return |descriptor.handle == 0|;
+    def borrow := unpackBorrow(f, descriptor, false);
+    def field := m.block("borrow.object.field");
+    def end := m.block("borrow.stored");
+    m.runtime("object_store_borrow", m.scalar(Scalar.Void), [borrow.owner, borrow.permission, handleOf(f, value, type.nullable())]);
+    // ClothBorrowObjectField and ClothBorrowSelfField carry the field bit.
+    def flag := m.constant(m.integer(8), 4);
+    def marked := m.binary(Operator.OAmpersand, borrow.permission, flag, false);
+    m.branch(m.compare(Operator.OEqual, marked, flag, false), field, end);
+    m.position(field);
+    f.effects++;
+    storeFieldOwner(f, id, type, borrow.owner, address, value);
+    m.jump(end);
+    m.position(end);
 }
 
 // Parent constructors receive the same handle. Initialize the header
@@ -171,6 +281,11 @@ pub fn initializeClass(FunctionLowering f, NodeId declaration) {
         def slot := objectField(f, id, entry.target, f.objectSelf, true);
         if (field.payload().dynamicArray()) assignArray(f, id, slot, field, value);
         else initializeField(f, id, field, slot, value);
+        if (f.active() && n.kind == NodeKind.HeaderField) f.exposeHeader(id, field);
+        if (f.active() && program.isObject(field.payload()))
+            storeFieldOwner(f, id, field, f.objectSelf, slot, value);
+        else if (f.active() && f.containsObjects(field))
+            members(f, slot, visitor(f, id, field), MemberAction.Install, parent = f.objectSelf);
     }
     if (f.active()) initializeState(f, type);
     if (f.active()) f.finishVoid();

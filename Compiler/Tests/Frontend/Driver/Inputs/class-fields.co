@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::memory;
+using class_owner_api: Item, fresh, borrow;
+using std::collections;
+using std::console;
+using namespace std;
+
+typedef<class> Box(pub def<Item> item);
+
+typedef<class> Base {
+    pub def<Item> base = Item::new(10);
+    pub ~Base { println(100 + base.id); }
+}
+
+typedef<class> Parent(pub Item first, pub Item shared) : Base {
+    pub def<Item?> second = fresh(12);
+    pub def<Item> alias = first;
+    pub def<Box> nested = Box::new(Item::new(13));
+    pub ~Parent { println(first.id + shared.id + nested.item.id); }
+}
+
+typedef<class> Node {
+    pub def<OwningList<Node>> children = OwningList<Node>::new;
+}
+
+fn<Parent> makeParent(Item shared) = Parent::new(Item::new(11), shared);
+
+fn tree() {
+    def shared := Item::new(14);
+    if (true) {
+        def parent := makeParent(shared);
+        println(parent.alias.id + 100);
+    }
+    println(shared.id + 100);
+}
+
+fn replace(Item& slot, int id) { slot = Item::new(id); }
+fn throughPointer(Item* slot) { *slot = fresh(23); }
+fn<Item&> forward(Item& slot) = slot;
+
+fn writes(bool choose) {
+    def shared := Item::new(25);
+    def box := Box::new(Item::new(20));
+    box.item = borrow(box.item);
+    println(120);
+    box.item = if (choose) { def local := Item::new(21); local; } else fresh(99);
+    replace(box.item, 22);
+    throughPointer(&box.item);
+    forward(box.item) = Item::new(24);
+    box.item = shared;
+    std::move(box);
+    println(shared.id + 100);
+}
+
+fn release() {
+    def list := OwningList<Item>::new;
+    Item? reused = null;
+    if (true) {
+        def a := Box::new(Item::new(30));
+        def b := Box::new(a.item);
+        std::move(b);
+        list.append(move(a.item, Item::new(33)));
+        def c := Box::new(Item::new(31));
+        std::move(c);
+        reused = Item::new(32);
+    }
+    println(list[0].id + 100);
+    if (reused != null) println(reused.id + 100);
+    def last := Box::new(list.removeAt(0));
+    println(last.item.id + 200);
+}
+
+// A replaced child's destructor can inspect and replace the new child.
+typedef<interface> Readable { pub mt<int> read(); }
+
+typedef<class> Holder {
+    pub def<Readable?> child = null;
+    pub ~Holder { println(200); }
+}
+
+typedef<class> Child(pub int id, Holder? parent) : Readable {
+    pub override mt<int> read() = id;
+    pub ~Child {
+        println(id);
+        Holder? holder := parent;
+        if (holder != null) {
+            Readable? next := holder.child;
+            if (next != null) println(next.read() + 100);
+            holder.child = Child::new(3, null);
+        }
+    }
+}
+
+fn reentrant() {
+    def holder := Holder::new;
+    holder.child = Child::new(1, holder);
+    holder.child = Child::new(2, null);
+    holder.child = null;
+}
+
+fn<int> stale(string mode) {
+    def box := Box::new(Item::new(40));
+    def child := box.item;
+    int* field := &child.id;
+    if (mode == "replace") box.item = Item::new(41);
+    else std::move(box);
+    if (mode == "pointer") return *field;
+    return child.constant();
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) {
+        if (args[0] == "reentrant") {
+            reentrant();
+            return 42;
+        }
+        if (args[0] == "cycle") {
+            def node := Node::new;
+            node.children.append(move(node));
+            return 1;
+        }
+        return stale(args[0]);
+    }
+    tree();
+    writes(true);
+    release();
+    return 42;
+}

@@ -6,7 +6,6 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeKind;
 using parser.cursor: Mark, Parser;
 using token.token: Keyword, Operator, Token, TokenType;
-using util.unicode_identifier: sameName;
 
 fn selections(Parser p) {
     if (p.at(Operator.OMul)) {
@@ -19,7 +18,7 @@ fn selections(Parser p) {
         Token t := p.peek();
         string name := p.identifier(if (seen::size == 0) "an imported declaration name or '*' as the entire selection"
                                     else "an imported declaration name after ','");
-        for (Token earlier <- seen) |sameName(name, earlier.lexeme)| {
+        for (Token earlier <- seen) |p.identifiers.same(name, earlier.lexeme)| {
             p.fail(DiagnosticCode.DuplicateImportSelection, #"Import selection '{name}' is repeated", t.span,
                    "", earlier.span, "First selection here");
             return;

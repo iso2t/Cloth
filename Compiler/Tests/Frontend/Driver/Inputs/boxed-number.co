@@ -50,6 +50,5 @@ pub fn<int> main() {
     Amount amount := Amount::new(0);
     Number alias := forward(amount);
     bool classOK := alias is Amount && alias is Number && !isInt(alias) && !(boxed is Amount);
-    amount::delete;
     return if (classOK) 42 else 15;
 }

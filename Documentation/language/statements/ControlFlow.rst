@@ -570,7 +570,11 @@ computes the same total by adding ``value ?: 0`` on every iteration.
 
 Each iteration binds a writable copy of the element. Reassigning that
 binding leaves the collection entry alone. When the elements are class
-references, the copies refer to the same objects.
+references, the copies refer to the same objects. The snapshot of a
+standard collection does not keep those objects alive. If the loop
+clears the collection, accessing an instance it just destroyed fails
+the lifetime check. See `standard collection ownership
+<../objects/Ownership.rst#standard-collections>`_.
 
 To allow iteration outside the declaring type, give the collection a
 ``pub operator foreach() -> Snapshot<T>``. The operator takes no

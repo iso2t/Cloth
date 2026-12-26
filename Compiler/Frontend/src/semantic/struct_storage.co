@@ -8,7 +8,7 @@ using semantic.instances: checkGenericLimit;
 using semantic.symbol_table: SymbolKind, SymbolTable;
 using semantic.types: baseName, typeSymbol;
 using token.token: Keyword, Operator;
-using util.unicode_identifier: nameBefore, sameName;
+using util.unicode_identifier: nameBefore;
 
 // An argument keeps its declaring symbol through substitution. Two modules
 // can each supply a private Item to the very same Cell<Wrap<Item>> template.
@@ -113,7 +113,7 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table)
         usize? end := node.value.lastIndexOf(Operator.OGreater.spelling);
         string suffix = if (end == null) node.value.removePrefix(base) else node.value.substring(end + 1, node.value::size);
         def names := program.signature(scope).generics;
-        for (def i <- 0..bindings::size) |sameName(names[i], base)| {
+        for (def i <- 0..bindings::size) |table.identifiers.same(names[i], base)| {
             def bound := bindings[i];
             if (bound.suffix.endsWith(Operator.OQuestion.spelling))
                 suffix = suffix.removePrefix(Operator.OQuestion.spelling);
@@ -211,5 +211,4 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table)
 pub fn checkStorage(CheckedProgram program) {
     def graph := StorageGraph::new(program, program.table);
     graph.check();
-    graph::delete;
 }

@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using class_owner_api: Item, borrow, fresh;
+using std::console;
+using std::memory;
+using namespace std;
+
+typedef<struct> Batch {
+    pub Item[1] head, pub Item[] tail, pub string label;
+    pub mt<int> sum(Item[] values) = head[0].id + values[0].id;
+}
+typedef<class> Box {
+    pub def<Item?[]> items = [];
+    pub def<int[]> numbers = [41];
+    pub def<Item[]?> optional = null;
+    pub mt<int> read(Item[] values, int index) = values[index].id;
+}
+
+fn owners() {
+    Item?[] target = [fresh(1), fresh(2), fresh(3)];
+    def child := fresh(4);
+    def view := borrow(child);
+    // Keep the old destination's first child. The first occurrence of
+    // the incoming child is an alias. Only the second owns it.
+    Item?[] source = [target[0], view, move(child)];
+    target = move(source);
+    def box := Box::new;
+    box.items = [fresh(5), fresh(6)];
+    box.items = move(target);
+    box.items[1] = null;
+    view.id += 10;
+    Item?[] result = move(box.items, []);
+    def owner := move(result[2]);
+    println(owner.id + 100);
+    println(result[0]?.id ?: 999);
+}
+
+fn<int> nested() {
+    Batch[] groups = [{[fresh(7)], [fresh(8)], "old"}];
+    Batch batch = {[fresh(9)], [fresh(10)], "new" + " value"};
+    groups[0] = move(batch);
+    println(groups[0].label);
+    Item[] values = [fresh(11)];
+    println(groups[0].sum(move(values)) + 100);
+    Item[]? dest = [fresh(12)];
+    Item[]? empty = null;
+    dest = move(empty);
+    if (dest != null) return 1;
+    Item[][] matrix = [[fresh(13)]];
+    Item[][] next = [[fresh(14)], [fresh(15)]];
+    matrix = move(next);
+    return groups[0].head[0].id + groups[0].tail[0].id + matrix[1][0].id + 8;
+}
+
+fn interrupted(bool stop) {
+    def box := Box::new;
+    Item[] values = [fresh(16), fresh(17)];
+    box.read(move(values), if (stop) { return; } else 0);
+}
+
+fn<Item[]> forward(Item[] items) = move(items);
+
+fn<int> repeated() {
+    def box := Box::new;
+    Item[] target = [fresh(19)];
+    for (int i <- 0..3) {
+        box.optional = [fresh(20 + i)];
+        Item[] next = move(box.optional);
+        if (box.optional != null) return 1;
+        target = forward(move(next));
+    }
+    // A saved element address needs a separate copy of the buffer.
+    // Both handles still visit the same object after the assignment.
+    Item* saved := &target[0];
+    Item[] result = [];
+    result = move(target);
+    def view := borrow(*saved);
+    view.id += 20;
+    return result[0].id;
+}
+
+fn<int> stale() {
+    def box := Box::new;
+    Item[] values = [fresh(18)];
+    def view := borrow(values[0]);
+    box.read(move(values), 0);
+    return view.id;
+}
+
+fn<int> replaced() {
+    int[] target = [41];
+    int* saved := &target[0];
+    int[] source = [42];
+    target = move(source);
+    return *saved;
+}
+
+fn<int> extracted() {
+    def box := Box::new;
+    int* saved := &box.numbers[0];
+    int[] result = move(box.numbers, []);
+    result[0]++;
+    return *saved;
+}
+
+typedef<class> Node { pub def<Node[]> children = []; }
+fn<int> cycle() {
+    def root := Node::new;
+    def view := root;
+    Node[] nodes = [move(root)];
+    view.children = move(nodes);
+    return 1;
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size == 0) {
+        owners();
+        interrupted(true);
+        println(200);
+        return nested();
+    }
+    if (args[0] == "stale") return stale();
+    if (args[0] == "repeated") return repeated();
+    if (args[0] == "replaced") return replaced();
+    if (args[0] == "extracted") return extracted();
+    return cycle();
+}

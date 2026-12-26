@@ -7,7 +7,7 @@ using semantic.checked_program: CheckedProgram, matchingResults, sameSignature;
 using semantic.symbol_table: SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, lookup;
 using token.token: Keyword, TokenSpan;
-using util.unicode_identifier: nameBefore, sameName;
+using util.unicode_identifier: nameBefore;
 
 // The attachment owns the tag and the default expression. Several hosts
 // can share a definition without sharing either of those identities.
@@ -49,8 +49,9 @@ pub fn<NodeId?> initialArgument(SymbolTable table, usize selection) {
 }
 
 pub fn<usize> matchingContract(CheckedProgram program, final usize[] contracts, usize method) {
-    def name := program.table.get(method).name;
-    for (def contract <- contracts) |sameName(program.table.get(contract).name, name),
+    def table := program.table;
+    def name := table.get(method).name;
+    for (def contract <- contracts) |table.identifiers.same(table.get(contract).name, name),
                                       sameSignature(program.signature(method), program.signature(contract))|
         return contract;
     return 0;
@@ -83,8 +84,8 @@ fn checkImplementation(CheckedProgram program, usize method, usize contract) {
     bool matches = matchingResults(info, expected);
     if (prior.kind != SymbolKind.StateMethodContract) {
         matches = false |symbol.visible != prior.visible|;
-        for (def i <- 0..info.parameters::size) |!sameName(info.parameters[i].name, expected.parameters[i].name)|
-            matches = false;
+        for (def i <- 0..info.parameters::size)
+            if (!table.identifiers.same(info.parameters[i].name, expected.parameters[i].name)) matches = false;
     }
     if (!matches) table.fail(DiagnosticCode.InvalidStateContract,
         "State method does not match its shared contract", symbol.span, "", prior.span);
@@ -138,7 +139,7 @@ pub fn<usize[]> collectContracts(CheckedProgram program, usize owner) {
         if (parent != null) {
             for (def inherited <- program.states(parent)) {
                 def prior := table.get(inherited.symbol);
-                if (sameName(prior.name, member.name)) table.fail(DiagnosticCode.InvalidStateDeclaration,
+                if (table.identifiers.same(prior.name, member.name)) table.fail(DiagnosticCode.InvalidStateDeclaration,
                     "State is already supported on this host", member.span, "", prior.span);
             }
         }

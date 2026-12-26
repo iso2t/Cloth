@@ -6,7 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.body_checker: Body, CallSite, DeferredWrite, Local;
 using semantic.bodies: checkConstant;
-using semantic.constant_floats: finite, floatingValue;
+using semantic.constant_floats: finite;
 using semantic.calls: call, memberType;
 using semantic.checked_program: ExpressionInfo, LocalReference, empty, value;
 using semantic.constants: checkFiniteRangeBound;
@@ -18,11 +18,11 @@ using semantic.operators: binary, cast, integer, localHint, numericPeer, subject
 using semantic.statements: conditional;
 using semantic.match_patterns: checkPattern;
 using semantic.states: stateHost, stateTarget, transition;
+using semantic.storage_borrows: origin, readDeferred, recordOrigins;
 using semantic.symbol_table: Symbol, SymbolKind;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, lookup, plain, sameType, typeNamed, valueType;
 using token.token: Keyword, Operator, isShift;
 using token.type_spellings: FLOAT_BOUND, arraySuffix;
-using util.unicode_identifier: sameName;
 
 pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null, final ResolvedType[] expected ?: [],
                                   bool qualifier ?: false) {
@@ -147,6 +147,7 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
             b.unit.nameSpan(id), "", binding.span);
         DeferredWrite[]? writes := binding.deferred;
         if (writes != null) {
+            readDeferred(b, binding.declaration);
             b.unknownEffect();
             b.applyWrites(writes);
             b.forgetMutableMetadata();
@@ -164,7 +165,8 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
     // A parameter name hides an outer declaration even before its
     // value is available. Earlier parameters and locals resolved above.
     if (b.inDefault()) {
-        for (def parameter <- b.program.signature(b.body).parameters) |sameName(parameter.name, n.value)| {
+        for (def parameter <- b.program.signature(b.body).parameters) {
+            continue |!b.table.identifiers.same(parameter.name, n.value)|;
             b.table.fail(DiagnosticCode.InvalidParameterDefault, "A default can only read earlier parameters",
                          b.unit.nameSpan(id), "", b.unit.nameSpan(parameter.node));
             return empty();
@@ -421,7 +423,7 @@ fn<ExpressionInfo> floatingLiteral(Body b, NodeId id, ResolvedType? hint) {
     ResolvedType type = plain(Keyword.KFloat);
     if (hint != null && (hint.payload().floating()
         || b.program.parameterBound(b.context, hint.payload().name) == FLOAT_BOUND)) type = hint.payload();
-    if (type.floating() && !finite(floatingValue(n.value, type.width(0)))) {
+    if (type.floating() && !finite(b.program.floats.parse(n.value, type.width(0)))) {
         if (b.numericArgument != null) b.rejectNumericArgument();
         else b.table.fail(DiagnosticCode.FloatRange, #"Floating-point literal is outside {type.name}", n.span);
     }
@@ -452,21 +454,6 @@ fn<ExpressionInfo> guardedAccess(Body b, NodeId id, ResolvedType? hint) {
     for (def i <- 0..result.results::size) |!result.results[i].nullable()|
         result.results[i].name += Operator.OQuestion.spelling;
     return result;
-}
-
-fn<ExpressionInfo> allocateCell(Body b, NodeId id, ResolvedType? hint) {
-    Node n := b.node(id);
-    if (!b.receivesCell(id)) {
-        b.table.fail(DiagnosticCode.InvalidHeapOwnership,
-            "Initialize a local binding, return the allocation, or pass it directly to a value parameter", n.span);
-        return empty();
-    }
-    def payload := expression(b, b.child(id, 0), hint);
-    return empty(false) |!payload.fallsThrough || b.failed()|;
-    if (payload.first().borrowed()) b.table.fail(DiagnosticCode.PointerLifetime,
-        "This expression does not accept a borrowed pointer", b.part(id, 0).span);
-    b.program.heap.allocate(b.body, id);
-    return value(payload.first());
 }
 
 fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] expected) {
@@ -536,6 +523,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
                 item = expected[i] |i < expected::size, expected[i].name != ""|;
                 types.append(scalar(b, b.child(id, i), item));
                 return empty(false) |b.failed()|;
+                if (types[i].payload().pointer()) recordOrigins(b, id, i, origin(b, b.child(id, i), false));
             }
             {types, 0, false, !b.stopped};
         };
@@ -543,15 +531,6 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
             ResolvedType host := stateHost(b, b.child(id, 0), scalar(b, b.child(id, 0)));
             string target := n.value.substring(3, n.value::size);
             transition(b, id, host, stateTarget(b, host, target), target);
-        };
-        when .NewExpression |n.value == ""| = allocateCell(b, id, hint);
-        when .DeleteExpression = {
-            ResolvedType t := scalar(b, b.child(id, 0)).payload();
-            b.unknownEffect();
-            if (!b.program.isObject(t) && !genericName(b.table, b.context, t.name))
-                b.table.fail(DiagnosticCode.InvalidClassLifecycle, "delete requires a class instance", n.span);
-            b.program.noteObjectEffect(b.body);
-            empty();
         };
         when _ = member(b, id, hint, expected);
     };

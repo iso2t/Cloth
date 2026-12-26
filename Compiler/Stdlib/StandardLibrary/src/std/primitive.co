@@ -1,8 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 namespace std {
-    fn<string> encodeChars(char[] scalars) = intrinsic "string.encode_chars";
-    fn<string> concatParts(string[] parts) = intrinsic "string.concat_parts";
+    fn<string> reserveText(usize capacity) = intrinsic "string.writer.reserve";
+    fn<usize> writeScalar(string target, usize offset, char scalar) = intrinsic "string.writer.scalar";
+    fn<usize> writePart(string target, usize offset, string part) = intrinsic "string.writer.part";
+    fn<string> finishText(string target) = intrinsic "string.writer.finish";
+
+    // Run the same transformation twice. The first pass measures UTF-8 bytes,
+    // the second fills the reservation without exposing a partial string.
+    typedef<struct> TextWriter {
+        string target;
+        usize offset;
+
+        pub fn<self> measure() = {"", 0};
+        pub mt appendChar(char scalar) { offset = writeScalar(target, offset, scalar); }
+        pub mt appendText(string part) { offset = writePart(target, offset, part); }
+        pub mt reserve() {
+            target = reserveText(offset);
+            offset = 0;
+        }
+        pub mt<string> finish() = finishText(target);
+    }
 
     pub typedef<intrinsic "primitive.bool"> Bool {
         pub mt<int> toInt() = if (self) 1 else 0;
@@ -42,7 +60,7 @@ namespace std {
         pub mt<self> substring(usize start, usize end) = intrinsic "string.substring";
         pub mt<char[]> toChars() = intrinsic "string.to_chars";
         pub mt<string[]> split(string separator) = intrinsic "string.split";
-        pub mt<string[]> split(char separator) = split(encodeChars([separator]));
+        pub mt<string[]> split(char separator) = intrinsic "string.split_char";
 
         pub mt<self> replace(string search, string replacement) {
             if (self == search) return replacement;
@@ -51,43 +69,58 @@ namespace std {
             usize width = search::size;
             char first = if (width == 0) '\0' else search.charAt(0);
             string suffix = if (width > 1) search.substring(1, width) else "";
-            char[] inserted := replacement.toChars();
-            char[] output = [];
-            if (inserted::size >= width) output.reserve(count);
-            if (width == 0) output = inserted;
-
-            usize i = 0;
-            while (i < count) {
-                charAt(i)... scalar {
-                    when == first |width != 0, width <= count - i,
-                        width == 1 || substring(i + 1, i + width) == suffix| = { i += width; };
-                    when _ = {
-                        output.append(scalar);
-                        i++;
-                        // An empty search inserts the replacement after every scalar.
-                        continue |width != 0|;
-                    };
+            TextWriter output = TextWriter::measure();
+            for (def pass <- 0..2) {
+                if (pass == 1) output.reserve();
+                if (width == 0) output.appendText(replacement);
+                usize i = 0;
+                while (i < count) {
+                    charAt(i)... scalar {
+                        when == first |width != 0, width <= count - i,
+                            width == 1 || substring(i + 1, i + width) == suffix| = { i += width; };
+                        when _ = {
+                            output.appendChar(scalar);
+                            i++;
+                            // An empty search inserts the replacement after every scalar.
+                            continue |width != 0|;
+                        };
+                    }
+                    output.appendText(replacement);
                 }
-                for (def j <- 0..inserted::size) output.append(inserted[j]);
             }
-            return encodeChars(output);
+            return output.finish();
         }
         pub mt<self> replaceFirst(string search, string replacement) {
+            if (self == search) return replacement;
+            if (search == replacement) return self;
             return indexOf(search)... at {
                 when null = self;
-                when _ = concatParts([
-                    substring(0, at), replacement, substring(at + search::size, self::size)
-                ]);
+                when _ = #"{self.substring(0, at)}{replacement}{self.substring(at + search::size, self::size)}";
             };
         }
 
         mt<self> mapCase(bool upper) {
-            char[] scalars = toChars();
-            for (def i <- 0..scalars::size) {
-                char& scalar = scalars[i];
-                scalar = if (upper) scalar.toUpperCase() else scalar.toLowerCase();
+            usize count := self::size;
+            TextWriter output = TextWriter::measure();
+            usize first = 0;
+            for (def pass <- 0..2) {
+                if (pass == 1) output.reserve();
+                for (def i <- first..count) {
+                    char scalar := charAt(i);
+                    char mapped := if (upper) scalar.toUpperCase() else scalar.toLowerCase();
+                    // Skip the unchanged prefix, then copy it as one UTF-8 slice.
+                    if (i == first) {
+                        if (mapped == scalar) {
+                            first++;
+                            continue;
+                        }
+                        if (first != 0) output.appendText(substring(0, first));
+                    }
+                    output.appendChar(mapped);
+                }
+                if (first == count) return self;
             }
-            return encodeChars(scalars);
+            return output.finish();
         }
 
         pub mt<self> toUpperCase() = mapCase(true);
@@ -111,8 +144,8 @@ namespace std {
         pub mt<self> trimEnd() = trimEdges(false, true);
 
         pub mt<bool> isBlank() {
-            for (char scalar <- toChars()) {
-                if (!scalar.isWhitespace()) return false;
+            for (def i <- 0..self::size) {
+                if (!charAt(i).isWhitespace()) return false;
             }
             return true;
         }

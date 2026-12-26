@@ -60,6 +60,10 @@
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.text" --src "%t.text/client.co" 2> "%t.text/error"
 # RUN: %filecheck "%s" --check-prefix=INDEX-TYPE --input-file "%t.text/error"
 # INDEX-TYPE: [C3136] Error: Invalid compiler binding 'string.char_at': expected parameters (usize) and results (char)
+# RUN: echo 'namespace std { pub fn<string> reserve(usize n) = intrinsic "string.writer.reserve"; }' > "%t.text/std/primitive.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.text" --src "%t.text/client.co" 2> "%t.text/error"
+# RUN: %filecheck "%s" --check-prefix=PRIVATE-WRITER --input-file "%t.text/error"
+# PRIVATE-WRITER: [C3136] Error: Invalid compiler binding 'string.writer.reserve': requires a private function
 
 # RUN: mkdir -p "%t/regular" "%t/library/std"
 # RUN: cat %stdlib/std/numeric.co > "%t/library/std/numeric.co"
@@ -149,6 +153,16 @@
 # RUN: %filecheck "%s" --check-prefix=CALL-ACCESS --input-file "%t.err"
 # CALL-ACCESS: [C3089] Error: 'acquire' is private
 
+# The forwarding operation belongs to collection implementations only.
+# RUN: echo "using std::collections; fn<int> use(int n) = std::forward(n);" > "%t/user.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=HIDDEN --input-file "%t.err"
+# HIDDEN: [C3102] Error: Unknown imported name 'forward'
+# RUN: echo 'namespace std { pub fn<T> forward<T>(T value) = intrinsic "collections.forward"; }' > "%t/library/std/collections.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=FORWARD --input-file "%t.err"
+# FORWARD: [C3136] Error: Invalid compiler binding 'collections.forward': requires a private function
+
 # RUN: echo "using std::collections; using namespace std;" > "%t/user.co"
 # RUN: echo 'namespace std { pub final typedef<class> OwningList<T: Object> { pub mt acquire(Object v) = intrinsic "collections.ownership.acquire"; } }' > "%t/library/std/collections.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
@@ -182,6 +196,21 @@
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=PATH-ENTRIES --input-file "%t.err"
 # PATH-ENTRIES: [C3136] Error: Invalid compiler binding 'io.path.read_directory': expected parameters (string) and results (string[]?)
+
+# RUN: echo 'namespace std { pub fn<bool> open(string path) = intrinsic "io.directory.open"; }' > "%t/library/std/paths.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=SEARCH-OWNER --input-file "%t.err"
+# SEARCH-OWNER: [C3136] Error: Invalid compiler binding 'io.directory.open': requires the registered declaration in std/paths.co on class 'DirectorySearch' within namespace std
+
+# RUN: echo 'namespace std { final typedef<class> DirectorySearch { pub mt<string[]> read() = intrinsic "io.directory.read"; } }' > "%t/library/std/paths.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=SEARCH-READ --input-file "%t.err"
+# SEARCH-READ: [C3136] Error: Invalid compiler binding 'io.directory.read': expected parameters () and results (string[]?)
+
+# RUN: echo "using std::paths: DirectorySearch;" > "%t/user.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=SEARCH-PRIVATE --input-file "%t.err"
+# SEARCH-PRIVATE: [C3103] Error: 'DirectorySearch' is private
 
 # RUN: echo "using std::files;" > "%t/user.co"
 # RUN: echo 'namespace std { pub typedef<enum> FileError { NotFound; }' > "%t/library/std/files.co"

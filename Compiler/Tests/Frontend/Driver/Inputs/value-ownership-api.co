@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub fn<int> finish(int value) {
+    value += 1;
+    return value;
+}
+
+pub fn<int> observe(final int& earlier, int value, int step ?: if (earlier == value) 1 else 0) {
+    value += step;
+    return earlier + value;
+}
+
+pub fn<int> fresh(int value ?: 42) = value;
+pub fn<int&> forward(int& value) = value;
+pub fn set(int& value, int next) { value = next; }

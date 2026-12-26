@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{build} = %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/collection-owners.co"
+# RUN: %if target-32 %{ %{build} --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %{build} --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %{build} --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+
+# A destructor prints its ID. No item can die before the list reports its size.
+# RUN: %expect_exit --empty-stderr --stdout-line 303 --stdout-line 3 --stdout-line 103 \
+# RUN:   --stdout-line 104 --stdout-line 4 --stdout-line 200 --stdout-line 2 --stdout-line 31 --stdout-line 1 42 "%t.exe"
+# RUN: %expect_exit --empty-stderr --stdout-line 106 --stdout-line 6 --stdout-line 107 --stdout-line 7 \
+# RUN:   --stdout-line 8 --stdout-line 9 --stdout-line 115 --stdout-line 10 --stdout-line 5 42 "%t.exe" replacement
+# RUN: %expect_exit --empty-stderr --stdout-line 111 --stdout-line 112 --stdout-line 200 --stdout-line 12 --stdout-line 11 \
+# RUN:   --stdout-line 113 --stdout-line 114 --stdout-line 300 --stdout-line 14 --stdout-line 13 42 "%t.exe" views
+# RUN: %expect_exit --empty-stderr --stdout-line 116 --stdout-line 115 --stdout-line 117 --stdout-line 17 --stdout-line 118 \
+# RUN:   --stdout-line 18 --stdout-line 131 --stdout-line 140 --stdout-line 21 --stdout-line 20 --stdout-line 200 \
+# RUN:   --stdout-line 19 --stdout-line 16 --stdout-line 15 42 "%t.exe" ends
+# A rejected set member and an unused replacement key die during the call.
+# Replacing the value in the last map must release 29 even though its key aliases it.
+# RUN: %expect_exit --empty-stderr --stdout-line 23 --stdout-line 122 --stdout-line 22 --stdout-line 26 --stdout-line 27 \
+# RUN:   --stdout-line 153 --stdout-line 28 --stdout-line 25 --stdout-line 124 --stdout-line 129 --stdout-line 29 \
+# RUN:   --stdout-line 200 --stdout-line 24 42 "%t.exe" keys
+# RUN: %expect_exit --stdout-line 30 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" stale
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: aggregate members cannot form an ownership cycle" 1 "%t.exe" cycle

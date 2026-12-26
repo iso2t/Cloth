@@ -7,7 +7,7 @@ using semantic.checked_program: CheckedProgram, DeclarationInfo, matchingResults
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, genericParameter;
 using token.token: Keyword;
-using util.unicode_identifier: canonicalName, nameBefore, sameName;
+using util.unicode_identifier: nameBefore;
 
 fn<DeclarationInfo> methodSignature(CheckedProgram program, ResolvedType type, usize method) {
     usize owner := program.table.get(method).owner;
@@ -192,7 +192,7 @@ fn checkRedeclaration(CheckedProgram program, ResolvedType type, final usize[] c
         for (def j <- 0..contract.parameters::size) {
             def a := contract.parameters[j];
             def b := other.parameters[j];
-            if (a.optional || b.optional || !sameName(a.name, b.name))
+            if (a.optional || b.optional || !table.identifiers.same(a.name, b.name))
                 conflict(table, DiagnosticCode.IncompatibleInterfaceRequirement,
                          #"Redeclare '{method.name}' to select its argument labels and defaults",
                          type.symbol, contracts[0], contracts[i]);
@@ -228,7 +228,7 @@ fn<bool> sameGuarantees(CheckedProgram program, usize first, usize other) {
                 for (def k <- 0..one.parameters::size) {
                     def p := one.parameters[k];
                     def q := two.parameters[k];
-                    return false |p.optional || q.optional || !sameName(p.name, q.name)|;
+                    return false |p.optional || q.optional || !table.identifiers.same(p.name, q.name)|;
                 }
                 remaining.removeAt(j);
                 matched = true;
@@ -335,7 +335,7 @@ fn checkClassMethod(CheckedProgram program, ResolvedType receiver, usize id, fin
         table.fail(DiagnosticCode.InvalidVirtualMethod, "A virtual method requires pub", method.span);
     return |!replaces|;
     // A class can also override a matching interface requirement.
-    for (def group <- groups) |sameName(group.name, method.name), sameSignature(group.signature, actual)|
+    for (def group <- groups) |table.identifiers.same(group.name, method.name), sameSignature(group.signature, actual)|
         return;
     table.fail(if (program.generic(id)) DiagnosticCode.InvalidVirtualMethod else DiagnosticCode.InvalidInterfaceOverride,
                #"No matching virtual method or interface requirement for '{method.name}'",
@@ -356,7 +356,7 @@ pub fn checkParents(CheckedProgram program, usize type) {
             def method := table.get(id);
             continue |method.kind != SymbolKind.Method || !method.visible|;
             def info := methodSignature(program, receiver, id);
-            string name := canonicalName(method.name);
+            string name := table.identifiers.key(method.name);
             usize i = 0;
             while (i < groups::size && nameBefore(groups[i].name, name)) i++;
             while (i < groups::size && groups[i].name == name && !sameSignature(groups[i].signature, info)) i++;

@@ -6,7 +6,7 @@ using token.token: Keyword, Operator, TokenSpan, isEquality, isLogical, isOrderi
 using semantic.bodies: checkEnumSource;
 using semantic.body_checker: Body;
 using semantic.checked_program: CheckedProgram, LocalReference;
-using semantic.constant_floats: finite, floatingValue, floatOperation, negated, truncated;
+using semantic.constant_floats: finite, negated;
 using semantic.constant_integers: arithmetic, compareIntegers, limit, wrap;
 using semantic.constant_providers: enumCase, providerValue, representedType;
 using semantic.constant_values: ConstantScalar, ConstantValue, asFloat, booleanValue, compare, rangeMatch, realValue, scalarValue, textValue;
@@ -47,9 +47,9 @@ pub fn checkFiniteRangeBound(Body b, NodeId id, DiagnosticCode code) {
         b.table.fail(code, "A floating range requires finite values", operandSpan(b.unit, id));
 }
 
-pub fn<ConstantValue> converted(ConstantValue value, ResolvedType target) {
+pub fn<ConstantValue> converted(CheckedProgram program, ConstantValue value, ResolvedType target) {
     if (target.name == Keyword.KBoolean) return booleanValue(value.truth());
-    if (target.floating()) return realValue(asFloat(value.lower, target.width(0)));
+    if (target.floating()) return realValue(asFloat(program.floats, value.lower, target.width(0)));
     return value;
 }
 
@@ -89,13 +89,13 @@ fn<ConstantValue?> conversion(CheckedProgram program, usize body, NodeId id, Res
     def source := program.expression(body, base).first();
     ConstantValue? operand := evaluateConstant(program, body, base, required, false, flow, testing, inputs);
     return operand |operand == null || sameType(source, type)|;
-    return converted(operand, type) |type.name == Keyword.KBoolean || type.floating()|;
+    return converted(program, operand, type) |type.name == Keyword.KBoolean || type.floating()|;
     return null |!type.integer()|;
     usize width := type.width(program.sizeBits);
     return null |width == 0|;
     bool sign := !type.unsignedInteger();
     if (source.floating()) {
-        string? digits := truncated(operand.lower.real, width, sign);
+        string? digits := program.floats.truncated(operand.lower.real, width, sign);
         return textValue(digits) |digits != null, wrap(digits, width, sign) == digits|;
         if (required) program.table.fail(DiagnosticCode.InvalidCast, "Constant conversion is outside the destination type", operandSpan(unit, id));
         return null;
@@ -173,12 +173,12 @@ fn<ConstantValue?> binary(CheckedProgram program, usize body, NodeId id, Resolve
     return null |y == null|;
     if (isLogical(op)) return booleanValue(y.truth());
     if (program.isRange(left) || program.isRange(right))
-        return booleanValue(rangeMatch(x, y, left, right) != (op == Operator.ONotEqual));
+        return booleanValue(rangeMatch(program.floats, x, y, left, right) != (op == Operator.ONotEqual));
     if (op == Operator.OPlus && type.name == Keyword.KString) return textValue(x.lower.text + y.lower.text);
     if (isEquality(op) || isOrdering(op)) {
         if (left.name == Keyword.KBoolean || right.name == Keyword.KBoolean)
             return booleanValue((x.truth() == y.truth()) == (op == Operator.OEqual));
-        return booleanValue(compare(op, x.lower, y.lower, left.numericOperationType(right)));
+        return booleanValue(compare(program.floats, op, x.lower, y.lower, left.numericOperationType(right)));
     }
     return numericOperation(program, body, id, type, op, x, y, required);
 }
@@ -187,7 +187,9 @@ pub fn<ConstantValue?> numericOperation(CheckedProgram program, usize body, Node
                                         string op, ConstantValue x, ConstantValue y, bool required) {
     if (type.floating()) {
         usize width := type.width(0);
-        return realValue(floatOperation(op, asFloat(x.lower, width), asFloat(y.lower, width), width));
+        def left := asFloat(program.floats, x.lower, width);
+        def right := asFloat(program.floats, y.lower, width);
+        return realValue(program.floats.operation(op, left, right, width));
     }
     return null |!type.integer()|;
     return integerOperation(program, body, id, type, op, x.lower.text, y.lower.text, required);
@@ -205,7 +207,7 @@ fn<ConstantValue?> rangeValue(CheckedProgram program, usize body, NodeId id, Res
         def bound := unit.child(id, i);
         ConstantValue? value := evaluateConstant(program, body, bound, required, inputs = inputs);
         return null |value == null|;
-        def number := converted(value, endpoint).lower;
+        def number := converted(program, value, endpoint).lower;
         if (endpoint.floating() && !finite(number.real)) {
             def code := if (membership && knownBound(unit, bound) && n.kind == NodeKind.BinaryExpression)
                         DiagnosticCode.InvalidRangeMembership else DiagnosticCode.InvalidRangeValue;
@@ -248,7 +250,7 @@ fn<ConstantValue?> fieldValue(CheckedProgram program, usize body, NodeId id, usi
     ConstantValue? value := evaluateConstant(program, source, site, required);
     program.leavePayload();
     return null |value == null|;
-    return converted(value, program.signature(field).value);
+    return converted(program, value, program.signature(field).value);
 }
 
 fn<ConstantValue?> enumIndex(CheckedProgram program, usize body, NodeId id, bool required) {
@@ -288,7 +290,7 @@ fn<ConstantValue?> selectedArm(CheckedProgram program, usize body, NodeId id, Re
     return null |selected.kind == NodeKind.Block, selected.childCount != 1|;
     ConstantValue? arm := evaluateConstant(program, body, unit.child(id, i), required, inputs = inputs);
     return null |arm == null|;
-    return converted(arm, type);
+    return converted(program, arm, type);
 }
 
 fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool required, bool membership,
@@ -317,7 +319,7 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
     } else if (program.callTarget(body, id) != null) return null;
     return null |type.nullable() || program.projection(body, id) != 0|;
     return k... {
-        when .FloatLiteral = realValue(floatingValue(n.value, type.width(0)));
+        when .FloatLiteral = realValue(program.floats.parse(n.value, type.width(0)));
         when .ComparisonSubject = {
             LocalReference? source := program.local(body, id);
             return null |source == null|;

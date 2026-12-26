@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::memory;
+
 namespace std {
     pub typedef<struct> Path {
         pub string spelling;
@@ -27,12 +29,26 @@ namespace std {
                 string name := names[i];
                 if (name == |(".", "..")) names.removeAt(i);
             }
-            return names;
+            return std::move(names);
         }
     }
 
     pub fn<Path> pathOf(string spelling) = { spelling };
 
     fn<int> directoryStatus(string spelling) = intrinsic "io.path.directory_status";
-    fn<string[]?> readDirectory(string spelling) = intrinsic "io.path.read_directory";
+
+    final typedef<class> DirectorySearch {
+        pub mt<bool> open(string spelling) = intrinsic "io.directory.open";
+        pub mt<string[]?> read() = intrinsic "io.directory.read";
+        pub mt<bool> close() = intrinsic "io.directory.close";
+    }
+
+    fn<string[]?> readDirectory(string spelling) {
+        def search := DirectorySearch::new;
+        if (!search.open(spelling)) return null;
+        string[]? names = search.read();
+        // Scope exit closes a failed search. Report close errors on success.
+        if (names == null || !search.close()) return null;
+        return std::move(names);
+    }
 }

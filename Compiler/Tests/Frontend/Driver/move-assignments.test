@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{build} = %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/move-assignments.co"
+# RUN: %if target-32 %{ %{build} --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %{build} --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %{build} --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+
+# Old children drop in reverse order, except for 1 which survives in
+# the replacement. Visitors still mutate the moved child. An interrupted
+# method call drops the first argument's children before the next statement.
+# RUN: %expect_exit --empty-stderr --stdout-line 3 --stdout-line 2 --stdout-line 6 --stdout-line 5 \
+# RUN:   --stdout-line 114 --stdout-line 1 --stdout-line 14 --stdout-line 1 \
+# RUN:   --stdout-line 17 --stdout-line 16 --stdout-line 200 \
+# RUN:   --stdout-line 8 --stdout-line 7 --stdout-line "new value" --stdout-line 11 --stdout-line 120 \
+# RUN:   --stdout-line 12 --stdout-line 13 --stdout-line 15 --stdout-line 14 --stdout-line 10 --stdout-line 9 42 "%t.exe"
+# Repeat a nullable field extraction and an assignment from a function
+# result. The last owner must follow the copy made for a saved address.
+# RUN: %expect_exit --empty-stderr --stdout-line 19 --stdout-line 20 --stdout-line 21 --stdout-line 42 42 "%t.exe" repeated
+
+# Class visitors expire on destruction. Element addresses expire on
+# replacement even if another descriptor still owns the same buffer.
+# RUN: %expect_exit --stdout-line 18 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" stale
+# DEFINE: %{invalid} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.exe"
+# RUN: %{invalid} replaced
+# RUN: %{invalid} extracted
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: aggregate members cannot form an ownership cycle" 1 "%t.exe" cycle

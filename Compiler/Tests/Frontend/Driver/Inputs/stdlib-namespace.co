@@ -19,18 +19,15 @@ pub fn<int> main() {
     std::Path path := manifest();
     std::File file := std::File::new(path);
     if (file.close() != std::FileError.NotOpen) return 1;
-    file::delete;
 
     def values = std::List<int>::new;
     values.append(magnitude(-3));
     int n = values[0];
-    values::delete;
     if (std::parse<int>("3") != n || std::md5(std::encodeUtf8("abc"))[0] != 0x90) return 2;
 
-    int source = new(n);
-    int owner = std::move(source);
-    int saved := owner;
-    std::free(owner);
+    int[] source = [n];
+    int[] owner = std::move(source);
+    int saved := owner[0];
     if (saved != 3 || std::TAU != 2.0 * std::PI || std::sqrt(9.0) != 3.0) return 3;
     int bounded |1..=5| = 3;
     if (!(bounded is std::Constrained) || saved is std::Constrained) return 4;

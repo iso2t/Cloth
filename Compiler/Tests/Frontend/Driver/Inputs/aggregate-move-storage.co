@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::console;
+using std::memory;
+using namespace std;
+
+typedef<class> Item(pub int id);
+typedef<struct> Batch { pub Item[] items; }
+
+fn<T> forward<T>(T value) {
+    checkpoint("1");
+    return move(value);
+}
+
+fn<int> consume(Item[] items) {
+    checkpoint("1");
+    return items[0].id;
+}
+
+fn<int> read(Batch batch) {
+    checkpoint("1");
+    return batch.items[0].id;
+}
+
+pub fn<int> main() {
+    for (int i <- 0..3) {
+        Item[] items = [Item::new(42)];
+        def local := move(items);
+        def returned := forward(move(local));
+        if (consume(move(returned)) != 42) return 1;
+        checkpoint("0");
+        Batch batch = {[Item::new(42)]};
+        def next := forward(move(batch));
+        if (read(move(next)) != 42) return 2;
+        checkpoint("0");
+    }
+    // A saved element address still needs the original storage.
+    int[] values = [41];
+    int* saved := &values[0];
+    int[] moved = move(values);
+    moved[0]++;
+    checkpoint("2");
+    if (*saved != 41) return 3;
+    return moved[0];
+}

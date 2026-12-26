@@ -7,6 +7,7 @@
 #include <cloth/abi.h>
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -32,8 +33,8 @@ bool clothFloatFinite (const void *value, uint32_t width);
 bool clothFloatTruncate (void *out, uint32_t width, bool isSigned, const void *value, uint32_t sourceWidth);
 bool clothFloatIntegerPower (void *out, const void *base, const void *exponent, uint32_t width);
 
-// The caller owns digits. Order is the base-ten exponent of the first
-// digit. A zero conversion selects the shortest round-tripping decimal.
+// Order is the base-ten exponent of the first digit. A zero conversion
+// selects the shortest round-tripping decimal.
 typedef struct {
 	char   *digits;
 	int64_t order;
@@ -41,6 +42,15 @@ typedef struct {
 	bool    negative, special;
 } ClothFloatDigits;
 
+// The writer borrows the digits during write(). For a large exact
+// integer, reserve() supplies space in the writer's own final result.
+typedef struct {
+	void (*write)(void *context, ClothFloatDigits value);
+	char *(*reserve)(void *context, size_t capacity);
+} ClothFloatWriter;
+void clothFloatWriteDecimal (const void *value, uint32_t width, char conversion, int precision, ClothFloatWriter writer, void *context);
+
+// This form returns owned digits. The caller releases them with free().
 ClothFloatDigits clothFloatDecimal (const void *value, uint32_t width, char conversion, int precision);
 
 #ifdef __cplusplus

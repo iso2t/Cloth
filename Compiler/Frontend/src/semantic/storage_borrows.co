@@ -4,15 +4,15 @@
 // physical storage, including its nullable tag even on a narrowed read.
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
-using semantic.body_checker: Body, BorrowBinding, Origin;
+using semantic.body_checker: Body, BorrowBinding, BorrowEffect, Origin;
 using semantic.checked_program: CallTarget, LocalReference;
 using semantic.symbol_table: SymbolKind;
-using semantic.types: ResolvedType, sameType;
+using semantic.types: ResolvedType, sameType, valueType;
 using token.token: Keyword, Operator;
 
-pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
+pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true, bool innerBuffer ?: false) {
     def n := b.node(id);
-    if (n.kind == NodeKind.GroupExpression) return storage(b, b.child(id, 0), record, write);
+    if (n.kind == NodeKind.GroupExpression) return storage(b, b.child(id, 0), record, write, innerBuffer);
     if (n.kind == NodeKind.NameExpression) {
         if (n.value == Keyword.KSelf && b.program.isStruct(b.program.expression(b.body, id).first())) {
             if (record) {
@@ -27,6 +27,7 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
             return false, false |binding.deferred != null|;
             if (record) {
                 b.program.noteAddress(b.body, id, b.inDefault());
+                b.program.objectBorrows = true |!binding.immutable, b.program.isObject(binding.type.payload())|;
                 if (write && !binding.immutable) {
                     for (def local <- b.constrained) |binding.declaration.index == local|
                         b.program.constraintBorrows = true;
@@ -59,9 +60,14 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
         def base := b.child(id, 0);
         def type := b.program.expression(b.body, base).first();
         return false, false |n.kind == NodeKind.IndexExpression, !type.array()|;
-        b.program.arrayBorrows = true |record, type.dynamicArray()|;
+        b.program.objectBorrows = true |record, b.program.isObject(b.program.expression(b.body, id).first().payload())|;
+        // Only the innermost generation fits in the descriptor. Enclosing
+        // buffers use the same owner chain as a struct method receiver.
+        bool buffer := n.kind == NodeKind.IndexExpression && type.dynamicArray();
+        b.program.arrayBorrows = true |record, buffer|;
+        b.program.objectBorrows = true |record, buffer, innerBuffer|;
         return true, true |b.program.isObject(type)|;
-        return storage(b, base, record, write);
+        return storage(b, base, record, write, innerBuffer || buffer);
     }
     CallTarget? call := b.program.callTarget(b.body, id);
     if (call != null) {
@@ -109,22 +115,70 @@ pub fn requireReference(Body b, NodeId id, ResolvedType expected, bool immutable
     b.table.fail(DiagnosticCode.InvalidStorageReference, #"{what} of exactly {expected.spelling()}", b.node(id).span);
 }
 
-// Keep the lifetime of the pointed-to slot separate from that of the
-// pointer variable. Forwarding a borrow through another local, *p or a
-// reference result does not give it a longer lifetime.
-fn<Origin> pointee(Body b, Origin slot) {
-    return slot |slot.depth == 0|;
-    for (def item <- b.borrows) |item.declaration == slot.root, !item.alias| return item.target;
-    return slot;
+// Null has no target. Keep all other alternatives. A read must respect
+// the shortest lifetime, but a write must be safe for every destination.
+fn<Origin[]> merge(Origin[] left, final Origin[] right) {
+    for (def item <- right) {
+        bool known = false;
+        for (def prior <- left) |prior == item| {
+            known = true;
+            break;
+        }
+        if (!known) left.append(item);
+    }
+    return left;
 }
 
-fn<Origin> common(Origin left, Origin right) {
-    return right |left.root == 0, left.caller == 0, left.depth == 0|;
-    return left |right.root == 0, right.caller == 0, right.depth == 0|;
-    return left |left.depth > right.depth|;
-    return right |right.depth > left.depth|;
-    return {1, 0, 0} |left.caller != right.caller|;
-    return {left.depth, if (left.root == right.root) left.root else 0, left.caller};
+// A caller's chain keeps the same symbolic source. For a local pointer
+// slot, follow the contents it has at the point of the dereference.
+fn<Origin[]> pointee(Body b, final Origin[] slots) {
+    Origin[] result = [];
+    for (def slot <- slots) {
+        if (b.captureBorrows && (slot.reads != 0 || slot.depth != 0)) {
+            result = merge(result, [{slot.depth, slot.root, 0, slot.reads + 1}]);
+            continue;
+        }
+        bool found = false;
+        if (slot.depth != 0) {
+            for (def binding <- b.borrows) |binding.declaration == slot.root, !binding.alias| {
+                result = merge(result, binding.targets);
+                found = true;
+                break;
+            }
+        }
+        if (!found) result = merge(result, [slot]);
+    }
+    return result;
+}
+
+fn<usize> layers(ResolvedType type) {
+    usize count = if (type.reference()) 1 else 0;
+    ResolvedType t = valueType(type).payload();
+    while (t.pointer()) {
+        count++;
+        t = t.pointed().payload();
+    }
+    return count;
+}
+
+// The argument captures the outer address in written order. A function
+// returning *pp reads the inner slot after all arguments have run.
+pub fn<Origin[]> callResult(Body b, Origin[] argument, ResolvedType parameter, ResolvedType result) {
+    usize depth = layers(parameter);
+    usize remaining := layers(result);
+    while (depth > remaining) {
+        argument = pointee(b, argument);
+        depth--;
+    }
+    return argument;
+}
+
+// A short-circuit expression may skip the right operand's assignments.
+pub fn optionalWrites(Body b, final BorrowBinding[] before, bool falls) {
+    for (def i <- 0..before::size) {
+        def old := before[i].targets;
+        b.borrows[i].targets = if (falls) merge(old, b.borrows[i].targets) else old;
+    }
 }
 
 // Preserve arm-local declarations for the later result check. Only
@@ -132,71 +186,121 @@ fn<Origin> common(Origin left, Origin right) {
 pub fn<BorrowBinding[]> finishArm(Body b, final BorrowBinding[] before, BorrowBinding[]? previous, bool falls) {
     BorrowBinding[] merged = if (previous == null) before else previous;
     for (def i <- 0..before::size) {
-        def target := b.borrows[i].target;
-        if (falls) merged[i].target = if (previous == null) target else common(merged[i].target, target);
-        b.borrows[i].target = before[i].target;
+        def targets := b.borrows[i].targets;
+        if (falls) merged[i].targets = if (previous == null) targets else merge(merged[i].targets, targets);
+        b.borrows[i].targets = before[i].targets;
     }
     return merged;
 }
 
-pub fn<Origin> origin(Body b, NodeId id, bool address) {
+// Save each result while its expression's bindings are still current.
+// Later branches or later entries of a result list may redirect them.
+pub fn recordOrigins(Body b, NodeId site, usize index, final Origin[] targets) {
+    for (def i <- 0..b.returnedBorrows::size) {
+        def prior := b.returnedBorrows[i];
+        if (prior.site.index == site.index && prior.index == index) {
+            b.returnedBorrows[i].targets = merge(prior.targets, targets);
+            return;
+        }
+    }
+    b.returnedBorrows.append({site, index, targets});
+}
+
+pub fn<Origin[]> origin(Body b, NodeId id, bool address, usize index ?: 0) {
     def n := b.node(id);
     return n.kind... {
-        when .NullLiteral = {0, 0, 0};
-        when |(.GroupExpression, .ExpressionStatement, .NamedArgument) = origin(b, b.child(id, 0), address);
-        when .Block |n.childCount != 0| = origin(b, b.child(id, n.childCount - 1), address);
-        when |(.IfExpression, .IfStatement, .MatchExpression) = {
-            Origin result = {0, 0, 0};
-            for (def i <- 0..n.childCount) |n.isArm(i)| {
-                def arm := b.child(id, i);
-                if (b.program.expression(b.body, arm).fallsThrough)
-                    result = common(result, origin(b, arm, address));
-            }
-            result;
-        };
+        when .NullLiteral = [];
+        when |(.GroupExpression, .ExpressionStatement, .NamedArgument) = origin(b, b.child(id, 0), address, index);
         when .UnaryExpression |n.value == Operator.OAmpersand| = origin(b, b.child(id, 0), true);
         when .UnaryExpression |n.value == Operator.OMul| = {
-            def slot := origin(b, b.child(id, 0), false);
-            return slot |address|;
-            pointee(b, slot);
+            def slots := origin(b, b.child(id, 0), false);
+            return slots |address|;
+            pointee(b, slots);
         };
         when |(.IndexExpression, .MemberExpression) = origin(b, b.child(id, 0), true);
         when .NameExpression = {
             LocalReference? local := b.program.local(b.body, id);
-            return {1, 0, 0} |local == null|;
+            return [{1, 0, 0, 0}] |local == null|;
             usize root := local.declaration.index;
             for (def item <- b.borrows) |item.declaration == root| {
-                if (item.alias) return if (address) item.target else pointee(b, item.target);
-                return item.target |!address|;
+                if (item.alias) return if (address) item.targets else pointee(b, item.targets);
+                if (!address && !b.captureBorrows) return item.targets;
+                break;
             }
-            for (def binding <- b.locals) |binding.declaration.index == root| return {binding.depth, root, 0};
-            {1, root, 0};
+            // The release seed mischecks the nested field when the bridge
+            // translates it as a loop guard. Check it in the body instead.
+            // Don't ask me why this cant be a guard. I have no idea.
+            // Without the guard, checks pass, with it, everything fails.
+            // iso2t - 12/23/26
+            for (def binding <- b.locals) {
+                usize declaration := binding.declaration.index;
+                if (declaration == root) {
+                    usize reads := if (!address && b.captureBorrows && binding.type.payload().pointer()) 1 else 0;
+                    return [{binding.depth, root, 0, reads}];
+                }
+            }
+            [{1, root, 0, 0}];
         };
         when _ = {
-            for (def result <- b.returnedBorrows) |result.site.index == id.index| return result.target;
-            {1, 0, 0};
+            for (def result <- b.returnedBorrows) |result.site.index == id.index, result.index == index| return result.targets;
+            [{b.locals::size + 1, 0, 0, 0}];
         };
     };
 }
 
-pub fn bindAddress(Body b, NodeId id, NodeId source, bool alias) {
-    def target := origin(b, source, alias);
-    b.borrows.append({id.index, alias, target});
+pub fn bindAddress(Body b, NodeId id, NodeId source, bool alias, usize index ?: 0) {
+    def targets := origin(b, source, alias, index);
+    if (b.captureBorrows && !alias) {
+        b.borrows.append({id.index, false, []});
+        b.borrowEffects.append({source, [{b.bindingDepth(), id.index, 0, 0}], targets, false});
+    } else b.borrows.append({id.index, alias, targets});
 }
 
-pub fn checkAddressWrite(Body b, NodeId destination, NodeId source) {
-    def slot := origin(b, destination, true);
-    def target := origin(b, source, false);
-    if (target.depth > slot.depth || (slot.depth == 0 && target.caller != 0 && slot.caller != target.caller)) {
-        b.table.fail(DiagnosticCode.PointerLifetime, "The pointer target may not live long enough for this storage",
-                     b.node(source).span);
+pub fn checkAddressWrite(Body b, final Origin[] slots, NodeId source, final Origin[] targets) {
+    if (b.captureBorrows) {
+        // A captured pointer cannot point into a scope shorter than
+        // its own. Reject a definite escape even in an unused block.
+        for (def slot <- slots) {
+            for (def target <- targets) |target.reads == 0 && target.depth > slot.depth| {
+                invalidWrite(b, source);
+                return;
+            }
+        }
+        b.borrowEffects.append({source, slots, targets, false});
         return;
     }
-    for (def i <- 0..b.borrows::size) {
-        def item := b.borrows[i];
-        if (!item.alias && item.declaration == slot.root)
-            b.borrows[i].target = if (b.loops == 0) target else common(item.target, target);
+    writeTargets(b, slots, source, targets, slots::size == 1);
+}
+
+fn invalidWrite(Body b, NodeId source) {
+    b.table.fail(DiagnosticCode.PointerLifetime, "The pointer target may not live long enough for this storage",
+                 b.node(source).span);
+}
+
+fn<bool> writeTargets(Body b, final Origin[] slots, NodeId source, final Origin[] targets, bool definite) {
+    for (def slot <- slots) {
+        for (def target <- targets) {
+            if (slot.root == 0 || target.depth > slot.depth || (slot.depth == 0 && slot.caller != target.caller)) {
+                invalidWrite(b, source);
+                return false;
+            }
+        }
     }
+    // An indirect assignment changes only the selected slot. Every
+    // other possible destination may still contain its previous address.
+    bool changed = false;
+    for (def slot <- slots) |slot.depth != 0| {
+        for (def i <- 0..b.borrows::size) {
+            def item := b.borrows[i];
+            if (!item.alias && item.declaration == slot.root) {
+                def updated := if (definite) targets else merge(item.targets, targets);
+                changed = true |updated::size > item.targets::size|;
+                b.borrows[i].targets = updated;
+                break;
+            }
+        }
+    }
+    return changed;
 }
 
 pub fn checkAddressReturn(Body b, NodeId id, ResolvedType type, usize? parameter ?: null) {
@@ -206,23 +310,81 @@ pub fn checkAddressReturn(Body b, NodeId id, ResolvedType type, usize? parameter
         return;
     }
     if (type.reference() && n.kind != &(.IfExpression, .IfStatement, .MatchExpression)) {
-        ResolvedType value := {type.name.removeSuffix(Operator.OAmpersand.spelling), type.symbol};
-        requireReference(b, id, value, false);
+        requireReference(b, id, valueType(type), false);
         return |b.failed()|;
     }
-    def result := origin(b, id, type.reference());
-    if (result.depth != 0) {
-        b.table.fail(DiagnosticCode.PointerLifetime,
-                     "This address must come from the same caller pointer or reference parameter on every path",
-                     n.span, "", b.returnSite());
-        return;
+    def targets := origin(b, id, type.reference());
+    if (b.captureBorrows) b.borrowEffects.append({id, [], targets, true});
+    else checkResult(b, id, targets, parameter);
+}
+
+fn checkResult(Body b, NodeId id, final Origin[] targets, usize? parameter ?: null) {
+    usize? source = null;
+    for (def result <- targets) {
+        if (result.depth != 0 || (source != null && result.caller != source + 1)) {
+            b.table.fail(DiagnosticCode.PointerLifetime,
+                         "This address must come from the same caller pointer or reference parameter on every path",
+                         b.node(id).span, "", b.returnSite());
+            return;
+        }
+        source = result.caller - 1;
     }
-    return |result.caller == 0|;
-    usize source := result.caller - 1;
+    return |source == null|;
     usize? prior := b.program.signature(b.body).borrowResultSource;
     if (parameter == null && prior != null && prior != source) {
-        b.table.fail(DiagnosticCode.PointerLifetime, "Every non-null result must borrow from the same parameter", n.span);
+        b.table.fail(DiagnosticCode.PointerLifetime, "Every non-null result must borrow from the same parameter", b.node(id).span);
         return;
     }
     b.program.recordBorrowSource(b.body, parameter, source);
+}
+
+// Resolve captured reads against a loop iteration or a deferred use.
+// Each pointer layer has its own slot, which can be redirected independently.
+fn<Origin[]> resolveReads(Body b, final Origin[] terms) {
+    Origin[] result = [];
+    for (def term <- terms) {
+        if (term.reads == 0) {
+            result = merge(result, [term]);
+            continue;
+        }
+        for (def item <- b.borrows) |item.declaration == term.root, !item.alias| {
+            Origin[] values = item.targets;
+            for (def i <- 1..term.reads) values = pointee(b, values);
+            result = merge(result, values);
+            break;
+        }
+    }
+    return result;
+}
+
+// A later iteration can read a value written on a previous trip, even
+// through another pointer. Add possible targets until no set grows,
+// then validate every returning edge with the complete information.
+pub fn applyBorrows(Body b, final BorrowEffect[] effects) {
+    return |b.failed() || effects::size == 0|;
+    if (b.captureBorrows) {
+        for (def effect <- effects) b.borrowEffects.append(effect);
+        return;
+    }
+    bool changed = true;
+    while (changed && !b.failed()) {
+        changed = false;
+        for (def effect <- effects) |!effect.returning| {
+            def slots := resolveReads(b, effect.slots);
+            def targets := resolveReads(b, effect.targets);
+            if (writeTargets(b, slots, effect.site, targets, false)) changed = true;
+            return |b.failed()|;
+        }
+    }
+    for (def effect <- effects) |effect.returning| {
+        checkResult(b, effect.site, resolveReads(b, effect.targets));
+        return |b.failed()|;
+    }
+}
+
+pub fn readDeferred(Body b, NodeId declaration) {
+    for (def item <- b.deferredBorrows) |item.declaration == declaration.index| {
+        applyBorrows(b, item.effects);
+        return;
+    }
 }

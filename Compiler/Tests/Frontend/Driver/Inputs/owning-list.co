@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using class_owner_api: Item, borrow, fresh;
+using std::collections;
+using std::console;
+using std::memory;
+using namespace std;
+
+typedef<class> Box(pub def<Item?> item);
+
+fn transfer(OwningList<Item> list, Item? owner) {
+    if (owner != null) list.append(move(owner));
+}
+
+fn<int> entries(bool choose) {
+    def first := OwningList<Item>::new;
+    def second := OwningList<Item>::new;
+    def original := fresh(1);
+    def visitor := original;
+    first.append(value = (move(original)));
+    first.append(Item::new(2));
+    first.append(fresh(3));
+    def box := Box::new(fresh(4));
+    first.append(move(box.item));
+    if (box.item != null) return 1;
+    Item?[] cells = [fresh(5)];
+    first.append(move(cells[0]));
+    if (cells[0] != null) return 2;
+    transfer(first, fresh(6));
+    first.append(if (choose) fresh(7) else fresh(8));
+    if (first.size() != 7 || !(first.get(0) === visitor)) return 3;
+    int total = 0;
+    for (def view <- first) total += view.id;
+    println(100 + total);
+    second.append(first.removeAt(0));
+    visitor.id += 10;
+    println(100 + second[0].id);
+    def removed := first.removeAt(1);
+    second.append(move(removed));
+    first.removeAt(0);
+    println(200);
+    first.clear();
+    println(300);
+    first.append(fresh(9));
+    return 42;
+}
+
+typedef<class> Mutator(OwningList<Mutator> list) {
+    pub ~Mutator {
+        println(400 + (list.size() -> int));
+        list.append(Mutator::new(list));
+    }
+}
+
+fn<int> mutate() {
+    def list := OwningList<Mutator>::new;
+    list.append(Mutator::new(list));
+    list.clear();
+    return 0;
+}
+
+fn clearList(OwningList<Item> list) { list.clear(); }
+
+fn<int> invalid(string mode) {
+    def list := OwningList<Item>::new;
+    def owner := fresh(12);
+    if (mode == "alias") {
+        list.append(borrow(owner));
+        return 1;
+    }
+    if (mode == "branch") {
+        list.append(if (mode == "fresh") fresh(99) else owner);
+        return 2;
+    }
+    def saved := owner;
+    list.append(move(owner));
+    if (mode == "held") {
+        def other := OwningList<Item>::new;
+        other.append(borrow(list[0]));
+        return 3;
+    }
+    clearList(list);
+    list.append(fresh(13));
+    if (saved === list[0]) return 4;
+    return saved.constant();
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size == 0) return entries(true);
+    if (args[0] == "mutate") return mutate();
+    return invalid(args[0]);
+}

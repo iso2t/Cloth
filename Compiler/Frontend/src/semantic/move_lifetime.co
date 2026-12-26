@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using semantic.checked_program: CheckedProgram, LocalReference;
+using semantic.ownership: Consumption;
+using semantic.object_lifetime: ObjectLifetime, ObjectPath;
+using token.token: Operator, isLogical;
+
+typedef<struct> Path { pub bool reachable, pub Consumption[] consumed, pub ObjectPath instances; }
+typedef<struct> Deferred { pub NodeId declaration, pub NodeId block, pub usize index; }
+
+fn<Path> newPath(bool reachable ?: false) = {reachable, [], {[], {[], []}}};
+
+// A move on any reaching path consumes the binding. An instance is
+// definitely dead only when every reaching path destroyed it.
+final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit unit, ObjectLifetime? objects) {
+    def<Path> path = newPath(true);
+    def<Path> breaks = newPath();
+    def<Path> continues = newPath();
+    def<Path> returns = newPath();
+    def<Deferred[]> deferred = [];
+    def<NodeId?> deferredUse = null;
+    def<usize> resultIndex = 0;
+
+    pub mt run(NodeId declaration) {
+        path.instances.handles = objects.initial(declaration) |objects != null|;
+        visit(declaration);
+    }
+
+    mt<Path> merge(Path a, Path b) {
+        return b |!a.reachable|;
+        return a |!b.reachable|;
+        for (def op <- b.consumed) {
+            bool seen = false;
+            for (def prior <- a.consumed) |op.site.index == prior.site.index| { seen = true; break; }
+            if (!seen) a.consumed.append(op);
+        }
+        a.instances = objects.common(a.instances, b.instances) |objects != null|;
+        return a;
+    }
+
+    mt use(NodeId id) {
+        LocalReference? binding := program.local(body, id);
+        if (binding == null) {
+            path.instances.handles = objects.implicit(path.instances.handles, id) |objects != null|;
+            return;
+        }
+        def name := binding.declaration;
+        for (def op <- path.consumed) |op.owner.index == name.index| {
+            string kind := if (program.isAggregate(binding.type)) "Aggregate" else "Class";
+            program.table.fail(DiagnosticCode.InvalidValueMove,
+                #"{kind} owner '{unit.node(name).value}' may already have been moved", unit.nameSpan(id),
+                "use of consumed owner", unit.nameSpan(op.site), "ownership moved here");
+            return;
+        }
+        for (def item <- deferred) |item.declaration.index == name.index| {
+            def outer := returns;
+            NodeId? saved := deferredUse;
+            usize savedIndex := resultIndex;
+            deferredUse = id;
+            resultIndex = item.index;
+            returns = newPath();
+            visit(item.block);
+            path = merge(returns, path);
+            returns = outer;
+            deferredUse = saved;
+            resultIndex = savedIndex;
+            return;
+        }
+        path.instances.handles = objects.read(path.instances.handles, id, name) |objects != null|;
+    }
+
+    mt bind(NodeId id) {
+        usize last := unit.node(id).childCount - 1;
+        def source := unit.child(id, last);
+        bool lazy := unit.node(source).kind == NodeKind.DeferredBlock;
+        if (!lazy) {
+            visit(source);
+            path.instances.handles = objects.assign(path.instances.handles, id) |path.reachable, objects != null|;
+        }
+        for (def i <- 0..last) {
+            def name := unit.child(id, i);
+            continue |unit.node(name).kind != NodeKind.BindingTarget|;
+            if (lazy) deferred.append({name, source, i});
+            renew(name);
+        }
+    }
+
+    // Both a loop variable and a local in its body start a new lifetime
+    // on each iteration. Consumes of outer owners still cross the back edge.
+    mt renew(NodeId name) {
+        usize j = path.consumed::size;
+        while (j != 0) {
+            j--;
+            if (path.consumed[j].owner.index == name.index) path.consumed.removeAt(j);
+        }
+    }
+
+    mt<bool> known(NodeId test, bool value) {
+        bool? truth := program.testTruth(body, test);
+        return truth != null && truth == value;
+    }
+
+    mt arm(NodeId id, NodeId branch) {
+        visit(branch);
+        if (path.reachable && unit.node(id).kind == |(.IfExpression, .MatchExpression) && objects != null)
+            path.instances.handles = objects.result(path.instances.handles, id, branch);
+    }
+
+    mt branches(NodeId id) {
+        Path exits = newPath();
+        def n := unit.node(id);
+        usize count := n.childCount;
+        usize i = n.firstTest();
+        if (n.kind == NodeKind.MatchExpression) visit(unit.child(id, 0));
+        while (i + 1 < count && path.reachable) {
+            def test := unit.child(id, i);
+            visit(test);
+            def prior := path;
+            if (!known(test, false)) {
+                arm(id, unit.child(id, i + 1));
+                exits = merge(exits, path);
+            }
+            path = prior;
+            path.reachable = false |known(test, true)|;
+            i += 2;
+        }
+        if (i < count) arm(id, unit.child(id, i));
+        else if (n.kind == NodeKind.MatchExpression) path.reachable = false;
+        path = merge(exits, path);
+    }
+
+    mt fallback(NodeId id) {
+        def left := unit.child(id, 0);
+        visit(left);
+        return |!path.reachable || program.table.failed|;
+        def type := program.expression(body, left).first();
+        bool absent := unit.node(unit.ungroup(left)).kind == NodeKind.NullLiteral;
+        path.instances.handles = objects.result(path.instances.handles, id, left) |!absent, objects != null|;
+        return |!absent, !type.nullable(), program.projection(body, left) == 0|;
+        def present := path;
+        def right := unit.child(id, 1);
+        visit(right);
+        path.instances.handles = objects.result(path.instances.handles, id, right) |path.reachable, objects != null|;
+        path = merge(present, path) |!absent|;
+    }
+
+    mt loop(NodeId id) {
+        def n := unit.node(id);
+        bool counted := n.kind == NodeKind.ForStatement;
+        bool post := n.kind == NodeKind.DoWhileStatement;
+        def test := unit.child(id, if (post || counted) 1 else 0);
+        def block := unit.child(id, if (post) 0 else n.childCount - 1);
+        def outerBreaks := breaks;
+        def outerContinues := continues;
+        if (counted) visit(test);
+        def entry := path;
+        usize? size = null;
+        if (counted && objects != null && path.reachable) {
+            ObjectPath initial, usize? count = objects.iteration(path.instances, id);
+            return |count != null, count == 0|;
+            path.instances = initial;
+            size = count;
+        }
+        breaks = newPath();
+        Path exits = newPath();
+        // The first trip discovers all consumes reaching the back edge.
+        // The second checks uses before a consume in the next iteration.
+        for (def pass <- 0..2) {
+            break |!path.reachable|;
+            continues = newPath();
+            if (!post) {
+                if (!counted) visit(test);
+                if (counted) {
+                    exits = merge(exits, path) |pass != 0 || size == null|;
+                    renew(unit.child(id, 0));
+                } else if (!known(test, true)) exits = merge(exits, path);
+                break |!counted, known(test, false)|;
+            }
+            visit(block);
+            path = merge(path, continues);
+            if (counted && n.childCount == 4) visit(unit.child(id, 2));
+            if (post) {
+                visit(test);
+                exits = merge(exits, path) |!known(test, true)|;
+                break |known(test, false)|;
+            }
+            if (counted && size != null && size == 1) {
+                exits = merge(exits, path);
+                break;
+            }
+            // A deletion on the back edge alone is not definite at entry.
+            path = merge(entry, path) |pass == 0, path.reachable|;
+        }
+        path = merge(exits, breaks);
+        breaks = outerBreaks;
+        continues = outerContinues;
+    }
+
+    pub mt visit(NodeId id) {
+        return |!path.reachable || program.table.failed|;
+        def n := unit.node(id);
+        ObjectLifetime? lifetime := objects;
+        n.kind... {
+            when .BindingDeclaration = bind(id);
+            when .MatchPattern = {
+                def test := unit.child(id, 0);
+                def read := unit.child(test, 0);
+                def source := program.comparisonSource(body, read);
+                def prior := path;
+                visit(test);
+                if (program.expression(body, source).first().nullable() && !program.expression(body, read).first().nullable())
+                    path = merge(prior, path);
+            };
+            when |(.IfStatement, .LoopGuard, .JumpGuard, .StateGuard, .AssignmentGuard,
+                   .IfExpression, .MatchExpression) = branches(id);
+            when |(.WhileStatement, .DoWhileStatement, .ForStatement) = loop(id);
+            when .ElvisExpression |program.expression(body, id).target == 0| = fallback(id);
+            when .BinaryExpression |isLogical(n.value), program.expression(body, id).target == 0| = {
+                def lhs := unit.child(id, 0);
+                visit(lhs);
+                return |known(lhs, n.value == Operator.OOr)|;
+                def before := path;
+                visit(unit.child(id, 1));
+                path = merge(before, path) |!known(lhs, n.value == Operator.OAnd)|;
+            };
+            when .SafeMemberCallExpression |lifetime != null| = {
+                def receiver := unit.child(id, 0);
+                visit(receiver);
+                return |!path.reachable || program.table.failed|;
+                bool? present := lifetime.presence(path.instances.handles, receiver);
+                return |present == false|;
+                def before := path;
+                for (def i <- 1..n.childCount) visit(unit.child(id, i));
+                path.instances = lifetime.visit(path.instances, id) |path.reachable, !program.table.failed|;
+                path = merge(before, path) |present == null|;
+            };
+            when _ = visitChildren(id, n);
+        }
+    }
+
+    mt visitChildren(NodeId id, Node n) {
+        if (n.kind == |(.NameExpression, .CallExpression)) use(id);
+        for (def i <- 0..n.childCount) visit(unit.child(id, i));
+        return |!path.reachable || program.table.failed|;
+        n.kind... {
+            when .BreakStatement = { breaks = merge(breaks, path); };
+            when .ContinueStatement = { continues = merge(continues, path); };
+            when .ReturnStatement = {
+                NodeId? use := deferredUse;
+                if (n.childCount != 0 && use != null && objects != null)
+                    path.instances.handles = objects.result(path.instances.handles, use, unit.child(id, 0), resultIndex);
+                returns = merge(returns, path);
+            };
+            when _ = {
+                path.instances = objects.visit(path.instances, id) |objects != null|;
+                Consumption? op := program.ownership.consumed(body, id);
+                if (op != null) {
+                    if (!op.forward && objects != null && program.isObject(program.expression(body, id).first().payload()))
+                        path.instances = objects.moveInstance(path.instances, id, op.operand, op.owner);
+                    path.consumed.append(op);
+                }
+                if (n.kind == |(.CallExpression, .ScopedCallExpression) && !program.expression(body, id).fallsThrough)
+                    path.reachable = false;
+                return;
+            };
+        }
+        path.reachable = false;
+    }
+}
+
+pub fn checkLifetime(CheckedProgram program, usize[] checked) {
+    usize objectCount := checked::size;
+    for (def op <- program.ownership.operations) {
+        bool seen = false;
+        for (def prior <- checked) |prior == op.body| { seen = true; break; }
+        continue |seen|;
+        checked.append(op.body);
+    }
+    for (def i <- 0..checked::size) {
+        usize body := checked[i];
+        usize target := program.symbolFor(body);
+        def unit := program.table.unit(target);
+        ObjectLifetime? objects = null;
+        if (i < objectCount) objects = ObjectLifetime::new(program, body, unit);
+        def pass := Lifetime::new(program, body, unit, objects);
+        pass.run(program.table.get(target).declaration);
+        return |program.table.failed|;
+    }
+}

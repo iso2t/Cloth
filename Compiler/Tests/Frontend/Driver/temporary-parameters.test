@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{build} = %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/temporary-parameters.co"
+# RUN: %if target-32 %{ %{build} --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %{build} --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %{build} --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+
+# A callee destroys its temporary before mark() runs in the same expression.
+# Replacing a parameter releases its first instance before the next statement.
+# Defaults share a call site, but each has its own cleanup slot.
+# RUN: %expect_exit --empty-stderr --stdout-line 1 --stdout-line 100 --stdout-line 201 \
+# RUN:   --stdout-line 2 --stdout-line 100 --stdout-line 202 --stdout-line 3 --stdout-line 100 --stdout-line 203 \
+# RUN:   --stdout-line 4 --stdout-line 100 --stdout-line 204 --stdout-line 5 --stdout-line 206 --stdout-line 6 \
+# RUN:   --stdout-line 7 --stdout-line 8 --stdout-line 100 --stdout-line 208 \
+# RUN:   --stdout-line 242 --stdout-line 213 --stdout-line 14 --stdout-line 13 --stdout-line 12 \
+# RUN:   --stdout-line 11 --stdout-line 10 --stdout-line 9 \
+# RUN:   --stdout-line 215 --stdout-line 16 --stdout-line 216 --stdout-line 315 --stdout-line 15 \
+# RUN:   --stdout-line 215 --stdout-line 215 --stdout-line 315 --stdout-line 15 \
+# RUN:   --stdout-line 17 --stdout-line 400 42 "%t.exe"
+
+# Saving an alias leaves the parameter responsible. A function result
+# that aliases an existing owner cannot be moved by the next callee.
+# RUN: %expect_exit --stdout-line 18 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" stale
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: move requires a local that owns the class instance" 1 "%t.exe" alias
+
+# A callee receiving a fresh instance uses automatic cleanup.
+# RUN: echo 'using std::memory; typedef<class> Item(pub int id); fn take(Item x) { std::free(x); } fn f() { take(Item::new(1)); }' > "%t.co"
+# RUN: %expect_exit 1 %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s"
+# CHECK: C2014
+# CHECK-SAME: 'std::free' has been removed

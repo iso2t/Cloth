@@ -172,6 +172,11 @@ signed 32-bit ``int`` on either target width, and flushes buffered output.
 Calling it inside a helper ends the whole process. Windows exposes the
 32-bit exit status. Unix exposes its low eight bits.
 
+Neither overload unwinds active scopes. User destructors for live
+instances are skipped, including when the exit code is zero. To run
+`normal scope cleanup <../objects/Ownership.rst#scope-exit-and-process-termination>`_,
+return a status from ``main``.
+
 When the converted status is nonzero, the program writes diagnostic
 ``C5000`` to standard error. It shows the requested status and highlights
 the ``exit`` token in the source line that ran. Status zero skips the
@@ -228,15 +233,15 @@ under the selected standard library root. The methods and formatters
 declared by these bindings are available on numeric receivers without
 an import. In a type annotation, ``self`` includes the receiver's exact
 width and integer signedness. In ``smaller``, ``self < other`` compares the
-receiver with the argument. In ``::str``, ``toStringRadix(10)`` formats
-the receiver in base 10.
+receiver with the argument. The ``::str`` provider uses the same base-10
+conversion as ``toStringRadix(10)``.
 
 .. code-block:: text
 
    pub typedef<intrinsic "primitive.integer"> Integer : Number {
        pub mt<self> smaller(self other) = if (self < other) self else other;
        pub mt<string> toStringRadix(int radix) = intrinsic "integer.to_string_radix";
-       pub operator ::str() -> string = toStringRadix(10);
+       pub operator ::str() -> string = intrinsic "integer.format";
    }
 
 ``Float`` binds ``"primitive.float"`` at every floating-point width.

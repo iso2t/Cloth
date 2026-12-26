@@ -2,6 +2,8 @@
 
 using Frontend: NodeId, NodeKind, Operator, ResolvedType;
 using lowering.aggregate_storage: writeSlot;
+using lowering.aggregate_ownership: MemberAction, Replacement, beforeStore, afterStore,
+                                   installMembers, members, pendingMembers, finishMembers, visitor;
 using lowering.array_access: captureIndex, checkedIndex, elements;
 using lowering.array_place: Destination, afterArguments, refresh;
 using lowering.array_shape: SlotAddress, updateGrowableWitness;
@@ -32,6 +34,13 @@ pub fn<ValueRef> mutateRows(FunctionLowering f, NodeId id, ResolvedType array, V
         }
         def removed := f.ownArray(id, row, true);
         m.rowsCall("remove", [current, index, removed], layout);
+        if (f.containsObjects(row)) {
+            def pending := pendingMembers(f);
+            def visit := visitor(f, id, row);
+            members(f, removed, visit, MemberAction.Collect, pending);
+            finishMembers(f, pending, true);
+            members(f, removed, visit, MemberAction.Receive);
+        }
         return f.convertValue(id, m.load(removed), row, array.element());
     }
     NodeId item := f.unit.child(id, f.unit.node(id).childCount - 1);
@@ -40,6 +49,10 @@ pub fn<ValueRef> mutateRows(FunctionLowering f, NodeId id, ResolvedType array, V
     def current := afterArguments(f, id, dest, slot);
     index = elements(f, m.load(current), storage).length |name == "append"|;
     m.rowsCall("insert", [current, index, m.spill(storage, value)], layout);
+    if (f.containsObjects(row)) {
+        def cell := m.cell(storage, m.loadBuffer(m.pointer(), current), index, true);
+        installMembers(f, f.unit.child(id, 0), row, cell);
+    }
     return {0, 0};
 }
 
@@ -105,7 +118,10 @@ pub fn writeRow(FunctionLowering f, NodeId target, RowWrite path, ValueRef value
     def type := f.declaredType(target);
     def storage := f.owner.slotType(f.context, target, type.openArray());
     if (!type.hasArrayShape()) {
-        writeSlot(f, target, type, rowAddress(f, path), value);
+        def cell := rowAddress(f, path);
+        Replacement? prior := beforeStore(f, target, type, cell, false);
+        writeSlot(f, target, type, cell, value);
+        afterStore(f, prior, cell);
         return;
     }
     usize count := path.offsets::size;
@@ -114,6 +130,13 @@ pub fn writeRow(FunctionLowering f, NodeId target, RowWrite path, ValueRef value
     for (def i <- 0..count) indices = m.insert(indices, i, path.offsets[i]);
     def layout := f.owner.rowLayout(f, target, f.typeOf(path.root));
     def row := f.convertValue(target, value, type, type.openArray());
+    ValueRef cell = {0, 0};
+    Replacement? prior = null;
+    if (f.containsObjects(type)) {
+        cell = rowAddress(f, path);
+        prior = beforeStore(f, target, type.openArray(), cell, false);
+    }
     m.rowsCall("set", [rowAddress(f, path, true), m.spill(coordinates, indices), word(f, count), m.spill(storage, row)], layout);
     updateGrowableWitness(f, f.declaredType(path.root), path.place);
+    afterStore(f, prior, cell);
 }

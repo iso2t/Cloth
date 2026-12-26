@@ -45,8 +45,17 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
             m.ret();
         };
         when "text.utf8.decode" = returnOptional(f, "decode_utf8_v2", text, m.descriptor());
+        when "text.utf8.encode" = m.ret(output(f, "encode_utf8", m.descriptor(), [m.spill(text, m.parameter(0))]));
         when "console.read_line" = returnOptional(f, "text_input_v2", text, text);
         when "io.path.read_directory" = returnOptional(f, "path_read_directory_v2", m.descriptor(), text);
+        when "io.directory.open" =
+            m.ret(m.runtime("directory_open_v2", byte, [m.parameter(0), m.spill(text, m.parameter(1))]));
+        when "io.directory.read" = {
+            def slot := m.spill(m.descriptor(), m.initial(m.descriptor()));
+            def present := m.runtime("directory_read_v2", byte, [m.parameter(0), slot]);
+            m.ret(packNullable(f, m.structure([byte, m.descriptor()]), m.load(slot), present));
+        };
+        when "io.directory.close" = m.ret(m.runtime("directory_close", byte, [m.parameter(0)]));
         when "io.path.directory_status" =
             m.ret(m.runtime("path_directory_status_v2", number, [m.spill(text, m.parameter(0))]));
         when "char.code_point" = m.ret(m.parameter(0));
@@ -61,11 +70,24 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
             m.ret(output(f, "text_substring_v2", text, [address, m.parameter(1), m.parameter(2)]));
         };
         when "string.to_chars" = m.ret(output(f, "text_chars_v2", m.descriptor(), [m.spill(text, m.parameter(0))]));
+        when "string.writer.reserve" = m.ret(output(f, "text_reserve", text, [m.parameter(0)]));
+        when "string.writer.scalar" = {
+            def target := m.spill(text, m.parameter(0));
+            m.ret(m.runtime("text_write_scalar", m.scalar(Scalar.Size), [target, m.parameter(1), m.parameter(2)]));
+        };
+        when "string.writer.part" = {
+            def target := m.spill(text, m.parameter(0));
+            def part := m.spill(text, m.parameter(2));
+            m.ret(m.runtime("text_write_part", m.scalar(Scalar.Size), [target, m.parameter(1), part]));
+        };
+        when "string.writer.finish" = m.ret(output(f, "text_finish", text, [m.spill(text, m.parameter(0))]));
         when "string.split" = {
             def source := m.spill(text, m.parameter(0));
             def separator := m.spill(text, m.parameter(1));
             m.ret(output(f, "text_split_v2", m.descriptor(), [source, separator]));
         };
+        when "string.split_char" =
+            m.ret(output(f, "text_split_char", m.descriptor(), [m.spill(text, m.parameter(0)), m.parameter(1)]));
         when "format.parts" = {
             def pattern := m.spill(text, m.parameter(0));
             m.ret(output(f, "format_parts", m.descriptor(), [pattern, m.parameter(1)]));
@@ -123,7 +145,7 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
             def found := m.integerCast(m.compare(Operator.ONotEqual, index, m.constant(size, -1), false), byte, false);
             m.ret(packNullable(f, m.structure([byte, size]), index, found));
         };
-        when |("integer.to_string_radix", "float.format") = {
+        when |("integer.to_string_radix", "integer.format", "float.format") = {
             ResolvedType? type := f.primitive;
             if (type == null) {
                 f.fail(site, "Expected a numeric receiver for formatting");
@@ -133,7 +155,8 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
             if (type.integer()) {
                 def source := m.spill(f.owner.valueType(f.context, site, type), m.parameter(0));
                 def sign := m.constant(byte, if (type.unsignedInteger()) 0 else 1);
-                m.ret(output(f, "text_integer_v2", text, [source, width, sign, m.parameter(1)]));
+                def radix := if (key == "integer.format") m.constant(number, 10) else m.parameter(1);
+                m.ret(output(f, "text_integer_v2", text, [source, width, sign, radix]));
             } else if (type.softwareFloat()) {
                 def empty := m.initial(m.pointer());
                 def source := m.spill(m.integer(type.width(0)), m.parameter(0));

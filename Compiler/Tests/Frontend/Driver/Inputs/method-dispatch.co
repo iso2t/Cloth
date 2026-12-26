@@ -39,9 +39,5 @@ pub fn<int> main() {
     if (choice.pick() != 42 || inherited(choice) != 37) return 4;
     CustomPicker custom := CustomPicker::new(0);
     if (custom.pick() != 11 || boundedPick(custom) != 47) return 5;
-    custom::delete;
-    first::delete;
-    second::delete;
-    choice::delete;
     return 42;
 }

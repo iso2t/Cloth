@@ -39,6 +39,33 @@ fn types(LoweredModule m) {
     m.ret();
 }
 
+// Reuse both buffers for differently sized arrays of types and values.
+// Dispatch needs methods and rows together. Indirect calls need arguments
+// and their types together, including the zero-argument case.
+fn buffers(LoweredModule m) {
+    def i := m.integer();
+    def one := m.declareFunction("one", i, []);
+    def sum := m.declareFunction("sum", i, [i, i, i]);
+    def entry := m.declareFunction("main", i, [], true);
+    def method := m.functionPointer(one);
+    def row := m.stateRow(m.newStateTag(), [method]);
+    m.completeDispatch(m.objectDispatch(), [method], [row], 1);
+    m.begin(one);
+    m.ret(m.constant(i, 1));
+    m.begin(sum);
+    m.ret(m.add(m.add(m.parameter(0), m.parameter(1)), m.parameter(2)));
+    m.begin(entry);
+    def a := m.invokeIndirect(i, method, []);
+    // Overwrite a nonzero pattern with zero before reusing the same
+    // storage for LLVM handles. Both patterns are endian-independent.
+    def wide := m.integer(72);
+    m.realValue(wide, {0.0, 72, [255, 255, 255, 255, 255, 255, 255, 255, 255]});
+    def zero := m.realValue(wide, {0.0, 72, [0, 0, 0, 0, 0, 0, 0, 0, 0]});
+    def n := m.add(m.constant(i, 39), m.integerCast(m.boolean(zero), i, false));
+    def b := m.invokeIndirect(i, m.functionPointer(sum), [a, n, a]);
+    m.ret(m.add(b, m.invoke(one, [])));
+}
+
 pub fn<int> main(string[] args) {
     if (args::size != 4) return 2;
     usize bits = if (args[1] == "32") 32 else 64;
@@ -47,15 +74,27 @@ pub fn<int> main(string[] args) {
     def m := LoweredModule::new(args[0], bits);
     if (m.valid()) {
         if (mode == "types") types(m);
+        else if (mode == "buffers") buffers(m);
         else if (mode == "width") m.integer(65537);
         else if (mode == "foreign") {
             def other := LoweredModule::new(args[0], bits);
             m.declareFunction("foreign", other.integer(), [], true);
-            other::delete;
+        } else if (mode == "foreign-parameter") {
+            def other := LoweredModule::new(args[0], bits);
+            def i := m.integer();
+            m.declareFunction("local", i, [i, i], true);
+            m.declareFunction("foreign", i, [i, other.integer()], true);
+        } else if (mode == "foreign-argument") {
+            def other := LoweredModule::new(args[0], bits);
+            def i := m.integer();
+            def fnPtr := m.functionPointer(m.declareFunction("local", i, [i], true));
+            m.begin(m.declareFunction("main", i, [], true));
+            m.invokeIndirect(i, fnPtr, [m.constant(i, 1)]);
+            m.ret(m.invokeIndirect(i, fnPtr, [other.constant(other.integer(), 2)]));
         } else build(m, mode);
     }
-    EmitKind kind := if (mode == "object") EmitKind.Object else if (mode == "assembly") EmitKind.Assembly else EmitKind.LlvmIr;
+    EmitKind kind := if (mode == |("object", "buffers")) EmitKind.Object
+                     else if (mode == "assembly") EmitKind.Assembly else EmitKind.LlvmIr;
     bool success := m.emit(kind, args[3]);
-    m::delete;
     return if (success) 0 else 1;
 }

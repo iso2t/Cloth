@@ -56,7 +56,7 @@ fn transfer(FunctionLowering f, BlockRef target) {
     else f.module.unreachable();
 }
 
-fn<ValueRef[]> armValues(FunctionLowering f, ResultExit exit, NodeId branch, bool returning) {
+fn<ValueRef[]> armValues(FunctionLowering f, ResultExit exit, NodeId branch) {
     NodeId tail = branch;
     def n := f.unit.node(branch);
     if (n.isJump() || n.kind == NodeKind.AssignmentGuard) {
@@ -74,22 +74,20 @@ fn<ValueRef[]> armValues(FunctionLowering f, ResultExit exit, NodeId branch, boo
             return [];
         }
     }
-    if (returning) {
-        f.finish(tail);
-        return [];
-    }
     return lowerValues(f, tail, exit.types);
 }
 
-fn arm(FunctionLowering f, NodeId id, NodeId branch, bool required, ResultExit exit, bool returning) {
-    if (required || returning) {
-        def values := armValues(f, exit, branch, returning);
+fn arm(FunctionLowering f, NodeId id, NodeId branch, bool required, ResultExit exit) {
+    usize locals := f.bindingMark();
+    if (required) {
+        def values := armValues(f, exit, branch);
         if (f.active() && exit.phi.handle != 0) yieldResults(f, id, exit, values);
     } else if (f.unit.node(id).kind == NodeKind.MatchExpression && f.unit.node(branch).kind != NodeKind.Block
                && !f.unit.node(branch).isJump())
         expression(f, branch);
     else statement(f, branch);
     f.cleanup(exit.mark);
+    f.restoreBindings(locals);
     if (f.active()) transfer(f, exit.end);
 }
 
@@ -100,8 +98,9 @@ fn<ValueRef> testValue(FunctionLowering f, NodeId id) {
     return value;
 }
 
-pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, ResolvedType? destination ?: null, bool returning ?: false) {
-    if (f.unit.node(id).kind != NodeKind.MatchExpression) return branches(f, id, required, destination, returning);
+pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, ResolvedType? destination ?: null) {
+    if (f.unit.node(id).kind != NodeKind.MatchExpression) return branches(f, id, required, destination);
+    usize locals := f.bindingMark();
     def subject := f.unit.child(id, 0);
     def source := f.unit.matchOperand(id);
     def operand := expression(f, source);
@@ -113,16 +112,17 @@ pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, Resol
         f.bind(subject, type, operand, immutable = true, temporary = true);
         f.comparisonSubject = f.parameterValue(subject, type);
     } else f.comparisonSubject = snapshot(f, source, type, operand);
-    def result := branches(f, id, required, destination, returning);
+    def result := branches(f, id, required, destination);
+    f.restoreBindings(locals);
     f.comparisonSubject = outer;
     return result;
 }
 
-fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType? destination, bool returning) {
+fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType? destination) {
     def m := f.module;
     def info := f.owner.program.expression(f.context, id);
     BlockRef end = {0, 0};
-    end = m.block("if.end") |info.fallsThrough, !returning|;
+    end = m.block("if.end") |info.fallsThrough|;
     ResolvedType[] types = [];
     if (required && info.fallsThrough) types = if (destination == null) info.results else [destination];
     def exit := resultExit(f, id, types, end);
@@ -137,13 +137,13 @@ fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType
         def no := m.block("if.else");
         m.branch(condition, yes, no);
         m.position(yes);
-        arm(f, id, f.unit.child(id, i + 1), required, exit, returning);
+        arm(f, id, f.unit.child(id, i + 1), required, exit);
         return {0, 0} |!f.valid()|;
         m.position(no);
         i += 2;
     }
     if (f.active()) {
-        if (i < count) arm(f, id, f.unit.child(id, i), required, exit, returning);
+        if (i < count) arm(f, id, f.unit.child(id, i), required, exit);
         else if (n.kind == NodeKind.MatchExpression) m.unreachable();
         else transfer(f, end);
     }
@@ -151,8 +151,8 @@ fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType
     return exit.phi;
 }
 
-pub fn loopBody(FunctionLowering f, NodeId body, BlockRef next, BlockRef exit) {
-    usize mark := f.mark();
+pub fn loopBody(FunctionLowering f, NodeId body, BlockRef next, BlockRef exit, usize? start ?: null) {
+    usize mark := start ?: f.mark();
     f.loops.append({next, exit, mark});
     statement(f, body);
     f.cleanup(mark);

@@ -32,7 +32,6 @@ pub fn<int> main() {
         captured = captured * 10 + item;
     }
     if (captured != 234567 || digits(queue) != 89) return 5;
-    queue::delete;
 
     def rows = Queue<int[]>::new;
     rows.enqueue([1, 2]);
@@ -45,6 +44,5 @@ pub fn<int> main() {
         visits += 1;
     }
     if (visits != 2 || rows.dequeue() != [1, 2] || rows.dequeue() != [3]) return 8;
-    rows::delete;
     return 42;
 }

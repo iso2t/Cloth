@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/objects/Ownership.rst
+
+using Frontend: NodeId, NodeKind, Operator, ResolvedType;
+using function_abi: FunctionRef;
+using lowering.array_shape: tracksShape;
+using lowering.array_storage: word;
+using lowering.function: FunctionLowering, ObjectAccess;
+using lowering.storage_borrows: unpackBorrow;
+using lowering.struct_value: fieldRoot;
+using value_types: Scalar, StoragePlace, ValueRef;
+
+// Rebind moves the child owners to new addresses. KeepCells transfers
+// a growable descriptor between local slots without moving its cells.
+pub typedef<enum> Transfer { pub { Copy, Rebind, KeepCells; } }
+
+// An aggregate copy carries handles only. Walk the actual destination
+// when installing owners, and its original cells before overwriting them.
+// These operations correspond to ClothMemberAction in cloth/object.h.
+pub typedef<enum> MemberAction {
+    pub Collect, pub Install, pub Offer, pub Protect, pub Receive, pub Extract;
+    pub Pass, pub Claim, pub Locate, pub Expose, pub Reserve, pub Select;
+    pub MarkReturn, pub ClearReturn, pub ProtectProjection;
+}
+
+fn<int<64>> actionCode(MemberAction action) = action... {
+    when .Collect = 0;
+    when .Install = 1;
+    when .Offer = 2;
+    when .Protect = 3;
+    when .Receive = 4;
+    when .Extract = 5;
+    when .Pass = 6;
+    when .Claim = 7;
+    when .Locate = 8;
+    when .Expose = 9;
+    when .Reserve = 10;
+    when .Select = 11;
+    when .MarkReturn = 12;
+    when .ClearReturn = 13;
+    when .ProtectProjection = 14;
+};
+
+fn walk(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address, StoragePlace place) {
+    def m := f.module;
+    def storage := f.owner.storageType(f.context, site, type, place);
+    if (type.nullable()) {
+        def present := m.block("members.present");
+        def end := m.block("members.end");
+        def byte := m.integer(8);
+        m.branch(m.compare(Operator.ONotEqual, m.loadBuffer(byte, address), m.constant(byte, 0), false), present, end);
+        m.position(present);
+        walk(f, site, type.payload(), m.field(storage, address, 1), place);
+        m.jump(end);
+        m.position(end);
+        return;
+    }
+    if (f.owner.program.isObject(type)) {
+        m.runtime("object_member", m.scalar(Scalar.Void), [address, m.parameter(1)]);
+        return;
+    }
+    if (type.array()) {
+        bool descriptor := type.dynamicArray() || place == StoragePlace.Embedded;
+        def element := if (type.dynamicArray()) type.element().openArray() else type.element();
+        StoragePlace cellPlace := if (type.dynamicArray()) StoragePlace.Slot
+            else if (place == StoragePlace.Value) place
+            else if (tracksShape(element)) StoragePlace.Embedded else StoragePlace.Slot;
+        def cell := f.owner.storageType(f.context, site, element, cellPlace);
+        ValueRef data = address;
+        ValueRef count = word(f, type.length() ?: 0);
+        if (descriptor) {
+            def value := m.loadBuffer(storage, address);
+            data = m.extract(value, 0);
+            count = m.extract(value, 1);
+        }
+        def test := m.block("members.test");
+        def body := m.block("members.cell");
+        def end := m.block("members.end");
+        def start := m.jump(test);
+        m.position(test);
+        def index := m.merge(m.scalar(Scalar.Size));
+        m.incoming(index, word(f, 0), start);
+        m.branch(m.compare(Operator.OLess, index, count, false), body, end);
+        m.position(body);
+        walk(f, site, element, m.cell(cell, data, index, true), cellPlace);
+        def step := m.binary(Operator.OPlus, index, word(f, 1), false);
+        m.incoming(index, step, m.current());
+        m.jump(test);
+        m.position(end);
+        return;
+    }
+    def members := f.owner.program.structFields(f.context, type);
+    def fieldPlace := if (place == StoragePlace.Value) place else StoragePlace.Embedded;
+    for (def i <- 0..members::size) |f.containsObjects(members[i])|
+        walk(f, site, members[i], m.field(storage, address, i), fieldPlace);
+}
+
+pub fn<FunctionRef> emitMembers(FunctionLowering f, NodeId site, ResolvedType type, StoragePlace place) {
+    def m := f.module;
+    def saved := m.current();
+    def function := m.declareFunction("cloth.members", m.scalar(Scalar.Void), [m.pointer(), m.pointer()]);
+    m.begin(function);
+    walk(f, site, type, m.parameter(0), place);
+    m.ret();
+    m.position(saved);
+    return function;
+}
+
+pub fn<ValueRef> visitor(FunctionLowering f, NodeId site, ResolvedType type, StoragePlace place ?: StoragePlace.Slot) {
+    return {0, 0} |!f.active() || !f.containsObjects(type)|;
+    return f.module.functionPointer(f.owner.members(f, site, type, place));
+}
+
+pub fn<ValueRef> pendingMembers(FunctionLowering f) = f.module.allocate(f.module.integer(64), true);
+
+pub fn members(FunctionLowering f, ValueRef address, ValueRef visit, MemberAction action,
+               ValueRef pending ?: {0, 0}, ValueRef parent ?: {0, 0}, ValueRef access ?: {0, 0}) {
+    def m := f.module;
+    m.runtime("object_members", m.scalar(Scalar.Void), [address, visit, m.constant(m.integer(8), actionCode(action)),
+        if (pending.handle != 0) pending else m.initial(m.pointer()),
+        if (parent.handle != 0) parent else m.initial(m.integer(64)),
+        if (access.handle != 0) access else m.initial(m.integer(8))]);
+}
+
+pub fn finishMembers(FunctionLowering f, ValueRef pending, bool transfer ?: false) {
+    def m := f.module;
+    f.effects++ |!transfer|;
+    m.runtime("object_finish", m.scalar(Scalar.Void), [pending, m.constant(m.integer(8), if (transfer) 1 else 0)]);
+}
+
+pub fn disposeMembers(FunctionLowering f, ValueRef address, ValueRef visit) {
+    def pending := pendingMembers(f);
+    members(f, address, visit, MemberAction.Collect, pending);
+    finishMembers(f, pending);
+}
+
+// A heap-backed value has a single disposal callback. Release its
+// children while the field descriptors still point at live buffers.
+pub fn<ValueRef> aggregateDisposer(FunctionLowering f, NodeId site, ResolvedType type, StoragePlace place) {
+    def m := f.module;
+    FunctionRef buffers = {0, 0};
+    if (type.payload().dynamicArray() || f.owner.ownsBuffers(type))
+        buffers = f.owner.bufferHelper(f, site, type, false, place);
+    return m.functionPointer(buffers) |!f.containsObjects(type)|;
+    def visit := visitor(f, site, type, place);
+    def saved := m.current();
+    def function := m.declareFunction("cloth.dispose.aggregate", m.scalar(Scalar.Void), [m.pointer()]);
+    m.begin(function);
+    disposeMembers(f, m.parameter(0), visit);
+    if (buffers.handle != 0) m.invoke(buffers, [m.parameter(0)]);
+    m.ret();
+    m.position(saved);
+    return m.functionPointer(function);
+}
+
+// Follow the already evaluated destination to the class or struct receiver.
+// A struct method can itself be running on a borrowed array cell.
+fn<ValueRef, ValueRef> receiver(FunctionLowering f, NodeId target) {
+    NodeId root = fieldRoot(f, target);
+    while (f.unit.node(root).kind == NodeKind.IndexExpression) root = fieldRoot(f, f.unit.child(root, 0));
+    if (f.receiverRoot(root)) return f.handle, f.permission;
+    ObjectAccess? access := f.fieldAccess(root);
+    if (access != null) return access.handle, f.module.initial(f.module.integer(8));
+    return f.module.initial(f.module.integer(64)), f.module.initial(f.module.integer(8));
+}
+
+pub fn installMembers(FunctionLowering f, NodeId target, ResolvedType type, ValueRef address) {
+    def parent, access := receiver(f, target);
+    members(f, address, visitor(f, target, type), MemberAction.Install, parent = parent, access = access);
+}
+
+pub typedef<struct> Replacement {
+    pub ValueRef visit, pub ValueRef pending, pub ValueRef parent, pub ValueRef access;
+}
+
+pub fn<Replacement?> beforeStore(FunctionLowering f, NodeId target, ResolvedType type, ValueRef address, bool embedded) {
+    return null |!f.containsObjects(type)|;
+    def id := f.unit.ungroup(target);
+    def kind := f.unit.node(id).kind;
+    def parent, permission = receiver(f, id);
+    if (f.owner.program.isObject(type.payload())) {
+        return null |f.classField(id)|;
+        if (kind != &(.MemberExpression, .IndexExpression) && !f.receiverRoot(id)) {
+            return null |!f.owner.program.objectBorrows|;
+            def descriptor := f.borrowDescriptor(id);
+            return null |descriptor.handle == 0|;
+            def borrow := unpackBorrow(f, descriptor, false);
+            parent = borrow.owner;
+            // Require ClothBorrowMember for a dynamically selected address.
+            permission = f.module.binary(Operator.OPipe, borrow.permission, f.module.constant(f.module.integer(8), 16), false);
+        }
+    }
+    def visit := visitor(f, id, type, if (embedded) StoragePlace.Embedded else StoragePlace.Slot);
+    def pending := pendingMembers(f);
+    members(f, address, visit, MemberAction.Collect, pending, parent, permission);
+    return {visit, pending, parent, permission};
+}
+
+pub fn afterStore(FunctionLowering f, Replacement? prior, ValueRef address, Transfer transfer ?: Transfer.Copy) {
+    return |prior == null || !f.active()|;
+    // Recover the owning occurrences of a moved value at the destination.
+    // Install still checks the parent chain and retains displaced owners
+    // whose handles also occur in the incoming value.
+    if (transfer == Transfer.Rebind) members(f, address, prior.visit, MemberAction.Receive);
+    members(f, address, prior.visit, MemberAction.Install, prior.pending, prior.parent, prior.access);
+    finishMembers(f, prior.pending);
+}
+
+// The runtime has already copied the physical cells. Supply the previous
+// base as an integer, which remains usable even after a reallocation.
+pub fn shiftMembers(FunctionLowering f, NodeId receiverId, ResolvedType element, ValueRef slot, ValueRef old,
+                    ValueRef index, ValueRef removed ?: {0, 0}) {
+    def m := f.module;
+    def visit := visitor(f, receiverId, element);
+    return |visit.handle == 0|;
+    def parent, access := receiver(f, receiverId);
+    def stride := m.objectLayout(f.owner.slotType(f.context, receiverId, element), false);
+    m.runtime("object_shift", m.scalar(Scalar.Void), [slot, visit, old, index, stride,
+        if (removed.handle != 0) removed else m.initial(m.pointer()), parent, access]);
+}

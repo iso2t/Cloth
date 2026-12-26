@@ -4,9 +4,10 @@ using Frontend: CallTarget, IndexedAccess, Keyword, NodeId, NodeKind, Operator, 
 using class_objects: objectData;
 using lowering.aggregate_storage: allocateLocal, readSlot;
 using lowering.array_storage: snapshot;
+using lowering.calls: OwnerArgument, aggregateArgument, instanceArgument, passArguments;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
-using lowering.object_value: directSelf;
+using lowering.object_value: directSelf, handleOf;
 using lowering.operator_value: operatorFunction, reverseOperator;
 using lowering.scalars: operation, unitValue;
 using lowering.string_value: joinText;
@@ -108,17 +109,32 @@ pub fn<ValueRef> indexed(FunctionLowering f, IndexedAccess access, NodeId? write
     }
     return {0, 0} |write == null|;
     def destination := signature.parameters[1].type;
+    OwnerArgument[] pending = [];
     if (access.getter == 0) {
         def rhs := f.unit.child(write, 1);
-        value = f.convert(rhs, expression(f, rhs), destination);
+        // Hold the incoming owner until the validator has checked the
+        // captured receiver and index again, just as for a method call.
+        bool forward := f.containsObjects(destination) && program.ownership.claimsParameter(program, access.setter, 1);
+        if (forward && program.isAggregate(destination)) {
+            def input, transfer := f.lowerOwned(rhs, destination);
+            return {0, 0} |!f.active()|;
+            def copy, owner := aggregateArgument(f, rhs, destination, input, 1, transfer);
+            value = copy;
+            pending.append(owner);
+        } else {
+            value = snapshot(f, site, destination, f.convert(rhs, expression(f, rhs), destination));
+            return {0, 0} |!f.active()|;
+            if (forward && program.ownership.instanceArgument(program, f.context, f.unit.ungroup(rhs)))
+                pending.append(instanceArgument(f, f.temporaryObjectOwner(rhs), handleOf(f, value, destination.nullable()), 1, 2));
+        }
     } else {
         def element := program.signature(access.getter).results[0];
         value = updatedElement(f, write, site, value, element);
         return {0, 0} |!f.active() || value.handle == 0|;
-        value = f.convertValue(site, value, element, destination);
+        value = snapshot(f, site, destination, f.convertValue(site, value, element, destination));
     }
     return {0, 0} |!f.active()|;
-    value = snapshot(f, site, destination, value);
     validate(f, access, type, receiver, index, direct);
+    passArguments(f, pending, 2);
     return invoke(f, site, access.setter, type, [receiver, index, value]);
 }

@@ -33,38 +33,30 @@ pub fn<int> main() {
         numbers.add(9);
     }
     if (sequence != 132 || numbers.size() != 1 || !numbers.contains(9)) return 6;
-    numbers::delete;
 
     def words = Set<string>::new;
     if (!words.add("a\0b") || words.add("a\0b") || !words.add("a") || !words.remove("a\0b")) return 7;
     if (!words.contains("a") || words.contains("a\0b")) return 8;
-    words::delete;
 
     def maybe = Set<int?>::new;
     if (!maybe.add(null) || maybe.add(null) || !maybe.add(0) || !maybe.remove(null) || !maybe.contains(0)) return 9;
-    maybe::delete;
 
     def keys = Set<Key>::new;
     Key first = {7, 1};
     Key other = {7, 2};
     if (!keys.add(first) || keys.add(other) || !keys.contains(other) || !keys.remove(other) || !keys.isEmpty()) return 10;
-    keys::delete;
     def groups = Set<Key[]>::new;
     if (!groups.add([first]) || groups.add([other]) || !groups.contains([other])) return 13;
-    groups::delete;
 
     def points = Set<Point>::new;
     if (!points.add({7, 1}) || points.add({7, 1}) || !points.add({7, 2}) || !points.remove({7, 2})) return 14;
-    points::delete;
     def paths = Set<Point[]>::new;
     if (!paths.add([{7, 1}]) || paths.add([{7, 1}]) || !paths.contains([{7, 1}])) return 15;
-    paths::delete;
 
     def rows = Set<int[]>::new;
     int[] row = [4, 2];
     if (!rows.add(row) || rows.add([4, 2]) || !rows.add([])) return 11;
     row[0] = 9;
     if (rows.contains(row) || !rows.contains([4, 2]) || !rows.remove([]) || rows.size() != 1) return 12;
-    rows::delete;
     return 0;
 }

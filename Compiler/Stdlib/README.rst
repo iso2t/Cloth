@@ -36,10 +36,21 @@ The frontend checks each imported component and its dependencies. Opening
 ``std`` changes name lookup in the current file. Runtime heap use depends
 on executed code, such as allocating a collection or growing its storage.
 
+Import ``std::memory`` to transfer a class instance, array or struct with
+``std::move(value)``. For a required field or array element, provide its
+replacement with ``std::move(source, replacement)``. Cloth automatically
+releases owned values at scope exit. See `Object ownership
+<../../Documentation/language/objects/Ownership.rst>`_.
+
 ``List<T>`` stores independent values and supports iteration through
-``Snapshot<T>``. The same module supplies ``OwningList<T>``, which takes
-deletion authority over class objects and provides checked reads,
-snapshot iteration, and ordered cleanup. It also exports ``Deque``,
+``Snapshot<T>``. Appending a named class instance stores an alias.
+Appending a new instance or passing ``std::move(item)`` gives that entry
+ownership. See `standard collection ownership
+<../../Documentation/language/objects/Ownership.rst#standard-collections>`_.
+Every entry in ``OwningList<T>`` must own a class instance. Use
+``list.append(Item::new(42))`` or ``list.append(std::move(item))``.
+Reads and snapshot iteration give visitors. ``removeAt`` returns the
+owner and ``clear`` destroys entries in order. The module also exports ``Deque``,
 ``Queue``, and ``Stack``. See the `collection iteration guide
 <../../Documentation/language/statements/ControlFlow.rst#collection-iteration>`_
 and the `ownership rules <../../Documentation/language/objects/Ownership.rst#owning-lists>`_.
@@ -60,7 +71,6 @@ field values finds the existing element under the
        def names = std::Set<string>::new;
        bool first = names.add("Ada");
        bool again = names.add("Ada");
-       names::delete;
        return first && !again;
    }
 
@@ -92,7 +102,6 @@ distinguish a stored ``null`` from a missing entry.
        def scores = std::Map<string, int?>::new;
        scores.set("Ada", null);
        bool pending = scores.containsKey("Ada") && scores.get("Ada") == null;
-       scores::delete;
        return pending;
    }
 
@@ -113,6 +122,8 @@ newline. ``eprint`` and ``eprintln`` are shortcuts for standard error.
 With ``using std::system;``, ``std::exit(7)`` ends the process with status 7
 and highlights the call on standard error. Status zero skips the diagnostic.
 Pass a second argument to write a reason to standard output before exiting.
+Both forms skip user destructors for live instances. Return from ``main``
+to run normal cleanup.
 See `Ending the process <../../Documentation/language/expressions/Builtins.rst#ending-the-process>`_.
 
 Pointers and references in library code
@@ -408,9 +419,10 @@ can give each of the three results its own message.
 ``path.entries()`` returns a ``string[]?`` containing the names of the
 directory's immediate children in unspecified order. It skips ``.`` and
 ``..`` and includes other names beginning with a dot. Use ``path.join(name)``
-to build a child's path. An empty directory returns ``[]``. A missing path,
-a regular file, or a read error returns ``null``, including when an entry
-name cannot be represented as a Cloth string. See the
+to build a child's path. An empty directory returns ``[]``. The search
+closes before the call returns. A missing path, a regular file, a name
+that cannot be represented as a Cloth string, or a failure to open, read
+or close the directory returns ``null``. See the
 `directory listing example <../Tests/Frontend/Driver/Inputs/stdlib-path-entries.co>`_.
 
 .. code-block:: text
@@ -463,7 +475,7 @@ empty. A negative offset or a stream that rejects the seek produces
 On a closed ``File``, ``close()``, ``seek(byteOffset)``, and ``write(bytes)``
 return ``FileError.NotOpen``. A read returns
 ``(null, FileError.NotOpen)``. Reopening the same ``File`` starts at the
-first byte. Deleting a ``File`` also closes any open stream. See the
+first byte. Destroying a ``File`` also closes any open stream. See the
 `file declarations <StandardLibrary/src/std/files.co>`_,
 `path type <StandardLibrary/src/std/paths.co>`_, and
 `file I/O test <../Tests/Frontend/Driver/Inputs/stdlib-io.co>`_.

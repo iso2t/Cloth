@@ -139,7 +139,6 @@ pub fn<int> main(string[] args) {
 
     def repaired = Account::new();
     if (repaired.balance != 42) return 4;
-    repaired::delete;
     def account = Account::new(if (mode == "object") -1 else 42);
     def savings = Savings::new(30);
     Account base = savings;
@@ -150,23 +149,17 @@ pub fn<int> main(string[] args) {
     if (mode == "alias") *previous = 0;
     savings.spend(20);
     if (savings.balance != 10 || account.balance != 42) return 5;
-    account::delete;
-    savings::delete;
 
     def host = Host::new();
     host -> Ready(0) |false|;
     host -> Ready(if (mode == "enter") 0 else 42);
     if (host.count != 42) return 6;
-    host::delete;
     def initial = Initial::new(if (mode == "default") 0 else 42);
     if (initial.count != 42) return 8;
-    initial::delete;
     def box = IntBox::new(42);
     if (mode == "generic") box.item = null;
-    box::delete;
     def lock = Lock::new();
     if (mode == "leave") lock <- Active;
-    lock::delete;
     return 42;
 }
 

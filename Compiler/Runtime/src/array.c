@@ -14,6 +14,24 @@ _Static_assert(offsetof(ClothArray, length) == sizeof(size_t) && offsetof(ClothA
                    offsetof(ClothArray, owner) == 3 * sizeof(size_t) && sizeof(ClothArray) == 4 * sizeof(size_t),
                "Cloth rank-one array descriptor requires four native words");
 
+static _Thread_local ClothArrayCleanupFrame *activeCleanup;
+
+void clothRtArrayCheckMutation (const void *descriptor) {
+	for (const ClothArrayCleanupFrame *frame = activeCleanup; frame; frame = frame->previous)
+		if (frame->descriptor == descriptor) clothRtError("cannot mutate an array during cleanup");
+}
+
+void clothRtArrayBeginCleanup (ClothArrayCleanupFrame *frame, const void *descriptor) {
+	clothRtArrayCheckMutation(descriptor);
+	*frame        = (ClothArrayCleanupFrame){ .descriptor = descriptor, .previous = activeCleanup };
+	activeCleanup = frame;
+}
+
+void clothRtArrayEndCleanup (ClothArrayCleanupFrame *frame) {
+	if (activeCleanup != frame) clothRtError("array cleanup order is invalid");
+	activeCleanup = frame->previous;
+}
+
 static size_t capacityLimit (const size_t stride, const size_t alignment) {
 	// LLVM addresses cells using signed pointer offsets. Allow space to align the first cell within the allocation.
 	if (!stride || !alignment || alignment & alignment - 1 || alignment - 1 > (size_t)PTRDIFF_MAX) clothRtArrayCapacityOverflow();
@@ -41,6 +59,7 @@ static ClothArray allocateGrownBuffer (const ClothArray *array, const size_t min
 }
 
 void clothRtArrayClear (ClothArray *array) {
+	clothRtArrayCheckMutation(array);
 	clothRtInvalidateArrayBorrows(array->data);
 	if (array->owner)
 		array->length = 0;
@@ -49,6 +68,7 @@ void clothRtArrayClear (ClothArray *array) {
 }
 
 void clothRtArrayAssign (ClothArray *array, const void *data, const size_t count, const size_t stride, const size_t alignment) {
+	clothRtArrayCheckMutation(array);
 	if (count > capacityLimit(stride, alignment)) clothRtArrayCapacityOverflow();
 	if (!count) {
 		clothRtArrayClear(array);
@@ -67,6 +87,7 @@ void clothRtArrayAssign (ClothArray *array, const void *data, const size_t count
 }
 
 void clothRtArrayReserve (ClothArray *array, const size_t minimum, const size_t stride, const size_t alignment) {
+	clothRtArrayCheckMutation(array);
 	const size_t limit = capacityLimit(stride, alignment);
 	if (minimum > limit || array->length > limit) clothRtArrayCapacityOverflow();
 	if (minimum <= array->capacity && (array->owner || !array->capacity)) return;
@@ -77,6 +98,7 @@ void clothRtArrayReserve (ClothArray *array, const size_t minimum, const size_t 
 }
 
 void clothRtArrayInsert (ClothArray *array, const size_t index, const void *cell, const size_t stride, const size_t alignment) {
+	clothRtArrayCheckMutation(array);
 	if (index > array->length) clothRtArrayIndexOutOfBounds();
 	const size_t limit = capacityLimit(stride, alignment);
 	if (array->length >= limit) clothRtArrayCapacityOverflow();
@@ -109,7 +131,9 @@ void clothRtArrayAppend (ClothArray *array, const void *cell, const size_t strid
 }
 
 void clothRtArrayRemoveAt (ClothArray *array, const size_t index, void *removed, const size_t stride, const size_t alignment) {
+	clothRtArrayCheckMutation(array);
 	if (index >= array->length) clothRtArrayIndexOutOfBounds();
+	if (array->length > capacityLimit(stride, alignment)) clothRtArrayCapacityOverflow();
 	if (!array->owner) clothRtArrayReserve(array, array->length, stride, alignment);
 	clothRtInvalidateArrayBorrows(array->data);
 	unsigned char *at = array->data + index * stride;
@@ -120,21 +144,35 @@ void clothRtArrayRemoveAt (ClothArray *array, const size_t index, void *removed,
 }
 
 void clothRtArrayRelease (ClothArray *array) {
+	clothRtArrayCheckMutation(array);
 	replace(array, (ClothArray){ 0 });
 }
 
 void clothRtCellsClear (ClothArray *array, const ClothCellOperations *cells) {
-	if (array->owner)
-		for (size_t i = 0; i < array->length; ++i) cells->dispose(array->data + i * cells->stride);
-	clothRtArrayClear(array);
+	clothRtArrayCheckMutation(array);
+	if (!array->owner || !array->length) {
+		clothRtArrayClear(array);
+		return;
+	}
+	if (array->length > capacityLimit(cells->stride, cells->alignment)) clothRtArrayCapacityOverflow();
+	ClothArrayCleanupFrame frame;
+	clothRtArrayBeginCleanup(&frame, array);
+	const ClothArray old = *array;
+	// A callback sees an empty array and every borrow of the old cells has expired.
+	array->length = 0;
+	clothRtInvalidateArrayBorrows(old.data);
+	for (size_t i = 0; i < old.length; ++i) cells->dispose(old.data + i * cells->stride);
+	clothRtArrayEndCleanup(&frame);
 }
 
 void clothRtCellsRelease (ClothArray *array, const ClothCellOperations *cells) {
+	clothRtArrayCheckMutation(array);
 	clothRtCellsClear(array, cells);
 	clothRtArrayRelease(array);
 }
 
 void clothRtCellsAssign (ClothArray *array, const void *data, size_t count, const ClothCellOperations *cells) {
+	clothRtArrayCheckMutation(array);
 	if (!count) {
 		clothRtCellsClear(array, cells);
 		return;

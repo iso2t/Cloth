@@ -138,6 +138,23 @@ stage from the latest verified release and run the quick suite. Pushes to ``mast
 and manual runs compare both stages and run every fixture. On every trigger,
 including pull requests, both Linux runners repeat the quick lit suite
 with the C runtime built under UBSan, reusing the tested compiler.
+They also run the quick suite with a separate ASan and UBSan runtime. In
+that pass, the `sanitizer model fixture
+<../../Compiler/Tests/Frontend/Driver/sanitizer-model.test>`_ marks generated
+Cloth IR for ASan instrumentation and checks deterministic array operation
+sequences against a Python list model. It checks expected bounds, stale
+visitor and reentrant cleanup errors. Successful paths enable leak detection;
+expected failure paths disable it because the runtime exits before cleanup.
+
+After building ``build/cloth``, run the sanitizer pass locally on Linux:
+
+.. code-block:: console
+
+   CLOTH_SANITIZERS=1 ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:exitcode=86 \
+     UBSAN_OPTIONS=halt_on_error=1:exitcode=86 make -j2 CC=clang BUILD_DIR=build/asan \
+     LIT_COMPILER=build/cloth BOOTSTRAP_QUICK=1 \
+     CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+     LDFLAGS=-fsanitize=address,undefined lit-all
 
 The jobs retain logs, lit JSON, xUnit XML and failed fixture directories
 for 14 days. ``LIT_OPTS`` accepts additional options, including

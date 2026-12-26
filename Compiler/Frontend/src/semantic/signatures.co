@@ -16,7 +16,6 @@ using std::strings;
 using parser.subs.expression_parser: assignment, precedence;
 using token.token: Keyword, Operator, TokenSpan, isComparison, isStep;
 using token.type_spellings: AUTO_WIDTH, EQUALITY_BOUND, SNAPSHOT_PREFIX;
-using util.unicode_identifier: sameName;
 
 fn<bool> clothFunction(SymbolTable table, usize id) {
     def symbol := table.get(id);
@@ -139,7 +138,7 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
         Node n := u.node(child);
         if (n.kind == NodeKind.CallableGuard) info.precondition = id;
         else if (n.kind == NodeKind.Parameter && !(s.kind == SymbolKind.Operator && n.value == Keyword.KSelf)) {
-            for (Parameter other <- info.parameters) |sameName(n.value, other.name)|
+            for (Parameter other <- info.parameters) |table.identifiers.same(n.value, other.name)|
                 table.fail(DiagnosticCode.DuplicateBinding, #"Duplicate parameter '{n.value}'", u.nameSpan(child));
             info.parameters.append(parameter(table, id, child));
         } else if (n.kind == NodeKind.ReturnType || (n.kind == NodeKind.TypeReference && s.kind == SymbolKind.StateMethodContract)) {
@@ -148,7 +147,7 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
                 table.fail(DiagnosticCode.VoidType, "void must be the only result", n.span);
             info.results.append(result);
         } else if (n.kind == NodeKind.TypeParameter) {
-            for (def name <- info.generics) |sameName(name, n.value)|
+            for (def name <- info.generics) |table.identifiers.same(name, n.value)|
                 table.fail(DiagnosticCode.InvalidGenericParameter, "Duplicate type parameter", u.nameSpan(child));
             info.generics.append(n.value);
             usize bounds = 0;

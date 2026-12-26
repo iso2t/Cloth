@@ -30,7 +30,8 @@ Types
 Objects
 -------
 
-* `Object ownership and deletion <objects/Ownership.rst>`_
+* `Object ownership and deletion <objects/Ownership.rst>`_ and
+  `thread boundaries <objects/Ownership.rst#thread-boundaries>`_
 * `Named states and transitions <objects/States.rst>`_ and
   `state guards <objects/States.rst#state-guards>`_
 

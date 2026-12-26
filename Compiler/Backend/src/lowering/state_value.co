@@ -2,13 +2,14 @@
 
 using Frontend: Keyword, NodeId, NodeKind, Operator, ResolvedType, StateSelection, SymbolKind, initialArgument;
 using class_objects: stateTag, typeTag;
+using lowering.aggregate_ownership: MemberAction, aggregateDisposer, members, visitor;
 using lowering.array_storage: assignArray, snapshot, word;
 using lowering.buffer_ownership: assignStruct;
 using lowering.expressions: expression;
 using lowering.invariants: location;
 using lowering.function: FunctionLowering;
 using lowering.object_value: directSelf, handleOf;
-using value_types: Scalar, TypeRef, ValueRef;
+using value_types: Scalar, StoragePlace, TypeRef, ValueRef;
 
 // Evaluate and copy the new value before replacing any previous payload.
 // The runtime owns the stored copy and calls its disposer on leave or delete.
@@ -31,13 +32,15 @@ fn enter(FunctionLowering f, NodeId site, ValueRef handle, StateSelection select
     def alignment := if (argument == null) word(f, 1) else m.objectLayout(stored, true);
     bool dynamic := type.payload().dynamicArray();
     bool managed := f.owner.ownsBuffers(type);
-    def dispose := if (dynamic || managed) m.functionPointer(f.owner.bufferHelper(f, site, type, false)) else m.initial(m.pointer());
+    def dispose := aggregateDisposer(f, site, type, StoragePlace.Value);
     if (f.owner.program.table.hasInvariants) m.runtime("object_begin_change", m.scalar(Scalar.Void), [handle]);
     def address := m.runtime("object_enter", m.pointer(), [handle, tag, size, alignment, dispose]);
     if (argument != null) {
         if (dynamic) assignArray(f, site, address, type, value);
         else if (managed) assignStruct(f, site, type, address, value);
         else m.storeBuffer(stored, address, value);
+        if (f.containsObjects(type))
+            members(f, address, visitor(f, site, type, StoragePlace.Value), MemberAction.Install, parent = handle);
     }
     if (selection.initializer != 0 && f.active()) {
         usize hook := f.owner.program.stateBody(selection.initializer, selection.owner);

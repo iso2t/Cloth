@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::console;
+using ValueApi: finish, observe;
+using std::memory;
+using namespace std;
+
+typedef<class> Item(pub int value);
+
+fn<int> add(Item first, int second, int sum ?: first.value + second) = sum;
+fn<int> bump(int& value) { value += 1; return value; }
+fn<T> take<T>(T input) = move(input);
+
+fn<int> combine(Item[] values, Item last, int offset ?: values[0].value) {
+    return offset + last.value;
+}
+
+fn<int> interrupted(bool stop) {
+    def x := Item::new(41);
+    return add(move(x), if (stop) { return 42; } else 1);
+}
+
+fn jumps() {
+    for (int i <- 0..2) {
+        add(Item::new(41), if (i == 0) { continue; } else { break; });
+    }
+}
+
+pub fn<int> main() {
+    int x = 40;
+    if (bump(x) != 41 || finish(x) != 42 || x != 41) return 1;
+    if (observe(value = x, earlier = x) != 83 || x != 41) return 2;
+    checkpoint("value and reference");
+    def item := Item::new(41);
+    if (add(second = 1, first = move(item)) != 42) return 3;
+    checkpoint("named and default");
+    if (take(Item::new(42)).value != 42) return 4;
+    checkpoint("temporary result");
+    if (interrupted(true) != 42 || interrupted(false) != 42) return 5;
+    checkpoint("return during call");
+    jumps();
+    checkpoint("loop jumps");
+    Item[] values = [Item::new(40)];
+    def last := Item::new(2);
+    if (combine(move(values), move(last)) != 42) return 6;
+    checkpoint("mixed owners");
+    return 42;
+}

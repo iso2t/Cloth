@@ -30,7 +30,7 @@ pub fn<ConstantArgument> constantInput(CheckedProgram program, usize body, NodeI
     else if (actual.array()) result.length = actual.length();
     ConstantValue? value := evaluateConstant(program, body, id, false, inputs = earlier);
     if (value != null) {
-        result.value = converted(value, type.payload());
+        result.value = converted(program, value, type.payload());
         result.length = value.lower.text::size |actual.name == Keyword.KString|;
     }
     return result;

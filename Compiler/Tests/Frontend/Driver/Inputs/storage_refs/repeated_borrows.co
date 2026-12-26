@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::memory;
+using pointer_results_api: same, cellAt, read;
+
+typedef<struct> Row { pub int[] cells; }
+typedef<class> Box(pub def<int> value) {
+    pub def<Row[]> rows = [{[42]}];
+}
+
+fn<int> grow(Box box) { box.rows.reserve(64); return 1; }
+fn<int> consume(Box owner) = owner.value;
+fn<int> add(int& target, int amount) { target += amount; return target; }
+
+// The earlier argument still needs the record held at loop entry, even
+// if the later argument redirects the pointer before borrowing again.
+fn<int> previous() {
+    int[] values = [40, 7];
+    int n = 0;
+    int* p = &n;
+    for (int i <- 0..2) {
+        def result := add(*p, if (true) { p = &n; p = &values[i]; 2; } else 0);
+        if (i == 1) return result;
+    }
+    return 83;
+}
+
+// Several saved pointers can come from one site. Clearing and refilling
+// with spare capacity also tests a new generation at the same address.
+fn<int> elements(bool reuse) {
+    int[] values = [10, 12, 20];
+    int*? first = null;
+    int* second = &values[2];
+    int* last = second;
+    for (int index <- [0, 1, 2, 0]) {
+        def current := same(&values[index]);
+        if (first == null) {
+            first = current;
+            if (reuse) {
+                values.clear();
+                values.append(9);
+                values.append(8);
+                values.append(7);
+            }
+        }
+        if (index == 1) second = current;
+        if (index == 2) last = current;
+    }
+    if (first == null) return 80;
+    return *first + cellAt(&second) + read(last);
+}
+
+fn<int> fields(bool reuse) {
+    Box owner = Box::new(40);
+    Box other := Box::new(7);
+    Box selected = owner;
+    int* saved = &other.value;
+    int** chain := &saved;
+    for (int i <- 0..3) {
+        def current := &selected.value;
+        if (i == 0) saved = current;
+        if (reuse) {
+            // Two replacements allow the first registry slot to be reused.
+            owner = Box::new(10 + i);
+            selected = owner;
+        } else selected = other;
+    }
+    def moved := std::move(owner);
+    (cellAt(chain)) += 2;
+    if (other.value != 7 || moved.value != 42) return 81;
+    return **chain;
+}
+
+fn<int> nested(string mode) {
+    Box a := Box::new(1);
+    Box b := Box::new(2);
+    Box selected = a;
+    int* saved = &a.value;
+    int i = 0;
+    while (i < 2) {
+        def p := &selected.rows[0].cells[0];
+        if (i == 0) saved = p;
+        selected = b;
+        i++;
+    }
+    if (mode == "parent") return add(*saved, grow(a));
+    if (mode == "owner") { (*saved) = consume(std::move(a)); return 84; }
+    grow(b);
+    return read(saved);
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) {
+        if (args[0] == "reuse") return elements(true);
+        if (args[0] == "registry") return fields(true);
+        return nested(args[0]);
+    }
+    if (previous() != 42 || elements(false) != 42 || fields(false) != 42) return 82;
+    return nested("");
+}

@@ -4,7 +4,6 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
 using semantic.checked_program: CheckedProgram;
 using semantic.constants: evaluateConstant;
-using semantic.constant_floats: floatLimit;
 using semantic.constant_integers: limit;
 using semantic.constant_values: ConstantValue, booleanValue, realValue, textValue;
 using semantic.symbol_table: SymbolKind;
@@ -132,6 +131,6 @@ pub fn<ConstantValue?> providerValue(CheckedProgram program, usize body, NodeId 
     return type.width(program.sizeBits)... width {
         when 0 = null;
         when _ |type.integer()| = textValue(limit(width, !type.unsignedInteger(), name == "max"));
-        when _ = realValue(floatLimit(width, name == "max"));
+        when _ = realValue(program.floats.limit(width, name == "max"));
     };
 }

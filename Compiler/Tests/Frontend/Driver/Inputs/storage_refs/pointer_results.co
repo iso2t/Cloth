@@ -1,12 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using pointer_results_api: same, fromRef, inner, throughDefault, view, read, maybe, saved;
+using std::memory;
+using pointer_results_api: same, fromRef, inner, cellAt, defaultInner, second, throughDefault, view, read, maybe, saved;
 
 typedef<class> Box(pub def<int> value, bool ready) {
     pub Box(int value) : (value, true) {}
 }
 
-fn destroy(Box box) { box::delete; }
+fn destroy(Box box) {}
+
+// The returned address belongs to the caller. Only the intermediate
+// pointer slots are local, including the one used by a default argument.
+fn<int*> relay(int* value, bool pick) {
+    int* other = value;
+    int** selected := if (pick) &other else &value;
+    return defaultInner(selected);
+}
+
+fn<int&> reference(int* value) = cellAt(&value);
+
+fn<int*> repeated(int* p) {
+    int* q = p;
+    int** slot = &p;
+    int value = { q = *slot; return *q; };
+    for (int i <- 0..3) {
+        value;
+        slot = &q;
+    }
+    return q;
+}
+
+fn<int> selectedBeforeWrite(int** out, bool redirect) {
+    int n = 0;
+    int* local = *out;
+    int** selected = &local;
+    *selected = if (redirect) { selected = out; &n; } else *out;
+    return *local;
+}
 
 pub fn<int> main(string[] args) {
     int count = 40;
@@ -15,18 +45,21 @@ pub fn<int> main(string[] args) {
     int other = 3;
     *saved(p = p, other = if (true) { p = &other; &other; } else &other) += 1;
     if (*inner(&p) != 3 || *view(throughDefault(&count)) != 42) return 2;
+    int* chosen := second(other = &count, first = &other);
+    if (*chosen != 42 || *relay(chosen, false) != 42 || *relay(chosen, true) != 42) return 7;
+    if (selectedBeforeWrite(&p, true) != 0 || *p != 3 || selectedBeforeWrite(&p, false) != 3) return 8;
     int*? optValue = maybe(&count, true);
     if (optValue == null) return 3;
     if (*optValue != 42) return 4;
     int*? absent = maybe(null, false);
     if (absent != null) return 5;
     int[] items = [count];
-    def cell := same(&items[0]);
+    def cell := repeated(relay(&items[0], true));
     Box box := Box::new(7);
-    def field := fromRef(box.value);
+    def field := &reference(fromRef(box.value));
     if (args::size != 0) {
         if (args[0] == "array") { items.clear(); return read(cell); }
-        destroy(box);
+        destroy(std::move(box));
         return read(field);
     }
     int& output = *field;

@@ -11,7 +11,6 @@ using parser.subs.function_parser: parseCallableGuard, parseFunction, parseOpera
 using parser.subs.statement_parser: parseBlock, rejectMisplaced;
 using parser.subs.type_parser: parseType, parseTypeParameters;
 using token.token: Keyword, Operator, TokenType;
-using util.unicode_identifier: sameName;
 
 fn visibility(Parser p) {
     if (p.at(Keyword.KPublic)) p.leaf(NodeKind.Modifier);
@@ -274,7 +273,8 @@ fn classMember(Parser p, Mark start, string owner) {
     else if (p.at(Operator.OTilde) || p.isToken(TokenType.Identifier)) {
         bool destructor := p.take(Operator.OTilde);
         string what := if (destructor) "destructor" else "constructor";
-        if (!p.isToken(TokenType.Identifier) || !sameName(p.peek().lexeme, owner)) p.expected(#"'{owner}' as the {what} name");
+        if (!p.isToken(TokenType.Identifier) || !p.identifiers.same(p.peek().lexeme, owner))
+            p.expected(#"'{owner}' as the {what} name");
         p.advance();
         if (!destructor) {
             parseParameters(p);

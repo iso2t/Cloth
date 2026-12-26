@@ -100,10 +100,10 @@ fn<int&> slot(int& n, bool early) {
     return n;
 }
 
-fn<int> owner(bool first) {
-    int cell = new(41);
+fn<int[]> owner(bool first) {
+    int[] cell = [41];
     return std::move(cell) |first|;
-    cell++;
+    cell[0]++;
     return std::move(cell);
 }
 
@@ -116,11 +116,9 @@ pub fn<int> main() {
     slot(a, true) += 20;
     slot(a, false) += 20;
     if (a != 42) return 5;
-    int left = owner(true);
-    int right = owner(false);
-    if (left != 41 || right != 42) return 6;
-    std::free(left);
-    std::free(right);
+    int[] left = owner(true);
+    int[] right = owner(false);
+    if (left[0] != 41 || right[0] != 42) return 6;
     if (nested(1, true) != 42 || nested(1, false) != 7 || nested(0, true) != 0) return 7;
     return 42;
 }

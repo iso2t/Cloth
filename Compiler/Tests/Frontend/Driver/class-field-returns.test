@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/class-field-returns.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stderr --stdout-line 101 --stdout-line 201 --stdout-line 1 \
+# RUN:   --stdout-line 402 --stdout-line 302 --stdout-line 2 \
+# RUN:   --stdout-line 503 --stdout-line 403 --stdout-line 303 --stdout-line 3 \
+# RUN:   --stdout-line 608 --stdout-line 308 --stdout-line 8 \
+# RUN:   --stdout-line 610 --stdout-line 310 --stdout-line 10 42 "%t.exe"
+# RUN: %expect_exit --stdout-line 104 --stdout-line 4 \
+# RUN:   --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" child-first
+# RUN: %expect_exit --stdout-line 105 --stdout-line 5 \
+# RUN:   --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" parent-first
+# RUN: %expect_exit --stdout-line 6 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" list
+# RUN: %expect_exit --stdout-line 7 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" ordinary
+# RUN: %expect_exit --stdout-line 9 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" array-view
+# RUN: %expect_exit --stdout-line 711 --stdout-line 11 \
+# RUN:   --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" list-field

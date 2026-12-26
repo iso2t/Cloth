@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, NodeKind;
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, NodeKind, Operator;
 using class_objects: objectData;
+using lowered_module: RecordIndex;
 using lowering.array_access: checkedIndex, elements, fixedOffset;
 using lowering.array_storage: word;
 using lowering.expressions: expression;
@@ -9,21 +12,14 @@ using lowering.invariants: owners;
 using lowering.function: FunctionLowering, ObjectAccess;
 using lowering.object_value: fieldSlot;
 using lowering.struct_receiver: pack, StructPlace;
-using lowering.struct_value: project;
+using lowering.struct_value: fieldRoot, project;
 using value_types: Scalar, TypeRef, ValueRef;
 
 pub typedef<struct> BorrowedSlot {
     pub ValueRef cell, pub ValueRef owner, pub ValueRef permission, pub ValueRef stamp;
 }
 
-pub typedef<struct> Dimension {
-    pub usize count, pub ValueRef index;
-}
-
-pub typedef<struct> Capture {
-    pub BorrowedSlot slot, pub Dimension[] dimensions, pub ValueRef root, pub string path;
-    pub bool? direct;
-}
+typedef<struct> Capture { pub BorrowedSlot slot, pub bool? direct; }
 
 // Descriptors use one layout for the whole module. Independently built
 // modules agree on the full set of guards even when some are unused.
@@ -80,30 +76,39 @@ pub fn checkElement(FunctionLowering f, BorrowedSlot? slot, bool? direct ?: null
         m.runtime("array_check_borrow", m.scalar(Scalar.Void), [m.extract(stamp, 0), m.extract(stamp, 1)]);
 }
 
-fn<Capture> capture(FunctionLowering f, NodeId id) {
+fn<Capture> capture(FunctionLowering f, NodeId id, RecordIndex? choice, bool innerBuffer ?: false) {
     def m := f.module;
     def n := f.unit.node(id);
-    if (n.kind == NodeKind.GroupExpression) return capture(f, f.unit.child(id, 0));
-    Capture result = {{{0, 0}, {0, 0}, {0, 0}, {0, 0}}, [], {0, 0}, "", null};
+    if (n.kind == NodeKind.GroupExpression) return capture(f, f.unit.child(id, 0), choice, innerBuffer);
+    Capture result = {{{0, 0}, {0, 0}, {0, 0}, {0, 0}}, null};
     if (f.classField(id)) {
         result.slot.cell = fieldSlot(f, id);
         ObjectAccess? access := f.fieldAccess(id);
         if (access != null) {
             result.direct = access.direct;
             result.slot.owner = access.handle;
-            result.slot.permission = m.constant(m.integer(8), if (access.direct) 1 else 0);
+            // Only a direct class-handle field has a cleanup slot next
+            // to its value. Other borrows can still share the same owner.
+            bool field := f.owner.program.isObject(f.declaredType(id).payload());
+            result.slot.permission = m.constant(m.integer(8), if (field) (if (access.direct) 5 else 4)
+                                                              else (if (access.direct) 1 else 0));
         }
         return result;
     }
     if (n.kind == NodeKind.NameExpression) {
         result.slot.cell = f.localAddress(id);
-        result.root = result.slot.cell;
         if (f.receiverRoot(id)) {
             result.slot.owner = f.handle;
             result.slot.permission = f.permission;
         } else {
-            BorrowedSlot? cell := f.heapBorrow(id);
-            result.slot = cell |cell != null|;
+            if (f.owner.program.objectBorrows && f.owner.program.isObject(f.declaredType(id).payload())) {
+                // A write through the borrow can replace the caller's owner.
+                def slot := f.localObjectOwner(id);
+                if (slot.handle != 0) {
+                    result.slot.owner = m.integerCast(m.pointerWord(slot), m.integer(64), false);
+                    result.slot.permission = m.constant(m.integer(8), 32);
+                }
+            }
         }
         return result;
     }
@@ -112,30 +117,22 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
         return result;
     }
     def base := f.unit.child(id, 0);
-    result = capture(f, base);
+    bool dynamic := n.kind == NodeKind.IndexExpression && f.typeOf(base).dynamicArray();
+    result = capture(f, base, choice, innerBuffer || dynamic);
     return result |!f.active()|;
     def address := f.view(base, result.slot.cell, true);
     if (n.kind == NodeKind.MemberExpression) {
-        f.checkCell(base);
-        result.path += "." + n.value |f.loopDepth != 0|;
         result.slot.cell = project(f, base, id, address, true);
         return result;
     }
     def index := f.unit.child(id, 1);
     def array := f.typeOf(base);
-    if (!array.dynamicArray()) {
+    if (!dynamic) {
         usize count := array.length() ?: 0;
         def offset := fixedOffset(f, index, count);
         return result |!f.active()|;
         checkElement(f, result.slot, result.direct);
         result.slot.cell = m.cell(f.storageType(base), address, offset);
-        if (f.loopDepth != 0) {
-            usize known := m.knownIndex(offset, usize::max);
-            if (known == usize::max) {
-                result.dimensions.append({count, offset});
-                result.path += "[]";
-            } else result.path += #"[{known}]";
-        }
         return result;
     }
     if (array.element().payload().array()) {
@@ -147,10 +144,20 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
     checkElement(f, result.slot, result.direct);
     def element := f.owner.slotType(f.context, id, array.element());
     def buffer := elements(f, m.loadBuffer(f.storageType(base), address), element);
-    def stamp := m.structure([m.scalar(Scalar.Size), m.integer(64)]);
-    def pointer := m.pointerWord(buffer.data);
-    def generation := m.runtime("array_borrow", m.integer(64), [pointer]);
-    result.slot.stamp = m.insert(m.insert(m.initial(stamp, false), 0, pointer), 1, generation);
+    if (innerBuffer) {
+        // The inner allocation can survive relocation of its containing
+        // struct. Retain this generation as well as the final cell's.
+        def parent := if (result.slot.owner.handle != 0) result.slot.owner else m.initial(m.integer(64));
+        def access := if (result.slot.permission.handle != 0) result.slot.permission else m.initial(m.integer(8));
+        result.slot.owner = m.borrowArray(parent, access, buffer.data, choice);
+        result.slot.permission = m.constant(m.integer(8), 3); // ClothBorrowArrayReceiver
+        result.direct = null;
+    } else {
+        def stamp := m.structure([m.scalar(Scalar.Size), m.integer(64)]);
+        def pointer := m.pointerWord(buffer.data);
+        def generation := m.runtime("array_borrow", m.integer(64), [pointer]);
+        result.slot.stamp = m.insert(m.insert(m.initial(stamp, false), 0, pointer), 1, generation);
+    }
     def raw := expression(f, index);
     return result |!f.active()|;
     checkElement(f, result.slot, result.direct);
@@ -159,14 +166,57 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
     return result;
 }
 
-pub fn<ValueRef> captureAddress(FunctionLowering f, NodeId id) {
-    def origin := capture(f, id);
-    return {0, 0} |!f.active()|;
-    def slot := origin.slot;
+// An indexed cell or class field can designate different storage on
+// every iteration, even at a constant index. With N saved pointers at
+// most N records are occupied. The extra record guarantees a free slot.
+fn<ValueRef, RecordIndex?> reserveRecord(FunctionLowering f, NodeId id, TypeRef type) {
     def m := f.module;
+    def root := fieldRoot(f, id);
+    if (f.loopDepth == 0 || (!f.classField(root) && f.unit.node(root).kind != NodeKind.IndexExpression))
+        return m.allocate(type), null;
+    def pointers := f.livePointers();
+    usize count := pointers::size + 1;
+    def layout := m.array(type, count);
+    def records := m.allocate(layout);
+    def scan := m.block("borrow.scan");
+    def found := m.block("borrow.free");
+    def entry := m.jump(scan);
+    m.position(scan);
+    def index := m.merge(m.scalar(Scalar.Size));
+    m.incoming(index, word(f, 0), entry);
+    def slot := m.cell(layout, records, index);
+    ValueRef busy = m.initial(m.integer(1));
+    for (def saved <- pointers) {
+        def taken := m.compare(Operator.OEqual, slot, saved, false);
+        busy = m.binary(Operator.OPipe, busy, taken, false);
+    }
+    def next := m.binary(Operator.OPlus, index, word(f, 1), false);
+    m.incoming(index, next, scan);
+    m.branch(busy, scan, found);
+    m.position(found);
+    return slot, {count, index};
+}
+
+pub fn<ValueRef> captureAddress(FunctionLowering f, NodeId id) {
     def program := f.owner.program;
-    return slot.cell |!program.arrayBorrows, !program.objectBorrows, !program.constraintBorrows|;
+    if (!program.arrayBorrows && !program.objectBorrows && !program.constraintBorrows)
+        return capture(f, id, null).slot.cell;
     def type := descriptor(f);
+    ValueRef record, RecordIndex? choice := reserveRecord(f, id, type);
+    def origin := capture(f, id, choice);
+    return {0, 0} |!f.active()|;
+    def slot = origin.slot;
+    def m := f.module;
+    def target := f.unit.ungroup(id);
+    if (program.objectBorrows && !f.classField(target) && f.owner.program.isObject(f.declaredType(target).payload())
+        && (f.receiverRoot(target) || f.unit.node(target).kind == |(.MemberExpression, .IndexExpression))) {
+        // A reference to a member must update the original owning cell.
+        if (slot.owner.handle == 0) {
+            slot.owner = m.initial(m.integer(64));
+            slot.permission = m.initial(m.integer(8));
+        }
+        slot.permission = m.binary(Operator.OPipe, slot.permission, m.constant(m.integer(8), 8), false);
+    }
     StructPlace place := {slot.cell, slot.owner, slot.permission};
     def base := if (program.objectBorrows) pack(f, slot.cell, place, method = false) else slot.cell;
     ValueRef data = m.insert(m.initial(type, false), 0, base);
@@ -176,36 +226,7 @@ pub fn<ValueRef> captureAddress(FunctionLowering f, NodeId id) {
     }
     if (program.constraintBorrows)
         data = m.insert(data, if (program.arrayBorrows) 2 else 1, f.rangeAddress(slot.cell));
-    data = m.insert(data, ownerIndex(f), owners(f, id, origin)) |program.invariantBorrows|;
-    return storeRecord(f, id, origin, type, data, "");
-}
-
-pub fn<ValueRef> storeRecord(FunctionLowering f, NodeId id, Capture origin, TypeRef type, ValueRef data, string key) {
-    def m := f.module;
-    def program := f.owner.program;
-    // Repeated fixed subscripts must leave prior iterations' addresses
-    // valid. Keep one descriptor per coordinate for a dynamic selection.
-    return m.spill(type, data) |origin.dimensions::size == 0|;
-    // A zero extent takes the bounds-error path before this record is read.
-    for (def dim <- origin.dimensions) |dim.count == 0| return m.spill(type, data);
-    usize limit := if (program.sizeBits == 32) 4294967295 else usize::max;
-    usize capacity = limit / m.knownIndex(m.objectLayout(type, false), usize::max);
-    TypeRef layout = type;
-    usize i = origin.dimensions::size;
-    while (i != 0) {
-        i--;
-        usize count := origin.dimensions[i].count;
-        if (count > capacity) {
-            f.fail(id, "Fixed-array borrow records exceed the target address space");
-            return {0, 0};
-        }
-        capacity /= count;
-        layout = m.array(layout, count);
-    }
-    def records := f.fixedRecords(origin.root, origin.path + key, layout);
-    ValueRef[] indices = [word(f, 0)];
-    for (def dim <- origin.dimensions) indices.append(dim.index);
-    def address := m.backingAddress(layout, records, indices);
-    m.storeBuffer(type, address, data);
-    return address;
+    data = m.insert(data, ownerIndex(f), owners(f, id, choice)) |program.invariantBorrows|;
+    m.storeBuffer(type, record, data);
+    return record;
 }

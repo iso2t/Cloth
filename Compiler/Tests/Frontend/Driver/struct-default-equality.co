@@ -63,9 +63,6 @@ pub fn<int> main() {
     Box<Counter> one = {left};
     Box<Counter> two = {right};
     if (!same(one, one) || same(one, two)) return 10;
-    left::delete;
-    right::delete;
-    order::delete;
 
     Box<float> positive = {0.0};
     Box<float> negative = {-0.0};

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{src} = %S/../../../Runtime/src
+# RUN: %cc -std=c11 -O2 -I "%S/../../../ThirdParty/utf8proc" -DUTF8PROC_STATIC \
+# RUN:   -include "%S/Inputs/format-allocations.h" "%S/Inputs/text-construction.c" \
+# RUN:   "%{src}/text.c" "%{src}/array.c" %runtime -lm -o "%t.exe"
+# RUN: %python -c "from pathlib import Path; Path(r'%t.in').write_bytes(b'first\0line\r\n\r\n\n' + b'a'*63 + bytes.fromhex('f09f9880') + b'\n\xff\nlast\r')"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe" < "%t.in"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: text exceeds addressable memory" 1 "%t.exe" join
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: text exceeds addressable memory" 1 "%t.exe" replace
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: text exceeds addressable memory" 1 "%t.exe" reserve
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid text writer" 1 "%t.exe" immutable
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid Unicode scalar" 1 "%t.exe" scalar
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: incomplete text writer" 1 "%t.exe" partial
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid text write bounds" 1 "%t.exe" offset
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid text write bounds" 1 "%t.exe" capacity
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: text writer already finished" 1 "%t.exe" sealed

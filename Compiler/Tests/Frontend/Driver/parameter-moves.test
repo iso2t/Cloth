@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{build} = %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/parameter-moves.co"
+# RUN: %if target-32 %{ %{build} --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %{build} --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %{build} --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+
+# mark() prints 100 in the same expression. A moved argument is already
+# destroyed by then. A borrowed argument survives the call.
+# RUN: %expect_exit --empty-stderr --stdout-line 100 --stdout-line 201 --stdout-line 1 \
+# RUN:   --stdout-line 100 --stdout-line 201 --stdout-line 2 --stdout-line 100 --stdout-line 202 \
+# RUN:   --stdout-line 3 --stdout-line 204 --stdout-line 4 --stdout-line 5 --stdout-line 100 --stdout-line 205 \
+# RUN:   --stdout-line 206 --stdout-line 7 --stdout-line 6 --stdout-line 100 --stdout-line 206 \
+# RUN:   --stdout-line 208 --stdout-line 8 --stdout-line 9 --stdout-line 100 --stdout-line 209 \
+# RUN:   --stdout-line 210 --stdout-line 11 --stdout-line 12 --stdout-line 10 \
+# RUN:   --stdout-line 13 --stdout-line 300 42 "%t.exe"
+# RUN: %expect_exit --stdout-line 14 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" stale
+
+# DEFINE: %{reject} = %expect_exit 1 %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s"
+# DEFINE: %{item} = using std::memory; using namespace std; typedef<class> Item(pub int id);
+# RUN: echo '%{item} fn take(Item x) { move(x); } fn f() { def y := Item::new(1); take(y); }' > "%t.co"
+# RUN: %{reject} --check-prefix=BORROWED
+# BORROWED: C3161
+# BORROWED-SAME: Parameter 'x' of 'take' requires an owned class instance
+# BORROWED-DAG: pass move(owner) here
+# BORROWED-DAG: parameter consumed here
+# RUN: echo '%{item} fn take(Item x) {} fn f() { def x := Item::new(1); take(move(x)); take(x); }' > "%t.co"
+# RUN: %{reject} --check-prefix=MOVED
+# RUN: echo '%{item} fn<int> take(Item x) { def y := move(x); return x.id; }' > "%t.co"
+# RUN: %{reject} --check-prefix=MOVED
+# MOVED: C3161
+# MOVED-SAME: Class owner 'x' may already have been moved
+# Check consuming parameters both in a library and at a concrete call.
+# RUN: echo '%{item} fn take(Item x) { def y := move(x); def z := move(y); }' > "%t.co"
+# RUN: %cloth --stdlib %stdlib --src "%t.co"
+# RUN: echo 'fn f() { def y := Item::new(1); take(move(y)); }' >> "%t.co"
+# RUN: %cloth --stdlib %stdlib --src "%t.co"
+# RUN: echo 'fn g() { def y := Item::new(1); take(y); }' >> "%t.co"
+# RUN: %{reject} --check-prefix=BORROWED
+
+# Every branch can return an owner, whether constructed or moved.
+# RUN: echo '%{item} fn<Item> relay(Item x) = move(x); fn receive(Item x) {}' > "%t.co"
+# RUN: echo 'fn drop(Item x) { def y := relay(move(x)); } fn send(Item x) { receive(move(x)); }' >> "%t.co"
+# RUN: echo 'fn<Item> choose(Item x, bool keep) { if (keep) return move(x); return Item::new(1); }' >> "%t.co"
+# RUN: %cloth --stdlib %stdlib --src "%t.co"

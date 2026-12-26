@@ -32,7 +32,6 @@ pub fn<int> main(string[] args) {
     data, error = file.read(32);
     if (error != null || data == null || data != bytes) return 15;
     if (file.close() != null) return 16;
-    file::delete;
     return 42;
 }
 
@@ -47,6 +46,5 @@ fn<int> checkWriteFailure(string path) {
     if (closed != null && closed != FileError.WriteFailed) return 3;
     if (written == null && closed == null) return 4;
     if (file.write(bytes) != FileError.NotOpen || file.close() != FileError.NotOpen) return 5;
-    file::delete;
     return 42;
 }

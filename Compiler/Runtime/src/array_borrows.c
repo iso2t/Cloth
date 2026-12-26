@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 // See Documentation/language/types/Arrays.rst
+// See Documentation/compiler/internals/Backend.rst
 
 #include <cloth/array.h>
 #include <runtime.h>
@@ -21,6 +22,8 @@ static ArrayBorrow   *borrows;
 static _Atomic size_t count;
 static size_t         capacity;
 static uint64_t       lastGeneration;
+// Generation checks release this lock before a caller accesses an element.
+// They detect prior invalidation but do not pin storage through the access.
 static atomic_flag    borrowLock = ATOMIC_FLAG_INIT;
 
 static void lockBorrows (void) {
@@ -55,8 +58,13 @@ uint64_t clothRtArrayBorrow (uintptr_t buffer) {
 			clothRtError("array borrow generation exhausted");
 		}
 		if (size == capacity) {
-			const size_t next  = capacity ? capacity * 2 : 16;
-			ArrayBorrow *grown = next <= capacity || next > SIZE_MAX / sizeof(*borrows) ? NULL : realloc(borrows, next * sizeof(*borrows));
+			const size_t limit = (size_t)PTRDIFF_MAX / sizeof(*borrows);
+			if (capacity >= limit) {
+				unlockBorrows();
+				clothRtArrayCapacityOverflow();
+			}
+			const size_t next = capacity ? (capacity > limit / 2 ? limit : capacity * 2) : 16;
+			ArrayBorrow *grown = realloc(borrows, next * sizeof(*borrows));
 			if (!grown) {
 				unlockBorrows();
 				clothRtArrayAllocationFailed();

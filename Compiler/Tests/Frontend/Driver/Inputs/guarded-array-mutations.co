@@ -44,7 +44,6 @@ pub fn<int> main(string[] args) {
     Box receiver = { reads++; return box; };
     receiver.items?.append(42);
     if (reads != 1 || box.items != [42]) return 4;
-    box::delete;
 
     int[]?[] rows = [null, [42]];
     int indices = 0;

@@ -43,6 +43,5 @@ pub fn<int> main() {
     if (!check(narrow, yes, letter)) return 6;
     def sample := Sample::new();
     if (sample.value != 42) return 7;
-    sample::delete;
     return view;
 }

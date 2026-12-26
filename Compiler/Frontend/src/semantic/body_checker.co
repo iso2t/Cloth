@@ -11,11 +11,10 @@ using semantic.signatures: checkAppliedType;
 using semantic.states: StateFacts, changeState, newInstance, unknownStates;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, compatible, concretePrimitive, genericBound, genericName, genericParameter,
-                      numericWidthBound, plain, resolveType, valueType;
+                      lookup, numericWidthBound, plain, resolveType, valueType;
 using std::strings;
 using token.token: Keyword, Operator, TokenSpan, isLogical;
 using token.type_spellings: AUTO_WIDTH;
-using util.unicode_identifier: sameName;
 
 // A deferred block can invalidate facts about a captured name, field or
 // array cell. Paths identify declarations even when a read shadows a name.
@@ -24,10 +23,16 @@ pub typedef<struct> DeferredWrite {
 }
 
 // Zero depth denotes storage supplied by a caller. A local slot and
-// the address it currently contains can have different lifetimes.
-pub typedef<struct> Origin { pub usize depth, pub usize root, pub usize caller; }
-pub typedef<struct> BorrowBinding { pub usize declaration, pub bool alias, pub Origin target; }
-pub typedef<struct> ReturnedBorrow { pub NodeId site, pub Origin target; }
+// the address it currently contains can have different lifetimes. A
+// conditional address can designate more than one such slot. In a loop
+// or deferred block, reads counts indirections from a captured slot.
+pub typedef<struct> Origin { pub usize depth, pub usize root, pub usize caller, pub usize reads; }
+pub typedef<struct> BorrowBinding { pub usize declaration, pub bool alias, pub Origin[] targets; }
+pub typedef<struct> ReturnedBorrow { pub NodeId site, pub usize index, pub Origin[] targets; }
+pub typedef<struct> BorrowEffect {
+    pub NodeId site, pub Origin[] slots, pub Origin[] targets, pub bool returning;
+}
+pub typedef<struct> DeferredBorrows { pub usize declaration, pub BorrowEffect[] effects; }
 pub typedef<struct> MetadataValue { pub NodeId site, pub ResolvedType subject; }
 
 pub typedef<struct> Local {
@@ -37,8 +42,6 @@ pub typedef<struct> Local {
     pub ResolvedType receiver, pub NodeId declaration, pub DeferredWrite[]? deferred, pub bool live;
     pub usize depth, pub string alias, pub ResolvedType? represented;
 }
-
-pub typedef<struct> HeapSource { pub NodeId destination, pub string root; }
 
 // Each property of a slot joins independently. A pointer can remain
 // present even when its two incoming targets differ.
@@ -58,21 +61,12 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     |base <= locals::size| {
     pub def<Local[]> locals = [];
     pub def<BorrowBinding[]> borrows = [];
-    pub def<HeapSource[]> heapSources = [];
-    pub def<HeapSource[]> heapRoots = [];
-    pub def<NodeId?> heapDestination = null;
+    pub def<bool> captureBorrows = false;
+    pub def<BorrowEffect[]> borrowEffects = [];
+    pub def<DeferredBorrows[]> deferredBorrows = [];
     pub def<NodeId?> writeDestination = null;
     pub def<NodeId> comparisonSubject = {0};
     def<NodeId[]> stableSubjects = [];
-    pub def<NodeId[]> returnTails = [];
-
-    pub mt<bool> receivesCell(NodeId id) {
-        NodeId? target := heapDestination;
-        return true |target != null, target.index == id.index|;
-        for (def tail <- returnTails) |tail.index == id.index| return true;
-        return false;
-    }
-
     pub def<ReturnedBorrow[]> returnedBorrows = [];
     pub def<usize[]> constrained = [];
     pub def<CallSite?> numericArgument = null;
@@ -190,15 +184,23 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         base = locals::size;
         return saved;
     }
+    pub mt<usize> bindingDepth() = base + 1;
     pub mt leave(Scope scope) |scope.size == base| {
-        while (locals::size > scope.size) locals.removeAt(locals::size - 1);
+        bool cleanup = false;
+        while (locals::size > scope.size) {
+            def item := locals.removeAt(locals::size - 1);
+            cleanup = true |!cleanup, !item.parameter, item.alias == "", item.deferred == null,
+                            program.containsObjects(body, item.type)|;
+        }
         base = scope.start;
+        // Destruction can invalidate an outer alias or run user code.
+        if (cleanup) unknownEffect();
     }
     pub mt<usize> local(string name) = localBefore(name, locals::size);
     mt<usize> localBefore(string name, usize i) {
         while (i != 0) {
             i--;
-            if (sameName(locals[i].name, name)) return i + 1;
+            if (table.identifiers.same(locals[i].name, name)) return i + 1;
         }
         return 0;
     }
@@ -221,16 +223,12 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
                 locals[prior - 1].span, "first declared here", where, "declared again here");
             return;
         }
-        locals.append({name, type, where, immutable, parameter, nextIdentity, null, null, unknownStates(), plain(""), id, deferred, false, base + 1, "", null});
+        locals.append({name, type, where, immutable, parameter, nextIdentity, null, null, unknownStates(), plain(""), id, deferred, false, bindingDepth(), "", null});
         program.recordLocal(body, id, id, type);
         nextIdentity++;
     }
 
-    // A direct move changes the owner name, preserving the cell's facts.
-    pub mt<string> storageKey(NodeId name) {
-        for (def item <- heapRoots) |item.destination.index == name.index| return item.root;
-        return name.index::str;
-    }
+    pub mt<string> storageKey(NodeId name) = name.index::str;
 
     // Only a direct slot survives reevaluation of its address. A field,
     // subscript or unresolved dereference keeps its own access path.
@@ -391,25 +389,6 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         for (def i <- 0..locals::size) |locals[i].alias.startsWith(key + "[")| locals[i].alias = key + "[*]";
     }
 
-    // A moved cell can come back through a direct call. References formed
-    // before that call still denote the transferred storage.
-    pub mt forwardCell(NodeId source, NodeId destination) {
-        usize count := heapSources::size;
-        for (def i <- 0..count) |heapSources[i].destination.index == source.index|
-            heapSources.append({destination, heapSources[i].root});
-    }
-
-    mt<bool> sharedCell(string a, string b) {
-        return true |a == b|;
-        for (def left <- heapSources) |left.destination.index::str == a| {
-            return true |left.root == b|;
-            for (def right <- heapSources) |right.destination.index::str == b, right.root == left.root|
-                return true;
-        }
-        for (def right <- heapSources) |right.destination.index::str == b, right.root == a| return true;
-        return false;
-    }
-
     mt invalidate(DeferredWrite write, bool remains ?: false) {
         if (deferredBinding != null) writes.append(write);
         return |narrowed::size == 0|;
@@ -422,9 +401,9 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         for (def binding <- locals) |binding.alias != ""| {
             string alias := binding.declaration.index::str;
             bool parent := binding.alias.startsWith(prefix) || binding.alias.startsWith(key + ".");
-            continue |alias != key, !sharedCell(binding.alias, key), !parent|;
+            continue |alias != key, binding.alias != key, !parent|;
             for (def i <- 0..narrowed::size) {
-                if ((alias == key && sharedCell(narrowed[i].key, binding.alias)) || (alias != key && narrowed[i].key == alias)) narrowed[i].key = "";
+                if ((alias == key && narrowed[i].key == binding.alias) || (alias != key && narrowed[i].key == alias)) narrowed[i].key = "";
             }
         }
         for (def i <- 0..narrowed::size) {
@@ -439,7 +418,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             }
             // Leave invalidated entries in place so enclosing scope marks stay valid.
             if (!write.cells) {
-                if (((!remains || narrowed[i].view.symbol != 0 || !narrowed[i].presence()) && (sharedCell(entry, key) || entry == write.captured)) ||
+                if (((!remains || narrowed[i].view.symbol != 0 || !narrowed[i].presence()) && (entry == key || entry == write.captured)) ||
                     entry.startsWith(key + ".") || entry.startsWith(prefix)) narrowed[i].key = "";
                 continue;
             }
@@ -779,6 +758,12 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     pub mt unknown(NodeId id) {
         string name := node(id).value;
+        if (name == "free" && node(id).kind == NodeKind.CallExpression) {
+            for (def target <- lookup(table, context, "move")) |table.libraryFile(table.get(target).file, "std/memory.co")| {
+                table.retiredFree(unit.nameSpan(id));
+                return;
+            }
+        }
         table.fail(DiagnosticCode.UnknownName, #"Unknown name '{name}'", unit.nameSpan(id),
             "here", null, "", "Declare a visible binding or function with this name.");
     }
@@ -898,7 +883,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             locals[i].length = null;
     }
 
-    // A call can delete a receiver through another alias. Its identity
+    // A call can end the lifetime of a receiver. Its identity
     // is still useful for diagnostics, but subsequent uses need checks.
     pub mt unknownEffect() {
         sharedWrites++;

@@ -64,7 +64,7 @@ endif
 # Directory timestamps also catch removed compiler and library sources.
 compiler_tree = $(1) $(wildcard $(1)/*.co $(1)/*.clib $(1)/*.h $(1)/*.inc) \
                 $(foreach d,$(patsubst %/,%,$(wildcard $(1)/*/)),$(call compiler_tree,$(d)))
-compiler_sources := $(foreach dir,Frontend Backend Diagnostics Runtime/include ThirdParty,$(call compiler_tree,Compiler/$(dir)))
+compiler_sources := $(foreach dir,Frontend Backend Diagnostics Support Runtime/include ThirdParty,$(call compiler_tree,Compiler/$(dir)))
 compiler_inputs := $(compiler_sources) $(stdlib_source) $(addprefix $(stdlib_source)/,$(filter %/,$(stdlib_entries))) \
                    Compiler/build.k $(wildcard Compiler/*/module.k) \
                    $(wildcard Compiler/Bootstrap/llvm-link*) Compiler/Bootstrap/toolchain.c $(seed_tool)

@@ -102,6 +102,5 @@ pub fn<int> main(string[] args) {
     if (m.last != 23 || m.entries != 2) return 14;
     m::Loaded::clear(true) |m is Loaded|;
     if (m is Loaded) return 15;
-    m::delete;
     return 42;
 }

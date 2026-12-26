@@ -4,14 +4,18 @@
 # DEFINE: %{root} = %S/../..
 # DEFINE: %{diag} = %{root}/Diagnostics/src/api.co
 # DEFINE: %{api} = %{root}/Backend/src/api.co
+# DEFINE: %{support} = %{root}/Support/src/api.co
+# DEFINE: %{buffers} = --extern "Support=%{support}"
 # DEFINE: %{front} = %{root}/Frontend/src/api.co
+# RUN: %cloth --stdlib %stdlib --kind library --module-name Support --src "%{support}" \
+# RUN:   --c-include "%{root}/Support/include" --emit-object "%t.support.o"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Diagnostics --src "%{diag}" \
-# RUN:   --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.diag.o"
+# RUN:   %{buffers} --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.diag.o"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Backend --src "%{api}" \
-# RUN:   --extern "Diagnostics=%{diag}" --extern "Frontend=%{front}" %llvm_includes --emit-object "%t.backend.o"
+# RUN:   %{buffers} --extern "Diagnostics=%{diag}" --extern "Frontend=%{front}" --c-include "%{root}/Support/include" %llvm_includes --emit-object "%t.backend.o"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/bootstrap_llvm.co" \
-# RUN:   --extern "Diagnostics=%{diag}" --extern "Frontend=%{front}" --extern "Backend=%{api}" --emit-object "%t.o"
-# RUN: %llvm_linker "%t.o" "%t.backend.o" "%t.diag.o" %runtime %llvm_libs -o "%t.exe"
+# RUN:   %{buffers} --extern "Diagnostics=%{diag}" --extern "Frontend=%{front}" --extern "Backend=%{api}" --emit-object "%t.o"
+# RUN: %llvm_linker "%t.o" "%t.backend.o" "%t.diag.o" "%t.support.o" %runtime %llvm_libs -o "%t.exe"
 
 # DEFINE: %{build} = "%t.exe" %native_triple %native_bits
 # DEFINE: %{native} = %cloth --kind executable --src "%S/Inputs/bootstrap_add.co"
@@ -29,6 +33,9 @@
 # RUN: diff "%t.native.obj" "%t.obj"
 # RUN: %cc "%t.obj" -o "%t.add.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.add.exe"
+# RUN: %{build} buffers "%t.buffers.obj"
+# RUN: %cc "%t.buffers.obj" -o "%t.buffers.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.buffers.exe"
 # RUN: %if target-32 %{ "%t.exe" %triple_32 32 types "%t.types32.ll" %}
 # RUN: %if target-32 %{ %filecheck %s --check-prefix=TYPES -DPOINTER=32 < "%t.types32.ll" %}
 # RUN: %if target-64 %{ "%t.exe" %triple_64 64 types "%t.types64.ll" %}
@@ -45,6 +52,8 @@
 # RUN: not %{build} arity "%t.ll" 2>&1 | %filecheck %s --check-prefix=ARITY
 # RUN: not %{build} width "%t.ll" 2>&1 | %filecheck %s --check-prefix=WIDTH
 # RUN: not %{build} foreign "%t.ll" 2>&1 | %filecheck %s --check-prefix=FOREIGN
+# RUN: not %{build} foreign-parameter "%t.ll" 2>&1 | %filecheck %s --check-prefix=FOREIGN
+# RUN: not %{build} foreign-argument "%t.ll" 2>&1 | %filecheck %s --check-prefix=ARGUMENT
 # RUN: diff "%t.native.ll" "%t.ll"
 # RUN: not %{build} ir "%t.missing/output.ll" 2>&1 | %filecheck %s --check-prefix=OUTPUT
 
@@ -55,4 +64,5 @@
 # ARITY: [C4040] Error: Invalid function call
 # WIDTH: [C4040] Error: Unsupported scalar type or width
 # FOREIGN: [C4030] Error: Cannot declare function 'foreign'
+# ARGUMENT: [C4040] Error: Invalid indirect call
 # OUTPUT: [C4021] Error: LLVM code emission failed

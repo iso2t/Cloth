@@ -4,7 +4,8 @@
 // RUN: %cloth --kind executable --extern "Views=%S/Inputs/text-views.co" --src "%s" --emit-object "%t.o"
 // RUN: %cc -std=c11 -I "%S/../../../Runtime/include" -I "%S/../../../ThirdParty/utf8proc" -DUTF8PROC_STATIC -include "%S/Inputs/text-allocator.h" -c "%S/../../../Runtime/src/text.c" -o "%t.text.o"
 // RUN: %cc "%t.o" "%t.views.o" "%t.text.o" %runtime -o "%t.exe"
-// RUN: %python -c "print('xkept!?z'); print('\n'.join('%08d' % i for i in range(1, 4096)))" > "%t.input"
+// Grow the first line before retaining a slice across 4,095 further reads.
+// RUN: %python -c "print('xkept!?' + 'z'*200); print('\n'.join('%08d' % i for i in range(1, 4096)))" > "%t.input"
 // RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" < "%t.input"
 
 using std::console;

@@ -98,7 +98,6 @@ pub fn<int> main(string[] args) {
     def log = Log::new();
     update(log, if (mode == "method") -1 else if (mode == "nested") -2 else 40);
     if (log.trace != 12346) return 1;
-    log::delete;
     int visits = 0;
     if (recurse(visits, 3) != 42 || visits != 4) return 2;
     def callback = identity;
@@ -112,15 +111,12 @@ pub fn<int> main(string[] args) {
     if (value.sum(2) != 42 || Value.add(40, 2) != 42 || Mode.A.get(42) != 42) return 6;
     def reader = Reader::new();
     if (read(reader, 42) != 42 || reader.item(42) != 42 || reader.twice(21) != 42) return 7;
-    reader::delete;
     def d = Derived::new();
     if (get(d, if (mode == "virtual") 0 else 41) != 42 || d.get(41) != 42) return 8;
-    d::delete;
     def meter = Meter::new();
     meter -> Ready(40);
     if (fromState(meter, if (mode == "state") null else 2) != 42) return 9;
     if (meter::Ready::read(2) != 42 || meter::own(2) != 42) return 10;
-    meter::delete;
     if (boxed(42) != 42) return 11;
     return 42;
 }
@@ -140,7 +136,7 @@ pub fn<int> main(string[] args) {
 // NESTED: |n >= -1|
 // NESTED: precondition declared here
 // CALLBACK: [C5001] Error: Precondition violated in 'divide'
-// CALLBACK: callable-guards.co:106:9
+// CALLBACK: callable-guards.co:105:9
 // CALLBACK: called here
 // CALLBACK: callable-guards.co:45:24
 // CALLBACK: |n != 0|

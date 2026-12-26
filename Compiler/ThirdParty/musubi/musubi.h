@@ -133,7 +133,7 @@ typedef struct mu_Slice {
 
 /* clang-format off */
 MU_STATIC mu_Slice mu_lslice(const char *p, size_t len)
-{ mu_Slice s; s.p = p, s.e = p + len; return s; }
+{ mu_Slice s; s.p = p, s.e = len ? p + len : p; return s; }
 /* clang-format on */
 
 /* report construction and configuration */

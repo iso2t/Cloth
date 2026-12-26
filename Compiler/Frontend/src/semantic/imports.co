@@ -4,14 +4,13 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
-using file.compiler_path: compilerExecutable, resolvedPath;
+using file.compiler_path: CompilerPaths;
 using file.module_directory: ModuleDirectories;
 using file.source_file: SourceFile, normalizeSeparators, readSource, sameFile, sourceExists;
-using lexer.lexer: Lexer;
 using parser.parser: parse;
 using semantic.symbol_table: Entry, SourceScope, Symbol, SymbolKind, SymbolTable;
+using std::memory;
 using token.token: Keyword, Operator, TokenSpan;
-using util.unicode_identifier: sameName;
 
 pub fn<string> directoryOf(string path) {
     string normalized := normalizeSeparators(path);
@@ -20,25 +19,25 @@ pub fn<string> directoryOf(string path) {
     return normalized.substring(0, pos + 1);
 }
 
-// _wfullpath preserves a trailing backslash for "./" but not for ".".
+// Windows preserves a trailing backslash for "./" but not for ".".
 // Use the same spelling for both roots without changing diagnostic paths.
 pub fn<string> directory(string path) {
     string normalized := normalizeSeparators(path);
     return if (normalized == "" || normalized.endsWith("/")) normalized else normalized + "/";
 }
 
-pub fn<string> defaultLibrary() {
-    string root = directoryOf(compilerExecutable());
+pub fn<string> defaultLibrary(CompilerPaths paths) {
+    string root = directoryOf(paths.executable());
     // A bundled library may contain only the modules it provides, without a prelude.
-    if (root != "" && sourceExists(root + "lib/cloth/stdlib", true)) return root + "lib/cloth/stdlib/";
+    if (root != "" && sourceExists(paths, root + "lib/cloth/stdlib", true)) return root + "lib/cloth/stdlib/";
     // Shuttle places development builds below Compiler/build/<triple>.
     while (root::size > 1) {
-        if (sourceExists(root + "Stdlib/StandardLibrary/src/std/prelude.co")) return root + "Stdlib/StandardLibrary/src/";
+        if (sourceExists(paths, root + "Stdlib/StandardLibrary/src/std/prelude.co")) return root + "Stdlib/StandardLibrary/src/";
         root = directoryOf(root.substring(0, root::size - 1));
     }
-    if (sourceExists("Compiler/Stdlib/StandardLibrary/src/std/prelude.co")) return "Compiler/Stdlib/StandardLibrary/src/";
-    if (sourceExists("Stdlib/StandardLibrary/src/std/prelude.co")) return "Stdlib/StandardLibrary/src/";
-    if (sourceExists("../Stdlib/StandardLibrary/src/std/prelude.co")) return "../Stdlib/StandardLibrary/src/";
+    if (sourceExists(paths, "Compiler/Stdlib/StandardLibrary/src/std/prelude.co")) return "Compiler/Stdlib/StandardLibrary/src/";
+    if (sourceExists(paths, "Stdlib/StandardLibrary/src/std/prelude.co")) return "Stdlib/StandardLibrary/src/";
+    if (sourceExists(paths, "../Stdlib/StandardLibrary/src/std/prelude.co")) return "../Stdlib/StandardLibrary/src/";
     return "";
 }
 
@@ -60,53 +59,34 @@ fn<string?> sourceOwner(final SourceModule[] mappings, string name) {
     return null;
 }
 
-fn<usize> load(SymbolTable table, string requested, string root, string libraryPath, string? owner ?: null) {
-    string path := resolvedPath(requested);
+fn<usize> load(SymbolTable table, CompilerPaths paths, string requested, string root, string libraryPath,
+               string? owner ?: null) {
+    string path := paths.resolve(requested);
     for (def i <- 0..table.fileCount()) {
         SourceScope file := table.file(i);
         continue |file.sourceOwner != owner|;
         string prior := file.unit.end().span.source.path;
-        if (prior == path || (i == 0 && resolvedPath(prior) == path)) {
+        if (prior == path || (i == 0 && paths.entry == path)) {
             if (libraryPath != "") table.markLibrary(i, libraryPath);
             return file.globals;
         }
     }
-    SourceFile? source = readSource(path);
+    SourceFile? source = readSource(paths, path);
     if (source == null) {
         table.failed = true;
         return 0;
     }
-    def lexer = Lexer::new(source);
-    bool ok := lexer.scan();
-    if (!ok) {
-        lexer::delete;
-        source::delete;
-        table.failed = true;
-        return 0;
-    }
-    def unit = SourceUnit::new(lexer.getTokens());
-    lexer::delete;
-    if (!parse(unit)) {
-        unit::delete;
-        source::delete;
+    SourceUnit? unit := parse(source, table.identifiers);
+    if (unit == null) {
         table.failed = true;
         return 0;
     }
     usize result := table.collect(unit, root);
+    table.imports.append(std::move(unit));
+    table.imports.append(std::move(source));
     if (libraryPath != "") table.markLibrary(table.get(result).file, libraryPath);
     if (owner != null) table.setSourceOwner(table.get(result).file, owner);
     return result;
-}
-
-// The driver owns the entry file. All other syntax and source buffers must
-// remain live until the last diagnostic or expression fact has been read.
-pub fn releaseImports(SymbolTable table) {
-    for (def i <- 1..table.fileCount()) {
-        SourceUnit unit = table.file(i).unit;
-        SourceFile source = unit.end().span.source;
-        unit::delete;
-        source::delete;
-    }
 }
 
 fn<usize> pathStart(SourceUnit u, NodeId id) {
@@ -127,8 +107,8 @@ fn<TokenSpan> pathSpan(SourceUnit u, NodeId id) {
     return span;
 }
 
-fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span, string library, string[] modules,
-                 final SourceModule[] mappings, ModuleDirectories directories) {
+fn<usize> locate(SymbolTable table, CompilerPaths paths, SourceScope file, NodeId id, TokenSpan span, string library,
+                 string[] modules, final SourceModule[] mappings, ModuleDirectories directories) {
     def n := file.unit.node(id);
     return file.globals |n.kind == NodeKind.NamespaceOpening || n.value.startsWith(Operator.OColonColon.spelling)|;
     bool standard := n.kind == NodeKind.StandardImport;
@@ -136,18 +116,18 @@ fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span,
         else n.value.split(Operator.OColonColon.spelling)[0];
     string registered = "";
     if (!standard && !file.standard) {
-        for (def mapping <- mappings) |file.sourceOwner == mapping.owner, sameName(mapping.name, module)|
+        for (def mapping <- mappings) |file.sourceOwner == mapping.owner, table.identifiers.same(mapping.name, module)|
             registered = mapping.path;
         for (string mapping <- modules) {
             usize split := mapping.indexOf("=") ?: 0;
-            continue |!sameName(mapping.substring(0, split), module)|;
+            continue |!table.identifiers.same(mapping.substring(0, split), module)|;
             string path := mapping.substring(split + 1, mapping::size);
-            if (registered != "" && !sameFile(registered, path)) {
+            if (registered != "" && !sameFile(paths, registered, path)) {
                 table.fail(DiagnosticCode.AmbiguousImportSource, #"Module '{module}' matches both '{path}' and '{registered}'", span);
                 return 0;
             }
             string name := mapping.substring(0, split);
-            usize root := load(table, path, directoryOf(path), "", sourceOwner(mappings, name));
+            usize root := load(table, paths, path, directoryOf(path), "", sourceOwner(mappings, name));
             if (!table.failed) table.nameModule(table.get(root).file, name);
             return root;
         }
@@ -157,7 +137,7 @@ fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span,
     // A bare entry filename and ./file.co have the same source root.
     // If it is also the library root, search it once as a library.
     string root := if (file.directory == "") "." else file.directory;
-    bool libraryOnly := standard || (library != "" && (root == library || directory(resolvedPath(root)) == library));
+    bool libraryOnly := standard || (library != "" && (root == library || directory(paths.resolve(root)) == library));
     string[] roots := [file.directory, library];
     for (def index <- 0..roots::size) {
         continue |index == 0, libraryOnly|;
@@ -188,14 +168,14 @@ fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span,
         }
         continue |object == "", archive == ""|;
         string path := if (object != "") object else archive;
-        if (registered != "" && !sameFile(registered, path)) {
+        if (registered != "" && !sameFile(paths, registered, path)) {
             table.fail(DiagnosticCode.AmbiguousImportSource, #"Module '{module}' matches both '{path}' and '{registered}'", span);
             return 0;
         }
-        if (index == 1) return load(table, path, library, relative + (if (object != "") ".co" else ".clib"));
-        return load(table, path, file.directory, "", file.sourceOwner);
+        if (index == 1) return load(table, paths, path, library, relative + (if (object != "") ".co" else ".clib"));
+        return load(table, paths, path, file.directory, "", file.sourceOwner);
     }
-    if (registered != "") return load(table, registered, file.directory, "", file.sourceOwner);
+    if (registered != "") return load(table, paths, registered, file.directory, "", file.sourceOwner);
     string message := if (module == "std") "Import a standard library component such as 'using std::math;'"
                       else #"Cannot find source for '{n.value}'";
     table.fail(DiagnosticCode.ImportedSourceNotFound, message, span);
@@ -312,16 +292,45 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
     return changed;
 }
 
+// The directory cache is only needed while locating source files.
+fn<Import[], usize> discover(SymbolTable table, CompilerPaths paths, string library, final string[] modules,
+                             final SourceModule[] mappings) {
+    // Discover each source before following its edges, including back edges.
+    Import[] imports = [];
+    usize maxDepth = 0;
+    def directories = ModuleDirectories::new(table.identifiers, paths);
+    usize i = 0;
+    while (i < table.fileCount()) {
+        SourceScope file := table.file(i);
+        SourceUnit u := file.unit;
+        for (def j <- 0..u.node(u.root()).childCount) {
+            NodeId id := u.child(u.root(), j);
+            Node n := u.node(id);
+            continue |n.kind != &(.ImportDeclaration, .StandardImport, .NamespaceOpening)|;
+            TokenSpan span := pathSpan(u, id);
+            usize target := locate(table, paths, file, id, span, library, modules, mappings, directories);
+            if (table.failed) return imports, maxDepth;
+            usize depth := if (n.kind == NodeKind.StandardImport) 1
+                else n.value.split(Operator.OColonColon.spelling)::size - 1;
+            maxDepth = depth |depth > maxDepth|;
+            imports.append({i, id, target, span, depth});
+        }
+        i++;
+    }
+    return imports, maxDepth;
+}
+
 pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool record, final SourceModule[] mappings) {
-    string library := directory(resolvedPath(libraryRoot));
+    def paths := CompilerPaths::new(table.file(0).unit.end().span.source.path);
+    string library := directory(paths.resolve(libraryRoot));
     if (sourceOwner(mappings, "") != null) table.setSourceOwner(0, "");
     usize prelude = 0;
     if (library != "") {
-        if (normalizeSeparators(resolvedPath(table.file(0).unit.end().span.source.path)) == library + "std/console.co")
+        if (normalizeSeparators(paths.entry) == library + "std/console.co")
             table.markLibrary(0, "std/console.co");
         string[] defaults := ["std/numeric.co", "std/primitive.co", "std/range.co", "std/prelude.co"];
-        for (def source <- defaults) |sourceExists(library + source)| {
-            usize loaded := load(table, library + source, library, source);
+        for (def source <- defaults) |sourceExists(paths, library + source)| {
+            usize loaded := load(table, paths, library + source, library, source);
             return |table.failed|;
             // Bind before imports can add names to this scope. The loaded
             // file can also be the entry source being checked directly.
@@ -351,39 +360,14 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
             usize split := mapping.indexOf("=") ?: 0;
             string path := mapping.substring(split + 1, mapping::size);
             string name := mapping.substring(0, split);
-            usize root := load(table, path, directoryOf(path), "", sourceOwner(mappings, name));
+            usize root := load(table, paths, path, directoryOf(path), "", sourceOwner(mappings, name));
             return |table.failed|;
             table.nameModule(table.get(root).file, name);
         }
     }
 
-    // Discover each source before following its edges, including back edges.
-    Import[] imports = [];
-    usize maxDepth = 0;
-    def directories = ModuleDirectories::new();
-    usize i = 0;
-    while (i < table.fileCount()) {
-        SourceScope file := table.file(i);
-        SourceUnit u := file.unit;
-        for (def j <- 0..u.node(u.root()).childCount) {
-            NodeId id := u.child(u.root(), j);
-            Node n := u.node(id);
-            continue |n.kind != &(.ImportDeclaration, .StandardImport, .NamespaceOpening)|;
-            TokenSpan span := pathSpan(u, id);
-            usize target := locate(table, file, id, span, library, modules, mappings, directories);
-            if (table.failed) {
-                directories::delete;
-                return;
-            }
-            usize depth := if (n.kind == NodeKind.StandardImport) 1
-                else n.value.split(Operator.OColonColon.spelling)::size - 1;
-            maxDepth = depth |depth > maxDepth|;
-            imports.append({i, id, target, span, depth});
-        }
-        i++;
-    }
-
-    directories::delete;
+    def imports, maxDepth := discover(table, paths, library, modules, mappings);
+    return |table.failed|;
 
     // C preambles belong to the module that compiles the source. Walk
     // local edges even if a file was first seen through an external API.

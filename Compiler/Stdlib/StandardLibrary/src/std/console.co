@@ -23,7 +23,7 @@ namespace std {
 		}
 	}
 
-	fn writeParts (string[] parts, ConsoleStream stream, bool newline) {
+	fn writeParts (final string[] parts, ConsoleStream stream, bool newline) {
 		for (string part <- parts) writeTo(part, stream);
 		if (newline) writeTo("\n", stream);
 	}
@@ -45,7 +45,10 @@ namespace std {
 		fn println()                                           = println(ConsoleStream.Stdout);
 		fn println(ConsoleStream stream)                       = writeTo("\n", stream);
 		fn println<T = string>(T? value)                       = println<T>(value, ConsoleStream.Stdout);
-		fn println<T = string>(T? value, ConsoleStream stream) = writeTo(if (value == null) "\n" else #"{value}\n", stream);
+		fn println<T = string>(T? value, ConsoleStream stream) {
+			if (value != null) writeTo(#"{value}", stream);
+			writeTo("\n", stream);
+		}
 		fn println(string... parts)                            = writeParts(parts, ConsoleStream.Stdout, true);
 		fn println(string... parts, ConsoleStream stream)      = writeParts(parts, stream, true);
 

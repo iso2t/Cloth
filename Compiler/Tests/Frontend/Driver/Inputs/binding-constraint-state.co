@@ -73,6 +73,5 @@ pub fn<int> main(string[] args) {
     if (!acceptsBounds(saved, 2) || !acceptsBounds(counter, 7) || counter::Rejecting::accepts(7)) return 21;
     counter <- Constrained;
     if (bounded(counter) || accepts(counter, 7)) return 22;
-    counter::delete;
     return 42;
 }

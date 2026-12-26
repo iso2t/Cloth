@@ -24,7 +24,6 @@ pub fn<int> main() {
     Amount a = Amount::new(41, 0);
     int first = viaClass(a);
     int second = viaInterface(a);
-    a::delete;
     if (first != 42) return 1;
     if (second != 42) return 2;
     if (viaClass(null) != 0 || viaClass(42) != 0 || viaInterface(1.5) != 0) return 3;

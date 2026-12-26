@@ -3,11 +3,12 @@
 // See Documentation/language/types/Declarations.rst
 
 using Frontend: Keyword, NodeId, NodeKind, ResolvedType;
+using lowered_module: RecordIndex;
 using lowering.aggregate_storage: allocateLocal;
 using lowering.array_storage: word;
 using lowering.function: FunctionLowering, ObjectAccess;
 using lowering.system_exit: diagnosticSite;
-using lowering.storage_borrows: Capture, borrowedOwners, storeRecord;
+using lowering.storage_borrows: borrowedOwners;
 using value_types: Scalar, TypeRef, ValueRef;
 
 pub typedef<struct> GuardedStorage {
@@ -73,7 +74,7 @@ pub fn rememberParent(FunctionLowering f, NodeId member, ResolvedType type, Valu
 
 // Match ClothInvariant in cloth/object.h. The outer link is passed
 // through a struct receiver or a scalar reference, never copied as data.
-fn<ValueRef> link(FunctionLowering f, NodeId site, ValueRef outer, usize guard, ValueRef address, Capture? capture) {
+fn<ValueRef> link(FunctionLowering f, ValueRef outer, usize guard, ValueRef address, RecordIndex? choice) {
     def m := f.module;
     def type := m.structure([m.pointer(), m.pointer(), m.pointer(), m.integer(64)]);
     ValueRef data = m.insert(m.initial(type), 0, outer);
@@ -82,31 +83,32 @@ fn<ValueRef> link(FunctionLowering f, NodeId site, ValueRef outer, usize guard, 
         data = m.insert(data, 1, m.functionPointer(f.owner.declare(guard)));
         data = m.insert(data, 2, address);
     }
-    return m.spill(type, data) |capture == null|;
-    return storeRecord(f, site, capture, type, data, #".guard.{site.index}");
+    def record := m.recordSlot(type, choice);
+    m.storeBuffer(type, record, data);
+    return record;
 }
 
-pub fn<ValueRef> owners(FunctionLowering f, NodeId id, Capture? capture ?: null) {
+pub fn<ValueRef> owners(FunctionLowering f, NodeId id, RecordIndex? choice ?: null) {
     def m := f.module;
     def none := m.initial(m.pointer());
     return none |!f.active()|;
     def n := f.unit.node(id);
-    if (n.kind == |(.GroupExpression, .IndexExpression)) return owners(f, f.unit.child(id, 0), capture);
+    if (n.kind == |(.GroupExpression, .IndexExpression)) return owners(f, f.unit.child(id, 0), choice);
     if (f.classField(id) || n.kind == NodeKind.SafeMemberExpression) {
         ObjectAccess? access := f.fieldAccess(id);
         if (access != null) {
             return none |!f.owner.program.table.hasInvariants|;
-            return link(f, id, none, 0, access.handle, capture);
+            return link(f, none, 0, access.handle, choice);
         }
     }
     if (n.kind == |(.MemberExpression, .SafeMemberExpression)) {
         def base := f.unit.child(id, 0);
-        def outer := owners(f, base, capture);
+        def outer := owners(f, base, choice);
         usize i = f.guardedStorage::size;
         while (i != 0) {
             i--;
             def item := f.guardedStorage[i];
-            if (item.member.index == id.index) return link(f, id, outer, item.guard, item.address, capture);
+            if (item.member.index == id.index) return link(f, outer, item.guard, item.address, choice);
         }
         return outer;
     }
@@ -114,7 +116,7 @@ pub fn<ValueRef> owners(FunctionLowering f, NodeId id, Capture? capture ?: null)
         def outer := if (f.outerGuards.handle == 0) none else f.outerGuards;
         return outer |n.value == Keyword.KSelf|;
         usize guard := f.owner.program.invariantBody(f.owner.program.receiver(f.context));
-        if (guard != 0) return link(f, id, outer, guard, f.receiver, capture);
+        if (guard != 0) return link(f, outer, guard, f.receiver, choice);
         return outer;
     }
     def descriptor := f.borrowDescriptor(id);

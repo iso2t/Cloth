@@ -32,7 +32,7 @@ fn<IntrinsicSpec> operation(string key) {
         when "format.text" = {"format", "", [text, text], [text]};
         when "format.scalar" = {"format", "", [text, size, "T"], [text]};
         when "memory.move" = {"memory", "", ["T"], ["T"]};
-        when "memory.free" = {"memory", "", ["T"], []};
+        when "memory.replace" = {"memory", "", ["T", "T"], ["T"]};
         when |("console.write", "console.write_error") = {"console", "", [text], []};
         when "console.read_line" = {"console", "", [text], [optionalText]};
         when "system.exit" = {"system", "", [Keyword.KIsize.spelling], []};
@@ -49,11 +49,17 @@ fn<IntrinsicSpec> operation(string key) {
         when "string.substring" = {"primitive", "String", [size, size], [text]};
         when "string.to_chars" = {"primitive", "String", [], [CHAR_ARRAY]};
         when "string.split" = {"primitive", "String", [text], [STRING_ARRAY]};
+        when "string.split_char" = {"primitive", "String", [character], [STRING_ARRAY]};
+        when "string.writer.reserve" = {"primitive", "", [size], [text]};
+        when "string.writer.scalar" = {"primitive", "", [text, size, character], [size]};
+        when "string.writer.part" = {"primitive", "", [text, size, text], [size]};
+        when "string.writer.finish" = {"primitive", "", [text], [text]};
         when "string.encode_chars" = {"primitive", "", [CHAR_ARRAY], [text]};
         when "string.concat_parts" = {"primitive", "", [STRING_ARRAY], [text]};
 
         when |("integer.leading_zeros", "integer.trailing_zeros") = {"numeric", "Integer", [], [size]};
         when "integer.to_string_radix" = {"numeric", "Integer", [Keyword.KInteger.spelling], [text]};
+        when "integer.format" = {"numeric", "Integer", [], [text]};
         when "float.abs" = {"numeric", "Float", [], [Keyword.KSelf.spelling]};
         when "float.format" = {"numeric", "Float", [], [text]};
         when "numeric.error" = {"numeric", "", [text], []};
@@ -62,13 +68,19 @@ fn<IntrinsicSpec> operation(string key) {
         when "math.atan2" = {"math", "", [FLOAT64, FLOAT64], [FLOAT64]};
 
         when "text.utf8.decode" = {"strings", "", [BYTE_ARRAY], [optionalText]};
+        when "text.utf8.encode" = {"strings", "", [text], [BYTE_ARRAY]};
         when "io.path.directory_status" = {"paths", "", [text], [Keyword.KInteger.spelling]};
         when "io.path.read_directory" = {"paths", "", [text], [STRING_ARRAY + Operator.OQuestion.spelling]};
+        when "io.directory.open" = {"paths", "DirectorySearch", [text], [boolean]};
+        when "io.directory.read" = {"paths", "DirectorySearch", [], [STRING_ARRAY + Operator.OQuestion.spelling]};
+        when "io.directory.close" = {"paths", "DirectorySearch", [], [boolean]};
         when |("io.file.open", "io.file.open_write") = {"files", "File", [text], [OPTIONAL_FILE_ERROR]};
         when "io.file.read" = {"files", "File", [size], [BYTE_ARRAY + Operator.OQuestion.spelling, OPTIONAL_FILE_ERROR]};
+        when "io.file.read_text" = {"files", "File", [size], [optionalText, OPTIONAL_FILE_ERROR]};
         when "io.file.write" = {"files", "File", [BYTE_ARRAY], [OPTIONAL_FILE_ERROR]};
         when |("io.file.close", "io.file.close_checked") = {"files", "File", [], [OPTIONAL_FILE_ERROR]};
         when "io.file.seek" = {"files", "File", [INT64], [OPTIONAL_FILE_ERROR]};
+        when "collections.forward" = {"collections", "", ["T"], ["T"]};
         when |("collections.ownership.acquire", "collections.ownership.release", "collections.ownership.delete") =
             {"collections", "OwningList", ["Object"], []};
         when "collections.ownership.check_mutation" = {"collections", "OwningList", [], []};
@@ -123,7 +135,7 @@ fn<string> siteError(SymbolTable table, Symbol symbol, string key, IntrinsicSpec
     bool primitive := spec.owner != "" && spec.module == |("numeric", "primitive");
     bool method := spec.owner != "" && !primitive;
     if (primitive) {
-        bool formatter := key == |("float.format", "char.format");
+        bool formatter := key == |("integer.format", "float.format", "char.format");
         bool member := if (formatter) symbol.kind == SymbolKind.Operator && symbol.name == "str" else symbol.kind == SymbolKind.Method;
         if (!member || !registered || table.familySymbol(spec.owner) != symbol.owner)
             return "requires " + (if (formatter) "operator ::str" else "a method") + #" on the {spec.owner} primitive family in {path}";
@@ -137,14 +149,15 @@ fn<string> siteError(SymbolTable table, Symbol symbol, string key, IntrinsicSpec
     }
     def unit := table.file(symbol.file).unit;
     bool generic := unit.first(symbol.declaration, NodeKind.TypeParameter) != null;
-    bool ownership := spec.module == "collections";
+    bool ownership := spec.module == "collections" && method;
     if (ownership && (symbol.visible || generic)) return "requires a private method with no method type parameters";
+    if (symbol.visible && key.startsWith("string.writer.")) return "requires a private function";
     bool optional := optionalParameter(table, symbol);
     if (primitive && (generic || optional)) return "requires a primitive member with required parameters and no method type parameters";
     if ((method && (!unit.modifier(owner.declaration, Keyword.KFinal) || (!ownership
         && unit.first(owner.declaration, NodeKind.TypeParameter) != null)))
         || unit.modifier(symbol.declaration, Keyword.KVirtual) || unit.modifier(symbol.declaration, Keyword.KOverride)
-        || (generic && spec.module != "memory" && key != "format.scalar") || optional)
+        || (generic && spec.module != "memory" && key != &("format.scalar", "collections.forward")) || optional)
         return "requires a concrete function or ordinary method on a final class with required parameters";
     return "";
 }
@@ -223,13 +236,13 @@ fn<usize> fileError(SymbolTable table, usize owner, string key) {
     return errors;
 }
 
-fn<bool> memorySignature(SymbolTable table, Symbol symbol, DeclarationInfo info, bool move) {
-    return false |!symbol.visible || info.generics::size != 1 || info.parameters::size != 1|;
+fn<bool> memorySignature(SymbolTable table, Symbol symbol, DeclarationInfo info, IntrinsicSpec spec) {
+    return false |info.generics::size != 1 || info.parameters::size != spec.parameters::size|;
     def unit := table.file(symbol.file).unit;
     NodeId? parameter := unit.first(symbol.declaration, NodeKind.TypeParameter);
     return false |parameter == null || unit.node(parameter).childCount != 0|;
-    return false |info.parameters[0].boundType().name != info.generics[0]|;
-    if (!move) return info.results::size == 0;
+    for (def input <- info.parameters) |input.boundType().name != info.generics[0]| return false;
+    if (spec.results::size == 0) return info.results::size == 0;
     return info.results::size == 1 && info.results[0].name == info.generics[0];
 }
 
@@ -256,11 +269,12 @@ pub fn checkIntrinsicSignature(SymbolTable table, IntrinsicBinding binding, Decl
     def inputs := binding.spec.parameters;
     def outputs := binding.spec.results;
     usize errors = 0;
-    if (binding.spec.module == "memory") {
-        bool move := key == "memory.move";
-        if (!memorySignature(table, symbol, info, move))
-            invalid(table, key, binding.span, "requires a public function with one unconstrained type parameter T and signature (T) -> "
-                    + (if (move) "T" else Keyword.KVoid.spelling));
+    if (binding.spec.module == "memory" || key == "collections.forward") {
+        bool visible := key != "collections.forward";
+        if (symbol.visible != visible || !memorySignature(table, symbol, info, binding.spec))
+            invalid(table, key, binding.span, "requires a " + (if (visible) "public" else "private")
+                    + " function with one unconstrained type parameter T and signature ("
+                    + typeList(inputs) + ") -> " + (if (outputs::size == 0) Keyword.KVoid.spelling else "T"));
         return;
     }
     if (key == "format.scalar") {

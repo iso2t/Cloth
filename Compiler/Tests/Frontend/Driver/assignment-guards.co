@@ -94,7 +94,6 @@ pub fn<int> main(string[] args) {
     if (cell.trace != 123456 || cell.value != 42) return 2;
     cell.trace = 0;
     if (!results(cell)) return 3;
-    cell::delete;
     if (bits(80, 1, true) != 42 || bits(80, 1, false) != -1) return 4;
     if (fill(null) != 42 || fill(42) != 42) return 5;
     if (early(false) != 40 || early(true) != 42) return 6;

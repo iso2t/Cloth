@@ -194,14 +194,14 @@ fn<int> test() = Device::new()::read();
 EXPECT: OK
 typedef<class> C (pub def<int> n) { ~C { def copy = self.n; } }
 
-EXPECT: C3092
+EXPECT: C2014
 typedef<class> C { ~C { self::delete; } }
 
 EXPECT: C3092
 typedef<class> C (pub def<int> n) { ~C { def alias = self; def copy = alias.n; } }
 
 EXPECT: OK
-fn f() { C? empty = null; empty::delete; empty::delete; }
+fn f() { C? empty = null; empty = C::new; empty = null; }
 typedef<class> C {}
 
 # Writes Prove Presence Only At Stable Locations

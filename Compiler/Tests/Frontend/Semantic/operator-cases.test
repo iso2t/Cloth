@@ -64,7 +64,7 @@ fn<bool> f(Wrapper a) = a == a;
 # Applies Operand Contexts In Source Order
 EXPECT: OK
 typedef<class> Word { pub operator<string> ==() = "x"; }
-fn<bool> f(Word w) { string rhs = { w::delete; return "x"; }; return w == rhs; }
+fn<bool> f(Word w) { string rhs = { w = Word::new; return "x"; }; return w == rhs; }
 
 EXPECT: C3062
 typedef<class> Box { pub def<string?> name = "x"; }

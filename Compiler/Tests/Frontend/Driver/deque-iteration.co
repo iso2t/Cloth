@@ -32,6 +32,5 @@ pub fn<int> main() {
     for (int item <- deque) seen.append(item);
     if (seen != [8, 9] || deque.size() != 2) return 5;
     if (deque.popFront() != 8 || deque.popBack() != 9) return 6;
-    deque::delete;
     return 42;
 }

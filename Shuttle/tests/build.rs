@@ -638,7 +638,6 @@ using namespace std;
 pub fn<int> main(string[] args) {
     def file = File::new("asset.txt");
     if (file.open() != null) return 5;
-    file::delete;
     if (args::size != 3) return 6;
     println(args[0]);
     println(args[1]);

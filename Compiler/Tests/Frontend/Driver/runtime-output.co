@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// REQUIRES: clang
+
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc -std=c11 -I "%S/../../../ThirdParty/utf8proc" -DUTF8PROC_STATIC \
+// RUN:   -include "%S/Inputs/format-allocations.h" "%S/../../../Runtime/src/text.c" "%S/../../../Runtime/src/array.c" \
+// RUN:   "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %python -c "from pathlib import Path; Path(r'%t.txt').write_bytes(bytes.fromhex('c3a90041f09f9880'))"
+// RUN: %expect_exit --stdout-line hello --stderr-line world 0 "%t.exe" "%t.txt"
+// RUN: %python -c "from pathlib import Path; Path(r'%t.error').write_bytes(b'Could not decode file as UTF-8')"
+// RUN: %expect_exit --stdout-file "%t.error" 1 "%t.exe" "%t.txt" truncated 2> "%t.err"
+// RUN: %python -c "from pathlib import Path; Path(r'%t.error').write_bytes(b'Could not read file')"
+// RUN: %expect_exit --stdout-file "%t.error" 1 "%t.exe" "%t.txt" closed 2> "%t.err"
+
+using std::console;
+using std::files;
+using std::format;
+using std::strings;
+using namespace std;
+
+interop<C> {
+    #include <stddef.h>
+    size_t formatAllocations;
+    static int calls;
+}
+
+fn<int> rendered() = interop<C> { return ++calls; };
+typedef<struct> Sample {
+    pub int id;
+    operator ::str() -> string = #"{id}/{rendered()}";
+}
+
+fn<usize> allocations() = interop<C> {
+    size_t count = formatAllocations;
+    formatAllocations = 0;
+    return count;
+};
+
+pub fn<int> main(string[] args) {
+    def file := File::new(args[0]);
+    if (file.open() != null) return 2;
+    if (args::size == 2) {
+        if (args[1] == "closed" && file.close() != null) return 3;
+        file.readString(1);
+        return 4;
+    }
+    allocations();
+    if (file.readString(0) != "" || allocations() != 0) return 5;
+    if (file.readString(4) != "é\0A" || allocations() != 1) return 6;
+    if (file.readString() != "😀" || allocations() != 1) return 7;
+    if (file.readString() != "" || allocations() != 0 || file.seek(0) != null) return 8;
+    string text = file.readString();
+    if (file.close() != null || text != "é\0A😀" || allocations() != 1) return 9;
+    unsigned int<8>[] bytes = encodeUtf8(text);
+    if (bytes::size != 8 || bytes[2] != 0 || bytes[7] != 128 || allocations() != 1) return 10;
+    bytes[0] = 0;
+    if (text != "é\0A😀") return 11;
+    if ("a,b,c,d".split(',')::size != 4 || allocations() != 1) return 12;
+    string[] parts = text.split("A");
+    text = "";
+    if (parts::size != 2 || parts[0] != "é\0" || parts[1] != "😀" || allocations() != 1) return 13;
+
+    println("hello");
+    eprintln("world");
+    if (allocations() != 0) return 14;
+    if (format("%i/%i", 42, 17) != "42/17" || allocations() != 1) return 15;
+    if (format("%s", "abc") != "abc" || allocations() != 1) return 16;
+    float<128> wide = 1.25;
+    if (format("%% %i %3c %.2f/%s", [7, '😀', wide, "ok"]) != "% 7   😀 1.25/ok" || allocations() != 1) return 17;
+    int[] values = [1, 2, 3];
+    allocations();
+    if (format("%i-%i-%i", values) != "1-2-3" || allocations() != 1) return 18;
+    if (#"{values}" != "[1, 2, 3]" || allocations() != 1) return 19;
+    if (format("%s/%-5.2s/%s", [17, "😀éx", '☃']) != "17/😀é   /☃" || allocations() != 1) return 20;
+    Sample sample = {42};
+    if (format("%s/%i/%5s", [sample, 7, sample]) != "42/1/7/ 42/2" || rendered() != 3) return 21;
+    return 0;
+}

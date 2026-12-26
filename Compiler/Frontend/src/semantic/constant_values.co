@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using semantic.constant_floats: FloatValue, compareReals, floatingValue, rounded;
+using semantic.constant_floats: FloatConstants, FloatValue, compareReals;
 using semantic.constant_integers: compareIntegers;
 using semantic.types: ResolvedType;
 using token.token: Operator;
@@ -22,17 +22,17 @@ pub fn<ConstantValue> textValue(string text) = scalarValue({text, {0.0, 0, []}})
 pub fn<ConstantValue> realValue(FloatValue x) = scalarValue({"", x});
 pub fn<ConstantValue> booleanValue(bool flag) = textValue(if (flag) "1" else "0");
 
-pub fn<FloatValue> asFloat(ConstantScalar value, usize width) =
-    if (value.text == "") rounded(value.real, width) else floatingValue(value.text, width);
+pub fn<FloatValue> asFloat(FloatConstants floats, ConstantScalar value, usize width) =
+    if (value.text == "") floats.rounded(value.real, width) else floats.parse(value.text, width);
 
-pub fn<bool> compare(Operator op, ConstantScalar a, ConstantScalar b, ResolvedType type) =
-    compare(op.spelling, a, b, type);
+pub fn<bool> compare(FloatConstants floats, Operator op, ConstantScalar a, ConstantScalar b, ResolvedType type) =
+    compare(floats, op.spelling, a, b, type);
 
 // Ordered comparisons with NaN are all false, including <= and >=.
-pub fn<bool> compare(string op, ConstantScalar a, ConstantScalar b, ResolvedType type) {
+pub fn<bool> compare(FloatConstants floats, string op, ConstantScalar a, ConstantScalar b, ResolvedType type) {
     if (type.floating()) {
         usize width := type.width(0);
-        return compareReals(op, asFloat(a, width), asFloat(b, width));
+        return compareReals(op, asFloat(floats, a, width), asFloat(floats, b, width));
     }
     if (op == Operator.OEqual) return a.text == b.text;
     if (op == Operator.ONotEqual) return a.text != b.text;
@@ -45,13 +45,13 @@ pub fn<bool> compare(string op, ConstantScalar a, ConstantScalar b, ResolvedType
     };
 }
 
-pub fn<bool> rangeMatch(ConstantValue a, ConstantValue b, ResolvedType left, ResolvedType right) {
+pub fn<bool> rangeMatch(FloatConstants floats, ConstantValue a, ConstantValue b, ResolvedType left, ResolvedType right) {
     def endpoint := if (left.range()) left.endpoint() else right.endpoint();
     if (left.range() && right.range())
-        return a.inclusive == b.inclusive && compare(Operator.OEqual, a.lower, b.lower, endpoint)
-            && compare(Operator.OEqual, a.upper, b.upper, endpoint);
+        return a.inclusive == b.inclusive && compare(floats, Operator.OEqual, a.lower, b.lower, endpoint)
+            && compare(floats, Operator.OEqual, a.upper, b.upper, endpoint);
     def bounds := if (left.range()) a else b;
     def member := if (left.range()) b.lower else a.lower;
-    return compare(Operator.OLessEqual, bounds.lower, member, endpoint)
-        && compare(if (bounds.inclusive) Operator.OLessEqual else Operator.OLess, member, bounds.upper, endpoint);
+    return compare(floats, Operator.OLessEqual, bounds.lower, member, endpoint)
+        && compare(floats, if (bounds.inclusive) Operator.OLessEqual else Operator.OLess, member, bounds.upper, endpoint);
 }

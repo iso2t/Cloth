@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::console;
+using std::memory;
+using namespace std;
+
+typedef<class> Item(pub int id);
+typedef<struct> Batch { pub Item[] items; }
+typedef<class> Box {
+    pub def<Item[]> items = [];
+    pub def<Batch> batch = {[]};
+
+    pub mt<int> read(Item[] values, int first ?: values[0].id) {
+        checkpoint("method");
+        return first + values[1].id;
+    }
+}
+
+fn<Item[]> forward(Item[] items) = move(items);
+
+fn<int> transfer() {
+    def box := Box::new;
+    Item[] items = [Item::new(40)];
+    items.reserve(16);
+    checkpoint("reserved");
+    def local := move(items);
+    checkpoint("local");
+    Item[] target = [];
+    target = move(local);
+    box.items = move(target);
+    checkpoint("assigned");
+    Item[] extracted = [];
+    extracted = move(box.items, []);
+    Item[] result = [];
+    result = forward(move(extracted));
+    result.append(Item::new(2));
+    checkpoint("extracted");
+    if (box.read(move(result)) != 42) return 1;
+    checkpoint("returned");
+
+    Batch first = {[Item::new(42)]};
+    Batch next = {[]};
+    checkpoint("batch");
+    next = move(first);
+    box.batch = move(next);
+    checkpoint("stored");
+    return box.batch.items[0].id;
+}
+
+fn<int> saved() {
+    int[] source = [41];
+    int* address := &source[0];
+    int[] target = [];
+    checkpoint("saved");
+    target = move(source);
+    target[0]++;
+    checkpoint("independent");
+    if (*address != 41) return 2;
+    return target[0];
+}
+
+pub fn<int> main() {
+    if (transfer() != 42) return 3;
+    checkpoint("released");
+    if (saved() != 42) return 4;
+    checkpoint("done");
+    return 42;
+}

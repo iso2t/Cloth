@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{build} = %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/owning-list.co"
+# RUN: %if target-32 %{ %{build} --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %{build} --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %{build} --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+
+# Removing an owner can transfer it directly or through a local. Discarding
+# one destroys it immediately. Each list then releases its entries in order.
+# RUN: %expect_exit --empty-stderr --stdout-line 128 --stdout-line 111 --stdout-line 2 --stdout-line 200 \
+# RUN:   --stdout-line 4 --stdout-line 5 --stdout-line 6 --stdout-line 7 --stdout-line 300 \
+# RUN:   --stdout-line 11 --stdout-line 3 --stdout-line 9 42 "%t.exe"
+
+# An opaque call or a runtime branch can supply a visitor, even to an
+# instance already owned elsewhere. The parameter must own the exact handle.
+# DEFINE: %{visitor} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: move requires a local that owns the class instance" 1 "%t.exe"
+# RUN: %{visitor} alias
+# RUN: %{visitor} held
+# RUN: %{visitor} branch
+# RUN: %expect_exit --stdout-line 12 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" stale
+# RUN: %expect_exit --stdout-line 400 --stderr-line "Cloth runtime error: cannot mutate an owning list during cleanup" 1 "%t.exe" mutate
+
+# DEFINE: %{types} = using std::collections; using std::memory; using namespace std; typedef<class> Item(pub int id);
+# DEFINE: %{check} = %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s"
+# RUN: echo '%{types} fn bad(OwningList<Item> list) { def item := Item::new(7); list.append(item); }' > "%t.co"
+# RUN: %{check} --check-prefix=OWNER
+# RUN: echo '%{types} fn bad(OwningList<Item> list, Item item) { def alias := item; list.append(value = (alias)); }' > "%t.co"
+# RUN: %{check} --check-prefix=OWNER
+# RUN: echo '%{types} fn bad(OwningList<Item> list, Item a, Item b, bool flag) { list.append(if (flag) a else b); }' > "%t.co"
+# RUN: %{check} --check-prefix=OWNER
+# RUN: echo '%{types} typedef<class> Box(pub Item child); fn bad(OwningList<Item> list, Box box) { list.append(box.child); }' > "%t.co"
+# RUN: %{check} --check-prefix=OWNER
+# OWNER: [C3138] Error: OwningList.append requires an owned class instance
+# OWNER: construct an instance or pass std::move(owner) here
+
+# RUN: echo '%{types} fn bad() { def x := OwningList<Object>::new; def y := OwningList<Object>::new; def alias := y; x.append(move(y)); alias.append(move(x)); }' > "%t.co"
+# RUN: %{check} --check-prefix=CYCLE
+# CYCLE: [C3138] Error: This insertion would create an ownership cycle
+
+# Losing track of a list's contents cannot promote an earlier visitor.
+# RUN: echo '%{types} fn bad(OwningList<Item> list, usize index) { def saved := list.get(index); list.removeAt(index); move(saved); }' > "%t.co"
+# RUN: %{check} --check-prefix=VISITOR
+# VISITOR: [C3161] Error: move requires a local that owns the class instance
+
+# RUN: echo '%{types} fn<int> bad() { def l := OwningList<Item>::new; l.append(Item::new(1)); def saved := l[0]; l.removeAt(0); return saved.id; }' > "%t.co"
+# RUN: %{check} --check-prefix=STALE
+# RUN: echo '%{types} fn<int> bad(Item item) { def saved := item; move(item); return saved.id; }' > "%t.co"
+# RUN: %{check} --check-prefix=STALE
+# STALE: [C3092] Error: Access to a deleted class instance
+# STALE: instance deleted here
+
+# The final expression of a value-producing block transfers its owner.
+# RUN: echo '%{types} fn<int> live(bool flag) { def l := OwningList<Item>::new; l.append(Item::new(1)); def saved := l[0]; def result := if (flag) { l.removeAt(0); } else Item::new(2); return saved.id; }' > "%t.co"
+# RUN: %cloth --stdlib %stdlib --src "%t.co"

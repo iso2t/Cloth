@@ -6,6 +6,7 @@ using lowering.array_cells: assignCells, dropCells;
 using lowering.array_shape: capacityIndex, tracksShape;
 using lowering.array_storage: word;
 using lowering.function: FunctionLowering;
+using lowering.object_value: handleOf;
 using lowering.string_value: referenceText;
 using value_types: Scalar, StoragePlace, TypeRef, ValueRef;
 
@@ -44,6 +45,15 @@ fn visitFixedCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef 
 // helper walks the owned descriptors in declaration order.
 fn visit(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, ValueRef source,
          StoragePlace place, CellCleanup cleanup) {
+    if (f.owner.canHoldBox(type.payload())) {
+        return |cleanup == CellCleanup.Transfer|;
+        def m := f.module;
+        def storage := f.owner.valueType(f.context, site, type);
+        def handle := handleOf(f, m.loadBuffer(storage, dest), type.nullable());
+        if (source.handle == 0) m.storeBuffer(storage, dest, m.initial(storage));
+        m.runtime(if (source.handle == 0) "number_drop" else "number_retain", m.scalar(Scalar.Void), [handle]);
+        return;
+    }
     if (type.payload().name == Keyword.KString) {
         if (cleanup != CellCleanup.Transfer) referenceText(f, dest, source.handle != 0, type.nullable());
         return;
@@ -135,10 +145,11 @@ pub fn<ValueRef> cloneBuffers(FunctionLowering f, NodeId site, ResolvedType type
 }
 
 // The source may alias the destination. Finish copying before releasing
-// any buffer belonging to the old value.
+// any buffer belonging to the old value. An exact move has already
+// detached its buffers or made a private copy for a saved address.
 pub fn<ValueRef> replaceBuffers(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, ValueRef value,
-                                StoragePlace place) {
-    def result := cloneBuffers(f, site, type, value);
+                                StoragePlace place, bool take ?: false) {
+    def result := if (take) value else cloneBuffers(f, site, type, value);
     f.module.invoke(f.owner.bufferHelper(f, site, type, false, place), [dest]);
     return result;
 }

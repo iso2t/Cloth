@@ -119,8 +119,8 @@ fn<bool> fits(Body b, ResolvedType type, string spec) {
     };
 }
 
-// Return true when each field requires a separate formatValue<T>.
-// Homogeneous values and stored arrays use the usual variadic function.
+// Direct fields share a writer without building a variadic array. Explicit
+// conversions still use the ordinary call rules.
 pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, ResolvedType? explicit ?: null,
                          bool collectOne ?: false, bool inferElement ?: true) {
     def n := b.node(site);
@@ -187,22 +187,25 @@ pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, Reso
             }
         }
     }
-    return false |spread || explicit != null || types::size == 0|;
+    return false |explicit != null || types::size == 0|;
     bool mixed = types[0].name == Keyword.KNull || b.stopped;
     for (def type <- types) |!sameType(types[0], type)| mixed = true;
-    return false |!mixed|;
+    def field := if (spread) types[0].element() else types[0];
+    // Keep ordinary argument ownership for homogeneous aggregates.
+    return false |!mixed, !field.numeric(), field.name != &(Keyword.KCharacter, Keyword.KString, Keyword.KBoolean)|;
     usize[] instances = [];
     for (def i <- 0..operands::size) {
         def operand := operands[i];
         def type := b.program.expression(b.body, operand)... info {
             when _ |!info.fallsThrough| = break;
             when _ |i == patternIndex| = continue;
+            when _ |spread| = field;
             when _ |info.first().name == Keyword.KNull| = plain(Keyword.KString.spelling + Operator.OQuestion.spelling);
             when _ = info.first();
         };
         instances.append(b.program.specialize(b.body, operand, renderer, plain(""), [type]));
     }
-    b.program.formats.append({b.body, site, operands, patternIndex, instances});
+    b.program.formats.append({b.body, site, operands, patternIndex, instances, spread});
     if (!b.stopped) b.unknownEffect();
     return true;
 }

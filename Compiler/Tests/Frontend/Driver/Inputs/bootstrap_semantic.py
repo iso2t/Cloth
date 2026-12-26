@@ -96,7 +96,7 @@ Symbols: main
         "fn<T> id<T>(T n) = n; fn<int<64>> f() = id<int<64>>(3000000000);",
         "typedef<enum> E(pub int n = 2) {pub A, pub B(3);} fn<int> f() = E.B.n;",
         "typedef<class> Box(pub int n) { pub mt<int> get() = n; } "
-        "fn<int> f(){ def box = Box::new(3); int n = box.get(); box::delete; return n; }",
+        "fn<int> f(){ def box = Box::new(3); int n = box.get(); return n; }",
     ):
         compare(text)
 
@@ -135,118 +135,146 @@ Symbols: main
     # A copied handle keeps its instance. Diagnose the access and all
     # deletion sites only if every path that reaches it deleted the object.
     item = """\
+using std::collections;
+using std::memory;
 typedef<class> Item(pub def<int> value) {
     pub mt<int> get() = value;
     pub mt<int> plus(int n) = value + n;
 }
-fn<int> read(Item item, Item other, bool flag) {
+fn<int> read(Item firstOwner, Item secondOwner, bool flag) {
+    def item = firstOwner;
+    def other = secondOwner;
+    def list := std::OwningList<Item>::new;
+    def second := std::OwningList<Item>::new;
+    list.append(std::move(firstOwner));
+    second.append(std::move(secondOwner));
 """
     for body in (
-        "item::delete; def copy = (item); return (copy).value;",
-        "def a, b = item, other; a, b = b, a; item::delete; return b.get();",
-        "def a, b = item; a::delete; b::delete; return 0;",
-        "Item? alias = item; item::delete; return alias?.value ?: 0;",
-        "def a = item; def b = item; if (flag) { a = other; b = other; } a::delete; return b.value;",
-        "def a = if (flag) item else item; item::delete; a.value = 1; return 0;",
-        "if (flag) return 1; else item::delete; return item.value;",
-        "do { item::delete; break; } while (true); return item.value;",
-        "int destroy = { item::delete; return 0; }; destroy; return item.value;",
-        "Item a, Item b = { return item, other; }; b::delete; return other.value;",
-        "def p = &item.value; def old = item; item = other; old::delete; return *p;",
-        "int& n = item.value; item::delete; n = 1; return 0;",
-        "item::delete; if (item == other) return 0; return 1;",
-        "return item.plus(if (true) { item::delete; item = other; 1; } else 0);",
-        "item.value = if (true) { item::delete; 1; } else 0; return 0;",
+        "list.clear(); def copy = (item); return (copy).value;",
+        "def a, b = item, other; a, b = b, a; list.clear(); return b.get();",
+        "def a, b = item; list.clear(); return b.value;",
+        "Item? alias = item; list.clear(); return alias?.value ?: 0;",
+        "def a = item; def b = other; if (flag) b = a; else b = item; list.clear(); return b.value;",
+        "def a = if (flag) item else item; list.clear(); a.value = 1; return 0;",
+        "if (flag) return 1; else list.clear(); return item.value;",
+        "do { list.clear(); break; } while (true); return item.value;",
+        "int destroy = { list.clear(); return 0; }; destroy; return item.value;",
+        "Item a, Item b = { return item, other; }; second.clear(); return other.value;",
+        "def p = &item.value; def old = item; item = other; list.clear(); return *p;",
+        "int& n = item.value; list.clear(); n = 1; return 0;",
+        "list.clear(); if (item == other) return 0; return 1;",
+        "return item.plus(if (true) { list.clear(); item = other; 1; } else 0);",
+        "item.value = if (true) { list.clear(); 1; } else 0; return 0;",
     ):
-        compare(item + body + "\n}", "C3092")
+        compare(item + body + "\n}", "C3092", library=stdlib)
     branches = item + """\
-    if (flag) item::delete;
-    else if (other.value == 1) item::delete;
-    else item::delete;
+    if (flag) list.clear();
+    else if (other.value == 1) list.clear();
+    else list.clear();
     return item.value;
 }
 """
-    compare(branches.replace("\n", "\r\n"), "C3092")
+    compare(branches.replace("\n", "\r\n"), "C3092", library=stdlib)
     for body in (
-        "item::delete; def copy = item; if (copy === item) return 1; return 0;",
-        "def alias = item; item::delete; alias = other; return alias.value;",
-        "def alias = item; if (flag) alias = other; item::delete; return alias.value;",
-        "if (flag) { item::delete; return 1; } return item.value;",
-        "if (false == 1) item::delete; return item.value;",
-        "item::delete; if (false && item.value == 1) return 1; return 0;",
-        "item::delete; int? n = 1; return n ?: item.value;",
-        "Item a, Item b = { return item, other; }; b::delete; return item.value;",
-        "def p = &item.value; p = &other.value; item::delete; return *p;",
-        "int destroy = { item::delete; return 0; }; return item.value;",
-        "item.value = if (true) { other::delete; item = other; 1; } else 0; return 0;",
+        "list.clear(); def copy = item; if (copy === item) return 1; return 0;",
+        "def alias = item; list.clear(); alias = other; return alias.value;",
+        "def alias = item; if (flag) alias = other; list.clear(); return alias.value;",
+        "if (flag) { list.clear(); return 1; } return item.value;",
+        "if (false == 1) list.clear(); return item.value;",
+        "list.clear(); if (false && item.value == 1) return 1; return 0;",
+        "list.clear(); int? n = 1; return n ?: item.value;",
+        "Item a, Item b = { return item, other; }; second.clear(); return item.value;",
+        "def p = &item.value; p = &other.value; list.clear(); return *p;",
+        "int destroy = { list.clear(); return 0; }; return item.value;",
+        "item.value = if (true) { second.clear(); item = other; 1; } else 0; return 0;",
     ):
-        compare(item + body + "\n}")
+        compare(item + body + "\n}", library=stdlib)
 
     compare("typedef<class> C(pub int n) { ~C { def copy = self.n; } }")
     compare("typedef<class> C(pub int n) { ~C { def alias = self; def copy = alias.n; } }", "C3092")
-    compare("typedef<class> C { ~C { self::delete; } }", "C3092")
-    compare("typedef<class> C { pub operator +=(int n) {} } fn f(C c) { c::delete; c += 1; }", "C3092")
-    compare("typedef<class> Flag { pub operator<bool> &&() = true; } "
-            "fn<bool> f(Flag p) { p::delete; return true && p; }", "C3092")
-    compare("typedef<class> C { pub state<int> ::read(); pub state<int> On { mt<int> read() = state; } } "
-            "fn<int> f(C c) { c::delete; return c::read(); }", "C3092")
+    compare("typedef<class> C { ~C { self::delete; } }", "C2014")
+    for declaration, use in (
+        ("pub operator +=(int n) {}", "c += 1;"),
+        ("pub operator<bool> &&() = true;", "bool b = true && c;"),
+        ("pub state<int> ::read(); pub state<int> On { mt<int> read() = state; }", "c::read();"),
+    ):
+        compare("using std::collections; using std::memory; typedef<class> C { " + declaration + " } "
+                "fn f(C owner) { def c = owner; def list := std::OwningList<C>::new; "
+                "list.append(std::move(owner)); list.clear(); " + use + " }",
+                "C3092", library=stdlib)
     meter = "typedef<class> Meter { pub state<int> Loaded { pub mt<int> read() = state; } } "
     compare(meter + "fn f(Meter? m) { m -> Loaded(1) |m != null|; m::Loaded::read() |m != null && m is Loaded|; }")
     compare(meter + "fn f(Meter m) { m <- Loaded |1|; }", "C3014")
     compare(meter + "fn f(Meter m) { m -> Loaded(false) |false|; }", "C3129")
     compare("fn f(int n) { n -> int |true|; }", "C3128")
-    compare("using std::console; typedef<class> C {} fn f(C c) { c::delete; std::print(c); }",
+    compare("using std::console; using std::collections; using std::memory; typedef<class> C {} "
+            "fn f(C owner) { def c = owner; def list := std::OwningList<C>::new; "
+            "list.append(std::move(owner)); list.clear(); std::print(c); }",
             "C3092", library=stdlib)
 
     # Match the acquisition label as well as the invalid operation. A
     # definite owner can survive a join without a single acquisition site.
     owning = """\
 using std::collections;
+using std::memory;
 using namespace std;
 fn opaque(OwningList<Object> list) { list.removeAt(0); }
-fn test(OwningList<Object> list, OwningList<Object> other, Object item, bool flag, usize index) {
+fn test(OwningList<Object> list, OwningList<Object> other, Object owner, bool flag, usize index) {
+    def item := owner;
 """
     for body in (
-        "def alias = item;\n(list).append(item);\nalias::delete;",
-        "list.append(value = item); other.append(item);",
-        "list.append(list);",
-        "list.append(other); other.append(list);",
-        "if (flag) list.append(item); else other.append(item); item::delete;",
-        "list.clear(); list.append(item); list.get(0)::delete;",
-        "list[index]::delete;",
-        "for (def held <- list) held::delete;",
-        "list.clear(); list.append(item); other.append(list.removeAt(0)); item::delete;",
+        "list.append(owner);",
+        "list.append(value = item);",
+        "def alias = item;\n(list).append(move(owner));\nother.append(alias);",
+        "list.append(value = move(owner)); other.append(item);",
+        "list.append(move(list));",
+        "def alias := other; list.append(move(other)); alias.append(move(list));",
+        "if (flag) list.append(move(owner)); else other.append(move(owner)); list.append(item);",
+        "list.clear(); list.append(move(owner)); other.append(list.get(0));",
+        "other.append(list[index]);",
+        "for (def held <- list) other.append(held);",
+        "list.clear(); list.append(move(owner)); other.append(list.removeAt(0)); list.append(item);",
         "def a = OwningList<Object>::new; def b = OwningList<Object>::new; "
-        "a.append(item); b.clear(); item::delete;",
-        "OwningList<Object>? target = list; target?.append(item); item::delete;",
+        "a.append(move(owner)); b.clear(); b.append(item);",
+        "OwningList<Object>? target = list; target?.append(move(owner)); other.append(item);",
     ):
         compare(owning + body + "\n}", "C3138", library=stdlib)
     for body in (
-        "item::delete; list.append((item));",
-        "list.append(item); list.clear(); item::delete;",
+        "other.append(move(owner)); other.clear(); list.append((item));",
+        "list.append(move(owner)); list.clear(); other.append(item);",
         "def inner = OwningList<Object>::new; def outer = OwningList<Object>::new; "
-        "outer.append(inner); inner.append(item); outer::delete; item::delete;",
+        "def alias := inner; outer.append(move(inner)); alias.append(move(owner)); outer.clear(); list.append(item);",
     ):
         compare(owning + body + "\n}", "C3092", library=stdlib)
+    # Losing knowledge of the order never turns a visitor into an owner.
     for body in (
-        "list.append(item); list.removeAt(index); item::delete;",
-        "list.append(item); if (flag) list.removeAt(0); item::delete;",
-        "list.append(item); opaque(list); item::delete;",
-        "for (def held <- list) { list.removeAt(0); held::delete; }",
-        "OwningList<Object>? target = if (flag) list else null; target?.append(item); item::delete;",
-        "Object? alias = item; list.append(item); alias = null; alias::delete;",
+        "list.append(move(owner)); list.removeAt(index); other.append(item);",
+        "list.append(move(owner)); if (flag) list.removeAt(0); other.append(item);",
+        "list.append(move(owner)); opaque(list); other.append(item);",
+        "Object? alias = item; list.append(move(owner)); alias = null; if (alias != null) other.append(alias);",
+        "for (def held <- list) { list.removeAt(0); other.append(held); }",
+        "OwningList<Object>? target = if (flag) list else null; target?.append(move(owner)); other.append(item);",
+    ):
+        compare(owning + body + "\n}", "C3138", library=stdlib)
+    for body in (
+        "list.append(move(owner)); other.append(list.removeAt(index));",
+        "list.append(move(owner)); if (flag) other.append(list.removeAt(0));",
+        "list.append(move(owner)); opaque(list); other.append(list.removeAt(0));",
+        "for (def held <- list) { def removed := list.removeAt(0); other.append(move(removed)); }",
     ):
         compare(owning + body + "\n}", library=stdlib)
     # The conditional needs an explicit common type before the lifetime
     # pass can merge the two different, definitely owned handles.
-    choice = owning + "list.append(item); other.append(list); "
-    use = " a = if (flag) item else list; a::delete; }"
+    choice = owning + "list.append(move(owner)); def alias := list; other.append(move(list)); "
+    use = " a = if (flag) item else alias; other.append(a); }"
     compare(choice + "def" + use, "C3016", library=stdlib)
     compare(choice + "Object" + use, "C3138", library=stdlib)
     overloads = Path(__file__).resolve().parents[2] / "Semantic/Inputs/collection/standard"
-    compare(owning + "list.append(item); list.append(0 -> usize); item::delete; }", library=overloads)
+    compare("using std::collections; typedef<class> C(pub int n); "
+            "fn<int> f(std::OwningList<C> list) { list.append(C::new(42)); def item := list.get(0); "
+            "list.append(0 -> usize); list.clear(); return item.n; }", library=overloads)
     compare("typedef<class> OwningList { pub mt append(Object item) {} } "
-            "fn f(OwningList list, Object item) { list.append(item); item::delete; }")
+            "fn f(OwningList list, Object item) { list.append(item); list.append(item); }")
     compare("fn mutate() { int[]? items = [1]; int arg = { items = null; return 1; }; "
             "if (items != null) items.append(arg); }", "C3062")
 
@@ -254,25 +282,24 @@ fn test(OwningList<Object> list, OwningList<Object> other, Object item, bool fla
     memory = "using std::memory; using namespace std; "
     for text in (
         "fn f() { int x = 42; free(x); }",
-        "fn f() { int x = new(1); int& r = x; int y = move(r); }",
-        "fn f(int n) { free(n); free(n); }",
-        "fn f(bool flag) { int x = new(42); if (flag) free(x); else { int y = move(x); } x = 1; }",
-        "fn f(bool again) { int x = new(1); while (again) { def y = move(x); } }",
-        "fn<int> f() { int x = new(1); int n = { free(x); return 1; }; return n + n; }",
-        "fn f() { int x = new(42); int? y = move(x); }",
-        "fn f() { int? x = new(42); free<int>(x); }",
+        "fn f() { int x = new(1); }",
+        "fn f(int n) { std::free(n); }",
         "fn f() { new(42); }",
-        "fn f() { int x = new(42); move(x); }",
-        "fn f() { consume(42); } fn consume(int n) { free(n); }",
-        "fn<int> f(bool flag) = if (flag) later() else 42; fn<int> later() = new(42);",
         "fn<int> f() = new(42); fn g() { def cb = f; }",
     ):
-        compare(memory + text, "C3148", library=stdlib)
-    compare(memory + "fn f() { int x |1..=42| = new(43); }", "C3144", library=stdlib)
-    compare(memory + "fn f() { int x |1..=42| = new(7); int y = move(x); y = 43; }",
-            "C3144", library=stdlib)
-    compare(memory + "fn<int?> pass(int? v) = move(v); fn f() { int? x = new(1); int?& r = x; "
-            "int? y = pass(move(x)); if (r != null) { y = null; int n = r + 1; } }", "C3062", library=stdlib)
+        compare(memory + text, "C2014", library=stdlib)
+    for text in (
+        "fn f() { int x = 42; move(x); }",
+        "fn f() { int[] x = [42]; move(x); move(x); }",
+        "fn f(bool flag) { int[] x = [42]; if (flag) move(x); else { def y = move(x); } x = [1]; }",
+        "fn f(bool again) { int[] x = [1]; while (again) { def y = move(x); } }",
+        "fn<int> f() { int[] x = [1]; int n = { move(x); return 1; }; return n + n; }",
+    ):
+        compare(memory + text, "C3161", library=stdlib)
+    compare(memory + "fn f() { int x |1..=42| = 43; }", "C3144", library=stdlib)
+    compare(memory + "fn f() { int x |1..=42| = 7; x = 43; }", "C3144", library=stdlib)
+    compare(memory + "fn f() { int? x = 1; int?& r = x; "
+            "if (r != null) { x = null; int n = r + 1; } }", "C3062", library=stdlib)
 
     # Only a present payload can be cast to a non-nullable type. Discard
     # accepts any result count, but a single-result return requires a value.
@@ -890,7 +917,7 @@ fn test(OwningList<Object> list, OwningList<Object> other, Object item, bool fla
         ("memory", move.replace("transfer<U>", "transfer<U : Object>"), "C3136"),
         ("memory", move.replace("transfer<U>", "transfer<U = int>"), "C3136"),
         ("memory", move.replace("fn<U>", "fn<U?>"), "C3136"),
-        ("memory", 'pub fn release<U>(U value) = intrinsic "memory.free";', None),
+        ("memory", 'pub fn release<U>(U value) = intrinsic "memory.free";', "C3136"),
         ("format", scalar, None),
         ("format", scalar.replace("U value", "U? value"), "C3136"),
         ("format", scalar.replace("usize index", "int index"), "C3136"),
@@ -931,10 +958,11 @@ def main():
 
     frontend = Path(root) / "Frontend/src/main.co"
     modules = []
-    for name in ("Diagnostics", "Frontend", "Backend"):
+    for name in ("Support", "Diagnostics", "Frontend", "Backend"):
         modules.extend(("--extern", f"{name}={Path(root) / name / 'src/api.co'}"))
     result = run(bootstrap, "-C", "--stdlib", stdlib, "--c-include", Path(root) / "ThirdParty",
-                 "--c-include", Path(root) / "Runtime/include", *modules, frontend)
+                 "--c-include", Path(root) / "Runtime/include", "--c-include", Path(root) / "Support/include",
+                 *modules, frontend)
     assert result == (0, b"", b""), result
 
 

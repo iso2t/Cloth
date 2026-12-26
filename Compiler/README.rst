@@ -15,12 +15,25 @@ toolchain. Run ``make`` to build ``build/cloth``, then inspect a source file.
    build/cloth -S Compiler/Frontend/src/lexer/lexer.co
    build/cloth --src Compiler/Tests/Frontend/Driver/Inputs/println.co
 
-The `project manifest <build.k>`_ defines the driver and three modules.
+The `project manifest <build.k>`_ defines the driver and four modules.
 The `frontend <../Documentation/compiler/internals/Frontend.rst>`_ parses and
 checks source files. The `backend <../Documentation/compiler/internals/Backend.rst>`_
 lowers the checked program with the LLVM C API. Both use the
-`diagnostics module <Diagnostics/README.rst>`_. The `standard library
-<Stdlib/README.rst>`_ ships as source alongside the `C runtime <Runtime/src/>`_.
+`diagnostics module <Diagnostics/README.rst>`_. All three use the
+`Support module <Support/src/api.co>`_ for scoped native buffers.
+The `standard library <Stdlib/README.rst>`_ ships as source alongside
+the `C runtime <Runtime/src/>`_.
+
+To use ``NativeBuffer`` in a compiler module, declare ``uses "Support"`` in
+its manifest and import ``using Support: NativeBuffer;``. A call to
+``reserve(count, width)`` returns the address of uninitialized storage or
+zero for an empty request, overflow or allocation failure. Finish using
+the bytes before the next reservation. Pass ``handle()`` to a native
+helper that needs to grow the buffer. The handle is borrowed.
+``NativeBuffer`` creates and releases the descriptor through bindings
+private to Support. The `standalone buffer test
+<Tests/Frontend/Driver/native-buffer.co>`_ shows how to build a consumer
+and link it with Support.
 
 The `driver <Frontend/src/main.co>`_ prints tokens for a bare path.
 With ``--src PATH`` it checks the source and its imports by default.
@@ -268,20 +281,18 @@ one. Ordinary immutable scalars and ranges use their LLVM values directly.
 Mutable locals and arrays normally use slots in the function's entry block.
 
 In the `memory example <Tests/Frontend/Driver/stdlib-memory.co>`_,
-``int x = new(42);`` allocates a heap cell. Reading ``x`` copies the
-integer. Calling ``move(x)`` transfers the cell, including its address
-and numeric bounds. An earlier reference can still update the new
-owner's value. After ``free`` or automatic cleanup, access through the
-reference produces a runtime error.
+two aliases keep referring to an instance as it moves through a generic
+function. The receiving local owns it until scope exit. See
+`automatic cleanup <../Documentation/language/objects/Ownership.rst#automatic-cleanup>`_.
 
-The `ownership checker <Frontend/src/semantic/heap_ownership.co>`_
-follows returned cells through direct calls, including recursive calls.
-Every returning path must agree on whether it transfers a cell.
-The `lifetime checker <Frontend/src/semantic/heap_lifetime.co>`_
-reports ``C3148`` when a path reaching a use has already moved or freed
-the owner. The `backend <Backend/src/lowering/heap_cells.co>`_
-keeps each argument's cell alive until the call starts. If a later
-argument exits early, the caller releases the pending cells.
+The `ownership checker <Frontend/src/semantic/ownership.co>`_
+tracks moves and checks direct calls to functions that consume a class
+parameter. The `lifetime checker <Frontend/src/semantic/move_lifetime.co>`_
+reports ``C3161`` when a path reaching a use already moved the binding.
+The `call lowerer <Backend/src/lowering/calls.co>`_ keeps pending owners
+alive until dispatch. If a later argument exits early, the caller
+releases them. Exact aggregate moves into internal functions can pass a
+stack slot and reuse the original buffers.
 
 The `borrow checker <Frontend/src/semantic/storage_borrows.co>`_ tracks
 which storage a pointer or reference denotes. For example, ``int& r = n;``
@@ -533,7 +544,7 @@ delete ``bag`` or replace its rows. Before storing, the
 `array lowering pass <Backend/src/lowering/array_place.co>`_ checks the
 captured owner and locates the cell again using the original index.
 The `fixed array test <Tests/Frontend/Driver/fixed-array-owner-checks.co>`_
-also checks that deleting the owner in the first subscript stops the
+also checks that destroying the owner in the first subscript stops the
 write before the second subscript runs.
 
 Virtual and interface calls look up a method on the actual instance.
@@ -551,26 +562,35 @@ When a base class or interface hides a concrete equality operator,
 checks the runtime types of both operands. It selects the most specific
 applicable overload and falls back to handle identity. Two absent
 nullable values compare equal without invoking an operator.
-``box::delete`` runs destructors from the derived class back to the base
+Cleanup runs destructors from the derived class back to the base
 and releases managed fields. Copies of the handle still refer to the
 deleted instance. Reassigning one copy leaves the others unchanged.
 
+For an ordinary class local, ``Parent::new(std::move(child))`` transfers
+the child to the parent. In ``take(std::move(child))``, the
+`function parameter <../Documentation/language/objects/Ownership.rst#passing-ownership-to-a-function>`_
+owns the child. A later use of ``child`` produces ``C3161``. See `Moving a class instance
+<../Documentation/language/objects/Ownership.rst#moving-a-class-instance>`_.
+
+In ``show(Box::new)``, the parameter owns the box. Unless ``show`` returns
+it or transfers ownership, the box is destroyed before the caller resumes.
+An unclaimed instance lives until the end of its statement. See `temporary instances
+<../Documentation/language/objects/Ownership.rst#temporary-instances>`_.
+
 In the `deleted alias example <Tests/Frontend/Semantic/deleted-alias.co>`_,
 the `class lifetime checker <Frontend/src/semantic/object_lifetime.co>`_
-reports ``C3092`` at ``alias.value`` and marks the ``delete`` in
-``item::delete``. When every path reaching an access deletes the instance,
-the diagnostic marks each deletion site. If only some paths delete it,
-the runtime checks the instance on access. See
-`object ownership and deletion <../Documentation/language/objects/Ownership.rst>`_.
+reports ``C3092`` at ``alias.value`` and marks the call to ``list.clear()``.
+When every path reaching an access destroys the instance, the diagnostic
+marks each release site. Otherwise the runtime checks the handle on
+access. See `object ownership <../Documentation/language/objects/Ownership.rst>`_.
 
 The `owning list checker <Frontend/src/semantic/collection_ownership.co>`_
 tracks the object through copies of its handle. In the
 `ownership example <Tests/Frontend/Semantic/ownership-flow.test>`_,
-``list.append(item)`` gives the list ownership of the object that
-``alias`` refers to. The checker reports ``C3138`` at ``alias::delete``
-and marks the call to ``append``. If two branches give the object to
-different lists, deletion is still invalid, but there is no single
-call to mark. Removing an entry with ``removeAt`` releases that object.
+``list.append(move(item))`` gives the list ownership of the object that
+``alias`` refers to. The checker reports ``C3138`` at ``list.append(alias)``
+and marks the original call to ``append``. Removing an entry with
+``removeAt`` transfers ownership to the result.
 
 An instance can have several `named states <../Documentation/language/objects/States.rst>`_.
 The nearest ``default`` in the class hierarchy is visible to field
@@ -662,6 +682,13 @@ keeps fixed arrays inline in values and gives each stored field its own
 backing cells. The `buffer helpers <Backend/src/lowering/buffer_ownership.co>`_
 copy growable fields before releasing the old destination, even for a
 self-assignment.
+
+The `aggregate ownership pass <Backend/src/lowering/aggregate_ownership.co>`_
+tracks class instances in array elements and struct fields. Passing
+``items`` copies its storage and gives the parameter aliases. Passing
+``std::move(items)`` consumes the binding and gives the parameter the
+value and its owned children. Other aliases stay borrowed. See
+`Moving arrays and structs <../Documentation/language/objects/Ownership.rst#moving-arrays-and-structs>`_.
 
 Fixed and growable arrays can contain structs with their own array fields.
 For example, a ``Row`` in a ``Row[]`` can hold both an ``int[2]`` pair and
@@ -825,9 +852,9 @@ calls ``std::println("Hello, world!")`` and exits with status zero.
    build/hello
 
 The `class test <Tests/Frontend/Driver/Inputs/bootstrap-classes.co>`_
-keeps a string after deleting its box and returns 42. Run
+reads a string from a generic box and returns 42. Run
 ``build/classes borrowed field`` to see the runtime reject a
-method call whose argument deletes the object that owns the field.
+method call whose argument destroys the object that owns the field.
 The `method dispatch test <Tests/Frontend/Driver/Inputs/method-dispatch.co>`_
 checks overrides, interface defaults and a generic method.
 The player example returns 42. Run ``build/states ambiguous``
@@ -862,12 +889,13 @@ The `directory query <Tests/Frontend/Driver/Inputs/stdlib-path-directory.co>`_
 uses ``Path.isDirectory()``. It returns ``true`` for a directory, ``false``
 for a file or a missing path and ``null`` for other lookup errors.
 The `directory listing <Tests/Frontend/Driver/Inputs/stdlib-path-entries.co>`_
-uses ``Path.entries()`` to read the immediate child names. The runtime
-returns a presence byte alongside the array, so an empty directory
-produces ``[]`` and a failed read produces ``null``.
+uses ``Path.entries()`` to read the immediate child names. A private
+``DirectorySearch`` owns the native handle. The runtime returns a
+presence byte alongside the array, so an empty directory produces
+``[]``. A failure to open, read or close the directory produces ``null``.
 
 The `signature checker <Frontend/src/semantic/signatures.co>`_ verifies
-both path bindings in `std/paths.co <Stdlib/StandardLibrary/src/std/paths.co>`_
+the path and search bindings in `std/paths.co <Stdlib/StandardLibrary/src/std/paths.co>`_
 before lowering. It reports ``C3136`` for an invalid or duplicate binding
 even if the program never calls the function.
 
@@ -914,12 +942,9 @@ pointer comes from. For example, in the
 ``throughDefault(p, q, r)`` returns ``r``. Omitting ``r`` selects ``q``,
 and omitting both selects ``p``.
 
-The `heap library <Tests/Frontend/Driver/Inputs/heap-ownership-api.co>`_
-exports a separate entry point for calls that transfer cells. A
-``_take`` parameter requires an owner. A ``_cell`` result transfers one
-back to the caller. For example, ``finish(x)`` updates a copy, while
-``finish(move(x))`` updates the transferred cell and releases it on
-return. The `module tests <Tests/Frontend/Driver/Inputs/bootstrap_modules.py>`_
+The `value library <Tests/Frontend/Driver/Inputs/value-ownership-api.co>`_
+exports ``finish``, which updates a copy, and ``set``, which takes a writable
+reference. The `module tests <Tests/Frontend/Driver/Inputs/bootstrap_modules.py>`_
 compare both forms of the interface and the generated client code.
 
 The caller and library use the same borrow descriptor across the module
@@ -1013,17 +1038,19 @@ Shuttle prints the path to ``backend.o``. The
 syntax types to Backend. The driver owns the program and keeps all
 source units alive until lowering finishes. The
 `backend test <Tests/Backend/bootstrap-llvm.test>`_ shows how to
-compile a separate consumer and link Diagnostics, the Cloth runtime
-and LLVM. Without `toolchain.c <Bootstrap/toolchain.c>`_, a standalone consumer that calls
-``targetTriple`` gets LLVM's default target.
+compile a separate consumer and link Backend, Diagnostics, Support,
+the Cloth runtime and LLVM. Without `toolchain.c <Bootstrap/toolchain.c>`_,
+a standalone consumer that calls ``targetTriple`` gets LLVM's default target.
 
 Create a `LoweredModule <Backend/src/lowered_module.co>`_ with the
 triple from ``cloth --print-target`` and the pointer width used for
-checking. The module checks LLVM's data layout, owns the context,
-target machine and builder, and verifies the IR before emitting LLVM IR,
-assembly or an object file. Keep all type, function and value references
-within their originating module's lifetime. Delete the module even if
-initialization fails.
+checking. Check ``valid()`` before lowering. The module checks LLVM's data
+layout and verifies the IR before emitting LLVM IR, assembly or an object
+file. Keep all type, function and value references within their originating
+module's lifetime. When the owner leaves scope, Cloth releases the module,
+context, target machine, builder and
+`scratch buffers <../Documentation/compiler/internals/Backend.rst#llvm-reference-buffers>`_.
+An early return after failed initialization needs no extra cleanup.
 
 The `example consumer <Tests/Backend/Inputs/bootstrap_llvm.co>`_
 declares both functions before building their bodies. It uses scalar
@@ -1090,13 +1117,25 @@ This keeps the seed reproducible when another checkout builds it again.
 
 The `bootstrap script <Bootstrap/seed.py>`_ checks whether the seed supports
 the compiler's match syntax, precondition lists, implicit receivers in
-primitive methods and relative diagnostic paths. If any check fails, the
-script builds a temporary driver from a copy of the compiler and standard
-library sources.
+primitive methods, relative diagnostic paths and automatic cleanup of
+class instances in locals, fields, aggregates and temporary expressions.
+If any check fails, the script builds a temporary driver from a copy
+of the compiler and standard library sources.
 
-In that copy, the script adds ``self.`` to calls that rely on an implicit
-primitive receiver. It evaluates each named match subject once in a local
-binding. It turns trailing guarded wildcards into an ``if`` chain
+The script also checks whether a public class can call a private C
+binding across a native module boundary. For seeds without that support,
+only the temporary driver exposes the three ``NativeBuffer`` bindings.
+If this is the only missing feature, the driver uses the current
+standard library and needs no other source changes.
+
+The driver imports ``std::paths`` through ``std::files``. If the seed
+cannot check the directory search methods, the temporary driver uses
+a copy of the library with the original ``io.path.read_directory``
+binding. Both compared stages build the current library unchanged.
+
+For older language syntax, the script adds ``self.`` to calls that rely on
+an implicit primitive receiver. It evaluates each named match subject once
+in a local binding. It turns trailing guarded wildcards into an ``if`` chain
 inside the fallback arm and wraps direct jumps in blocks. It joins the
 conditions in each guard with ``&&`` to preserve short-circuit evaluation
 and rewrites guarded loops, jumps and assignments using ``if`` statements.
@@ -1114,6 +1153,9 @@ Rebuild the compiler with itself
 Run ``make bootstrap`` to build from the installed seed, use the resulting
 compiler to build itself again, and compare the executables. Only matching
 stages replace the normal compiler. The installed seed stays unchanged.
+When an older compiler still copies returned arrays on assignment, the
+bootstrap builds a compatibility driver first. Both compared stages
+then use the new rules for transferring buffers.
 Use ``make test-bootstrap`` to run the `regression suite
 <../Documentation/contributing/Testing.rst>`_ after the comparison.
 

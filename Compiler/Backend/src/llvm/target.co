@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using Diagnostics: DiagnosticCode, error;
+using llvm.core: Message;
 
 interop<C> {
     #include <llvm-c/Core.h>
@@ -19,6 +20,10 @@ fn<usize> dataLayout(usize machine) = interop<C> {
 };
 
 fn disposeLayout(usize layout) = interop<C> { LLVMDisposeTargetData((LLVMTargetDataRef)layout); };
+
+final typedef<class> DataLayout(pub usize handle) {
+    pub ~DataLayout { disposeLayout(handle); }
+}
 
 fn<usize> pointerBits(usize layout) = interop<C> {
     return LLVMPointerSize((LLVMTargetDataRef)layout) * CHAR_BIT;
@@ -56,17 +61,19 @@ fn<bool> checkLayout(usize context, usize layout, usize sizeBits) {
     return true;
 }
 
-fn setLayout(usize module, usize machine, usize layout) = interop<C> {
-    char *triple = LLVMGetTargetMachineTriple((LLVMTargetMachineRef)machine);
-    LLVMSetTarget((LLVMModuleRef)module, triple);
-    LLVMDisposeMessage(triple);
+fn<usize> machineTriple(usize machine) = interop<C> {
+    return (uintptr_t)LLVMGetTargetMachineTriple((LLVMTargetMachineRef)machine);
+};
+
+fn setLayout(usize module, usize triple, usize layout) = interop<C> {
+    LLVMSetTarget((LLVMModuleRef)module, (const char *)triple);
     LLVMSetModuleDataLayout((LLVMModuleRef)module, (LLVMTargetDataRef)layout);
 };
 
 pub fn<bool> configureModule(usize context, usize module, usize machine, usize sizeBits) {
-    usize layout := dataLayout(machine);
-    bool valid := checkLayout(context, layout, sizeBits);
-    if (valid) setLayout(module, machine, layout);
-    disposeLayout(layout);
-    return valid;
+    def layout := DataLayout::new(dataLayout(machine));
+    return false |!checkLayout(context, layout.handle, sizeBits)|;
+    def triple := Message::new(machineTriple(machine));
+    setLayout(module, triple.handle, layout.handle);
+    return true;
 }

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::memory;
 using reference_results_api: slot, choose, counted, throughDefault, whole, stop, bump;
 
 typedef<class> Box(pub def<int> value, bool ready) {
     pub Box(int value) : (value, true) {}
 }
 
-fn destroy(Box box) { box::delete; }
+fn destroy(Box box) {}
 
 pub fn<int> main(string[] args) {
     int count |0..3| = 1;
@@ -24,7 +25,7 @@ pub fn<int> main(string[] args) {
         }
         Box box := Box::new(7);
         def field := &slot(box.value);
-        destroy(box);
+        destroy(std::move(box));
         return *field;
     }
     alias = 2;

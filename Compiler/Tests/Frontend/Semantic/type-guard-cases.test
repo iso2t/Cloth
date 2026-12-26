@@ -124,7 +124,7 @@ typedef<class> C(pub def<int> amount) |amount >= 0| {
     pub C() : (-1) { amount = 0; }
     pub ~C { amount = -1; }
 }
-fn f() { def c = C::new(); c::delete; }
+fn f() { def c = C::new(); }
 
 EXPECT: OK
 typedef<struct> S |n > 0| { pub int n; pub mt update(int k) { int* p = &n; *p = k; } }
@@ -146,7 +146,7 @@ typedef<class> Ready |self is Active && count == 42| {
     def<int> count = 0;
     pub default state<void> Active { init { count = -1; count = 42; } }
 }
-fn f() { def c = Ready::new(); c::delete; }
+fn f() { def c = Ready::new(); }
 
 # One pipe pair following the complete struct or class header.
 EXPECT: C2000

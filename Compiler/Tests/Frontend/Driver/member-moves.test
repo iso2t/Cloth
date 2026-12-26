@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{build} = %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/member-moves.co"
+# RUN: %if target-32 %{ %{build} --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %{build} --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %{build} --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# Fields and elements keep their positions. Count each destructor and check
+# that the old instance outlives the parent, the buffer, or the replacement.
+# RUN: %expect_exit --empty-stderr --stdout-line 100 --stdout-line 201 --stdout-line 203 \
+# RUN:   --stdout-line 104 --stdout-line 4 --stdout-line 203 --stdout-line 3 --stdout-line 2 --stdout-line 1 \
+# RUN:   --stdout-line 6 --stdout-line 220 --stdout-line 7 --stdout-line 8 --stdout-line 5 \
+# RUN:   --stdout-line 201 --stdout-line 10 --stdout-line 209 --stdout-line 11 --stdout-line 13 \
+# RUN:   --stdout-line 212 --stdout-line 214 --stdout-line 14 --stdout-line 12 --stdout-line 9 \
+# RUN:   --stdout-line 115 --stdout-line 15 --stdout-line 15 --stdout-line 116 --stdout-line 16 42 "%t.exe"
+
+# RUN: %expect_exit --stdout-line 17 --stderr-line "Cloth runtime error: cannot move from an empty field or array element" 1 "%t.exe" empty
+# DEFINE: %{alias} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: field or array element does not own the class instance" 1 "%t.exe"
+# RUN: %{alias} alias
+# RUN: %{alias} copy
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: move replacement must supply an owned class instance" 1 "%t.exe" replacement
+# RUN: %expect_exit --stdout-line 21 --stderr-line "Cloth runtime error: array index out of bounds" 1 "%t.exe" bounds
+# RUN: %expect_exit --stdout-line 121 --stdout-line 21 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" deleted
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: replacement would create an ownership cycle" 1 "%t.exe" cycle
+# RUN: %expect_exit --empty-stdout 1 "%t.exe" guard 2>&1 | %filecheck "%s" --check-prefix=GUARD
+# GUARD: C5002
+# GUARD-SAME: Invariant violated in 'Guarded'
+
+# DEFINE: %{reject} = %expect_exit 1 %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s"
+# DEFINE: %{item} = using std::memory; using namespace std; typedef<class> Item(pub int id);
+# RUN: echo '%{item} typedef<class> Box(pub def<Item> child); fn f(Box b) { move(b.child); }' > "%t.co"
+# RUN: %{reject} --check-prefix=REQUIRED
+# RUN: echo '%{item} fn f(Item[] a) { move(a[0]); }' > "%t.co"
+# RUN: %{reject} --check-prefix=REQUIRED
+# RUN: echo '%{item} typedef<class> Box(pub def<Item> child); fn f(Box b) { if (b.child is Item) move(b.child); }' > "%t.co"
+# RUN: %{reject} --check-prefix=REQUIRED
+# RUN: echo '%{item} fn f(Item[] a) { if (a[0] is Item) move(a[0]); }' > "%t.co"
+# RUN: %{reject} --check-prefix=REQUIRED
+# REQUIRED: C3161
+# REQUIRED-SAME: Moving from non-nullable storage requires a replacement
+# REQUIRED: use move(source, replacement)
+# RUN: echo '%{item} fn f(Item[] a, Item b) { move(a[0], b); }' > "%t.co"
+# RUN: %{reject} --check-prefix=ALIAS
+# ALIAS: C3161
+# ALIAS-SAME: The replacement must supply an owned instance
+# RUN: echo '%{item} typedef<class> Box(pub Item? child); fn f(Box b) { move(b.child); }' > "%t.co"
+# RUN: %{reject} --check-prefix=FINAL
+# RUN: echo '%{item} fn f() { Item?[] a := [null]; move(a[0]); }' > "%t.co"
+# RUN: %{reject} --check-prefix=FINAL
+# FINAL: C3002
+# RUN: echo '%{item} fn f() { int[] a = [1]; move(a[0]); }' > "%t.co"
+# RUN: %{reject} --check-prefix=SLOT
+# RUN: echo 'using std::collections; %{item} fn f(OwningList<Item> list) { move(list[0], Item::new(1)); }' > "%t.co"
+# RUN: %{reject} --check-prefix=SLOT
+# SLOT: C3161
+# SLOT-SAME: move requires a writable field or array element
+
+# Taking a member invalidates a presence proof, including on a loop back edge.
+# RUN: echo '%{item} typedef<class> Box(pub def<Item?> child); fn<int> f(Box b) { if (b.child != null) { move(b.child); return b.child.id; } return 0; }' > "%t.co"
+# RUN: %{reject} --check-prefix=ABSENT
+# RUN: echo '%{item} fn f() { Item?[] a = [Item::new(1)]; if (a[0] != null) for (int i <- 0..2) { _ = a[0].id; std::move(a[0]); } }' > "%t.co"
+# RUN: %{reject} --check-prefix=ABSENT
+# ABSENT: C3062

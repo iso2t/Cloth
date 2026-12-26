@@ -5,8 +5,10 @@
 // independent and let the driver discard failed output before emission.
 
 using api: invokeClang, targetTriple;
+using Support: NativeBuffer;
 
 interop<C> {
+    #include <cloth/native_buffer.h>
     #include <llvm-c/Core.h>
     #include <llvm-c/BitReader.h>
     #include <llvm-c/DebugInfo.h>
@@ -25,43 +27,25 @@ interop<C> {
         if (!*detail) *detail = LLVMGetDiagInfoDescription(info);
     }
 
-    static void mergeBitcode(LLVMModuleRef module, LLVMMemoryBufferRef buffer, bool generatedAdapter, char *message, size_t limit) {
-        LLVMContextRef ctx = LLVMGetModuleContext(module);
-        LLVMDiagnosticHandler saved = LLVMContextGetDiagnosticHandler(ctx);
-        void *savedData = LLVMContextGetDiagnosticContext(ctx);
-        char *detail = NULL;
-        LLVMContextSetDiagnosticHandler(ctx, linkDiagnostic, &detail);
-        LLVMModuleRef source = NULL;
-        if (LLVMParseBitcodeInContext2(ctx, buffer, &source)) {
-            snprintf(message, limit, "Cannot decode Clang bitcode\n%s", detail ? detail : "");
-        } else if (strcmp(LLVMGetTarget(source), LLVMGetTarget(module)) ||
-                   strcmp(LLVMGetDataLayoutStr(source), LLVMGetDataLayoutStr(module))) {
-            snprintf(message, limit, "Clang target '%s' (%s) differs from Cloth target '%s' (%s)",
-                     LLVMGetTarget(source), LLVMGetDataLayoutStr(source), LLVMGetTarget(module), LLVMGetDataLayoutStr(module));
-            LLVMDisposeModule(source);
-        } else {
-            // Strip the temporary adapter file's debug metadata.
-            if (generatedAdapter) LLVMStripModuleDebugInfo(source);
-            if (LLVMLinkModules2(module, source)) {
-                snprintf(message, limit, "Could not link C bitcode into the Cloth module\n%s", detail ? detail : "");
-            } else message[0] = 0;
-        }
-        LLVMDisposeMemoryBuffer(buffer);
-        LLVMContextSetDiagnosticHandler(ctx, saved, savedData);
-        LLVMDisposeMessage(detail);
-    }
-
     #ifdef _WIN32
     #include <io.h>
+    #include <limits.h>
     #include <windows.h>
 
     // CreateProcess accepts a single UTF-16 command line. Double any
     // backslashes before a quote, including the closing quote.
-    static int launch(char **argv, FILE *input, FILE *output) {
+    static int launch(char **argv, FILE *input, FILE *output, uintptr_t scratch) {
         size_t length = 1;
-        for (char **p = argv; *p; ++p) length += 2 * strlen(*p) + 3;
-        char *line = malloc(length);
-        if (!line) return -1;
+        for (char **p = argv; *p; ++p) {
+            size_t n = strlen(*p);
+            if (length > INT_MAX - 3 || n > (INT_MAX - length - 3) / 2) { errno = E2BIG; return -1; }
+            length += 2 * n + 3;
+        }
+        // UTF-16 takes at most one code unit per UTF-8 byte. Reserve both
+        // regions together so conversion cannot invalidate its input.
+        wchar_t *wide = reserveNative(scratch, length, sizeof(*wide) + 1);
+        if (!wide) { errno = ENOMEM; return -1; }
+        char *line = (char *)(wide + length);
         char *next = line;
         for (char **p = argv; *p; ++p) {
             *next++ = '"';
@@ -80,11 +64,10 @@ interop<C> {
             *next++ = ' ';
         }
         *next = 0;
-        int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, NULL, 0);
-        wchar_t *wide = size ? calloc(size, sizeof(*wide)) : NULL;
-        if (wide) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, wide, size);
-        free(line);
-        if (!wide) return -1;
+        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, wide, (int)length)) {
+            errno = EILSEQ;
+            return -1;
+        }
         STARTUPINFOW start = { .cb = sizeof(start), .dwFlags = STARTF_USESTDHANDLES };
         start.hStdInput = (HANDLE)_get_osfhandle(_fileno(input));
         start.hStdOutput = (HANDLE)_get_osfhandle(_fileno(output));
@@ -93,7 +76,6 @@ interop<C> {
         BOOL ok = SetHandleInformation(start.hStdInput, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
             && SetHandleInformation(start.hStdOutput, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
             && CreateProcessW(NULL, wide, NULL, NULL, TRUE, 0, NULL, NULL, &start, &process);
-        free(wide);
         if (!ok) return -1;
         DWORD status = 1;
         WaitForSingleObject(process.hProcess, INFINITE);
@@ -108,7 +90,8 @@ interop<C> {
     #include <unistd.h>
     extern char **environ;
 
-    static int launch(char **argv, FILE *input, FILE *output) {
+    static int launch(char **argv, FILE *input, FILE *output, uintptr_t scratch) {
+        (void)scratch;
         pid_t pid;
         posix_spawn_file_actions_t actions;
         int err = posix_spawn_file_actions_init(&actions);
@@ -125,16 +108,19 @@ interop<C> {
     #endif
 }
 
-pub fn<usize> runClang(final unsigned int<8>[] args, final unsigned int<8>[] source, usize module) = interop<C> {
+pub fn<usize> runClang(final unsigned int<8>[] args, final unsigned int<8>[] source, bool emit,
+                       usize arguments, usize scratch) = interop<C> {
     const char *driver = getenv("CLOTH_CLANG");
     if (!driver || !*driver) driver = "clang";
     char message[1024] = "Could not prepare C compiler input";
     size_t count = 0;
     for (size_t i = 0; i < args.size; ++i) if (!args.data[i]) ++count;
-    char **argv = calloc(count + 2, sizeof(*argv));
+    if (arguments == scratch || count > SIZE_MAX - 2) return (uintptr_t)LLVMCreateMessage(message);
+    char **argv = reserveNative(arguments, count + 2, sizeof(*argv));
     FILE *input = tmpfile(), *output = tmpfile();
     if (!argv || !input || !output) goto done;
     argv[0] = (char *)driver;
+    argv[count + 1] = NULL;
     size_t index = 0;
     for (size_t i = 0; i < count; ++i) {
         argv[i+1] = (char *)args.data + index;
@@ -142,28 +128,78 @@ pub fn<usize> runClang(final unsigned int<8>[] args, final unsigned int<8>[] sou
     }
     if (source.size && fwrite(source.data, 1, source.size, input) != source.size) goto done;
     if (fseek(input, 0, SEEK_SET)) goto done;
-    int status = launch(argv, input, output);
+    int status = launch(argv, input, output, scratch);
     if (status < 0) {
         snprintf(message, sizeof(message), "Could not run C compiler '%s': %s", driver, strerror(errno));
     } else if (status) {
         snprintf(message, sizeof(message), "Clang failed while compiling C interop (exit %d)", status);
-    } else if (module) {
+    } else if (emit) {
         long size = fseek(output, 0, SEEK_END) ? -1 : ftell(output);
-        char *bytes = size > 0 ? malloc((size_t)size) : NULL;
+        // The command has finished. Its space can hold the bitcode
+        // through parsing and linking, including LLVM's trailing NUL.
+        char *bytes = size > 0 ? reserveNative(scratch, (size_t)size + 1, 1) : NULL;
         if (bytes && !fseek(output, 0, SEEK_SET) && fread(bytes, 1, size, output) == (size_t)size) {
-            LLVMMemoryBufferRef buffer = LLVMCreateMemoryBufferWithMemoryRangeCopy(bytes, size, "cloth-c");
-            mergeBitcode((LLVMModuleRef)module, buffer, source.size != 0, message, sizeof(message));
+            bytes[size] = 0;
+            message[0] = 0;
         } else strcpy(message, "Cannot read Clang bitcode");
-        free(bytes);
     } else message[0] = 0;
 done:
+    // The reusable array must not retain pointers into the input snapshot.
+    if (argv) memset(argv, 0, (count + 2) * sizeof(*argv));
     if (input) fclose(input);
     if (output) fclose(output);
-    free(argv);
     return *message ? (uintptr_t)LLVMCreateMessage(message) : 0;
 };
 
-pub fn<bool> compileC(usize module, string triple, usize bits, final string[] includes, string input, string source ?: "") {
+// LLVM borrows the exact byte range written by Clang. Drop its view
+// before the next launch can reuse or resize the output storage.
+fn<usize> bitcodeView(usize output) = interop<C> {
+    ClothNativeBuffer *bytes = (ClothNativeBuffer *)output;
+    return (uintptr_t)LLVMCreateMemoryBufferWithMemoryRange(bytes->data, bytes->size - 1, "cloth-c", true);
+};
+
+fn disposeView(usize view) = interop<C> { LLVMDisposeMemoryBuffer((LLVMMemoryBufferRef)view); };
+
+final typedef<class> BitcodeView(pub usize handle) {
+    pub ~BitcodeView { disposeView(handle); }
+}
+
+fn<usize> mergeBitcode(usize destination, usize view, bool generatedAdapter) = interop<C> {
+    LLVMModuleRef module = (LLVMModuleRef)destination;
+    LLVMMemoryBufferRef buffer = (LLVMMemoryBufferRef)view;
+    char message[1024];
+    LLVMContextRef ctx = LLVMGetModuleContext(module);
+    LLVMDiagnosticHandler saved = LLVMContextGetDiagnosticHandler(ctx);
+    void *savedData = LLVMContextGetDiagnosticContext(ctx);
+    char *detail = NULL;
+    LLVMContextSetDiagnosticHandler(ctx, linkDiagnostic, &detail);
+    LLVMModuleRef source = NULL;
+    if (LLVMParseBitcodeInContext2(ctx, buffer, &source)) {
+        snprintf(message, sizeof(message), "Cannot decode Clang bitcode\n%s", detail ? detail : "");
+    } else if (strcmp(LLVMGetTarget(source), LLVMGetTarget(module)) ||
+               strcmp(LLVMGetDataLayoutStr(source), LLVMGetDataLayoutStr(module))) {
+        snprintf(message, sizeof(message), "Clang target '%s' (%s) differs from Cloth target '%s' (%s)",
+                 LLVMGetTarget(source), LLVMGetDataLayoutStr(source), LLVMGetTarget(module), LLVMGetDataLayoutStr(module));
+        LLVMDisposeModule(source);
+    } else {
+        // Strip the temporary adapter file's debug metadata.
+        if (generatedAdapter) LLVMStripModuleDebugInfo(source);
+        if (LLVMLinkModules2(module, source)) {
+            snprintf(message, sizeof(message), "Could not link C bitcode into the Cloth module\n%s", detail ? detail : "");
+        } else message[0] = 0;
+    }
+    LLVMContextSetDiagnosticHandler(ctx, saved, savedData);
+    LLVMDisposeMessage(detail);
+    return *message ? (uintptr_t)LLVMCreateMessage(message) : 0;
+};
+
+pub fn<usize> linkBitcode(usize module, usize output, bool generatedAdapter) {
+    def view := BitcodeView::new(bitcodeView(output));
+    return mergeBitcode(module, view.handle, generatedAdapter);
+}
+
+pub fn<bool> compileC(usize module, string triple, usize bits, final string[] includes,
+                      NativeBuffer arguments, NativeBuffer output, string input, string source ?: "") {
     // A width used only for Cloth type checking needs no native toolchain.
     string target := if (triple == "") targetTriple(bits) else triple;
     return false |target == ""|;
@@ -179,5 +215,5 @@ pub fn<bool> compileC(usize module, string triple, usize bits, final string[] in
         // Even a relative filename beginning with '-' must be an input.
         args += "--\0" + input + "\0";
     }
-    return invokeClang(module, args, source);
+    return invokeClang(module, args, source, arguments.handle(), output.handle());
 }

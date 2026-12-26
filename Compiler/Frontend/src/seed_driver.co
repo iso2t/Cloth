@@ -4,9 +4,11 @@
 // and checked compilation to build the full driver with the new parser.
 using compiler_options: COptions, Mode, parseOptions;
 using driver: runDriver;
+using util.unicode_identifier: Identifiers;
 
 pub fn<isize> main(string[] args) {
-    COptions? options := parseOptions(args);
+    def identifiers := Identifiers::new;
+    COptions? options := parseOptions(args, identifiers);
     if (options == null) return 1;
-    return runDriver(options, options.mode == Mode.Check);
+    return runDriver(options, identifiers, options.mode == Mode.Check);
 }

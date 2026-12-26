@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{build} = %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/class-temporaries.co"
+# RUN: %if target-32 %{ %{build} --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %{build} --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %{build} --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# Both arguments survive the call. On an early return only the first was constructed.
+# RUN: %expect_exit --empty-stderr --stdout-line 1 --stdout-line 101 --stdout-line 2 \
+# RUN:   --stdout-line 107 --stdout-line 4 --stdout-line 3 --stdout-line 3 \
+# RUN:   --stdout-line 105 --stdout-line 5 --stdout-line 6 --stdout-line 7 --stdout-line 108 --stdout-line 8 \
+# RUN:   --stdout-line 9 --stdout-line 109 --stdout-line 10 --stdout-line 110 \
+# RUN:   --stdout-line 24 --stdout-line 111 --stdout-line 11 --stdout-line 112 --stdout-line 12 --stdout-line 114 --stdout-line 14 \
+# RUN:   --stdout-line 113 --stdout-line 115 --stdout-line 15 --stdout-line 116 --stdout-line 16 --stdout-line 200 --stdout-line 13 \
+# RUN:   --stdout-line 131 --stdout-line 31 --stdout-line 132 --stdout-line 32 --stdout-line 201 --stdout-line 22 --stdout-line 21 \
+# RUN:   --stdout-line 18 --stdout-line 119 --stdout-line 19 --stdout-line 117 --stdout-line 17 42 "%t.exe"
+# A destructor can invalidate an earlier receiver even if its next method never reads storage.
+# RUN: %expect_exit --stdout-line 20 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" stale

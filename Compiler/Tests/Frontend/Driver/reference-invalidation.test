@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{src} = %S/Inputs/storage_refs
+# DEFINE: %{build} = %cloth --stdlib %stdlib --kind executable
+# DEFINE: %{ok} = %expect_exit --empty-stdout --empty-stderr 42
+# DEFINE: %{array} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1
+# DEFINE: %{object} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1
+
+# RUN: %{build} --src "%{src}/nested_borrows.co" --emit-object "%t.nested.o"
+# RUN: %cc "%t.nested.o" %runtime -o "%t.nested.exe"
+# RUN: %{ok} "%t.nested.exe"
+# RUN: %{array} "%t.nested.exe" outer
+# RUN: %{array} "%t.nested.exe" middle
+# RUN: %{array} "%t.nested.exe" inner
+# RUN: %{array} "%t.nested.exe" shift
+# RUN: %{array} "%t.nested.exe" index
+# RUN: %{array} "%t.nested.exe" argument
+# RUN: %{array} "%t.nested.exe" rhs
+# RUN: %{array} "%t.nested.exe" group
+# RUN: %{array} "%t.nested.exe" result
+
+# DEFINE: %{repeated} = %{build} --src "%{src}/repeated_borrows.co"
+# RUN: %{repeated} --emit-object "%t.loop.o"
+# RUN: %cc "%t.loop.o" %runtime -o "%t.loop.exe"
+# RUN: %{ok} "%t.loop.exe"
+# RUN: %{array} "%t.loop.exe" reuse
+# RUN: %{object} "%t.loop.exe" registry
+# RUN: %{array} "%t.loop.exe" parent
+# RUN: %{object} "%t.loop.exe" owner
+
+# RUN: %cloth --kind library --module-name pointer_results_api --src "%{src}/pointer_results_api.co" --emit-object "%t.api.o"
+# RUN: %{repeated} --extern "pointer_results_api=%{src}/pointer_results_api.co" --emit-object "%t.client.o"
+# RUN: %cc "%t.client.o" "%t.api.o" %runtime -o "%t.client.exe"
+# RUN: %{ok} "%t.client.exe"
+# RUN: %{array} "%t.client.exe" reuse
+# RUN: %{object} "%t.client.exe" registry
+# RUN: %{array} "%t.client.exe" parent
+# RUN: %{object} "%t.client.exe" owner

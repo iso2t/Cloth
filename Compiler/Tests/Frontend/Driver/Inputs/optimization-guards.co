@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+typedef<class> Box(pub int value) {
+    pub mt<int> read() = value;
+}
+
+pub fn<int> main(string[] args) {
+    int[2] fixed = [40, 42];
+    int[] growable = [40, 42];
+    if (args::size == 0) return fixed[1] + growable[0] - Box::new(40).read();
+    if (args[0] == "wide-fixed") {
+        unsigned int<97> index = 18446744073709551616;
+        return fixed[index];
+    }
+    if (args[0] == "wide-growable") {
+        unsigned int<97> index = 18446744073709551616;
+        return growable[index];
+    }
+    if (args[0] == "negative-growable") {
+        int<97> index = -1;
+        return growable[index];
+    }
+    if (args[0] == "empty") {
+        growable.clear();
+        return growable[0];
+    }
+    Box original = Box::new(40);
+    def visitor := original;
+    original = Box::new(42);
+    return visitor.read();
+}

@@ -54,6 +54,5 @@ pub fn<int> main() {
     c::Active::bump(2)|c is Active|;
     c <- Active| true|;
     Bounds span = {c.count, 44};
-    c::delete;
     return span.width();
 }

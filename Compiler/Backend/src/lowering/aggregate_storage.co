@@ -179,29 +179,32 @@ pub fn initializeField(FunctionLowering f, NodeId site, ResolvedType type, Value
     storeValue(f, site, type, address, initial, true, [], false, {false, owner ?: f.objectSelf});
 }
 
-pub fn writeSlot(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address, ValueRef value, ValueRef? witness ?: null) {
+pub fn writeSlot(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address, ValueRef value,
+                 ValueRef? witness ?: null, bool take ?: false) {
     bool embedded := (witness != null && witness.handle != 0)
                      || (tracksShape(type) && f.unit.node(site).kind == NodeKind.IndexExpression);
     ValueRef result = value;
     if (f.owner.ownsBuffers(type)) {
         def place := if (embedded) StoragePlace.Embedded else StoragePlace.Slot;
-        result = replaceBuffers(f, site, type, address, value, place);
+        result = replaceBuffers(f, site, type, address, value, place, take);
     }
     storeValue(f, site, type, address, result, false, [], embedded);
     if (witness != null && witness.handle != 0)
         storeFixedWitness(f, type, witness, result, f.module.loadBuffer(f.module.integer(8), witness));
 }
 
-pub fn<ValueRef> allocateLocal(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool temporary ?: true) {
+pub fn<ValueRef> allocateLocal(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool temporary ?: true,
+                               bool take ?: false) {
     def stored := f.owner.slotType(f.context, site, type);
     return {0, 0} |!f.active()|;
     if (f.owner.ownsBuffers(type)) {
         def slot := f.ownStruct(site, type, temporary, false, StoragePlace.Slot);
-        def result := replaceBuffers(f, site, type, slot, value, StoragePlace.Slot);
+        def result := if (take) value else replaceBuffers(f, site, type, slot, value, StoragePlace.Slot);
         storeValue(f, site, type, slot, result, true, []);
         return slot;
     }
-    def slot := f.module.allocate(stored);
+    def slot := if (f.containsObjects(type) && !f.owner.program.isObject(type.payload()))
+        f.ownStruct(site, type, temporary, false, StoragePlace.Slot) else f.module.allocate(stored);
     storeValue(f, site, type, slot, value, true, []);
     return slot;
 }

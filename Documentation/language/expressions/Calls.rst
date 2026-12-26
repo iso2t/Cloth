@@ -27,6 +27,9 @@ See `Import a C header as a Cloth module
 A C binding can take a ``final unsigned int<8>[]`` argument. Its bytes and
 length are captured together in argument evaluation order. See
 `Passing a read-only byte buffer <../../compiler/driver/Objects.rst#passing-a-read-only-byte-buffer>`_.
+The C code must honor the buffer's bounds, read-only access and call-length
+lifetime; see the `native interop safety boundary
+<../../compiler/driver/Objects.rst#native-interop-safety-boundary>`_.
 
 .. code-block:: text
 
@@ -189,84 +192,64 @@ can write ``Action.fromCode(7)`` or ``Action::new(7)``. A function on a generic 
 the owner's type arguments, as in ``Box<int>.of(41)``. See the
 `runnable type function example <../../../Compiler/Tests/Frontend/Driver/type-functions.co>`_.
 
-Passing heap ownership
-----------------------
+Passing ownership
+-----------------
 
-A value parameter can receive a copy, a newly allocated cell, or the
-caller's existing heap cell. The argument selects the behavior.
-
-.. code-block:: text
-
-   using std::memory;
-
-   fn<int> finish(int value) {
-       value += 1;
-       return value;
-   }
-
-   pub fn<int> main() {
-       int x = new(41);
-       return 1 |finish(x) != 42 || x != 41|;
-       return 2 |finish(new(41)) != 42|;
-       return finish(std::move(x));
-   }
-
-This program returns 42. The first call increments a copy. The second
-allocates a fresh integer. The third gives ``finish`` the original cell
-and consumes ``x``. The callee writes to that cell, copies the return
-value, and releases the cell on return. An earlier reference can observe
-the write while the cell is live. A moved cell keeps its declared payload
-type and numeric bounds.
-
-If the function calls the standard ``free(value)`` or ``move(value)``,
-every call must supply that parameter with ``new(...)``, ``move(...)``,
-or a direct call that returns a heap cell of the parameter's type.
-A plain argument produces ``C3148`` at the call and points to the
-consuming operation inside the function. Call such a function directly
-by name. Arguments evaluate in written order. If a later argument
-returns or jumps out of the call, Cloth releases each pending cell.
-See the `separately compiled call examples
-<../../../Compiler/Tests/Frontend/Driver/Inputs/heap-ownership-calls.co>`_.
-
-Returning heap ownership
-------------------------
-
-An ordinary function with one value result can return a fresh allocation
-with ``new(value)`` or transfer an existing cell with ``move(owner)``.
-The compiler infers ownership from the return expressions.
+A class parameter receives an alias when you pass a named instance.
+It receives ownership when you pass a new instance or move its owner.
+For example, ``read(Item::new(42))`` gives ``read`` the instance. The parameter
+releases it on return unless the function transfers it elsewhere.
 
 .. code-block:: text
 
    using std::memory;
 
-   fn<int> fresh() = new(42);
-   fn<int> forward(int value) = std::move(value);
+   typedef<class> Item(pub int value);
+   fn<int> read(Item item) = item.value;
+   fn<Item> forward(Item item) = std::move(item);
 
-   pub fn<int> main() {
-       int x = fresh();
-       int& view = x;
-       int y = forward(std::move(x));
-       y = 7;
-       int saved := view;
-       std::free(y);
-       return saved;
+   fn<int> example() {
+       def item := Item::new(21);
+       int first := read(item);
+       def next := forward(std::move(item));
+       return first + read(next);
    }
 
-This program returns 7 with one allocation and one release. The reference
-``view`` still designates the same cell when ``y`` writes to it. Numeric
-bounds and any buffers owned by the payload also travel with the cell.
+The first call borrows the instance. The second transfers it through
+``forward`` into ``next``. Passing ``item`` by name to a function that moves
+its parameter would produce ``C3161``. See `Passing ownership to a function
+<../objects/Ownership.rst#passing-ownership-to-a-function>`_.
 
-``return fresh();`` forwards ownership. A single eager binding or a
-direct value argument of the same payload type receives the cell.
-``return x;`` reads the value of the local and lets scope cleanup release
-its cell. All returning paths, including the arms of a returned ``if``
-expression, must agree on ownership. Mixing the two produces ``C3148``.
+For arrays and structs, ``consume(items)`` gives the parameter independent
+storage and aliases to the class instances inside. In
+``consume(std::move(items))``, the parameter takes the value and its owned
+instances. It can forward either value with ``std::move``. The caller
+cleans up a pending move if a later argument exits before dispatch.
+See `Moving arrays and structs
+<../objects/Ownership.rst#moving-arrays-and-structs>`_.
 
-In a value expression such as ``fresh() + 1``, Cloth reads the payload and
-releases the temporary cell at the end of the statement. A standalone
-``fresh();`` also releases its result. Call functions that return ownership
-directly by name. See the `separately compiled return examples
-<../../../Compiler/Tests/Frontend/Driver/Inputs/heap-ownership-returns.co>`_.
+Returning ownership
+-------------------
+
+Returning an owned instance hands it to the caller. Returning an alias
+to an instance owned by the caller leaves that owner in place. A factory
+can construct a result directly or move a parameter into the result.
+
+.. code-block:: text
+
+   using std::memory;
+
+   typedef<class> Item(pub int value);
+   fn<Item> choose(bool keep, Item item) {
+       if (keep) return std::move(item);
+       return Item::new(42);
+   }
+
+If ``keep`` is false, ``choose`` releases its owned parameter on return.
+The caller can bind the result, pass it on, or let it expire at the end
+of the statement. The same rules apply to recursive calls and conditional
+results. See the `return examples
+<../../../Compiler/Tests/Frontend/Driver/Inputs/value-ownership-returns.co>`_.
 
 Reference parameters
 --------------------
@@ -374,19 +357,22 @@ captures the field on the object selected at that point.
 
    pub fn<int> main() {
        Box box = Box::new(1);
+       Box other := Box::new(40);
        def field := &box.value;
-       replace(box, Box::new(40));
+       replace(box, other);
        *field = 2;
        return box.value + *field;
    }
 
-This returns 42. After ``replace``, ``box.value`` reads 40 from the
-replacement and ``*field`` still accesses the original object.
+This returns 42. The call copies an alias to ``other`` into ``box``.
+After ``replace``, ``box.value`` reads 40 and ``*field`` still accesses
+the original object. Passing a fresh instance instead gives ``box``
+ownership of the replacement and destroys the instance it previously owned.
 Passing ``box.value`` to an ``int&`` parameter captures its field in
 written argument order. A later argument can rebind ``box``, and the
-reference still designates the captured field. See `Aliases and deletion
-<../objects/Ownership.rst#aliases-and-deletion>`_ for the effect of deleting
-the object during the call.
+reference still designates the captured field. See `Aliases and lifetime
+<../objects/Ownership.rst#aliases-and-lifetime>`_ for what happens if the
+object is destroyed during the call.
 
 Pointer parameters
 ------------------
@@ -520,6 +506,26 @@ saved before reassignment still designates the original target. Returning
 ``C3147``. At the call site, the result inherits the lifetime of the
 argument captured in written order. An omitted pointer argument follows
 its default back to the earlier argument it borrows.
+
+When passing a pointer to a pointer, distinguish the slot passed to
+the function from the address it contains. This program returns 42.
+
+.. code-block:: text
+
+   fn<int*> inner(int** pp) = *pp;
+   fn<int*> relay(int* p) = inner(&p);
+
+   pub fn<int> main() {
+       int n = 41;
+       *relay(&n) += 1;
+       return n;
+   }
+
+``relay`` owns the local pointer slot ``p``. The result of ``inner``
+points to ``n``, which belongs to the caller. Returning ``&p`` itself
+from a function with result type ``int**`` would produce ``C3147``.
+If a later argument redirects ``p``, a function reading ``*pp`` sees
+the address in the slot when the function starts.
 
 A caller can pass a stored field or array cell to ``same``. The returned
 pointer retains the original deletion or array invalidation checks, including

@@ -104,6 +104,66 @@ def seed_tokens(source):
     return tokens, words, close
 
 
+def seed_text_writer(source):
+    # Only the temporary bridge needs the old scalar-array binding. Leave
+    # the actual case mapping and replacement loops in the standard library.
+    source = source.replace('= intrinsic "string.split_char";', '= split(separator::str);')
+    return re.sub(r'    fn<string> reserveText\([^\n]*"string\.writer\.reserve";.*?'
+                  r'    typedef<struct> TextWriter \{.*?\n    \}', '''    fn<string> encodeChars(char[] scalars) = intrinsic "string.encode_chars";
+    typedef<struct> TextWriter {
+        char[] scalars;
+        pub fn<self> measure() = {[]};
+        pub mt appendChar(char scalar) { scalars.append(scalar); }
+        pub mt appendText(string part) { for (char scalar <- part.toChars()) scalars.append(scalar); }
+        pub mt reserve() { scalars = []; }
+        pub mt<string> finish() = encodeChars(scalars);
+    }''', source, flags=re.S)
+
+
+def seed_text_bindings(library):
+    # Keep these fallbacks local to the temporary driver. Both compared
+    # stages import the real bindings and use the newly built runtime.
+    replacements = {
+        "numeric": ('= intrinsic "integer.format";', '= toStringRadix(10);'),
+        "files": ('= intrinsic "io.file.read_text";', '''{
+            unsigned int<8>[]? bytes, FileError? error = read(maxBytes);
+            if (bytes == null) return null, error;
+            return std::decodeUtf8(bytes), error;
+        }'''),
+        "strings": ('= intrinsic "text.utf8.encode";', '''{
+        unsigned int<8>[] bytes = [];
+        bytes.reserve(text::size);
+        for (def i <- 0..text::size) {
+            unsigned int n := text.charAt(i).toInt() -> unsigned int;
+            if (n < 128) {
+                bytes.append(n -> unsigned int<8>);
+                continue;
+            }
+            if (n < 2048) bytes.append((192 + n / 64) -> unsigned int<8>);
+            else {
+                if (n < 65536) bytes.append((224 + n / 4096) -> unsigned int<8>);
+                else {
+                    bytes.append((240 + n / 262144) -> unsigned int<8>);
+                    bytes.append((128 + n / 4096 % 64) -> unsigned int<8>);
+                }
+                bytes.append((128 + n / 64 % 64) -> unsigned int<8>);
+            }
+            bytes.append((128 + n % 64) -> unsigned int<8>);
+        }
+        return bytes;
+    }'''),
+    }
+    for module, (binding, body) in replacements.items():
+        path = library / "std" / f"{module}.co"
+        if not path.is_file():
+            continue
+        source = path.read_text(encoding="utf-8")
+        if binding in source:
+            if module == "files":
+                source = 'using std::strings;\n' + source
+            path.write_text(source.replace(binding, body), encoding="utf-8")
+
+
 def seed_primitive_receivers(source):
     # Older drivers treat the first written argument as the receiver.
     # Qualify only calls to methods declared in the same primitive family.
@@ -327,11 +387,32 @@ def seed_source(source, enums, legacy_matches=True):
     return GROUP.sub(expand, source) if legacy_matches else source
 
 
-def seed_project(project, stdlib, legacy_matches):
+def seed_project(project):
     shutil.copyfile(PROJECT / "build.k", project / "build.k")
-    for name in ("Frontend", "Backend", "Diagnostics", "Runtime/include", "ThirdParty"):
+    for name in ("Frontend", "Backend", "Diagnostics", "Support", "Runtime/include", "ThirdParty"):
         shutil.copytree(PROJECT / name, project / name)
-    library = shutil.copytree(stdlib, project / "stdlib")
+    # Older compilers need public bindings for methods lowered in a
+    # consumer. Only the temporary driver gets the old Support interface.
+    api = project / "Support/src/api.co"
+    source = api.read_text(encoding="utf-8")
+    source = re.sub(r"^fn(?=(?:<usize>)? (?:createNativeBuffer|releaseNativeBuffer|reserveStorage)\()",
+                    "pub fn", source, flags=re.MULTILINE)
+    api.write_text(source, encoding="utf-8")
+
+
+def seed_paths(library):
+    # The older driver imports paths through std::files. Keep its original
+    # single-call binding in the temporary library only.
+    paths = library / "std/paths.co"
+    source = paths.read_text(encoding="utf-8")
+    source = re.sub(r"    final typedef<class> DirectorySearch \{[^{}]*\}\s*"
+                    r"fn<string\[\]\?> readDirectory\(string spelling\) \{[^{}]*\}",
+                    '    fn<string[]?> readDirectory(string spelling) = intrinsic "io.path.read_directory";', source)
+    source = source.replace("using std::memory;\n", "").replace("std::move(names)", "names")
+    paths.write_text(source, encoding="utf-8")
+
+
+def legacy_sources(project, library, legacy_matches):
     sources = {}
     enums = {}
     for path in project.rglob("*"):
@@ -342,13 +423,24 @@ def seed_project(project, stdlib, legacy_matches):
         for name, body in re.findall(r"typedef<enum>\s+(\w+)\s*\{\s*pub\s*\{([\w,\s]+);", source):
             enums[name] = {"." + case.strip() for case in body.split(",")}
     for path, source in sources.items():
+        # The compiler uses OwningList only. Let an older seed check the
+        # other collections without knowing their private forwarding intrinsic.
+        if path == library / "std/collections.co":
+            source = source.replace('= intrinsic "collections.forward";', '= value;')
+            source = source.replace("acquire(std::move(value))", "acquire(value)")
+            source = source.replace("using std::memory;\n", "")
+        # Older compilers acquire named handles directly and cannot move
+        # a narrowed optional into the import table. Adapt only the bridge.
+        if path == project / "Frontend/src/semantic/imports.co":
+            source = source.replace("using std::memory;\n", "")
+            for local in ("unit", "source"):
+                source = source.replace(f"table.imports.append(std::move({local}))", f"table.imports.append({local})")
         if '"primitive.' in source:
             source = seed_primitive_receivers(source)
         if "|" in source or "&(" in source or "..." in source:
             source = seed_source(source, enums, legacy_matches)
         if source != sources[path]:
             path.write_text(source, encoding="utf-8")
-    return library
 
 
 def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
@@ -399,18 +491,69 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
                 result.check_returncode()
                 return True
 
-            # Some development seeds parse guard lists but still embed
-            # absolute paths, which would make the two stages differ.
+            # Syntax alone cannot distinguish seeds that embed absolute
+            # paths or omit automatic ownership cleanup. Either changes stage 1.
             # Char.toUpperCase calls mapCase with an implicit receiver.
-            probe_source = ("pub fn test(bool ok) |ok, ok| { ok... value { when _ |value| = return; when _ = {}; } } "
+            probe_source = ("using std::collections; using std::memory; "
+                            "fn<usize> raw() = interop<C> { return 1; }; "
+                            "pub final typedef<class> Buffer { pub mt<usize> handle() = raw(); } "
+                            "typedef<class> Child {} typedef<class> Local { def<Child> child = Child::new; "
+                            "def<Child[]> children = [Child::new]; } "
+                            "pub fn test(bool ok) |ok, ok| { def item := Local::new; Child::new; "
+                            "Child? c = Child::new; def items := std::OwningList<Child>::new; "
+                            "if (c != null) items.append(std::move(c)); "
+                            "ok... value { when _ |value| = return; when _ = {}; } } "
+                            "fn<int[]> makeArray() = [42]; "
+                            "pub fn replace() { int[] data = []; data = makeArray(); } "
                             "pub fn<char> upper(char ch) = ch.toUpperCase();")
-            if not accepts(probe_source, "--kind", "library", "--module-name", "Probe", "--stdlib", stdlib,
-                           "--emit", "llvm-ir", "-o", ir) or b'c"probe.co\\00"' not in ir.read_bytes():
+            def probe_driver(library):
+                return accepts(probe_source, "--kind", "library", "--module-name", "Probe", "--stdlib", library,
+                               "--emit", "llvm-ir", "-o", ir)
+
+            library = stdlib
+            supported = probe_driver(library)
+            if not supported:
+                # A driver can require explicit moves and still predate the
+                # writer bindings. Probe ownership again with just that change.
+                primitive = Path("std/primitive.co")
+                source = (stdlib / primitive).read_text(encoding="utf-8")
+                adapted = seed_text_writer(source)
+                if adapted != source:
+                    library = shutil.copytree(stdlib, project / "stdlib")
+                    (library / primitive).write_text(adapted, encoding="utf-8")
+                    seed_text_bindings(library)
+                    supported = probe_driver(library)
+            module = ir.read_bytes() if supported else b""
+            required = (b'c"probe.co\\00"', b"@cloth_rt_object_cleanup(", b"@cloth_rt_object_field(", b"@cloth_rt_object_members(")
+            # Previous seeds detached discarded instances instead of destroying them.
+            detaches = re.search(rb"@cloth_rt_object_cleanup\([^,\n]+, i8 1\)", module)
+            # Older compilers emit a second, heap-cell entry point for
+            # exported functions even when their source never allocates.
+            cell_exports = b"@cloth_heap_v1_" in module
+            legacy = detaches or cell_exports or not all(marker in module for marker in required)
+            copy_project = legacy or b"@cloth_private_v1_" not in module
+            directories = not legacy and accepts("using std::paths;", "--stdlib", library)
+            if copy_project or not directories or library != stdlib:
                 print("Building a compatibility driver with the older seed", flush=True)
-                legacy_matches = not accepts("fn test(bool ok) { ok... { when _ = {}; } }", "-P")
-                library = seed_project(project, stdlib, legacy_matches)
-                bridge = compile_driver(seed, "seed-driver", project=project, library=library)
+                if not directories:
+                    if library == stdlib:
+                        library = shutil.copytree(stdlib, project / "stdlib")
+                    seed_paths(library)
+                if copy_project:
+                    seed_project(project)
+                if legacy:
+                    legacy_matches = not accepts("fn test(bool ok) { ok... { when _ = {}; } }", "-P")
+                    legacy_sources(project, library, legacy_matches)
+                bridge = compile_driver(seed, "seed-driver", project=project if copy_project else PROJECT,
+                                        library=library)
                 return compile_driver(bridge)
+            # The compiler assigns returned arrays to existing variables.
+            # A seed that still copies those buffers changes stage 1, but
+            # already understands the current source without any rewrites.
+            result = re.search(rb"call [^\n]*@cloth\.makeArray\(\)(.*?)\n}", module, re.S)
+            if not result or b"@cloth_rt_array_assign(" in result[1]:
+                print("Building a compatibility driver for array result transfers", flush=True)
+                return compile_driver(compile_driver(seed, "seed-driver"))
     return compile_driver(compiler)
 
 

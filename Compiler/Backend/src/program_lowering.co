@@ -8,6 +8,7 @@ using class_objects: ClassLayout, StateTag, TypeTag, finishObject;
 using function_abi: FunctionRef;
 using lowered_module: LoweredModule;
 using native_module: exported, exports, exportName, interfaces;
+using lowering.aggregate_ownership: emitMembers;
 using lowering.array_cells: emitCellCallbacks;
 using lowering.array_shape: FixedBounds, descriptor, tracksShape, rowDimensions;
 using lowering.buffer_ownership: emitBufferHelper;
@@ -25,6 +26,7 @@ typedef<struct> StructTypes {
 }
 
 typedef<struct> BufferOperation { pub ResolvedType type, pub bool copy, pub StoragePlace place, pub FunctionRef function; }
+typedef<struct> MemberWalk { pub ResolvedType type, pub StoragePlace place, pub FunctionRef function; }
 typedef<struct> CellLayout { pub ResolvedType type, pub bool values, pub ValueRef layout; }
 typedef<struct> RowLayout { pub ResolvedType type, pub ValueRef layout; }
 
@@ -35,14 +37,14 @@ typedef<struct> Comparison { pub usize layout, pub string op, pub FunctionRef fu
 
 typedef<struct> PendingBody {
     pub usize body, pub FunctionRef function, pub ResolvedType? equality,
-    pub ResolvedType? primitive, pub usize? defaultParameter, pub bool heap, pub Initializer? initializer;
+    pub ResolvedType? primitive, pub usize? defaultParameter, pub bool bySlot, pub Initializer? initializer;
 }
 
 // Only reachable bodies enter the queue. Cache a declaration by body
 // before visiting its body so recursion and overloads keep their identity.
 pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub LoweredModule module) {
     def<FunctionRef[]> functions = [];
-    def<FunctionRef[]> heapFunctions = [];
+    def<FunctionRef[]> slotFunctions = [];
     def<PendingBody[]> pending = [];
     def<PendingBody[]> defaults = [];
     def<StructTypes[]> structs = [];
@@ -56,6 +58,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
     def<MethodSlot[]> slots = [];
     def<Comparison[]> comparisons = [];
     def<BufferOperation[]> bufferOperations = [];
+    def<MemberWalk[]> memberWalks = [];
     def<CellLayout[]> cellLayouts = [];
     def<RowLayout[]> rowLayouts = [];
     pub def<FixedBounds[]> bounds = [];
@@ -74,11 +77,16 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         return null;
     }
 
+    // A conversion to Object can erase a Number's static interface while
+    // leaving the same boxed primitive in the handle.
+    pub mt<bool> canHoldBox(ResolvedType type) = type.name == "Object" || program.isNumber(type);
+
     // Field layouts are complete before any of their values can be used.
     pub mt<bool> ownsBuffers(ResolvedType type) {
         def payload := type.payload();
         return payload.name... {
             when Keyword.KString.spelling = true;
+            when _ |canHoldBox(payload)| = true;
             when _ |payload.array()| = !payload.dynamicArray() && ownsBuffers(payload.element());
             when _ |program.isStruct(payload), !program.isRange(payload)| = {
                 usize? i := layout(payload);
@@ -86,6 +94,14 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             };
             when _ = false;
         };
+    }
+
+    pub mt<FunctionRef> members(FunctionLowering f, NodeId site, ResolvedType type, StoragePlace place) {
+        for (def item <- memberWalks) |item.place == place, item.type.name == type.name, item.type.symbol == type.symbol|
+            return item.function;
+        def function := emitMembers(f, site, type, place);
+        memberWalks.append({type, place, function});
+        return function;
     }
 
     // A struct with fixed fields needs heap backing even when it has
@@ -245,7 +261,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
     }
 
     mt<bool> nativeEntry(usize id) {
-        return false |id != program.entryPoint || program.heap.returnsCell(id)|;
+        return false |id != program.entryPoint|;
         def info := program.signature(id);
         return info.parameters::size == 0 && info.results::size == 1 && info.results[0].name == Keyword.KInteger;
     }
@@ -331,22 +347,22 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         return result;
     }
 
-    pub mt<FunctionRef> declare(usize id, ResolvedType? primitive ?: null, usize? fallback ?: null, bool heap ?: false) {
+    pub mt<FunctionRef> declare(usize id, ResolvedType? primitive ?: null, usize? fallback ?: null, bool bySlot ?: false) {
         return {0, 0} |!valid()|;
         // Each default helper takes the preceding parameters of this
         // specialization and returns the value of the omitted parameter.
         if (fallback != null) {
             for (def task <- defaults) {
                 usize? index := task.defaultParameter;
-                return task.function |task.body == id, task.heap == heap, index != null, index == fallback|;
+                return task.function |task.body == id, task.bySlot == bySlot, index != null, index == fallback|;
             }
         } else if (primitive != null) {
             for (def task <- pending) {
                 ResolvedType? source := task.primitive;
                 return task.function |task.body == id, task.defaultParameter == null, source != null, source.name == primitive.name|;
             }
-        } else if (heap && heapFunctions[id].handle != 0) return heapFunctions[id];
-        else if (!heap && functions[id].handle != 0) return functions[id];
+        } else if (bySlot && slotFunctions[id].handle != 0) return slotFunctions[id];
+        else if (!bySlot && functions[id].handle != 0) return functions[id];
         def symbol := program.table.get(program.symbolFor(id));
         def info := program.signature(id);
         bool receiver := structMethod(id);
@@ -364,7 +380,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         bool imported := external && symbol.file != 0;
         string name = if (native) "main" else "cloth." + symbol.name;
         if (external) {
-            name = exportName(self, id, heap);
+            name = exportName(self, id);
             if (name == "") {
                 program.table.fail(DiagnosticCode.UnsupportedFunctionAbi,
                     "A native library export requires scalar, string, scalar borrow, or read-only byte buffer parameters "
@@ -374,7 +390,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             }
         }
         name += #".default.{fallback}" |fallback != null|;
-        name += ".heap" |heap, !external|;
+        name += ".slots" |bySlot|;
         TypeRef[] parameters = [];
         if (receiver) {
             if (id == program.symbolFor(id) && program.signature(symbol.owner).generics::size != 0) {
@@ -394,22 +410,17 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         usize count := fallback ?: info.parameters::size;
         for (def i <- 0..count) {
             def p := info.parameters[i];
-            if (heap && !p.boundType().borrowed()) parameters.append(module.heapType());
+            if (bySlot && program.isAggregate(p.boundType())) parameters.append(module.pointer());
             else parameters.append(valueType(id, p.node, p.boundType()));
         }
-        if (heap) {
-            parameters.append(module.pointer());
-            parameters.append(module.pointer());
-        }
         TypeRef result := if (fallback != null) valueType(id, symbol.declaration, info.parameters[fallback].boundType())
-                          else if (program.heap.returnsCell(id)) module.heapType()
                           else if (primitive != null && info.results::size == 1) valueType(id, symbol.declaration, resultType(id, primitive))
                           else resultsType(id, symbol.declaration, info.results);
         return {0, 0} |!valid()|;
         FunctionRef function := module.declareFunction(name, result, parameters, native || external, imported);
-        functions[id] = function |primitive == null, fallback == null, !heap|;
-        heapFunctions[id] = function |heap, fallback == null|;
-        PendingBody task := {id, function, null, primitive, fallback, heap, null};
+        functions[id] = function |primitive == null, fallback == null, !bySlot|;
+        slotFunctions[id] = function |bySlot, fallback == null|;
+        PendingBody task := {id, function, null, primitive, fallback, bySlot, null};
         if (fallback != null) defaults.append(task);
         if (!imported) pending.append(task);
         return function;
@@ -417,20 +428,6 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
 
     // The process entry always returns i32, even when Cloth main returns
     // void, isize or a different signed integer width.
-    mt<ValueRef> entryValue(ValueRef result) {
-        return result |!program.heap.returnsCell(program.entryPoint)|;
-        def address := module.extract(result, 0);
-        def handle := module.extract(result, 1);
-        module.extract(result, 2);
-        def type := program.signature(program.entryPoint).results[0];
-        def value := module.loadBuffer(valueType(program.entryPoint, program.table.get(program.entryPoint).declaration, type), address);
-        def release := module.heapCallback();
-        def slot := module.allocate(module.integer(64), false, false);
-        module.store(handle, slot);
-        module.invoke(release, [slot]);
-        return value;
-    }
-
     mt nativeWrapper(FunctionRef entry) {
         def status := module.integer();
         def info := program.signature(program.entryPoint);
@@ -452,9 +449,9 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
                 def present := module.insert(initial, 0, module.boolean(count));
                 args = module.insert(present, 1, args);
             }
-            result = entryValue(module.invoke(entry, [args]));
+            result = module.invoke(entry, [args]);
             module.runtime("release_arguments_v2", module.scalar(Scalar.Void), [data, count]);
-        } else result = entryValue(module.invoke(entry, []));
+        } else result = module.invoke(entry, []);
         if (info.results::size == 0) module.ret(module.constant(status, 0));
         else module.ret(module.integerCast(result, status, true));
     }
@@ -538,22 +535,10 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
 
     mt declareExports() {
         for (def id <- exports(program, 0)) {
-            if (!program.heap.required(id)) declare(id);
+            declare(id);
             return |!valid()|;
             def info := program.signature(id);
-            def unit := program.table.unit(id);
-            def node := program.table.get(id).declaration;
-            // Borrowed arguments keep their ordinary ABI even when another
-            // parameter is transferred in a heap cell.
-            bool heap = false;
-            if (unit.first(node, NodeKind.Block) != null || unit.first(node, NodeKind.ExpressionBody) != null) {
-                for (def p <- info.parameters) |!p.boundType().borrowed()| { heap = true; break; }
-            }
-            if (heap) declare(id, null, null, true);
-            for (def i <- 0..info.parameters::size) |info.parameters[i].optional| {
-                declare(id, null, i);
-                if (heap && i != 0) declare(id, null, i, true);
-            }
+            for (def i <- 0..info.parameters::size) |info.parameters[i].optional| declare(id, null, i);
         }
     }
 
@@ -568,7 +553,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         }
         for (def i <- 0..=program.bodyCount()) {
             functions.append({0, 0});
-            heapFunctions.append({0, 0});
+            slotFunctions.append({0, 0});
         }
         if (library || record) module.recordInterfaces(interfaces(self, module.target()));
         return false |!valid()|;
@@ -589,8 +574,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             Initializer? initializer := task.initializer;
             if (initializer != null) body.finish(initializer.site, initializer.type);
             else if (comparison != null) equalityBody(body, comparison);
-            else body.run(task.defaultParameter, task.heap);
-            body::delete;
+            else body.run(task.defaultParameter, task.bySlot);
             i++;
             if (valid() && i == pending::size) resolveMethods();
         }

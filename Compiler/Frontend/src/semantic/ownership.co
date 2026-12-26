@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using semantic.body_checker: Body;
+using semantic.checked_program: CallTarget, CheckedProgram, ExpressionInfo, empty, value;
+using semantic.expressions: scalar;
+using semantic.statements: writable;
+using semantic.storage_borrows: storage;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, genericName, plain, sameType;
+using std::strings;
+using token.token: Keyword, Operator, TokenSpan;
+
+pub typedef<struct> Consumption {
+    pub usize body, pub NodeId site, pub NodeId owner, pub NodeId operand;
+    // A collection forwards only what the parameter actually received.
+    pub bool forward;
+}
+// Moving a member writes an addressable slot. The enclosing binding
+// stays usable and must never be marked consumed by the lifetime pass.
+pub typedef<struct> MemberMove {
+    pub usize body, pub NodeId site, pub NodeId source, pub NodeId? replacement;
+}
+pub typedef<struct> Requirement { pub usize body, pub usize index, pub TokenSpan use; }
+typedef<struct> OwnerArgument { pub usize target, pub usize index; }
+
+pub final typedef<class> OwnershipFacts {
+    pub def<Consumption[]> operations = [];
+    pub def<MemberMove[]> memberMoves = [];
+    pub def<Requirement[]> valueParameters = [];
+    def<OwnerArgument[]> ownerArguments = [];
+
+    pub mt<Consumption?> consumed(usize body, NodeId site) {
+        for (def item <- operations) |item.body == body, item.site.index == site.index| return item;
+        return null;
+    }
+    // Only an exact value destination can reuse the source buffers.
+    // Conversions and collected variadic arguments go through expressions.
+    pub mt<NodeId?> aggregateMove(CheckedProgram program, usize body, NodeId site, ResolvedType type) {
+        return null |operations::size == 0 || !program.isAggregate(type)|;
+        Consumption? move := consumed(body, site);
+        return null |move == null || !sameType(program.expression(body, site).first(), type)|;
+        return move.operand;
+    }
+    pub mt<MemberMove?> memberMove(usize body, NodeId site) {
+        for (def item <- memberMoves) |item.body == body, item.site.index == site.index| return item;
+        return null;
+    }
+    // A call or a conditional may produce an owned instance or an alias.
+    // Its temporary cleanup slot tells the caller which path ran.
+    pub mt<bool> instanceArgument(CheckedProgram program, usize body, NodeId site) {
+        def node := source(program, body).node(site);
+        if (node.kind == NodeKind.NewExpression) return true;
+        bool branch := node.kind == |(.IfExpression, .MatchExpression);
+        return false |!branch && !callSite(node.kind)|;
+        // A numeric call can convert to Number without producing an
+        // instance. Only an object result has a cleanup slot to pass.
+        return false |!program.isObject(program.expression(body, site).first().payload())|;
+        return true |branch|;
+        CallTarget? call := program.callTarget(body, site);
+        return call == null || !program.signature(call.body).borrowedResult();
+    }
+    // A parameter can receive an owner without requiring one. Only emit a
+    // claim at possible destinations. Zero covers dynamic dispatch.
+    pub mt<bool> receivesOwner(usize target, usize index) {
+        for (def arg <- ownerArguments) |arg.index == index, arg.target == 0 || arg.target == target| return true;
+        return false;
+    }
+    // Index setters bypass ordinary call resolution. Only a setter that
+    // forwards its parameter needs the corresponding argument handoff.
+    pub mt<bool> claimsParameter(CheckedProgram program, usize body, usize index) {
+        usize target := program.symbolFor(body);
+        return receivesOwner(target, index) |program.table.get(target).kind != SymbolKind.Operator|;
+        def name := program.signature(body).parameters[index].node;
+        for (def op <- operations) |op.body == body, op.forward, op.owner.index == name.index| return true;
+        return false;
+    }
+    pub mt passOwner(Body b, usize target, usize index, NodeId arg, ResolvedType expected, NodeId? call ?: null) {
+        return |expected.borrowed()|;
+        bool delegation := call != null && b.node(call).kind == NodeKind.Initializer;
+        if (b.program.isObject(expected.payload())) {
+            return |!delegation && !instanceArgument(b.program, b.body, arg)|;
+        } else {
+            return |!b.program.isAggregate(expected) || (!delegation && b.node(arg).kind == NodeKind.NameExpression)|;
+            return |!b.program.containsObjects(b.body, expected)|;
+        }
+        def symbol := b.table.get(target);
+        return |symbol.kind != &(.Function, .Method, .StateMethodContract, .Constructor)|;
+        return |b.program.signature(target).intrinsic != ""|;
+        bool dynamic := (call != null && b.program.local(b.body, call) != null) || b.program.virtualMethod(target) || b.program.stateMethod(target);
+        usize receiver := if (dynamic) 0 else target;
+        if (!receivesOwner(receiver, index)) ownerArguments.append({receiver, index});
+    }
+    pub mt<bool> consumesParameter(usize body, usize index) {
+        for (def item <- valueParameters) |item.body == body, item.index == index| return true;
+        return false;
+    }
+}
+
+pub fn<bool> directFunction(CheckedProgram program, usize target) {
+    def symbol := program.table.get(target);
+    return false |symbol.kind != SymbolKind.Function|;
+    def unit := program.table.unit(target);
+    return unit.first(symbol.declaration, NodeKind.Block) != null || unit.first(symbol.declaration, NodeKind.ExpressionBody) != null;
+}
+
+pub fn<string> memoryOperation(string key) = key... {
+    when |("memory.move", "memory.replace") = "move";
+    when "collections.forward" = "forward";
+    when _ = "";
+};
+
+fn<ExpressionInfo> moveMember(Body b, NodeId id, usize target, NodeId source, NodeId? replacement, ResolvedType[] explicit) {
+    // Resolve the read and apply the same mutability and visibility checks
+    // as a store. An overloaded subscript does not expose an owning slot.
+    writable(b, source, "");
+    return empty() |b.failed()|;
+    b.program.ownership.memberMoves.append({b.body, id, source, replacement});
+    return empty(false) |b.stopped|;
+    // A type test can narrow the current read of even a required field.
+    // Only the declared storage type tells us whether we may leave null.
+    def stored := b.program.expression(b.body, source, true);
+    def type := stored.first();
+    def field := stored.target;
+    bool element := b.node(source).kind == NodeKind.IndexExpression && b.program.indexed(b.body, source) == null;
+    def addressable, mutable := storage(b, source, false);
+    bool object := b.program.isObject(type.payload());
+    if (!addressable || !mutable || (!object && !b.program.isAggregate(type))
+        || (!element && (field == 0 || b.table.get(field).kind != SymbolKind.Field))) {
+        b.table.fail(DiagnosticCode.InvalidValueMove, "move requires a writable field or array element holding a class, array or struct",
+                     b.node(source).span);
+        return empty();
+    }
+    def payload := type.payload();
+    if (explicit::size != 0 && !sameType(explicit[0], payload)) {
+        b.table.fail(DiagnosticCode.InvalidValueMove, "move requires the payload type stored in the field or element", b.node(id).span);
+        return empty();
+    }
+    if (replacement == null) {
+        if (!type.nullable()) {
+            b.table.fail(DiagnosticCode.InvalidValueMove, "Moving from non-nullable storage requires a replacement",
+                         b.node(source).span, "use move(source, replacement) or declare a nullable slot");
+            return empty();
+        }
+    } else {
+        def proofs := b.receiverProofs(source, true);
+        def incoming := scalar(b, replacement, payload);
+        b.requireReceiverProofs(proofs);
+        return empty() |b.failed()|;
+        return empty(false) |b.stopped|;
+        b.require(payload, incoming, b.node(replacement).span);
+        return empty() |b.failed()|;
+        if (object && (!b.program.isObject(incoming) || b.node(b.unit.ungroup(replacement)).kind == NodeKind.NameExpression)) {
+            b.table.fail(DiagnosticCode.InvalidValueMove, "The replacement must supply an owned instance",
+                         b.node(replacement).span, "construct an instance or move an owner here");
+            return empty();
+        }
+    }
+    b.program.noteObjectEffect(b.body);
+    b.unknownEffect();
+    b.assigned(source, type, if (replacement == null) plain(Keyword.KNull) else payload, true);
+    return value(payload, target);
+}
+
+fn<NodeId> memoryArgument(Body b, NodeId arg, usize target, usize index) {
+    return arg |b.node(arg).kind != NodeKind.NamedArgument|;
+    if (b.node(arg).value != b.program.signature(target).parameters[index].name)
+        b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"Unknown argument label '{b.node(arg).value}'",
+                     b.unit.nameSpan(arg), "", b.table.get(target).span);
+    return b.child(arg, 0);
+}
+
+pub fn<ExpressionInfo> consumeOwner(Body b, NodeId id, usize offset, usize target, string op, ResolvedType[] explicit) {
+    def ownership := b.program.ownership;
+    def arg := b.unit.ungroup(memoryArgument(b, b.child(id, offset), target, 0));
+    return empty() |b.failed()|;
+    def operand := b.node(arg);
+    usize slot := if (operand.kind == NodeKind.NameExpression) b.local(operand.value) else 0;
+    NodeId? replacement = null;
+    if (b.node(id).childCount == offset + 2) {
+        replacement = memoryArgument(b, b.child(id, offset + 1), target, 1);
+        return empty() |b.failed()|;
+    }
+    if (op == "move" && slot == 0 && operand.kind == |(.NameExpression, .MemberExpression, .IndexExpression))
+        return moveMember(b, id, target, arg, replacement, explicit);
+    if (replacement != null) {
+        b.table.fail(DiagnosticCode.InvalidValueMove, "A replacement requires a field or array element", operand.span);
+        return empty();
+    }
+    bool forward := op == "forward";
+    if (forward && (slot == 0 || !b.locals[slot - 1].parameter || b.declaration().kind != &(.Method, .Operator))) {
+        b.table.fail(DiagnosticCode.InvalidIntrinsicBinding, "Forwarding requires a collection value parameter", operand.span);
+        return empty();
+    }
+    if (slot != 0) {
+        def binding := b.locals[slot - 1];
+        def name := binding.declaration;
+        // An open template is checked again with its concrete argument.
+        bool instance := b.program.isObject(binding.type.payload());
+        bool movable := instance || b.program.isAggregate(binding.type)
+            || genericName(b.table, b.context, binding.type.payload().name);
+        bool allowed = movable && !binding.parameter;
+        if (allowed) {
+            NodeId? annotation := b.unit.first(name, NodeKind.TypeReference);
+            if (binding.deferred != null || b.node(name).kind != NodeKind.BindingTarget ||
+                (annotation != null && b.node(annotation).value.endsWith(Operator.OAmpersand.spelling))) {
+                string owned := if (b.program.isAggregate(binding.type)) "array or struct" else "class instance";
+                b.table.fail(DiagnosticCode.InvalidValueMove, #"move requires a local that owns the {owned}",
+                             operand.span, "", binding.span);
+                return empty();
+            }
+        }
+        bool constructor := b.declaration().kind == SymbolKind.Constructor && !b.declaration().primary;
+        if (binding.parameter && (movable || forward) &&
+            (forward || directFunction(b.program, b.context) || b.declaration().kind == SymbolKind.Method || constructor)) {
+            def params := b.program.signature(b.body).parameters;
+            for (def i <- 0..params::size) |params[i].node.index == name.index, !params[i].boundType().borrowed()| {
+                if (b.inDefault()) b.table.fail(DiagnosticCode.InvalidParameterDefault, "A default can only read an earlier parameter",
+                                               b.node(id).span, "", binding.span);
+                if (!forward && instance && !ownership.consumesParameter(b.body, i))
+                    ownership.valueParameters.append({b.body, i, b.unit.nameSpan(id)});
+                allowed = true;
+            }
+        }
+        if (allowed) {
+            if (explicit::size != 0 && !sameType(explicit[0], binding.type)) {
+                b.table.fail(DiagnosticCode.InvalidValueMove,
+                    "move requires the declared type of its owner", b.node(id).span, "", binding.span);
+                return empty();
+            }
+            b.program.recordLocal(b.body, arg, name, binding.type);
+            b.program.record(b.body, arg, value(binding.type));
+            // The binding still has its declared storage type. A presence
+            // proof lets the receiving call take the non-null instance.
+            bool present := !forward && instance && binding.type.nullable() && b.present(arg);
+            ownership.operations.append({b.body, id, name, arg, forward});
+            // A discarded move runs a destructor at the statement boundary.
+            if (!forward || b.program.containsObjects(b.body, binding.type)) {
+                b.program.noteObjectEffect(b.body);
+                b.unknownEffect();
+            }
+            return value(if (present) binding.type.payload() else binding.type, target);
+        }
+    }
+    b.table.fail(DiagnosticCode.InvalidValueMove, "move requires a local that owns a class instance, array or struct", operand.span);
+    return empty();
+}
+
+fn<bool> callSite(NodeKind kind) = kind == |(.CallExpression, .ScopedCallExpression, .MemberCallExpression);
+
+fn<SourceUnit> source(CheckedProgram program, usize body) = program.table.unit(program.symbolFor(body));
+
+fn<NodeId> argument(SourceUnit unit, CallTarget call, usize index) {
+    NodeId site := unit.child(call.expression, call.firstArgument + index);
+    return if (unit.node(site).kind == NodeKind.NamedArgument) unit.child(site, 0) else site;
+}
+
+// By-value aggregates own their storage even when their class members
+// are aliases. Only a consumed class parameter needs an owning argument.
+pub fn resolveMoves(CheckedProgram program) {
+    def ownership := program.ownership;
+    for (def req <- ownership.valueParameters) {
+        for (def call <- program.calls) |call.body == req.body,
+                                         program.local(call.context, call.expression) == null| {
+            def unit := source(program, call.context);
+            NodeId site = call.expression;
+            bool valid = false;
+            for (def i <- 0..call.parameterForArgument::size) |call.parameterForArgument[i] == req.index| {
+                site = argument(unit, call, i);
+                def arg := unit.ungroup(site);
+                valid = !program.expression(call.context, site).fallsThrough ||
+                    ownership.instanceArgument(program, call.context, arg);
+                break;
+            }
+            if (site.index == call.expression.index) {
+                def defaults := source(program, call.defaults);
+                def parameter := program.signature(call.defaults).parameters[req.index];
+                NodeId? fallback := defaults.first(parameter.node, NodeKind.DefaultArgument);
+                if (fallback != null) {
+                    def arg := defaults.ungroup(defaults.child(fallback, 0));
+                    valid = !program.expression(call.defaults, arg).fallsThrough || ownership.instanceArgument(program, call.defaults, arg);
+                }
+            }
+            continue |valid|;
+            def parameter := program.signature(req.body).parameters[req.index];
+            string name := unit.node(call.expression).value;
+            program.table.fail(DiagnosticCode.InvalidValueMove,
+                #"Parameter '{parameter.name}' of '{name}' requires an owned class instance",
+                unit.node(site).span, "construct an instance or pass move(owner) here", req.use, "parameter consumed here");
+            return;
+        }
+    }
+}

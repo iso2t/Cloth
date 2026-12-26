@@ -5,10 +5,20 @@
 // DEFINE: %{root} = %S/../../..
 // RUN: %python -c "import shutil; shutil.copytree(r'%{root}/Frontend/src', r'%t.src', dirs_exist_ok=True); shutil.copyfile(r'%s', r'%t.src/contracts.co')"
 // RUN: %cloth --stdlib %stdlib --kind executable --src "%t.src/contracts.co" \
+// RUN:   --source-module "Support=%{root}/Support/src/api.co" --c-include "%{root}/Support/include" \
+// RUN:   --c-include "%{root}/Runtime/include" \
 // RUN:   --source-module "Diagnostics=%{root}/Diagnostics/src/api.co" --c-include "%{root}/Diagnostics/include" \
 // RUN:   --c-include "%{root}/ThirdParty/musubi" --c-include "%{root}/ThirdParty" --emit-object "%t.o"
 // RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+// RUN: mkdir -p "%t.paths/子 folder"
+// RUN: echo "short" > "%t.paths/a.co"
+// RUN: echo "long" > "%t.paths/日本語 source file.co"
+// RUN: echo "previous" > "%t.paths/子 folder/result.o"
+// RUN: cd "%t.paths" && %expect_exit --empty-stdout --empty-stderr 0 "%t.exe" paths
+// RUN: %python -c "from pathlib import Path; root = Path(r'%t.paths'); \
+// RUN:   assert (root / '子 folder/result.o').read_bytes() == bytes([65, 0, 66]); \
+// RUN:   assert (root / '.x').read_bytes() == b'A'; assert not list(root.rglob('*cloth-*.tmp'))"
 // RUN: %expect_exit --empty-stdout 1 "%t.exe" width 2> "%t.err"
 // RUN: %filecheck "%s" --check-prefix=WIDTH --input-file "%t.err"
 // RUN: %expect_exit --empty-stdout 1 "%t.exe" position 2> "%t.err"
@@ -23,28 +33,146 @@
 // CHILD: [C5001] Error: Precondition violated in 'childOffset'
 
 using ast.source_unit: NodeKind, SourceUnit;
-using file.source_file: Extension, SourceFile;
+using file.compiler_path: CompilerPaths;
+using file.output_file: checkOutput, publishFile;
+using file.source_file: Extension, SourceFile, directoryNames, readSource, sameFile, sourceExists;
+using lexer.lexer: Lexer;
+using semantic.constant_floats: FloatConstants, FloatValue;
 using semantic.constant_integers: limit;
-using token.token: Operator, Position, Token, TokenType;
+using std::strings;
+using token.token: Operator, Position, TokenType;
+using util.unicode_identifier: Identifiers;
+
+interop<C> {
+    #include <stdint.h>
+    #ifdef _WIN32
+    #include <windows.h>
+    #else
+    #include <unistd.h>
+    #endif
+}
+
+fn<SourceUnit?> scan(SourceFile source, bool empty) {
+    def lexer := Lexer::new(source);
+    if (!empty) {
+        return null |!lexer.scan()|;
+        if (lexer.tokenCount() != 3 || lexer.token(0).type != TokenType.NewLine ||
+            lexer.token(1).op != Operator.OPipeEqual) return null;
+    }
+    return SourceUnit::new(lexer);
+}
+
+// Keep the sum across a growth, a failed truncation, a smaller write and
+// the destruction of the evaluator. The next evaluator must see the same bits.
+fn<FloatValue?> savedFloat() {
+    def floats := FloatConstants::new;
+    def x := floats.parse("41.0", 14);
+    def long := floats.parse("-12345678901234567890000000000000000000000.0e-39", 873);
+    if (floats.truncated(long, 16, true) != "-12") return null;
+    def y := floats.parse("1", 14);
+    if (floats.parse("1.25", 64).value != 1.25 || floats.parse("2", 16).value != 2.0) return null;
+    def sum := floats.operation("+", x, y, 14);
+    def huge := floats.limit(65536, true);
+    if (floats.truncated(huge, 8, true) != null) return null;
+    def small := floats.rounded(y, 16);
+    if (small.value != 1.0 || floats.truncated(x, 9, true) != "41") return null;
+    return sum;
+}
+
+// Keep a key across growth of both buffers, a shorter write and cleanup.
+// Distinct strings with the same byte length must compare by contents.
+fn<string> savedIdentifier() {
+    def names := Identifiers::new;
+    string saved := names.key("Café");
+    if (!names.same("Résumé𐐀", "Résumé𐐀") || names.same("á", "à")) return "";
+    if (!names.same("K", "K") || names.same("K", "k")) return "";
+    if (names.key("𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀") != "𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀") return "";
+    if (names.key("é") != "é") return "";
+    return saved;
+}
+
+// The entry and the longer resolved name must outlive subsequent
+// reservations, including a lookup of a nonexistent file.
+fn<string> savedPath() {
+    def paths := CompilerPaths::new("./a.co");
+    string name := paths.resolve("./日本語 source file.co");
+    if (paths.entry == "./a.co" || name == "./日本語 source file.co") return "";
+    if (paths.resolve("") != "") return "";
+    // Windows can expand a relative name even if the file doesn't exist.
+    string missing := paths.resolve("missing.co");
+    if (missing != "missing.co" && !missing.endsWith("\\missing.co")) return "";
+    if (paths.resolve("a.co") != paths.entry || !sameFile(paths, paths.entry, "a.co")) return "";
+    return name;
+}
+
+fn<usize> outputBytes() = interop<C> { return (uintptr_t)"A\0B"; };
+
+// Check for leaked searches while CompilerPaths is still alive. POSIX
+// dup returns the lowest unused descriptor in this single-threaded test.
+fn<usize> searchResources() = interop<C> {
+    #ifdef _WIN32
+    DWORD count;
+    return GetProcessHandleCount(GetCurrentProcess(), &count) ? count : 0;
+    #else
+    int fd = dup(STDOUT_FILENO);
+    if (fd < 0) return 0;
+    close(fd);
+    return (size_t)fd + 1;
+    #endif
+};
+
+// Reuse both buffers after a failed scan, a longer path and a second
+// directory. Previously decoded names and source bytes must survive.
+fn<bool> fileBuffers(CompilerPaths paths) {
+    string[]? saved := directoryNames(paths, "");
+    if (saved == null || directoryNames(paths, "missing/") != null) return false;
+    if (!sourceExists(paths, "子 folder", true) || sourceExists(paths, "子 folder")) return false;
+    SourceFile? source := readSource(paths, "a.co");
+    if (source == null || sameFile(paths, "a.co", "日本語 source file.co")) return false;
+    string[]? nested := directoryNames(paths, "子 folder/");
+    if (nested == null || nested::size != 1 || nested[0] != "result.o") return false;
+    usize before := searchResources();
+    for (def i <- 0..16) {
+        if (directoryNames(paths, "子 folder/") == null || directoryNames(paths, "missing/") != null) return false;
+    }
+    if (before == 0 || searchResources() != before) return false;
+    string output := "子 folder/result.o";
+    if (!checkOutput(paths, output) || !publishFile(paths, output, outputBytes(), 3)) return false;
+    if (!publishFile(paths, ".x", outputBytes(), 1)) return false;
+    bool found = false;
+    for (def name <- saved) |name == "日本語 source file.co"| found = true;
+    return found && source.slice(0, 5) == "short";
+}
 
 pub fn<int> main(string[] args) {
     string mode := if (args::size == 0) "" else args[0];
+    if (mode == "paths") {
+        def paths := CompilerPaths::new;
+        if (paths.executable() == "" || !sameFile(paths, savedPath(), "日本語 source file.co")) return 9;
+        if (!fileBuffers(paths)) return 10;
+        return 0;
+    }
     usize width := if (mode == "width") 0 else 1;
     if (limit(width, false, true) != "1") return 2;
 
-    def source := SourceFile::new("empty.co", "empty", Extension.ClothObject, [], []);
     Position origin = {0, 1, 1};
     origin.column = if (mode == "position") 0 else 1;
-    Token[] tokens = [];
-    if (mode != "empty") tokens.append({"", TokenType.EndOfFile, Operator.OError, {source, origin, origin}});
-    def unit := SourceUnit::new(tokens);
+    string text := "\n|=";
+    def source := SourceFile::new("pipe.co", "pipe", Extension.ClothObject, std::encodeUtf8(text), text.toChars());
+    SourceUnit? unit := scan(source, mode == "empty");
+    return 4 |unit == null|;
+    // The scanner is gone. Normalized tokens still visit the caller's source.
+    if (unit.token(0).op != Operator.OPipe || unit.token(1).op != Operator.OAssign) return 5;
+    if (!(unit.end().span.source === source) || unit.token(1).span.start.offset != 2) return 6;
     unit.reduce(NodeKind.Block, "", 0, 0, 0);
     def leaf := unit.lastId();
     unit.reduce(NodeKind.SourceUnit, "", 0, 0, 0);
     // Edge zero is in bounds for the arena, but belongs to the root alone.
     def parent := if (mode == "child") leaf else unit.root();
     if (unit.child(parent, 0).index != leaf.index) return 3;
-    unit::delete;
-    source::delete;
+    FloatValue? sum := savedFloat();
+    def floats := FloatConstants::new;
+    if (sum == null || floats.truncated(sum, 8, true) != "42") return 7;
+    if (savedIdentifier() != "Café") return 8;
     return 0;
 }

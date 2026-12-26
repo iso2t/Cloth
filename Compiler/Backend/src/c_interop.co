@@ -6,12 +6,18 @@ using c_adapter: adapterName, adapterSource;
 using clang_driver: compileC;
 using function_abi: FunctionRef;
 using llvm.c_binding: completeBinding;
+using llvm.core: Handles;
+using Support: NativeBuffer;
 
 // An empty function table requests syntax checking only. On emission,
 // Clang still checks unused bodies, but only reachable adapters are linked.
 pub fn<bool> compileInterop(CheckedProgram program, string target, final string[] includes, final string[] sources,
-                            usize module, final FunctionRef[] functions) {
+                            Handles h, final FunctionRef[] functions) {
     def table := program.table;
+    // Discard Clang's largest bitcode image as soon as linking finishes.
+    // The argument storage is also free for adapter use between launches.
+    def arguments := NativeBuffer::new;
+    def output := NativeBuffer::new;
     for (def i <- 0..table.fileCount()) {
         def file := table.file(i);
         continue |!file.local|;
@@ -19,21 +25,21 @@ pub fn<bool> compileInterop(CheckedProgram program, string target, final string[
         for (def b <- program.cBindings) |table.get(b.symbol).file == i| bindings.append(b);
         string source := adapterSource(program, i, bindings, functions);
         continue |source == ""|;
-        return false |!compileC(module, target, program.sizeBits, includes, file.unit.end().span.source.path, source)|;
-        continue |module == 0|;
+        return false |!compileC(h.module, target, program.sizeBits, includes, arguments, output, file.unit.end().span.source.path, source)|;
+        continue |h.module == 0|;
         for (def b <- bindings) {
             def wrapper := functions[b.symbol];
             continue |wrapper.handle == 0|;
-            continue |completeBinding(wrapper.handle, adapterName(program, b.symbol), b)|;
+            continue |completeBinding(wrapper.handle, adapterName(program, b.symbol), b, h.builder, arguments.handle())|;
             def symbol := table.get(b.symbol);
             table.fail(DiagnosticCode.CInteropToolchain, #"Unsupported C ABI for '{symbol.name}' on {target}",
                        symbol.span, "C interop signature");
             return false;
         }
     }
-    for (string path <- sources) if (!compileC(module, target, program.sizeBits, includes, path)) return false;
+    for (string path <- sources) if (!compileC(h.module, target, program.sizeBits, includes, arguments, output, path)) return false;
     return true;
 }
 
 pub fn<bool> checkInterop(CheckedProgram program, string target, final string[] includes, final string[] sources) =
-    compileInterop(program, target, includes, sources, 0, []);
+    compileInterop(program, target, includes, sources, {0, 0, 0, 0}, []);

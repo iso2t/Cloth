@@ -223,7 +223,7 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
             if (op == Operator.OEqual && !range && actual.name == Keyword.KString)
                 return exact({false, false, [], [item.lower]});
             if (op == Operator.OEqual && !range && type.payload().floating()) {
-                def real := asFloat(item.lower, type.payload().width(0));
+                def real := asFloat(b.program.floats, item.lower, type.payload().width(0));
                 if (nan(real)) return exact(none());
                 return exact({false, false, [], [{"", real}]});
             }
@@ -335,5 +335,4 @@ pub fn checkCoverage(Body b, NodeId id, ResolvedType type) {
     };
     def domain := Domain::new(b, type, width, sign, present);
     domain.check(id);
-    domain::delete;
 }

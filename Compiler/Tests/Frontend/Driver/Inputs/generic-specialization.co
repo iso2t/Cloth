@@ -89,11 +89,5 @@ pub fn<int> main() {
     Gauge gauge := Gauge::new(0);
     if (sum.value != 42 || narrow + gauge != 23 || gauge + wide != 42) return 10;
     if (!numeric(amount) || markValue(44) - markGauge(gauge) != 42) return 12;
-    amount::delete;
-    sum::delete;
-    gauge::delete;
-    base::delete;
-    other::delete;
-    product::delete;
     return 42;
 }

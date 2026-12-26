@@ -261,12 +261,14 @@ EXPECT: OK
 fn<int*> f(int* p) = p... ptr { when _ = ptr; };
 
 EXPECT: C3092
+using std::collections; using std::memory;
 typedef<class> Box(pub int n) {}
-fn<int> f(Box b) = b... x { when _ = { b::delete; x.n; }; };
+fn<int> f(Box owner) { def b := owner; def list := std::OwningList<Box>::new; list.append(std::move(owner)); return b... x { when _ = { list.clear(); x.n; }; }; }
 
 EXPECT: C3092
+using std::collections; using std::memory;
 typedef<class> Box(pub def<int> n) {}
-fn<int> f(Box b) = (&b.n)... p { when _ = { b::delete; *p; }; };
+fn<int> f(Box owner) { def b := owner; def list := std::OwningList<Box>::new; list.append(std::move(owner)); return (&b.n)... p { when _ = { list.clear(); *p; }; }; }
 
 EXPECT: C3153
 fn<int> f(int n) = n... x { when x = 1; when _ = 0; };

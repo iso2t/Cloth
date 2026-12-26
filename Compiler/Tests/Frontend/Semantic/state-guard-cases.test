@@ -54,14 +54,14 @@ fn f(C c) { c::On::tick() |!(c is On)|; }
 EXPECT: OK
 using std::memory;
 typedef<class> C { pub state<int> On; }
-fn<int> take(int n) { std::free(n); return 1; }
-fn f(C c) { int n = new(1); c -> On(take(std::move(n))) |false|; std::free(n); }
+fn<int> take(int[] n) { return n[0]; }
+fn f(C c) { int[] n = [1]; c -> On(take(std::move(n))) |false|; std::move(n); }
 
-EXPECT: C3148
+EXPECT: C3161
 using std::memory;
 typedef<class> C { pub state<int> On; }
-fn<int> take(int n) { std::free(n); return 1; }
-fn f(C c, bool ready) { int n = new(1); c -> On(take(std::move(n))) |ready|; std::free(n); }
+fn<int> take(int[] n) { return n[0]; }
+fn f(C c, bool ready) { int[] n = [1]; c -> On(take(std::move(n))) |ready|; std::move(n); }
 
 # Even a skipped operation must be well formed.
 EXPECT: C3128

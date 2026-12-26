@@ -13,7 +13,6 @@ using semantic.symbol_table: Symbol, SymbolKind;
 using parser.subs.type_parser: primitive;
 using semantic.types: ResolvedType, baseName, genericName, namedSymbol, typeNamed;
 using token.token: Keyword, Operator, TokenSpan;
-using util.unicode_identifier: sameName;
 
 pub fn<usize> stateFor(Body b, usize owner, string name) {
     return 0 |owner == 0|;
@@ -62,7 +61,7 @@ fn<bool> stateNameInScope(Body b, string name) {
                 usize item := b.table.entry(index).target;
                 index = b.table.entry(index).next;
                 def symbol := b.table.get(item);
-                return true |symbol.kind == SymbolKind.State, sameName(symbol.name, name)|;
+                return true |symbol.kind == SymbolKind.State, b.table.identifiers.same(symbol.name, name)|;
                 if (symbol.kind == SymbolKind.Type && b.table.syntax(item).kind == NodeKind.ClassDeclaration
                     && stateFor(b, item, name) != 0) return true;
             }
@@ -121,7 +120,8 @@ pub fn<usize[]> stateMethods(Body b, NodeId id, ResolvedType host, usize qualifi
     usize definition = 0;
     definition = stateDefinition(b.table, qualifier) |qualifier != 0|;
     bool found = false;
-    for (def contract <- b.program.stateContracts(host.symbol)) |sameName(b.table.get(contract).name, name)| {
+    for (def contract <- b.program.stateContracts(host.symbol)) {
+        continue |!b.table.identifiers.same(b.table.get(contract).name, name)|;
         found = true;
         if (qualifier == 0 || stateImplementation(b.program, definition, contract) != 0) result.append(contract);
     }

@@ -25,7 +25,9 @@ pub final typedef<class> Lexer(SourceFile source) {
     def<Position> current = {0, 1, 1};
     def<Position> start = {0, 1, 1};
 
-    pub mt<Token[]> getTokens() = tokens;
+    // Readers visit the scanner while it owns the raw token buffer.
+    pub mt<usize> tokenCount() = tokens::size;
+    pub mt<Token> token(usize i) = tokens[i];
 
     pub mt<bool> scan() {
         while (!atEnd()) {

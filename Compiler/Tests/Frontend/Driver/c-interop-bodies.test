@@ -8,6 +8,11 @@
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/direct.exe"
 # RUN: %cloth --kind executable --src "%S/Inputs/c-interop/inline.co" --emit llvm-ir -o "%t/inline.ll"
 # RUN: %filecheck %s --check-prefix=IR --implicit-check-not=unlinked_meter_function < "%t/inline.ll"
+# A public top-level function runs in the provider. Its private C calls
+# stay internal and an unused binding adds no link dependency.
+# RUN: %cloth --kind library --module-name Meter --src "%S/Inputs/c-interop/inline.co" --emit llvm-ir -o "%t/meter.ll"
+# RUN: %filecheck %s --check-prefix=LOCAL --implicit-check-not=cloth_private_v1_ --implicit-check-not=unlinked_meter_function < "%t/meter.ll"
+# LOCAL: define internal {{.*}}@cloth.reading(
 # Clang's generated adapter path changes on every invocation, even without debug info.
 # RUN: %cloth --kind executable --src "%S/Inputs/c-interop/inline.co" --emit llvm-ir -o "%t/repeat.ll"
 # RUN: diff "%t/inline.ll" "%t/repeat.ll"

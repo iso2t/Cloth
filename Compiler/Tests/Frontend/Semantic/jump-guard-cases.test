@@ -76,9 +76,9 @@ EXPECT: C3033
 fn f(bool ready) { int value = { return 1 |ready|; }; }
 
 # A false jump guard leaves the next use reachable.
-EXPECT: C3148
+EXPECT: C3161
 using std::memory;
-fn f(bool stop) { int n = new(1); std::free(n); return |stop|; n++; }
+fn f(bool stop) { int[] n = [1]; std::move(n); return |stop|; n[0]++; }
 
 # The type argument comma belongs to the call inside the guard.
 EXPECT: OK

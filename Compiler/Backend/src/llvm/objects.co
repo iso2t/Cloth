@@ -51,7 +51,8 @@ pub fn<usize> layoutConstant(usize module, usize storage, bool alignment, bool p
     if (!LLVMTypeIsSized(type)) return 0;
     uint64_t value = alignment ? LLVMABIAlignmentOfType(data, type) : LLVMABISizeOfType(data, type);
     if (payload && !value) value = 1;
-    if (LLVMGetIntTypeWidth(word) < 64 && value > UINT32_MAX) return 0;
+    uint64_t limit = LLVMGetIntTypeWidth(word) == 32 ? INT32_MAX : INT64_MAX;
+    if (value > limit) return 0;
     return (uintptr_t)LLVMConstInt(word, value, false);
 };
 

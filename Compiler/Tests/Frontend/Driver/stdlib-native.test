@@ -27,6 +27,19 @@
 # RUN: %cloth --kind executable --stdlib %stdlib --src "%S/Inputs/stdlib-path-entries.co" --emit-object "%t.entries.o"
 # RUN: %cc "%t.entries.o" %runtime -o "%t.entries.exe"
 # RUN: %python "%S/Inputs/path_entries.py" "%t.entries.exe"
+# RUN: %cloth --kind executable --stdlib %stdlib --src "%S/Inputs/stdlib-path-entries.co" --emit llvm-ir -o "%t.entries.ll"
+# RUN: %filecheck "%s" --check-prefix=SEARCH --implicit-check-not=cloth_rt_path_read_directory --input-file "%t.entries.ll"
+# Both returns move the names. Only a null result needs an empty array assignment.
+# SEARCH-LABEL: define internal {{.*}}@cloth.entries(
+# SEARCH-NOT: @cloth_rt_cells_assign(ptr {{[^,]+}}, ptr %
+# SEARCH-LABEL: define internal {{.*}}@cloth.readDirectory(
+# SEARCH: call void @cloth_rt_object_bind(
+# SEARCH: call void @cloth_rt_object_cleanup(
+# SEARCH-NOT: @cloth_rt_cells_assign(ptr {{[^,]+}}, ptr %
+# SEARCH-DAG: call {{.*}}@cloth_rt_directory_open_v2(
+# SEARCH-DAG: call {{.*}}@cloth_rt_directory_read_v2(
+# SEARCH-DAG: call {{.*}}@cloth_rt_directory_close(
+
 # RUN: %cloth --kind executable --stdlib "%S/../../../Stdlib/StandardLibrary/src" --src "%S/Inputs/stdlib-input.co" --emit-object "%t.input.o"
 # RUN: %cc "%t.input.o" %runtime -o "%t.input.exe"
 # RUN: %python -c "from pathlib import Path; Path(r'%t.input').write_bytes(bytes.fromhex('c3a9f09f98800d0a0a'))"

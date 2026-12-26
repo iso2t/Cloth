@@ -2,6 +2,7 @@
 
 using Diagnostics: DiagnosticCode, report;
 using ast.source_unit: Node, NodeKind, SourceUnit;
+using util.unicode_identifier: Identifiers;
 using token.token: Keyword, Operator, Token, TokenSpan, TokenType;
 
 pub typedef<struct> Mark { pub usize token, pub usize base; }
@@ -10,7 +11,7 @@ pub fn<string> found(Token t) = if (t.type == TokenType.EndOfFile) "end of file"
 
 pub typedef<enum> GuardPart { pub Value, pub Condition, pub Loop; }
 
-pub final typedef<class> Parser(pub SourceUnit unit) {
+pub final typedef<class> Parser(pub SourceUnit unit, pub Identifiers identifiers) {
     def<usize> index = 0;
     pub def<bool> failed = false;
     pub def<bool> inState = false;

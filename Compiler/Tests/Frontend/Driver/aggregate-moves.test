@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{build} = %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/aggregate-moves.co"
+# RUN: %if target-32 %{ %{build} --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %{build} --target-bits 64 --emit-object "%t.64.o" %}
+# The moved aggregate goes through a stack slot. Scalars retain their
+# normal ABI, and no heap-cell allocation or release callback is emitted.
+# RUN: %{build} --emit llvm-ir -o "%t.ll"
+# RUN: %filecheck "%s" --check-prefix=SLOTS --implicit-check-not=cloth_rt_heap --input-file "%t.ll"
+# SLOTS: define internal i32 @cloth.mixed.slots(ptr %0, i32 %1)
+# RUN: %{build} --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+
+# mark() prints 100 in the same expression, after the callee's cleanup.
+# Check every destructor, including an alias before its owner and an early return.
+# RUN: %expect_exit --empty-stderr --stdout-line 2 --stdout-line 1 --stdout-line 100 --stdout-line 201 \
+# RUN:   --stdout-line 4 --stdout-line 3 --stdout-line 100 --stdout-line 203 --stdout-line 5 --stdout-line 100 --stdout-line 205 \
+# RUN:   --stdout-line 6 --stdout-line 100 --stdout-line 206 --stdout-line 7 --stdout-line 100 --stdout-line 207 \
+# RUN:   --stdout-line 9 --stdout-line 8 --stdout-line 100 --stdout-line 208 --stdout-line 10 --stdout-line 100 --stdout-line 210 \
+# RUN:   --stdout-line "two parts" --stdout-line 14 --stdout-line 13 --stdout-line 12 --stdout-line 11 --stdout-line 100 --stdout-line 211 \
+# RUN:   --stdout-line 15 --stdout-line 100 --stdout-line 215 --stdout-line 16 --stdout-line 17 --stdout-line 18 --stdout-line 300 \
+# RUN:   --stdout-line 23 --stdout-line 364 --stdout-line 26 --stdout-line 27 --stdout-line 325 --stdout-line 25 --stdout-line 24 \
+# RUN:   --stdout-line 19 --stdout-line 22 --stdout-line 21 --stdout-line 20 --stdout-line strings --stdout-line 42 \
+# RUN:   --stdout-line 328 --stdout-line 28 --stdout-line 29 --stdout-line 124 --stdout-line 33 --stdout-line 100 \
+# RUN:   --stdout-line 233 --stdout-line 32 --stdout-line 31 --stdout-line 400 42 "%t.exe"
+# RUN: %expect_exit --empty-stderr --stdout-line 69 --stdout-line 42 --stdout-line 41 --stdout-line 140 \
+# RUN:   --stdout-line 43 --stdout-line 143 --stdout-line 44 --stdout-line 45 --stdout-line 144 \
+# RUN:   --stdout-line 40 --stdout-line 35 --stdout-line 39 \
+# RUN:   --stdout-line 34 --stdout-line 38 --stdout-line 37 --stdout-line 36 42 "%t.exe" aliases
+# RUN: %expect_exit --empty-stderr --stdout-line 146 --stdout-line 46 --stdout-line 147 --stdout-line 49 \
+# RUN:   --stdout-line 148 --stdout-line 48 --stdout-line 47 42 "%t.exe" results
+# RUN: %expect_exit --empty-stderr --stdout-line 52 --stdout-line 100 --stdout-line 252 \
+# RUN:   --stdout-line 54 --stdout-line 53 --stdout-line 51 --stdout-line 50 42 "%t.exe" shapes
+# RUN: %expect_exit --stdout-line 30 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" stale
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: cannot move from an empty field or array element" 1 "%t.exe" empty
+
+# DEFINE: %{reject} = %expect_exit 1 %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s"
+# DEFINE: %{row} = using std::memory; using namespace std; typedef<struct> Row { pub int id; }
+# RUN: echo '%{row} fn take(int[] x) {} fn f() { int[] a = [1]; take(move(a)); a.append(2); }' > "%t.co"
+# RUN: %{reject} --check-prefix=MOVED
+# RUN: echo '%{row} fn take(Row x, Row y) {} fn f() { Row a = {1}; take(move(a), move(a)); }' > "%t.co"
+# RUN: %{reject} --check-prefix=MOVED
+# RUN: echo '%{row} fn<int> take(Row a) { def b := move(a); return a.id; }' > "%t.co"
+# RUN: %{reject} --check-prefix=MOVED
+# RUN: echo '%{row} fn f(bool test) { Row[1] a = [{1}]; if (test) move(a); _ = a[0]; }' > "%t.co"
+# RUN: %{reject} --check-prefix=MOVED
+# RUN: echo '%{row} fn f(bool test) { Row[] a = []; while (test) move(a); }' > "%t.co"
+# RUN: %{reject} --check-prefix=MOVED
+# RUN: echo '%{row} fn f() { Row[] a = []; def b := move(a); a = []; }' > "%t.co"
+# RUN: %{reject} --check-prefix=MOVED
+# MOVED: C3161
+# MOVED-SAME: Aggregate owner 'a' may already have been moved
+# MOVED-DAG: use of consumed owner
+# MOVED-DAG: ownership moved here
+# RUN: echo '%{row} fn f() { int[] x = [1]; move<int[1]>(x); }' > "%t.co"
+# RUN: %{reject} --check-prefix=TYPE
+# TYPE: C3161
+# TYPE-SAME: move requires the declared type of its owner
+# RUN: echo '%{row} fn f() { int[] x = { return [1]; }; move(x); }' > "%t.co"
+# RUN: %{reject} --check-prefix=DEFERRED
+# DEFERRED: C3161
+# DEFERRED-SAME: move requires a local that owns the array or struct
+# RUN: echo '%{row} fn f(Row[] rows) { move(rows[0]); }' > "%t.co"
+# RUN: %{reject} --check-prefix=REPLACE
+# RUN: echo '%{row} typedef<class> Bin(pub def<int[]> items); fn f(Bin b) { move(b.items); }' > "%t.co"
+# RUN: %{reject} --check-prefix=REPLACE
+# REPLACE: C3161
+# REPLACE-SAME: Moving from non-nullable storage requires a replacement
+# RUN: echo '%{row} fn f() { Row[] rows := [{1}]; move(rows[0], {2}); }' > "%t.co"
+# RUN: %{reject} --check-prefix=IMMUTABLE
+# IMMUTABLE: C3002
+# IMMUTABLE-SAME: Cannot modify an immutable value
+# RUN: echo '%{row} fn f(Row[] rows) { move(rows[0], 3); }' > "%t.co"
+# RUN: %{reject} --check-prefix=WRONG
+# WRONG: C3003
+# WRONG-SAME: Expected Row, found int
+# RUN: echo '%{row} fn f(Row[] rows, Row[] copy ?: move(rows)) {}' > "%t.co"
+# RUN: %{reject} --check-prefix=DEFAULT
+# DEFAULT: C3066
+# DEFAULT-SAME: A default can only read an earlier parameter
+# A moved aggregate remains a value even across a chain of calls.
+# RUN: echo '%{row} fn<Row[]> take(Row[] x) = move(x); fn f() { Row[] a = []; def b := take(move(a)); move(b); }' > "%t.co"
+# RUN: %cloth --stdlib %stdlib --src "%t.co"
+# RUN: echo '%{row} fn<T> relay<T>(T x) = move(x); fn f() { relay(42); }' > "%t.co"
+# RUN: %{reject} --check-prefix=SCALAR
+# SCALAR: C3161
+# SCALAR-SAME: move requires a local that owns a class instance, array or struct

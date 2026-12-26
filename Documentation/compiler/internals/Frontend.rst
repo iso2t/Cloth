@@ -13,14 +13,37 @@ handoff with a real object file.
 Source and declarations
 -----------------------
 
-``SourceFile`` keeps the original UTF-8 text and path. The lexer keeps a
-token's spelling and source span, alongside a normalized lookup key for
-identifiers. Parsing builds a ``SourceUnit`` with header imports,
-declarations, and the end-of-file span. Spans keep the source available
-for diagnostics, including reports about an imported file. Use the
-original token for a label and the lookup key for name comparisons.
-See the `source unit <../../../Compiler/Frontend/src/ast/source_unit.co>`_
-and `diagnostic label conventions <../../../Compiler/Diagnostics/README.rst>`_.
+``SourceFile`` keeps the original UTF-8 text and path. Each ``TokenSpan``
+visits that file, so the owner must keep it alive through diagnostics and
+code generation. The driver owns the entry file and its ``SourceUnit``.
+For an import, the loader moves both objects into ``SymbolTable.imports``
+after collecting declarations.
+
+The `parser <../../../Compiler/Frontend/src/parser/parser.co>`_ uses the
+same path for both kinds of file. The lexer owns the raw token array.
+The `source unit <../../../Compiler/Frontend/src/ast/source_unit.co>`_
+constructor visits the lexer one token at a time and builds its own
+sequence without newlines. The lexer and its array go out of scope
+before parsing starts. The ``-L`` printer visits the lexer directly
+so it sees the original tokens. Keep the original spelling for
+`diagnostic labels <../../../Compiler/Diagnostics/README.rst>`_ and use
+normalized names for identifier comparisons.
+
+The driver owns one `identifier normalizer
+<../../../Compiler/Frontend/src/util/unicode_identifier.co>`_ for the
+entry file, its imports and native link names. Exact matches and pairs of
+ASCII names skip normalization. For other comparisons, the normalizer
+uses two `native buffers <../../../Compiler/Support/src/api.co>`_ so it can
+compare both spellings in Unicode normalization form C (NFC). Each
+buffer holds decomposed UTF-32 scalars, then the UTF-8 result in the
+same storage. Leave space for the trailing zero and compare only the
+bytes written.
+
+Directory entries and link names keep their own strings. The
+`saved identifier test <../../../Compiler/Tests/Frontend/Driver/compiler-contracts.co>`_
+checks that a saved key survives reuse and cleanup. The
+`module name test <../../../Compiler/Tests/Frontend/Driver/unicode-module-name.co>`_
+links separately compiled files that spell the same name differently.
 
 A ``QuantifiedComparison`` stores the source expression once. Its second
 child combines ordinary comparison sites with short-circuit ``||`` or
@@ -123,8 +146,9 @@ and `state guard cases <../../../Compiler/Tests/Frontend/Semantic/state-guard-ca
 ``AssignmentGuard`` pairs a condition with the complete ``Assignment`` or
 ``Update``. The checker can use a null check in the guard to narrow the
 target and the right-hand side. At the join it keeps presence facts
-shared by all continuing paths. A move on either path can consume a
-heap owner. See the `assignment parser fixture
+shared by all continuing paths. Moving a class instance, array or struct
+on either path consumes the source binding for later uses. See the
+`assignment parser fixture
 <../../../Compiler/Tests/Frontend/Parser/assignment-guards.co>`_ and
 `assignment guard cases <../../../Compiler/Tests/Frontend/Semantic/assignment-guard-cases.test>`_.
 
@@ -175,6 +199,32 @@ allows a call to a later declaration and mutually recursive functions.
 See `symbol collection <../../../Compiler/Frontend/src/semantic/symbol_table.co>`_
 and `import resolution <../../../Compiler/Frontend/src/semantic/imports.co>`_.
 
+Each import pass uses one `CompilerPaths
+<../../../Compiler/Frontend/src/file/compiler_path.co>`_ to resolve the
+entry file once and reuse native storage across lookups. The entry keeps
+its original spelling for diagnostics. A resolved name lives in a Cloth
+string before the next lookup can overwrite the buffer. If resolution
+or UTF-8 decoding fails, the caller keeps the requested spelling.
+If a POSIX path exceeds the fixed buffer, the `buffer owner
+<../../../Compiler/Support/include/cloth/native_buffer.h>`_ takes over
+the allocation returned by ``realpath``.
+
+Option parsing, entry loading, import resolution, output validation
+and publication each own their path buffers. The driver releases the
+validation buffers before lowering starts. On Windows, the
+`path converter <../../../Compiler/Support/include/cloth/windows_path.h>`_
+uses one ``NativeBuffer`` for a terminated wide path. The
+`source reader <../../../Compiler/Frontend/src/file/source_file.co>`_
+copies each file identity before converting another path and uses
+the second buffer for directory search state. On every platform, a
+successful open gives a local ``DirectorySearch`` ownership of the
+search handle. The reader decodes each borrowed name before calling
+``next()`` again. The search destructor calls ``FindClose`` or ``closedir``
+before the caller can reuse the buffer.
+The `file buffer test <../../../Compiler/Tests/Frontend/Driver/compiler-contracts.co>`_
+checks that repeated scans release their handles and that names and
+source bytes survive later scans and output writes.
+
 Bodies, defaults, and instances
 -------------------------------
 
@@ -184,6 +234,26 @@ scope even when every caller supplies the argument explicitly. For
 a call it records the chosen declaration and the mapping from actual
 arguments to parameters. The mapping preserves the caller's written
 evaluation order, including when named arguments appear out of order.
+
+The `storage lifetime checker
+<../../../Compiler/Frontend/src/semantic/storage_borrows.co>`_ tracks
+the possible targets of each pointer separately from the slot containing
+it. Each target records its declaration, scope and caller parameter.
+An assignment to a known slot replaces its previous targets. A write
+through a conditional address adds the new targets to each possible
+destination because any other slot can keep its old value. Conditional
+arms and result lists capture each returned address before later writes
+can change its source.
+
+The checker records pointer reads and writes in loops and deferred
+blocks. It follows each level of indirection and adds possible targets
+until no set grows, then checks the sources of returned addresses. This
+is conservative when two branches depend on the same condition. At a
+call, the parameter and result types determine how far to follow the
+captured argument. See the `storage cases
+<../../../Compiler/Tests/Frontend/Semantic/storage-reference-cases.test>`_
+and `linked pointer results
+<../../../Compiler/Tests/Frontend/Driver/storage-references.test>`_.
 
 Generic declarations are checked against their bounds. A concrete
 instance carries its substituted signature and body facts. The same
@@ -206,6 +276,19 @@ contexts and generic instances. A ``Fact`` identifies an expression by its
 ``NodeId`` and context so different instantiations can share the syntax.
 Keep the source units alive through lowering. The program also records
 the target pointer width and the entry point when checking an executable.
+
+Each program owns a `floating-point evaluator
+<../../../Compiler/Frontend/src/semantic/constant_floats.co>`_. Checking and
+lowering reuse its native buffer for parsing, limits, arithmetic and
+conversions. During parsing, one reservation holds the normalized ASCII
+spelling, its terminating zero and any custom-width result. The result
+occupies the first bytes, up to 8,192 for a 65,536-bit value. The
+`decimal converter <Backend.rst#decimal-conversion>`_ can reread the
+spelling while refining a rounding decision. Copy each saved result
+into the constant's own ``FloatValue.bits`` array before the next operation
+overwrites the buffer. The `compiler contract test
+<../../../Compiler/Tests/Frontend/Driver/compiler-contracts.co>`_ reads a
+saved sum after a resize, a failed conversion and evaluator destruction.
 
 The checker indexes each site by body context and node ID. A repeated
 check updates the expression result for that site. Calls and local uses
@@ -277,5 +360,16 @@ range operations read.
 `std/console.co <../../../Compiler/Stdlib/StandardLibrary/src/std/console.co>`_.
 Calls to the imported functions use ordinary lexical lookup. The checker diagnoses an
 unprintable argument at the call site and specializes the generic body
-with the inferred payload type. The console module binds its two I/O
-intrinsics to the runtime's UTF-8 write and prompted line-read operations.
+with the inferred payload type. The console module binds its I/O
+intrinsics to the runtime's UTF-8 writes and prompted line reads.
+
+The `format checker <../../../Compiler/Frontend/src/semantic/format.co>`_
+recognizes the standard library's ``format`` declaration and its private
+renderer together. For mixed fields and inferred primitive arguments,
+it records a ``FormatCall`` with operands in source order, the pattern's
+position and the specialized renderers. A stored array supplies a single
+renderer for its elements. The checker validates constant patterns and
+known lengths. The `backend writer <Backend.rst#strings-and-arrays>`_
+checks the runtime pattern and length before rendering. Explicit type
+arguments and homogeneous aggregate values keep the ordinary variadic
+call rules for conversion and ownership.

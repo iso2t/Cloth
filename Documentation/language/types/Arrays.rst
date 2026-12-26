@@ -27,8 +27,20 @@ When an element is a class reference, copying the array copies the
 reference. The corresponding cells refer to the same instance, so
 ``copy[0] === items[0]`` is true immediately after the copy. Replacing
 ``items[0]`` with another instance leaves ``copy[0]`` pointing to the
-first one. See the `class array copy example
+first one. If ``items[0]`` owned that instance, replacement destroys it
+and the copied handle becomes stale. See `Arrays and struct fields
+<../objects/Ownership.rst#arrays-and-struct-fields>`_ and the `class array copy example
 <../../../Compiler/Tests/Frontend/Driver/Inputs/class-array-copy.co>`_.
+
+To keep the original instance alive under a new owner, use
+``std::move(items[i])`` for a nullable element or
+``std::move(items[i], replacement)`` for a required element. Both keep
+the array length and indices unchanged. See `Moving from fields and
+array elements <../objects/Ownership.rst#moving-from-fields-and-array-elements>`_.
+
+To transfer an entire fixed-size or growable array, use ``std::move(items)``.
+The new owner takes any instances owned by its elements. See
+`Moving arrays and structs <../objects/Ownership.rst#moving-arrays-and-structs>`_.
 
 Borrowing fixed-size array elements
 -----------------------------------
@@ -381,6 +393,13 @@ element. You can clear an empty array and insert or append again.
 ``reserve(count)`` requests capacity without changing the length. All
 five operations require writable growable storage.
 
+When clearing or replacing an array calls element destructors, the old
+elements become inaccessible before the first destructor runs. A destructor
+can clean up or mutate a different array. Mutating the array whose elements
+are being disposed reports ``Cloth runtime error: cannot mutate an array
+during cleanup``. The same rule applies to rectangular arrays and their
+rows.
+
 In the `insertion and removal example
 <../../../Compiler/Tests/Frontend/Driver/Inputs/growable-array-mutations.co>`_,
 inserting 42 into ``[7, 9]`` at index one gives ``[7, 42, 9]``.
@@ -436,6 +455,15 @@ when capacity stays the same. A subsequent access reports
 ``Cloth runtime error: access to an invalidated array element``.
 Take a fresh borrow to access a cell in the changed array. A copy of an
 array has its own cells and can grow independently.
+
+An address into a nested field also depends on each enclosing growable
+array. For example, ``&pages[0].rows[0].cells[0]`` expires if
+``pages``, ``pages[0].rows``, or ``pages[0].rows[0].cells``
+moves, is cleared or replaced, or has an element removed. An insertion
+that shifts existing elements also expires their borrows. This holds
+when the innermost cells remain at the same address. A borrow taken
+during a loop still names its original cell after later iterations
+choose other cells.
 
 An element address can be used in the block where it was captured and
 forwarded to direct calls. The validity check follows the borrow into the

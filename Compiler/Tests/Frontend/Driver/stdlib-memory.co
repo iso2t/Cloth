@@ -16,47 +16,30 @@ typedef<class> Item(pub int value) {
 fn<int> addOne(int n) = n + 1;
 fn<int> read(int& value) = value;
 
-fn<T> heapCopy<T>(T value) {
-    T original = new(value);
-    T result := move(original);
-    T copy := result;
-    free(result);
-    return copy;
-}
+fn<T> forward<T>(T value) = move(value);
 
 fn<bool> moveNullable() {
-    int? source = new(42);
-    int?& alias = source;
-    int? other = move(source);
-    if (other != 42) return false;
+    Item? source = Item::new(42);
+    Item?& alias = source;
+    Item? other = move(source);
     alias = null;
-    if (other != null) return false;
-    other = 7;
-    if (alias != 7) return false;
-    free<int?>(owner = other);
-    int? empty := new(null);
-    free(empty);
-    return true;
+    if (other == null || other.value != 42) return false;
+    other = Item::new(7);
+    return alias == null;
 }
 
 pub fn<int> main() {
-    int x = new(42);
+    int x = 42;
     int saved := x;
     int& borrow = x;
     x = 7;
-    int y = move(x);
-    if (y != 7 || addOne(y) != 8) return 1;
     borrow += 2;
-    if (y != 9 || read(y) != 9) return 2;
-    def last := move<int>(type = y);
-    if (last != 9) return 3;
-    if (!moveNullable() || heapCopy("cloth") != "cloth") return 4;
-    Item item = heapCopy(Item::new());
-    int result = item.value;
-    item::delete;
-    if (result != 42) return 5;
-    Item cell = new(Item::new());
-    cell::delete;
-    free(cell);
+    if (read(x) != 9 || addOne(x) != 10) return 1;
+    if (!moveNullable()) return 2;
+    Item original := Item::new();
+    def first := original;
+    def second := original;
+    def item := forward(move<Item>(type = original));
+    if (first.value != 42 || second.value != 42 || !(item === first)) return 3;
     return saved;
 }

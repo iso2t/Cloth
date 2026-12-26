@@ -5,8 +5,9 @@
 
 using Diagnostics: DiagnosticCode, report;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using std::collections;
 using token.token: Keyword, Operator, Token, TokenSpan, TokenType;
-using util.unicode_identifier: asciiName, sameName;
+using util.unicode_identifier: Identifiers, asciiName;
 
 pub typedef<enum> SymbolKind {
     pub {
@@ -72,10 +73,13 @@ pub typedef<struct> Entry |target != 0| {
 
 // Symbol and entry indices are one-based. Zero denotes no owner or lookup
 // result. Each file starts a separate tree of scopes in the same arena.
-pub final typedef<class> SymbolTable {
+pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
 
     def<Symbol[]> symbols = [];
     def<SourceScope[]> files = [];
+    // The driver owns the entry file. Imported syntax and source buffers
+    // must stay alive through the last diagnostic and lowering pass.
+    pub def<std::OwningList<Object>> imports = std::OwningList<Object>::new;
     def<Entry[]> entries = [];
     def<usize[]> heads = [];
     def<usize[]> tails = [];
@@ -224,7 +228,7 @@ pub final typedef<class> SymbolTable {
         while (i != 0) {
             Entry e := entry(i);
             if ((if (visibleOnly) e.exported else e.local)
-                && (e.name == name || ((!ascii || !e.ascii) && sameName(e.name, name))))
+                && (e.name == name || ((!ascii || !e.ascii) && identifiers.same(e.name, name))))
                 result.append(e.target);
             i = e.next;
         }
@@ -253,12 +257,21 @@ pub final typedef<class> SymbolTable {
         return false;
     }
 
+    pub mt retiredFree(TokenSpan where) {
+        fail(DiagnosticCode.RetiredMemoryOperation,
+             "'std::free' has been removed. The owner releases its value automatically at scope exit", where);
+    }
+
     // Only declarations and public re-exports cross a file boundary.
     // Private imports are absent, unlike a private declaration, which
     // supplies a second source label for the access error.
     pub mt<usize[]> scopeMembers(usize owner, string name, TokenSpan where, bool local) {
         usize[] group := find(owner, name, !local);
         return group |group::size != 0|;
+        if (name == "free" && get(owner).name == "std") {
+            retiredFree(where);
+            return [];
+        }
         if (local && syntax(owner).kind == NodeKind.NamespaceDeclaration) {
             def space := get(owner);
             fail(DiagnosticCode.UnknownName, #"Namespace '{space.name}' has no declaration named '{name}'", where);
@@ -337,7 +350,7 @@ pub final typedef<class> SymbolTable {
         usize index = head(owner);
         while (index != 0) {
             def e := entry(index);
-            if (e.local && sameName(e.name, name)) {
+            if (e.local && identifiers.same(e.name, name)) {
                 def prior := get(e.target);
                 if (prior.kind != SymbolKind.Namespace) {
                     fail(DiagnosticCode.ImportNameConflict, #"Conflicting import of '{name}'", span, "", prior.span);

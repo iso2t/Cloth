@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// REQUIRES: clang
+
+// RUN: %cc -std=c11 -I "%S/../../../Runtime/include" -include "%S/Inputs/path-resources.h" -c "%S/../../../Runtime/src/files.c" -o "%t.files.o"
+// RUN: %cloth --kind executable --stdlib %stdlib --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" "%t.files.o" %runtime -lm -o "%t.exe"
+// RUN: %python -c "from pathlib import Path; p = Path(r'%t.dir'); p.mkdir(exist_ok=True); (p / 'one').touch(); (p / 'two').touch()"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe" "%t.dir"
+
+using std::paths;
+using std::files;
+using namespace std;
+
+interop<C> {
+    #include <stddef.h>
+    extern size_t pathAllocations, directoryCloses;
+    extern int failRead, failClose;
+}
+
+fn<usize> allocations() = interop<C> { return pathAllocations; };
+fn<usize> closes() = interop<C> { return directoryCloses; };
+fn failSecondName() = interop<C> { failRead = 2; };
+fn closingFails(bool enabled) = interop<C> { failClose = enabled; };
+
+pub fn<int> main(string[] args) {
+    Path directory = pathOf(args[0]);
+    if (directory.join("missing").entries() != null || closes() != 0) return 1;
+    failSecondName();
+    if (directory.entries() != null || closes() != 1) return 2;
+    closingFails(true);
+    if (directory.entries() != null || closes() != 2) return 3;
+    closingFails(false);
+    for (def i <- 0..32) {
+        string[]? names := directory.entries();
+        if (names == null || names::size != 2) return 4;
+    }
+    if (closes() != 34) return 5;
+
+    // Status queries also use the path buffer. On Windows they close a
+    // separate metadata handle, so check the search count first.
+    Path child = directory.join("one");
+    if (child.isDirectory() != false || directory.isDirectory() != true) return 6;
+    if (allocations() != 0) return 7;
+    def file := File::new(child);
+    if (file.open() != null || file.close() != null) return 8;
+    // The file handle and mode both live in the owner's registry slot.
+    if (allocations() != 0) return 9;
+    return 0;
+}
