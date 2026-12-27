@@ -19,6 +19,48 @@ code generation. The driver owns the entry file and its ``SourceUnit``.
 For an import, the loader moves both objects into ``SymbolTable.imports``
 after collecting declarations.
 
+The parser records module paths for both header imports and
+`fully qualified names <../../language/source/Namespaces.rst#fully-qualified-names>`_
+on the source unit. Rewinding a speculative parse also discards its paths.
+Before signature checking, the `import resolver
+<../../../Compiler/Frontend/src/semantic/imports.co>`_ follows these paths
+and binds each ``#`` selection under its complete spelling in the consuming
+file. For example, ``std::console#input()`` is a ``CallExpression`` named
+``std::console#input``. The usual call checker sees the public overloads.
+A type such as ``std::random#Random`` resolves to the same declaration
+as ``std::Random`` after a header import.
+
+An ``ImportGroup`` has one ``ImportDeclaration`` and one ``ModulePath``
+per file. For ``using std::{ console, fs = paths: FilePath = Path };``,
+the second path's value is ``std::paths``. Its ``groupPrefix`` points to
+``std`` and its token range ``[first, past)`` covers ``paths``. This
+keeps diagnostics on the original tokens even when the prefix and file
+are separated. Each path records whether the directive was public.
+
+The parser attaches ``fs`` as an ``ImportAlias`` child of the declaration
+and ``FilePath`` as an ``ImportAlias`` child of the ``Path`` selection.
+The resolver looks up ``Path`` and installs that symbol as ``fs::FilePath``
+in the consuming file. Public selections forward the source spelling.
+The `symbol table <../../../Compiler/Frontend/src/semantic/symbol_table.co>`_
+records the file-qualified names of types reached through either alias.
+
+After binding imports, the resolver opens namespaces using the members
+already visible to the file. Each `import view
+<../../../Compiler/Frontend/src/semantic/import_views.co>`_ records the
+source, destination and header separately from the bindings. On a failed
+qualified lookup, these records let the checker identify an omitted
+public name and label its selection without changing what the file can
+access. See the `rendered diagnostic
+<../driver/Diagnostics.rst#a-name-missing-from-a-selection>`_.
+
+Generic argument lists store type names as text. The
+`type resolver <../../../Compiler/Frontend/src/semantic/types.co>`_ and
+`generic substitution <../../../Compiler/Frontend/src/semantic/calls.co>`_
+use the same qualified spelling for a selected type. This preserves its
+identity when a caller and a callee use different spellings. The
+`qualified name tests <../../../Compiler/Tests/Frontend/Semantic/qualified-names.test>`_
+cover both matching arguments and distinct types with the same short name.
+
 The `parser <../../../Compiler/Frontend/src/parser/parser.co>`_ uses the
 same path for both kinds of file. The lexer owns the raw token array.
 The `source unit <../../../Compiler/Frontend/src/ast/source_unit.co>`_

@@ -16,7 +16,7 @@
 # RUN: echo 'using program::math.math: add; fn f() = program::sub(3, 1);' > "%t/main.co"
 # RUN: %expect_exit 1 %{check} 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=FILTER --input-file "%t.err"
-# FILTER: [C3102] Error: Unknown imported name 'sub'
+# FILTER: [C3102] Error: The import of 'program::math.math' omits 'sub'
 
 # An opening sees the union of this file's selections, in either header order.
 # RUN: echo 'using namespace program; using program::math.math: add; using program::math.math: sub, add; fn<int> f() = sub(program::add(1), add(1, 3));' > "%t/main.co"
@@ -62,7 +62,7 @@
 # RUN: echo 'using outer::inner::Types: N; using namespace outer; fn<int> f() = inner::OTHER;' > "%t/main.co"
 # RUN: %expect_exit 1 %{check} 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=NESTED --input-file "%t.err"
-# NESTED: [C3102] Error: Unknown imported name 'OTHER'
+# NESTED: [C3102] Error: The import of 'outer::inner::Types' omits 'OTHER'
 
 # Opening a parent preserves the child's full declaration and any additional selected members.
 # RUN: echo 'namespace outer::inner { pub const int EXTRA = 7; }' > "%t/Extra.co"

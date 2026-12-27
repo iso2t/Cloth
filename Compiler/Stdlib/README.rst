@@ -5,7 +5,8 @@ Cloth Standard Library
 
 The standard library's `build.k <build.k>`_ declares the
 `StandardLibrary module <StandardLibrary/module.k>`_. Its source root is
-``StandardLibrary/src/``. Import the components each file uses. For example,
+``StandardLibrary/src/``. Use ``std::math#sqrt(9.0)``, ``std::math#PI`` or
+``std::console#input()`` without any imports. For shorter names,
 ``using std::math;`` makes ``std::sqrt`` and ``std::PI`` available.
 Add ``using namespace std;`` to use the imported names directly. See
 `Namespaces and imports <../../Documentation/language/source/Namespaces.rst#standard-library-components>`_.
@@ -29,6 +30,14 @@ The import path selects the file, and the namespace gives callers the names
 Shipped components include ``collections``, ``console``, ``files``, ``hash``, ``math``, ``memory``,
 ``numeric``, ``paths``, ``primitive``, ``random``, ``strings``, and ``system``.
 To select just ``std::PI`` and ``std::sqrt``, write ``using std::math: PI, sqrt;``.
+To use ``math::PI`` and ``math::sqrt`` in this file, add an
+`import alias <../../Documentation/language/source/Namespaces.rst#import-aliases>`_
+with ``using math = std::math: PI, sqrt;``.
+You can also `group components
+<../../Documentation/language/source/Namespaces.rst#grouping-files>`_ and
+rename individual members. For example,
+``using std::{ console: println, math: root = sqrt };`` gives you
+``std::println`` and ``std::root``.
 See the `runnable namespace example
 <../Tests/Frontend/Driver/Inputs/stdlib-namespace.co>`_.
 

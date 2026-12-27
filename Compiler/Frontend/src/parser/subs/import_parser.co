@@ -7,17 +7,28 @@ using ast.source_unit: NodeKind;
 using parser.cursor: Mark, Parser;
 using token.token: Keyword, Operator, Token, TokenType;
 
-fn selections(Parser p) {
+fn<bool> alias(Parser p) {
+    return false |!p.isToken(TokenType.Identifier) || !p.at(Operator.OAssign, 1)|;
+    p.leaf(NodeKind.ImportAlias);
+    p.advance();
+    return true;
+}
+
+fn selections(Parser p, bool grouped) {
     if (p.at(Operator.OMul)) {
         p.leaf(NodeKind.ImportSelection);
         return;
     }
+    bool braced := p.take(Operator.OBraceOpen);
     Token[] seen = [];
     do {
         Mark start := p.mark();
+        bool renamed := alias(p);
         Token t := p.peek();
-        string name := p.identifier(if (seen::size == 0) "an imported declaration name or '*' as the entire selection"
-                                    else "an imported declaration name after ','");
+        string name := p.identifier(if (renamed) "an imported declaration name after '='"
+                                    else if (seen::size != 0) "an imported declaration name after ','"
+                                    else if (braced) "an imported declaration name after '{'"
+                                    else "an imported declaration name or '*' as the entire selection");
         for (Token earlier <- seen) |p.identifiers.same(name, earlier.lexeme)| {
             p.fail(DiagnosticCode.DuplicateImportSelection, #"Import selection '{name}' is repeated", t.span,
                    "", earlier.span, "First selection here");
@@ -25,7 +36,41 @@ fn selections(Parser p) {
         }
         seen.append(t);
         p.finish(start, NodeKind.ImportSelection, name);
+    } while ((!grouped || braced) && p.take(Operator.OComma));
+    if (braced) p.expect(Operator.OBraceClose);
+}
+
+fn fileTail(Parser p) {
+    while (p.take(Operator.ODot)) p.identifier("an import path identifier");
+    if (p.at(Operator.OColonColon))
+        p.fail(DiagnosticCode.ExpectedToken, "Write the namespace before the dotted module path", p.peek().span,
+               "For example, 'using program::math.math: add;'");
+}
+
+// Every entry has its own header and dependency. At group depth a comma
+// starts another file, so several names in one entry need braces.
+fn importGroup(Parser p, Mark start, Mark path, bool visible) {
+    string prefix := p.spelling(path);
+    p.expect(Operator.OBraceOpen);
+    do {
+        Mark entry := p.mark();
+        alias(p);
+        Mark file := p.mark();
+        p.identifier("a module name in the import group");
+        fileTail(p);
+        usize past := p.mark().token;
+        string name := prefix + p.spelling(file);
+        if (visible || p.at(Operator.OColon)) {
+            p.expect(Operator.OColon);
+            selections(p, true);
+        }
+        p.finish(entry, NodeKind.ImportDeclaration, name);
+        return |p.failed|;
+        p.unit.modulePaths.append({p.unit.lastId(), file.token, past, name, path.token, visible});
     } while (p.take(Operator.OComma));
+    p.expect(Operator.OBraceClose);
+    p.semicolon("import group");
+    p.finish(start, NodeKind.ImportGroup, prefix.removeSuffix(Operator.OColonColon.spelling));
 }
 
 pub fn parseImport(Parser p) {
@@ -35,22 +80,25 @@ pub fn parseImport(Parser p) {
     p.expect(Keyword.KUsing);
     bool opening := !visible && p.at(Keyword.KNamespace) && p.isToken(TokenType.Identifier, 1);
     if (opening) p.advance();
+    bool aliased := !opening && alias(p);
     Mark path := p.mark();
     bool rooted := p.at(Operator.OColonColon);
     if (!rooted) p.identifier("an import path identifier");
-    while (p.take(Operator.OColonColon))
+    while (p.take(Operator.OColonColon)) {
+        if (!opening && !rooted && !aliased && p.at(Operator.OBraceOpen)) {
+            importGroup(p, start, path, visible);
+            return;
+        }
         p.identifier(if (opening || rooted) "a namespace name after '::'" else "a namespace or module name after '::'");
-    if (!opening && !rooted) {
-        while (p.take(Operator.ODot)) p.identifier("an import path identifier");
-        if (p.at(Operator.OColonColon))
-            p.fail(DiagnosticCode.ExpectedToken, "Write the namespace before the dotted module path", p.peek().span,
-                   "For example, 'using program::math.math: add;'");
     }
+    if (!opening && !rooted) fileTail(p);
     string name := p.spelling(path);
-    if (!opening && (visible || p.at(Operator.OColon))) {
+    usize past := p.mark().token;
+    if (visible || p.at(Operator.OColon)) {
         p.expect(Operator.OColon);
-        selections(p);
+        selections(p, false);
     }
     p.semicolon(if (opening) "using namespace" else "import");
     p.finish(start, if (opening) NodeKind.NamespaceOpening else NodeKind.ImportDeclaration, name);
+    if (!p.failed) p.unit.modulePaths.append({p.unit.lastId(), path.token + (if (rooted) 1 else 0), past, name, null, visible});
 }

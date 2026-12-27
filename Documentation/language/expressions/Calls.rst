@@ -15,6 +15,11 @@ A `jump guard <../statements/ControlFlow.rst#jump-guards>`_ on the return
 applies to all results. In ``return low, high |ready|;``, Cloth checks
 ``ready`` before evaluating either result.
 
+Call a public function in another file directly with a
+`fully qualified call <../source/Namespaces.rst#fully-qualified-names>`_
+such as ``std::console#input()``. This form needs no ``using`` directive.
+The usual overload, type argument and parameter rules apply.
+
 A top-level function can bind a C symbol with ``= interop<C>("symbol");``
 or supply a C body with ``= interop<C> { ... };``. Callers use the
 declared Cloth name and parameter types. See

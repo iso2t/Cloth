@@ -837,6 +837,10 @@ fn test(OwningList<Object> list, OwningList<Object> other, Object owner, bool fl
     (root / "Facade.co").write_text("pub using outer::inner::Names: Cell, WIDTH;")
     (root / "Consumer.co").write_text("using outer::inner::Names: pick; pub fn<int> run() = outer::inner::pick(3);")
     (root / "Extra.co").write_text("namespace outer::inner { pub const int OFFSET = 3; }")
+    compare("using outer::inner::{ n = Names: { Cell, choose = pick }, Extra: OFFSET }; "
+            "using namespace n: Box = Cell, select = choose; "
+            "fn<int> f(Box x) = select(x.n) + outer::inner::OFFSET;")
+    compare("using outer::inner::{ n = Names: Cell, Extra: OFFSET }; using namespace n: pick;", "C3102")
     compare("using Names; using Facade; fn<bool> f(Facade::Cell c) = c is Names::outer::inner::Cell;")
     compare("using Names; fn f(int[Names::outer::inner::WIDTH] x) {}")
     compare("using Names; fn f(int[Names::outer::inner::Missing] x) {}", "C3102")

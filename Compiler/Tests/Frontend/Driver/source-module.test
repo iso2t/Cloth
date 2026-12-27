@@ -26,3 +26,12 @@
 # RUN: echo "namespace meter { pub fn<int> value() = 42; }" > "%t.dir/generated.co"
 # RUN: echo "using meter::Raw: value; pub fn<int> main() = meter::value();" > "%t.dir/app/main.co"
 # RUN: %cloth --kind executable --src "%t.dir/app/main.co" --source-module "Raw=%t.dir/generated.co"
+
+# A qualified call follows the same mappings, including a private mapping
+# owned by the external module that contains the nested call.
+# RUN: echo "namespace meter { pub fn<int> answer(int n ?: 0) = meter::Mapped#value() + n; pub fn<int> answer(bool value) = 0; }" > "%t.dir/api/api.co"
+# RUN: echo "pub fn<int> main() = meter::Meter#answer();" > "%t.dir/app/main.co"
+# RUN: %cloth --kind library --module-name Meter --src "%t.dir/api/api.co" --source-module "Mapped=%t.dir/generated.co" --emit-object "%t.lib.o"
+# RUN: %cloth --kind executable --src "%t.dir/app/main.co" --extern "Meter=%t.dir/api/api.co" --source-module "Meter.Mapped=%t.dir/generated.co" --emit-object "%t.app.o"
+# RUN: %cc "%t.app.o" "%t.lib.o" -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"

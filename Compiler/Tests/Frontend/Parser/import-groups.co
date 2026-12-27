@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+using std::{
+    console: println,
+    math: { PI, root = sqrt },
+    fs = paths,
+    collections: List
+};
+pub using app::api::{ lib.Types: *, calc = lib.Math: sum = add };
+using namespace fs: { FilePath = Path, pathOf };
+
+// CHECK: ImportGroup: std [5:1-10:3]
+// CHECK-NEXT: ImportDeclaration: std::console [6:5-6:21]
+// CHECK-NEXT: ImportSelection: println
+// CHECK-NEXT: ImportDeclaration: std::math
+// CHECK-NEXT: ImportSelection: PI
+// CHECK-NEXT: ImportSelection: sqrt [7:17-7:28]
+// CHECK-NEXT: ImportAlias: root [7:17-7:21]
+// CHECK-NEXT: ImportDeclaration: std::paths
+// CHECK-NEXT: ImportAlias: fs
+// CHECK-NEXT: ImportDeclaration: std::collections
+// CHECK-NEXT: ImportSelection: List
+// CHECK-NEXT: ImportGroup: app::api
+// CHECK-NEXT: Modifier: pub
+// CHECK-NEXT: ImportDeclaration: app::api::lib.Types
+// CHECK-NEXT: ImportSelection: *
+// CHECK-NEXT: ImportDeclaration: app::api::lib.Math
+// CHECK-NEXT: ImportAlias: calc
+// CHECK-NEXT: ImportSelection: add
+// CHECK-NEXT: ImportAlias: sum
+// CHECK-NEXT: NamespaceOpening: fs
+// CHECK-NEXT: ImportSelection: Path
+// CHECK-NEXT: ImportAlias: FilePath
+// CHECK-NEXT: ImportSelection: pathOf
+
+// DEFINE: %{reject} = %expect_exit 1 %cloth -P --src "%t.co" 2> "%t.err"
+// RUN: echo 'using std::{};' > "%t.co"
+// RUN: %{reject}
+// RUN: %filecheck "%s" --check-prefix=FILE --input-file "%t.err"
+// RUN: echo 'using std::{console: println, };' > "%t.co"
+// RUN: %{reject}
+// RUN: %filecheck "%s" --check-prefix=FILE --input-file "%t.err"
+// FILE: [C2000] Error: Expected a module name in the import group, found '}'
+
+// RUN: echo 'using std::{math: { PI, }, console};' > "%t.co"
+// RUN: %{reject}
+// RUN: %filecheck "%s" --check-prefix=NAME --input-file "%t.err"
+// RUN: echo 'using namespace fs: { FilePath = Path, };' > "%t.co"
+// RUN: %{reject}
+// RUN: %filecheck "%s" --check-prefix=NAME --input-file "%t.err"
+// NAME: [C2000] Error: Expected an imported declaration name after ',', found '}'
+
+// RUN: echo 'using std::math: all = *;' > "%t.co"
+// RUN: %{reject}
+// RUN: %filecheck "%s" --check-prefix=ALIAS --input-file "%t.err"
+// ALIAS: [C2000] Error: Expected an imported declaration name after '=', found '*'
+
+// RUN: echo 'pub using std::{math: PI, paths};' > "%t.co"
+// RUN: %{reject}
+// RUN: %filecheck "%s" --check-prefix=PUBLIC --input-file "%t.err"
+// PUBLIC: [C2000] Error: Expected ':', found '}'
+
+// RUN: echo 'using api: { A = Item, B = Item };' > "%t.co"
+// RUN: %{reject}
+// RUN: %filecheck "%s" --check-prefix=DUP --input-file "%t.err"
+// DUP: [C2010] Error: Import selection 'Item' is repeated
+// DUP: .co:1:28
+// DUP: First selection here

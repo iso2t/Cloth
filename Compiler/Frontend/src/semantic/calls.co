@@ -18,9 +18,9 @@ using semantic.operators: localHint;
 using semantic.primitives.primitive_methods: PrimitiveMethods, PrimitiveSignature;
 using semantic.state_tables: initialArgument;
 using semantic.states: checkDispatch;
-using semantic.symbol_table: Symbol, SymbolKind, callable;
+using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
 using semantic.storage_borrows: callResult, missingOwner, origin, recordOrigins, storage, requireReference;
-using semantic.types: ResolvedType, baseName, genericBound, genericName, genericParameter, lookup, numericWidthBound, plain, resolveType, sameType, typeNamed, valueType;
+using semantic.types: ResolvedType, argumentName, baseName, genericBound, genericName, genericParameter, lookup, numericWidthBound, plain, resolveType, sameType, typeNamed, valueType;
 using token.type_spellings: ARRAY_SUFFIX, EQUALITY_BOUND, UNSIGNED_INT, UNSIGNED_INT_BOUND;
 
 typedef<struct> BorrowArgument { pub Origin[] addresses, pub Origin[] values; }
@@ -135,7 +135,7 @@ pub fn<string[]> argumentsOf(string type) {
     return args;
 }
 
-pub fn<ResolvedType> substitute(ResolvedType pattern, DeclarationInfo info, ResolvedType[] types) {
+pub fn<ResolvedType> substitute(SymbolTable table, ResolvedType pattern, DeclarationInfo info, ResolvedType[] types) {
     return pattern |types::size == 0|;
     string base := baseName(pattern.name);
     for (def i <- 0..info.generics::size) {
@@ -161,7 +161,8 @@ pub fn<ResolvedType> substitute(ResolvedType pattern, DeclarationInfo info, Reso
     string name = pattern.name.substring(0, open + 1);
     for (def i <- 0..nested::size) {
         name += Operator.OComma.spelling |i != 0|;
-        name += substitute(plain(nested[i]), info, types).name;
+        def arg := substitute(table, plain(nested[i]), info, types);
+        name += argumentName(table, arg, arg.name);
     }
     return {name + pattern.name.substring(end, pattern.name::size), pattern.symbol};
 }
@@ -231,7 +232,7 @@ fn<ResolvedType[]> initialTypes(Body b, usize target, DeclarationInfo info, Reso
             continue |u.node(item).kind != NodeKind.TypeParameter|;
             if (index >= explicit::size) {
                 NodeId? fallback := u.first(item, NodeKind.DefaultType);
-                if (fallback != null) types.append(substitute(resolveType(b.table, target, fallback), info, types));
+                if (fallback != null) types.append(substitute(b.table, resolveType(b.table, target, fallback), info, types));
             }
             index++;
         }
@@ -259,7 +260,7 @@ pub fn<ResolvedType> specializeMember(CheckedProgram program, usize context, Res
     def view := if (receiver.symbol != &(owner, 0)) program.nominalView(receiver, owner) else receiver;
     for (string arg <- argumentsOf(view.name))
         types.append(typeNamed(table, context, arg));
-    return substitute(pattern, info, types);
+    return substitute(table, pattern, info, types);
 }
 
 // Only standard console overloads format each variadic argument as
@@ -408,7 +409,7 @@ fn<Match> matchPlacement(Body b, NodeId site, usize id, usize scope, Declaration
         def parameterType := if (collected) param.type else param.boundType();
         ResolvedType pattern := memberType(b, parameterType, receiver, owner);
         types = infer(b, pattern, actual, info, types) |!args[i].emptyArray|;
-        ResolvedType expected = substitute(pattern, info, types);
+        ResolvedType expected = substitute(b.table, pattern, info, types);
         if ((args[i].emptyArray || actual.name == Keyword.KNull) && info.generics::size != 0) {
             // Neither null nor [] binds a bare type parameter. Use a default
             // if present, otherwise let completeTypes report missing evidence.
@@ -420,10 +421,10 @@ fn<Match> matchPlacement(Body b, NodeId site, usize id, usize scope, Declaration
                 continue |parameter == null|;
                 NodeId? fallback := b.table.unit(target).first(parameter, NodeKind.DefaultType);
                 if (fallback == null) missing = true;
-                else types[j] = substitute(resolveType(b.table, target, fallback), info, types);
+                else types[j] = substitute(b.table, resolveType(b.table, target, fallback), info, types);
             }
             continue |missing|;
-            expected = substitute(pattern, info, types);
+            expected = substitute(b.table, pattern, info, types);
         }
         if (args[i].emptyArray && expected.payload().array())
             actual = expected.payload().element().withOuterArray(0);
@@ -489,7 +490,7 @@ fn<bool> sameParameters(Body b, ResolvedType receiver, usize inferredClass, usiz
     for (def i <- 0..a.mapping::size) {
         def left := memberType(b, x.parameters[a.mapping[i]].type, receiver, b.table.get(first).owner);
         def right := memberType(b, y.parameters[other.mapping[i]].type, receiver, b.table.get(second).owner);
-        return false |substitute(left, x, a.arguments) != substitute(right, y, other.arguments)|;
+        return false |substitute(b.table, left, x, a.arguments) != substitute(b.table, right, y, other.arguments)|;
     }
     return true;
 }
@@ -498,7 +499,7 @@ fn<bool> satisfies(Body b, usize target, ResolvedType t, string bound, ResolvedT
     if (bound == EQUALITY_BOUND) return equalityBound(b.program, b.context, t);
     if (genericName(b.table, b.context, t.name))
         return !numericWidthBound(bound) || b.program.parameterBound(b.context, t.name) == bound;
-    def required := substitute(typeNamed(b.table, target, bound), b.program.signature(target), types);
+    def required := substitute(b.table, typeNamed(b.table, target, bound), b.program.signature(target), types);
     return matchesTypeBound(b.program, t, required);
 }
 
@@ -521,7 +522,7 @@ fn<ResolvedType[]> completeTypes(Body b, NodeId id, usize target, usize callee, 
                              b.node(id).span, "", u.nameSpan(parameter));
                 return types;
             }
-            types[i] = substitute(resolveType(b.table, target, fallback), b.program.signature(target), types);
+            types[i] = substitute(b.table, resolveType(b.table, target, fallback), b.program.signature(target), types);
         }
         for (def k <- 0..item.childCount) {
             Node bound := u.childNode(parameter, k);
@@ -655,7 +656,7 @@ fn<usize> constructorFor(Body b, usize contract, ResolvedType receiver, Resolved
     ResolvedType[] required = [];
     for (def parameter <- b.program.signature(contract).parameters) {
         def pattern := parameter.boundType();
-        required.append(if (checking) substitute(pattern, b.program.signature(b.table.get(contract).owner), arguments)
+        required.append(if (checking) substitute(b.table, pattern, b.program.signature(b.table.get(contract).owner), arguments)
                         else b.program.specializeType(b.body, pattern));
     }
     if (receiver.symbol != 0 && b.table.syntax(receiver.symbol).kind == NodeKind.ClassDeclaration) {
@@ -757,7 +758,7 @@ fn<ResolvedType?> nestedHint(Body b, NodeId site, usize offset, NodeId child, fi
             inferred = false |types[j].name == "" || (bound != "" && !satisfies(b, inner, types[j], bound, types))|;
         }
         continue |!inferred|;
-        def actual := substitute(info.results[0], info, types);
+        def actual := substitute(b.table, info.results[0], info, types);
         Argument candidate := {child, "", actual, "", "", false};
         int score := matchPlacement(b, site, target, target, outer, [candidate], [], receiver, null, [],
                                     false, positions, false).score;
@@ -966,7 +967,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         }
         if (choices::size == 1 && slot < first.parameters::size) {
             def p := first.parameters[slot];
-            def resolved := memberType(b, substitute(p.type, first, initial), receiver, b.table.get(choices[0]).owner);
+            def resolved := memberType(b, substitute(b.table, p.type, first, initial), receiver, b.table.get(choices[0]).owner);
             expected = resolved;
             if (p.variadic) {
                 bool direct = label != "" || slot + 1 < first.parameters::size || indirect;
@@ -1234,7 +1235,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     ResolvedType[] results = [];
     for (ResolvedType result <- info.results) {
         ResolvedType t := if (body != best) result
-            else memberType(b, substitute(result, info, types), receiver, selected.owner);
+            else memberType(b, substitute(b.table, result, info, types), receiver, selected.owner);
         results.append(valueType(t));
     }
     bool falls := info.intrinsic != &("system.exit", "system.exit_message");

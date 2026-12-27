@@ -7,7 +7,7 @@ using ast.source_unit: Node, NodeKind;
 using parser.cursor: GuardPart, Mark, Parser, found;
 using parser.subs.literal_parser: parseCharacter, parseString, stringAhead;
 using parser.subs.statement_parser: parseBlock, parseIf, parseStatement;
-using parser.subs.type_parser: callArgumentsAhead, namedCheck, namedReceiver, parseArguments, parseType, primitive;
+using parser.subs.type_parser: callArgumentsAhead, filePrefix, namedCheck, namedReceiver, parseArguments, parseType, primitive;
 using std::strings;
 using token.numeric_literals: floatingLiteralText, integerLiteralValue;
 using token.token: Keyword, Operator, Token, TokenType, isComparison, isEquality, isRangeOperator, updateOperation;
@@ -186,7 +186,8 @@ fn<bool> checkOperand(Parser p, Mark target, bool asType, bool stopRange) {
 fn<bool> possibleBound(Parser p) {
     Node t := p.last();
     if (t.pastToken == t.firstToken + 1) return p.unit.token(t.firstToken).type == TokenType.Identifier;
-    return t.value.indexOf(Operator.OBracketOpen.spelling) != null && t.value.indexOf(ARRAY_SUFFIX) == null
+    return (t.value.contains(Operator.OPound.spelling) || t.value.contains(Operator.OBracketOpen.spelling))
+        && t.value.indexOf(ARRAY_SUFFIX) == null
         && t.value.indexOf(Operator.OQuestion.spelling) == null && t.value.indexOf(Operator.OLess.spelling) == null;
 }
 
@@ -198,7 +199,7 @@ fn typeCheck(Parser p, Mark start, bool stopRange) {
         || p.at(Operator.OPlus) || p.at(Operator.OMinus) || p.at(Operator.OTilde)
         || p.at(Operator.OMul) || p.at(Operator.OMulMul)
         || (p.isToken(TokenType.Identifier) && (p.at(Operator.OParenOpen, 1)
-        || p.at(Operator.ODot, 1) || p.at(Operator.OSafeDot, 1)
+            || p.at(Operator.ODot, 1) || p.at(Operator.OSafeDot, 1) || p.at(Operator.OPound, 1)
             || p.at(Operator.OColonColon, 1) || p.at(Operator.OBracketOpen, 1) || callArgumentsAhead(p)));
     bool asType := !value || namedCheck(p) || (p.at(Keyword.KSelf) && p.at(Operator.OQuestion, 1));
     bool typed := checkOperand(p, target, asType, stopRange);
@@ -347,10 +348,12 @@ fn postfix(Parser p, Mark start) {
 }
 
 fn member(Parser p, Mark start, string op) {
+    bool qualified := op == "" && filePrefix(p);
     bool generic := callArgumentsAhead(p);
     string description := if (op == Operator.OColonColon) "a provider, state method, or imported declaration name"
                           else "a member name";
-    string name := p.identifier(description);
+    string name = p.identifier(description);
+    name = p.spelling(start) |qualified|;
     if (generic) parseArguments(p);
     bool call := p.at(Operator.OParenOpen);
     if (call) parseCallArguments(p);
