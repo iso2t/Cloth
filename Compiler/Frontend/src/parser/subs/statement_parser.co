@@ -75,8 +75,7 @@ fn trailingGuard(Parser p, Mark start, NodeKind kind) {
 fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
     // A comma can separate results or destinations. Parse each expression
     // once, then let the following operator distinguish the two lists.
-    bool discard = false;
-    bool places = true;
+    bool discard, places = false, true;
     do {
         if (p.at(Operator.OUnderscore)) {
             discard = true;
@@ -84,7 +83,7 @@ fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
         } else {
             parseExpression(p, 0, true);
             return false |p.failed|;
-            places = false |!writable(p)|;
+            places &&= writable(p);
         }
         // A comma after a value arm belongs to its surrounding list.
     } while (!valueArm && p.take(Operator.OComma));

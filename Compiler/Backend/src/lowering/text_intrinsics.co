@@ -76,14 +76,12 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
             m.ret(m.runtime("text_write_scalar", m.scalar(Scalar.Size), [target, m.parameter(1), m.parameter(2)]));
         };
         when "string.writer.part" = {
-            def target := m.spill(text, m.parameter(0));
-            def part := m.spill(text, m.parameter(2));
+            def target, part := m.spill(text, m.parameter(0)), m.spill(text, m.parameter(2));
             m.ret(m.runtime("text_write_part", m.scalar(Scalar.Size), [target, m.parameter(1), part]));
         };
         when "string.writer.finish" = m.ret(output(f, "text_finish", text, [m.spill(text, m.parameter(0))]));
         when "string.split" = {
-            def source := m.spill(text, m.parameter(0));
-            def separator := m.spill(text, m.parameter(1));
+            def source, separator := m.spill(text, m.parameter(0)), m.spill(text, m.parameter(1));
             m.ret(output(f, "text_split_v2", m.descriptor(), [source, separator]));
         };
         when "string.split_char" =
@@ -99,8 +97,7 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
         when "format.scalar" = {
             def type := f.owner.program.signature(f.context).parameters[2].type;
             def spec := m.spill(text, m.parameter(0));
-            def index := m.parameter(1);
-            def value := m.parameter(2);
+            def index, value := m.parameter(1), m.parameter(2);
             def name := m.spill(text, m.textLiteral(type.spelling()));
             type.name... {
                 when Keyword.KCharacter.spelling = m.ret(output(f, "format_char_field", text, [spec, index, name, value]));
@@ -133,14 +130,12 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
         when "string.matches_affix" = {
             def suffix := m.compare(Operator.ONotEqual, m.parameter(2), m.constant(byte, 0), false);
             def end := m.select(suffix, m.constant(number, 2), m.constant(number, 1));
-            def source := m.spill(text, m.parameter(0));
-            def affix := m.spill(text, m.parameter(1));
+            def source, affix := m.spill(text, m.parameter(0)), m.spill(text, m.parameter(1));
             m.ret(m.runtime("text_matches_v2", byte, [source, affix, end]));
         };
         when "string.find" = {
             def size := m.scalar(Scalar.Size);
-            def source := m.spill(text, m.parameter(0));
-            def needle := m.spill(text, m.parameter(1));
+            def source, needle := m.spill(text, m.parameter(0)), m.spill(text, m.parameter(1));
             def index := m.runtime("text_find_v2", size, [source, needle, m.parameter(2)]);
             def found := m.integerCast(m.compare(Operator.ONotEqual, index, m.constant(size, -1), false), byte, false);
             m.ret(packNullable(f, m.structure([byte, size]), index, found));

@@ -18,8 +18,7 @@ pub fn referenceText(FunctionLowering f, ValueRef dest, bool retain, bool option
     }
     def owner := m.load(m.field(text, slot, 2));
     if (!retain) m.storeBuffer(text, slot, m.initial(text));
-    def owned := m.block("text.owned");
-    def done := m.block("text.done");
+    def owned, done := m.block("text.owned"), m.block("text.done");
     m.branch(owner, owned, done);
     m.position(owned);
     m.referenceText(owner, retain);
@@ -31,17 +30,13 @@ pub fn referenceText(FunctionLowering f, ValueRef dest, bool retain, bool option
 // one byte outside the continuation range 0x80..0xBF, including NUL.
 pub fn<ValueRef> scalarCount(FunctionLowering f, ValueRef value) {
     def m := f.module;
-    def data := m.extract(value, 0);
-    def length := m.extract(value, 1);
+    def data, length := m.extract(value, 0), m.extract(value, 1);
     def size := m.scalar(Scalar.Size);
     def byte := m.integer(8);
-    def test := m.block("string.size.test");
-    def body := m.block("string.size.byte");
-    def end := m.block("string.size.end");
+    def test, body, end := m.block("string.size.test"), m.block("string.size.byte"), m.block("string.size.end");
     def entry := m.jump(test);
     m.position(test);
-    def index := m.merge(size);
-    def count := m.merge(size);
+    def index, count := m.merge(size), m.merge(size);
     m.branch(m.compare(Operator.OLess, index, length, false), body, end);
     m.position(body);
     def current := m.load(m.cell(byte, data, index, true));
@@ -89,8 +84,7 @@ fn<ValueRef> textAddress(FunctionLowering f, ValueRef value, bool optional) {
 
 pub fn<ValueRef> equalText(FunctionLowering f, ValueRef left, ValueRef right, bool optional ?: false) {
     def m := f.module;
-    def a := textAddress(f, left, optional);
-    def b := textAddress(f, right, optional);
+    def a, b := textAddress(f, left, optional), textAddress(f, right, optional);
     def byte := m.integer(8);
     def result := m.runtime("text_matches_v2", byte, [a, b, m.constant(m.integer(), 3)]);
     return m.compare(Operator.ONotEqual, result, m.constant(byte, 0), false);

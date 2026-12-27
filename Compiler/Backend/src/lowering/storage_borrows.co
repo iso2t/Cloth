@@ -178,8 +178,7 @@ fn<ValueRef, RecordIndex?> reserveRecord(FunctionLowering f, NodeId id, TypeRef 
     usize count := pointers::size + 1;
     def layout := m.array(type, count);
     def records := m.allocate(layout);
-    def scan := m.block("borrow.scan");
-    def found := m.block("borrow.free");
+    def scan, found := m.block("borrow.scan"), m.block("borrow.free");
     def entry := m.jump(scan);
     m.position(scan);
     def index := m.merge(m.scalar(Scalar.Size));

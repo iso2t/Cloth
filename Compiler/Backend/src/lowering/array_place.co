@@ -113,8 +113,7 @@ pub fn<Destination> destination(FunctionLowering f, NodeId target, bool read, bo
         return {place, place, [], null};
     }
     bool member := id.index != target.index;
-    NodeId array := f.unit.child(id, 0);
-    NodeId index := f.unit.child(id, 1);
+    NodeId array, index := f.unit.child(id, 0), f.unit.child(id, 1);
     NodeId root = array;
     while (f.unit.node(root).kind == NodeKind.IndexExpression) root = f.unit.child(root, 0);
     bool rows := f.typeOf(root).dynamicArray() && f.typeOf(root).element().hasArrayShape();

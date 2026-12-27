@@ -21,8 +21,7 @@ using token.token: Keyword, Operator, isRangeOperator;
 // Only an explicit operator can invoke a user-defined comparison.
 pub fn<ExpressionInfo> checkPattern(Body b, NodeId id) {
     def test := b.child(id, 0);
-    def read := b.child(test, 0);
-    def operand := b.child(test, 1);
+    def read, operand := b.child(test, 0), b.child(test, 1);
     def rhs := b.node(b.unit.ungroup(operand));
     def subject := b.program.expression(b.body, b.comparisonSubject).first();
     bool absent := rhs.kind == NodeKind.NullLiteral;
@@ -89,13 +88,11 @@ fn<Space> interval(string low, string high) {
 }
 
 fn<Space> either(Space x, Space y) {
-    x.absent = x.absent || y.absent;
-    x.open = x.open || y.open;
+    x.absent, x.open ||= y.absent, y.open;
     // Keep intervals sorted and disjoint. Otherwise intersecting nested
     // groups of overlapping alternatives multiplies identical spans.
     Interval[] merged = [];
-    usize i = 0;
-    usize j = 0;
+    usize i, j = 0;
     while (i < x.spans::size || j < y.spans::size) {
         bool first := j == y.spans::size || (i < x.spans::size
             && compareIntegers(x.spans[i].low, y.spans[j].low) <= 0);
@@ -167,8 +164,7 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
         def point := interval(low, low);
         return point |op == Operator.OEqual|;
         if (op == Operator.ONotEqual) return remaining(present, point);
-        string first := present.spans[0].low;
-        string last := present.spans[present.spans::size - 1].high;
+        string first, last := present.spans[0].low, present.spans[present.spans::size - 1].high;
         return op... {
             when Operator.OLessEqual.spelling = interval(first, low);
             when Operator.OGreaterEqual.spelling = interval(low, last);

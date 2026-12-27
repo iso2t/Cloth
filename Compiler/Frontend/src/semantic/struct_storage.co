@@ -44,8 +44,7 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table)
         if (aSuffix != bSuffix) return if (nameBefore(aSuffix, bSuffix)) -1 else 1;
         for (def i <- 0..a.arguments::size) {
             return 1 |i == b.arguments::size|;
-            def left := a.arguments[i];
-            def right := b.arguments[i];
+            def left, right := a.arguments[i], b.arguments[i];
             if (left.type != right.type) {
                 return -1 |left.type == 0|;
                 return 1 |right.type == 0|;
@@ -61,8 +60,7 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table)
     // arguments use indices so a nested Pair<T,T> need not copy T twice.
     mt<usize> intern(usize symbol, usize parameter, Argument[] arguments, usize field ?: 0) {
         Layout layout = {symbol, parameter, arguments, 0, symbol, 0, parameter != 0, []};
-        usize low = 0;
-        usize high = order::size;
+        usize low, high = 0, order::size;
         while (low < high) {
             usize mid := (low + high) / 2;
             int result := compare(layout, get(order[mid]));

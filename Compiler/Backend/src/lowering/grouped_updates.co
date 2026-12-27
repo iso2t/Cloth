@@ -101,8 +101,7 @@ fn<ValueRef> replacement(FunctionLowering f, UpdateTarget target, Capture item, 
     if (target.method != 0) {
         def signature := program.signature(target.method);
         bool reverse := program.table.rightReceiver(program.symbolFor(target.method));
-        def owner := if (reverse) target.operand else type;
-        def peer := if (reverse) type else target.operand;
+        def owner, peer := if (reverse) { target.operand, type; } else { type, target.operand; };
         def object := receiver(f, site, owner, if (reverse) item.right else item.old);
         def parameter := signature.parameters[0].type;
         def arg := f.convertValue(site, if (reverse) item.old else item.right, peer, parameter);

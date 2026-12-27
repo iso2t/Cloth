@@ -446,8 +446,7 @@ fn<bool> suffixGuard(Parser p, string op) {
     if (op == Operator.OOr) return p.at(Operator.OSemicolon, 1);
     return false |op != Operator.OPipe|;
     return true |guardEnd(p, 1)|;
-    usize depth = 0;
-    usize i = 1;
+    usize depth, i = 0, 1;
     while (!p.isToken(TokenType.EndOfFile, i)) {
         Token t := p.peek(i);
         if (opensGroup(t)) depth++;
@@ -485,8 +484,7 @@ fn<bool> stateGuardAhead(Parser p, string op) {
 fn<bool> loopBodyAhead(Parser p) {
     return true |p.isToken(TokenType.Keyword, 1)|;
     Mark saved := p.mark();
-    bool trial := p.tentative;
-    bool returned := p.bindingReturn;
+    bool trial, returned := p.tentative, p.bindingReturn;
     usize head := p.guardHead;
     p.tentative = true;
     p.guardHead = usize::max;
@@ -495,8 +493,7 @@ fn<bool> loopBodyAhead(Parser p) {
     bool body := !p.failed;
     p.rewind(saved);
     p.guardHead = head;
-    p.bindingReturn = returned;
-    p.tentative = trial;
+    p.tentative, p.bindingReturn = trial, returned;
     return body;
 }
 
@@ -587,8 +584,7 @@ fn<bool> armBlock(Parser p) {
     return true |p.at(Operator.OBraceClose, 1) || p.at(Keyword.KFor, 1) || p.at(Keyword.KWhile, 1)|;
     bool conditional = p.at(Keyword.KIf, 1);
     bool fields = false;
-    usize depth = 0;
-    usize i = 1;
+    usize depth, i = 0, 1;
     while (!p.isToken(TokenType.EndOfFile, i)) {
         Token t := p.peek(i);
         if (opensGroup(t)) depth++;
@@ -597,8 +593,7 @@ fn<bool> armBlock(Parser p) {
             depth--;
         } else if (depth == 0) {
             return true |t.op == Operator.OSemicolon|;
-            fields = true |t.op == Operator.OComma|;
-            conditional = true |t.op == Operator.OEllipsis|;
+            fields, conditional ||= t.op == Operator.OComma, t.op == Operator.OEllipsis;
         }
         i++;
     }

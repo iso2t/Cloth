@@ -66,8 +66,7 @@ fn copyBuffer(FunctionLowering f, NodeId site, ResolvedType type, ValueRef cells
     def buffer := f.owner.slotType(f.context, site, type);
     return |m.isZero(m.objectLayout(buffer, false))|;
     usize count := type.length() ?: 0;
-    def body := m.block("array.copy.cell");
-    def end := m.block("array.copy.done");
+    def body, end := m.block("array.copy.cell"), m.block("array.copy.done");
     def entry := m.jump(body);
     m.position(body);
     def index := m.merge(m.integer(f.owner.program.sizeBits));

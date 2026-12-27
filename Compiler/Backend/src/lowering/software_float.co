@@ -36,8 +36,7 @@ pub fn<ValueRef> floatSign(FunctionLowering f, ResolvedType type, ValueRef value
 pub fn<ValueRef> softwareBinary(FunctionLowering f, ResolvedType type, string op, ValueRef left, ValueRef right) {
     def m := f.module;
     def storage := m.integer(type.width(0));
-    def a := m.spill(storage, left);
-    def b := m.spill(storage, right);
+    def a, b := m.spill(storage, left), m.spill(storage, right);
     def width := widthOf(f, type);
     if (isEquality(op) || isOrdering(op)) {
         def order := m.runtime("float_compare", m.integer(), [a, b, width]);

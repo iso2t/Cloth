@@ -39,8 +39,7 @@ pub typedef<struct> ResolvedType {
     }
 
     pub mt<usize> argumentDepth() {
-        usize depth = 0;
-        usize maximum = 0;
+        usize depth, maximum = 0;
         for (def i <- 0..name::size) {
             char ch := name.charAt(i);
             if (ch == Operator.OLess) {
@@ -394,8 +393,7 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
     if (base == Keyword.KVoid && name.contains(Operator.OQuestion.spelling))
         table.fail(DiagnosticCode.InvalidNullableType, "void has no value and cannot be nullable", n.span);
     if (primitive(base)) {
-        usize? open := name.indexOf(Operator.OLess.spelling);
-        usize? close := name.indexOf(Operator.OGreater.spelling);
+        usize? open, close := name.indexOf(Operator.OLess.spelling), name.indexOf(Operator.OGreater.spelling);
         if (open != null && close != null) {
             if (base != &(Keyword.KInteger, Keyword.KFloat))
                 table.fail(DiagnosticCode.UnsupportedWidth, "Width requires an integer or floating-point type", n.span);
@@ -483,8 +481,7 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
 pub fn checkTypeArguments(SymbolTable table, usize target, usize count, string name, Node use) {
     Symbol s := table.get(target);
     SourceUnit source := table.unit(target);
-    usize required = 0;
-    usize total = 0;
+    usize required, total = 0;
     for (def i <- 0..source.node(s.declaration).childCount) {
         NodeId item := source.child(s.declaration, i);
         continue |source.node(item).kind != NodeKind.TypeParameter|;
@@ -508,8 +505,7 @@ pub fn<bool> compatible(ResolvedType expected, ResolvedType actual) {
     if (expected.readOnlyPointer() && actual.pointer()) return sameType(expected.pointed(), actual.pointed());
     return true |expected.name == Keyword.KBoolean, actual.integer()|;
     if (expected.array() && actual.array()) {
-        ResolvedType a := expected.element();
-        ResolvedType b := actual.element();
+        ResolvedType a, b := expected.element(), actual.element();
         string extent := expected.extent();
         string size := actual.extent();
         return false |extent != "", size != "", extent != size|;

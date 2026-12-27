@@ -128,8 +128,7 @@ pub fn equalityBody(FunctionLowering f, ResolvedType type) {
         return |!f.active()|;
         def different := m.unary(Operator.ONot, same);
         f.cleanup(mark);
-        def yes := m.block("if.then");
-        def no := m.block("if.else");
+        def yes, no := m.block("if.then"), m.block("if.else");
         m.branch(different, yes, no);
         m.position(yes);
         f.cleanup(0, false, false);

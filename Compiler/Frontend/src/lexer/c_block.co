@@ -26,8 +26,7 @@ fn<char, usize> next(SourceFile source, usize at) {
 
 pub fn<usize?> cBlockEnd(SourceFile source, usize opening) {
     Mode mode = Mode.Code;
-    usize depth = 1;
-    usize at = opening + 1;
+    usize depth, at = 1, opening + 1;
     while (at < source.size()) {
         char ch, usize following = next(source, at);
         char look, usize after = next(source, following);

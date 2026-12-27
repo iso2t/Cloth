@@ -190,8 +190,7 @@ fn checkRedeclaration(CheckedProgram program, ResolvedType type, final usize[] c
     for (def i <- 1..contracts::size) {
         def other := methodSignature(program, type, contracts[i]);
         for (def j <- 0..contract.parameters::size) {
-            def a := contract.parameters[j];
-            def b := other.parameters[j];
+            def a, b := contract.parameters[j], other.parameters[j];
             if (a.optional || b.optional || !table.identifiers.same(a.name, b.name))
                 conflict(table, DiagnosticCode.IncompatibleInterfaceRequirement,
                          #"Redeclare '{method.name}' to select its argument labels and defaults",
@@ -208,8 +207,7 @@ fn checkRedeclaration(CheckedProgram program, ResolvedType type, final usize[] c
 fn<bool> sameGuarantees(CheckedProgram program, usize first, usize other) {
     return true |first == other|;
     def table := program.table;
-    def left := program.signature(first).generics;
-    def right := program.signature(other).generics;
+    def left, right := program.signature(first).generics, program.signature(other).generics;
     for (def i <- 0..left::size) {
         usize a, NodeId? x = genericParameter(table, first, left[i]);
         usize b, NodeId? y = genericParameter(table, other, right[i]);
@@ -226,8 +224,7 @@ fn<bool> sameGuarantees(CheckedProgram program, usize first, usize other) {
                 two.generics = right;
                 continue |!sameSignature(one, two)|;
                 for (def k <- 0..one.parameters::size) {
-                    def p := one.parameters[k];
-                    def q := two.parameters[k];
+                    def p, q := one.parameters[k], two.parameters[k];
                     return false |p.optional || q.optional || !table.identifiers.same(p.name, q.name)|;
                 }
                 remaining.removeAt(j);
@@ -249,8 +246,7 @@ fn checkContract(CheckedProgram program, ResolvedType type, final usize[] group)
                  type.symbol, group[0], group[i]);
         return;
     }
-    def contracts := mostDerived(program, group, false);
-    def defaults := mostDerived(program, group, true);
+    def contracts, defaults := mostDerived(program, group, false), mostDerived(program, group, true);
     for (def i <- 1..contracts::size) program.linkGuard(contracts[0], contracts[i], false);
     if (table.syntax(type.symbol).kind == NodeKind.InterfaceDeclaration) {
         if (table.get(contracts[0]).owner == type.symbol)

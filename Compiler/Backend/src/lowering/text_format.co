@@ -70,8 +70,7 @@ typedef<struct> PatternWriter {
         def type := f.owner.program.signature(renderer).parameters[2].type;
         def done := m.block("format.next");
         if (type.numeric() || type.name == Keyword.KCharacter) {
-            def render := m.block("format.string");
-            def scalar := m.block("format.scalar");
+            def render, scalar := m.block("format.string"), m.block("format.scalar");
             // An intrinsic provider can emit a bare %s directly. Text
             // precision and alignment apply after the ordinary conversion.
             ValueRef useProvider = isText;
@@ -137,9 +136,7 @@ fn<ValueRef> formatArray(FunctionLowering f, NodeId site, ResolvedType type, Val
     PatternWriter? writer = null;
     if (pattern == null) appendText(f, buffer, m.textLiteral("["));
     else writer = PatternWriter::start(f, buffer, pattern, length);
-    def test := m.block("format.index");
-    def body := m.block("format.element");
-    def done := m.block("format.end");
+    def test, body, done := m.block("format.index"), m.block("format.element"), m.block("format.end");
     def start := m.jump(test);
     m.position(test);
     def index := m.merge(m.scalar(Scalar.Size));
@@ -176,8 +173,7 @@ fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, Val
     if (type.name == Keyword.KNull) return m.textLiteral(absentText);
     if (type.nullable()) {
         def absent := m.current();
-        def present := m.block("format.present");
-        def done := m.block("format.done");
+        def present, done := m.block("format.present"), m.block("format.done");
         m.branch(m.extract(value, 0), present, done);
         m.position(present);
         def formatted := formatValue(f, site, type.payload(), m.extract(value, 1));

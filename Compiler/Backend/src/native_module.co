@@ -199,8 +199,7 @@ pub fn<string> exportName(ProgramLowering owner, usize id) {
 fn<bool> before(string left, string right) {
     for (def i <- 0..left::size) {
         return false |i == right::size|;
-        int a := left.charAt(i).toInt();
-        int b := right.charAt(i).toInt();
+        int a, b := left.charAt(i).toInt(), right.charAt(i).toInt();
         if (a != b) return a < b;
     }
     return left::size < right::size;

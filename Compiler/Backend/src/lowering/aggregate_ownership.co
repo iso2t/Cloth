@@ -46,8 +46,7 @@ fn walk(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address, St
     def m := f.module;
     def storage := f.owner.storageType(f.context, site, type, place);
     if (type.nullable()) {
-        def present := m.block("members.present");
-        def end := m.block("members.end");
+        def present, end := m.block("members.present"), m.block("members.end");
         def byte := m.integer(8);
         m.branch(m.compare(Operator.ONotEqual, m.loadBuffer(byte, address), m.constant(byte, 0), false), present, end);
         m.position(present);
@@ -74,9 +73,7 @@ fn walk(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address, St
             data = m.extract(value, 0);
             count = m.extract(value, 1);
         }
-        def test := m.block("members.test");
-        def body := m.block("members.cell");
-        def end := m.block("members.end");
+        def test, body, end := m.block("members.test"), m.block("members.cell"), m.block("members.end");
         def start := m.jump(test);
         m.position(test);
         def index := m.merge(m.scalar(Scalar.Size));

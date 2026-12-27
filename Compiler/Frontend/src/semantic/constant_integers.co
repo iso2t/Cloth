@@ -61,8 +61,7 @@ pub fn<int> compareIntegers(string x, string y) {
     if (x.startsWith("-") != y.startsWith("-")) return if (x.startsWith("-")) -1 else 1;
     int order := if (x.startsWith("-")) -1 else 1;
     if (x::size != y::size) return if (x::size < y::size) -order else order;
-    char[] a := x.toChars();
-    char[] b := y.toChars();
+    char[] a, b := x.toChars(), y.toChars();
     for (def i <- 0..a::size) |a[i] != b[i]| return if (a[i].toInt() < b[i].toInt()) -order else order;
     return 0;
 }
@@ -134,8 +133,7 @@ fn<unsigned int<64>[]> shift(final unsigned int<64>[] a, usize count, bool right
 
 pub fn<string> arithmetic(string op, string x, string y, usize width, bool sign) |width != 0| {
     if (op == |(Operator.ODiv, Operator.OMod)) {
-        def a := pattern(x.removePrefix("-"), width);
-        def b := pattern(y.removePrefix("-"), width);
+        def a, b := pattern(x.removePrefix("-"), width), pattern(y.removePrefix("-"), width);
         def result := divide(a, b, op == Operator.OMod);
         bool negative := x.startsWith("-") != (op == Operator.ODiv && y.startsWith("-"));
         return number(if (negative) negate(result) else result, width, sign);

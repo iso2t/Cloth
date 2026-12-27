@@ -19,3 +19,6 @@ Makefile text eol=lf
 .editorconfig text eol=lf
 
 *.png binary
+
+*.co linguist-language=C++
+*.co linguist-vendored

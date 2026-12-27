@@ -82,10 +82,7 @@ namespace std {
                 words[15] = (bitLength >> 32) -> unsigned int<32>;
             }
 
-            def a = hash[0];
-            def b = hash[1];
-            def c = hash[2];
-            def d = hash[3];
+            def a, b, c, d = hash[0], hash[1], hash[2], hash[3];
             for (usize step <- 0..64) {
                 unsigned int<32> f, usize wordIndex := step... {
                     when < 16 = (b & c) | (~b & d), step;
@@ -93,17 +90,11 @@ namespace std {
                     when < 48 = b ^ c ^ d, (3 * step + 5) % 16;
                     when _ = c ^ (b | ~d), (7 * step) % 16;
                 };
-                def sum := a + f + constants[step] + words[wordIndex];
-                def shift := shifts[step / 16][step % 4];
-                a = d;
-                d = c;
-                c = b;
+                def sum, shift := a + f + constants[step] + words[wordIndex], shifts[step / 16][step % 4];
+                a, d, c = d, c, b;
                 b += (sum << shift) | (sum >> (32 - shift));
             }
-            hash[0] += a;
-            hash[1] += b;
-            hash[2] += c;
-            hash[3] += d;
+            hash[0], hash[1], hash[2], hash[3] += a, b, c, d;
         }
 
         unsigned int<8>[16] digest = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];

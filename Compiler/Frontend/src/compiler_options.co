@@ -117,8 +117,7 @@ fn<SourceModule?> parseModule(Option option, string value, final COptions option
         return null;
     }
     string label := if (option == Option.Name) value else value.substring(0, split);
-    string owner = "";
-    string name = label;
+    string owner, name = "", label;
     usize? dot := label.indexOf(".");
     if (option == Option.SourceModule && dot != null) {
         owner = identifiers.key(label.substring(0, dot));

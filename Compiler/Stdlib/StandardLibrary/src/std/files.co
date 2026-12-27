@@ -36,7 +36,7 @@ namespace std {
 
         mt<string?, FileError?> readText(usize maxBytes) = intrinsic "io.file.read_text";
         pub mt<string> readString(usize maxBytes) {
-            string? text, FileError? error = readText(maxBytes);
+            def text, error := readText(maxBytes);
             if (error != null) std::exit(1, "Could not read file");
             if (text == null) std::exit(1, "Could not decode file as UTF-8");
             return text;

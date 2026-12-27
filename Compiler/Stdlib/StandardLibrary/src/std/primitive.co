@@ -65,8 +65,7 @@ namespace std {
         pub mt<self> replace(string search, string replacement) {
             if (self == search) return replacement;
             if (search == replacement || indexOf(search) == null) return self;
-            usize count = self::size;
-            usize width = search::size;
+            usize count, width = self::size, search::size;
             char first = if (width == 0) '\0' else search.charAt(0);
             string suffix = if (width > 1) search.substring(1, width) else "";
             TextWriter output = TextWriter::measure();
@@ -127,10 +126,9 @@ namespace std {
         pub mt<self> toLowerCase() = mapCase(false);
 
         mt<self> trimEdges(bool start, bool end) {
-            usize count = self::size;
-            usize first = 0;
+            usize count := self::size;
+            usize first, last = 0, count;
             while (start && first < count && charAt(first).isWhitespace()) first++;
-            usize last = count;
             if (end) {
                 last = first;
                 for (def i <- first..count) {

@@ -203,8 +203,7 @@ pub fn<usize> stateImplementation(CheckedProgram program, usize definition, usiz
     def requirement := table.get(contract);
     for (def candidate <- table.find(definition, requirement.name)) |table.get(candidate).kind == SymbolKind.Method| {
         return candidate |candidate == contract|;
-        def info := program.signature(candidate);
-        def expected := program.signature(contract);
+        def info, expected := program.signature(candidate), program.signature(contract);
         return candidate |sameSignature(info, expected), matchingResults(info, expected)|;
     }
     return 0;

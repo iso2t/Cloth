@@ -82,7 +82,7 @@ namespace std {
             if (min > max || (!inclusive && min == max)) return null;
             T last := if (inclusive) max else max - (1 -> T);
             if (min == last) return min;
-            usize skip, usize words := wordLayout(T::type::width - (last - min).leadingZeros());
+            usize skip, words := wordLayout(T::type::width - (last - min).leadingZeros());
             T value = min;
             do {
                 T offset = (word() >> skip) -> T;
@@ -101,7 +101,7 @@ namespace std {
             T last := if (inclusive) max else max - 1;
             if (min == last) return min;
             T limit := last - min;
-            usize skip, usize words := wordLayout(T::type::width - limit.leadingZeros());
+            usize skip, words := wordLayout(T::type::width - limit.leadingZeros());
             T offset = 0;
             do {
                 offset = (word() >> skip) -> T;

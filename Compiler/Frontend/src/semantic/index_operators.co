@@ -78,8 +78,7 @@ pub fn<ResolvedType?> setterHint(Body b, ResolvedType receiver, ResolvedType? ke
 // the same captured index, so both operations must share the validator.
 pub fn<ExpressionInfo> indexed(Body b, NodeId id, ResolvedType receiver, string op, NodeId? rhs,
                                 ResolvedType? replacement) {
-    bool read := op != Operator.OAssign;
-    bool write := op != "";
+    bool read, write := op != Operator.OAssign, op != "";
     string name := if (read) Operator.OIndexRead.spelling else Operator.OIndexWrite.spelling;
     ResolvedType? hint = null;
     for (def candidate <- b.members(receiver.symbol, name)) {
@@ -92,8 +91,7 @@ pub fn<ExpressionInfo> indexed(Body b, NodeId id, ResolvedType receiver, string 
     }
     def key := scalar(b, b.child(id, 1), hint);
     return empty(false) |b.stopped || b.failed()|;
-    usize getter = 0;
-    usize setter = 0;
+    usize getter, setter = 0;
     ResolvedType? element = replacement;
     if (read) {
         getter = findIndex(b, id, receiver, Operator.OIndexRead.spelling, key);

@@ -1067,8 +1067,8 @@ directly to exercise the LLVM bindings in isolation.
 Install the first seed
 ----------------------
 
-To build Cloth 0.1.5, start with the `cloth-0.1.4 seed
-<https://github.com/iso2t/Cloth/releases/tag/cloth-0.1.4>`_ or newer.
+This checkout requires the `cloth-0.1.5 seed
+<https://github.com/iso2t/Cloth/releases/tag/cloth-0.1.5>`_ or newer.
 On a fresh checkout, ``make`` installs the seed from the `latest full release
 <https://github.com/iso2t/Cloth/releases>`_. Run ``make seed`` to
 install or update just the seed. Subsequent builds reuse it offline.
@@ -1122,10 +1122,12 @@ and C runtime to Shuttle. Its intermediate executable goes under
 links against the selected LLVM installation and embeds the target triple.
 
 Shuttle builds the compiler directly from the checkout. Both the installed
-seed and a starter passed with ``--compiler`` must support the current sources.
+seed and a starter passed with ``--compiler`` must support `grouped bindings
+and updates <../Documentation/language/statements/Bindings.rst#grouped-updates>`_
+in the compiler and standard library.
 The `bootstrap script <Bootstrap/seed.py>`_ checks the starter's
 ``--version`` before invoking Shuttle. If you have a development compiler
-that reported 0.1.4 before the release, run ``make seed`` followed by
+that reported 0.1.5 before the release, run ``make seed`` followed by
 ``make bootstrap`` to rebuild from the released compiler.
 
 Compiler builds record runtime diagnostic paths relative to the checkout

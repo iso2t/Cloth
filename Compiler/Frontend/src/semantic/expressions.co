@@ -96,8 +96,7 @@ pub fn<ExpressionInfo> subscript(Body b, NodeId id, string op, NodeId? rhs ?: nu
 // A callback needs one concrete signature. Keep the declaration as its
 // identity even when the caller reached it through an imported scope.
 pub fn<ExpressionInfo> functionValue(Body b, NodeId id, final usize[] group, ResolvedType? owner ?: null) {
-    usize target = 0;
-    usize count = 0;
+    usize target, count = 0;
     for (def item <- group) |b.table.get(item).kind == SymbolKind.Function| {
         target = item |count == 0|;
         count++;
@@ -364,8 +363,7 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
 }
 
 fn<ExpressionInfo> quantified(Body b, NodeId id) {
-    def source := b.child(id, 0);
-    def tests := b.child(id, 1);
+    def source, tests := b.child(id, 0), b.child(id, 1);
     def type := scalar(b, source, subjectHint(b, source, tests));
     return empty(false) |b.failed() || b.stopped|;
     usize before := b.narrowed::size;

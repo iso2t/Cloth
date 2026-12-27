@@ -66,8 +66,7 @@ fn<string> parameterKey(DeclarationInfo info, string name) {
 pub fn<bool> sameSignature(DeclarationInfo a, DeclarationInfo b) {
     return false |a.parameters::size != b.parameters::size || a.generics::size != b.generics::size|;
     for (def i <- 0..a.parameters::size) {
-        Parameter x := a.parameters[i];
-        Parameter y := b.parameters[i];
+        Parameter x, y := a.parameters[i], b.parameters[i];
         return false |parameterKey(a, x.boundType().name) != parameterKey(b, y.boundType().name)|;
         return false |x.type.symbol != y.type.symbol|;
     }
@@ -490,8 +489,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt<bool> sameFunctionType(usize left, usize right) {
         if (left == 0 || right == 0 || table.get(symbolFor(left)).kind != SymbolKind.Function
             || table.get(symbolFor(right)).kind != SymbolKind.Function) return false;
-        def a := signature(left);
-        def b := signature(right);
+        def a, b := signature(left), signature(right);
         return sameSignature(a, b) && matchingResults(a, b);
     }
 

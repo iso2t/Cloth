@@ -19,8 +19,7 @@ pub fn<ValueRef> logical(FunctionLowering f, NodeId id, bool both) {
 fn<ValueRef> shortCircuit(FunctionLowering f, ValueRef left, NodeId rhsSite, bool both) {
     def m := f.module;
     def prior := m.current();
-    def rhs := m.block("logical.rhs");
-    def end := m.block("logical.end");
+    def rhs, end := m.block("logical.rhs"), m.block("logical.end");
     if (both) m.branch(left, rhs, end);
     else m.branch(left, end, rhs);
     m.position(rhs);
@@ -133,8 +132,7 @@ fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType
     while (i + 1 < count) {
         def condition := testValue(f, f.unit.child(id, i));
         break |!f.active()|;
-        def yes := m.block("if.then");
-        def no := m.block("if.else");
+        def yes, no := m.block("if.then"), m.block("if.else");
         m.branch(condition, yes, no);
         m.position(yes);
         arm(f, id, f.unit.child(id, i + 1), required, exit);

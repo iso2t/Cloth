@@ -94,8 +94,7 @@ pub fn<ValueRef> checkedIndex(FunctionLowering f, NodeId site, ValueRef index, V
     bool sign := !type.unsignedInteger();
     usize needed := if (sign) limitBits + 1 else limitBits;
     def check := m.integer(if (width > needed) width else needed);
-    def value := m.integerCast(index, check, sign);
-    def bound := m.integerCast(length, check, false);
+    def value, bound := m.integerCast(index, check, sign), m.integerCast(length, check, false);
     m.checkArray(m.compare(Operator.OGreaterEqual, value, bound, false));
     return m.integerCast(value, m.integer(bits), false);
 }
@@ -122,8 +121,7 @@ pub fn<bool> captureIndex(FunctionLowering f, NodeId index) {
 
 // A fixed array element may itself contain another addressable field.
 pub fn<ValueRef?> indexSlot(FunctionLowering f, NodeId id, bool immutableOnly, bool write ?: false, bool immediate ?: false) {
-    NodeId base := f.unit.child(id, 0);
-    NodeId index := f.unit.child(id, 1);
+    NodeId base, index := f.unit.child(id, 0), f.unit.child(id, 1);
     def type := f.typeOf(base);
     return null |type.dynamicArray() || !type.array()|;
     bool capture := !write && captureIndex(f, index);
@@ -137,8 +135,7 @@ pub fn<ValueRef?> indexSlot(FunctionLowering f, NodeId id, bool immutableOnly, b
 
 pub fn<ValueRef> readIndex(FunctionLowering f, NodeId id, NodeId? field ?: null) {
     def m := f.module;
-    NodeId base := f.unit.child(id, 0);
-    NodeId index := f.unit.child(id, 1);
+    NodeId base, index := f.unit.child(id, 0), f.unit.child(id, 1);
     def type := f.typeOf(base);
     if (!type.array()) {
         return expression(f, base) |type.name == |(Keyword.KVoid, "never")|;

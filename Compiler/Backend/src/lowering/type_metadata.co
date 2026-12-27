@@ -75,7 +75,7 @@ pub fn<ValueRef> query(FunctionLowering f, NodeId id, NodeId base, string name) 
     return {0, 0} |!f.active()|;
     // Pair each field with the flag that makes it available. Zero means
     // the query is valid for every type.
-    usize index, usize guard, string requirement = name... {
+    usize index, guard, string requirement = name... {
         when "element" = 1, 5, "an array";
         when "rank" = 2, 0, "";
         when "extent" = 3, 6, "a fixed extent";
@@ -94,8 +94,7 @@ pub fn<ValueRef> query(FunctionLowering f, NodeId id, NodeId base, string name) 
         def flag := if (known == null) m.loadBuffer(m.integer(8), m.field(record, address, guard))
                     else property(f, known.payload(), guard);
         if (known == null) {
-            def invalid := m.block("invalid");
-            def valid := m.block("valid");
+            def invalid, valid := m.block("invalid"), m.block("valid");
             m.branch(m.compare(Operator.OEqual, flag, m.constant(m.integer(8), 0), false), invalid, valid);
             m.position(invalid);
             m.runtime("error", m.scalar(Scalar.Void), [m.errorLabel("type metadata requires " + requirement)]);

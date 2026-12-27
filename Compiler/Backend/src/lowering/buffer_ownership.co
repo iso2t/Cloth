@@ -20,8 +20,7 @@ fn visitFixedCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef 
     def cellPlace := if (place == StoragePlace.Value) place else StoragePlace.Slot;
     def cells := f.owner.storageType(f.context, site, type, cellPlace);
     def start := m.current();
-    def body := m.block("cells");
-    def done := m.block("done");
+    def body, done := m.block("cells"), m.block("done");
     ValueRef data = dest;
     if (place == StoragePlace.Embedded) {
         // Cleanup can reach a zeroed field before its backing was installed.
@@ -78,8 +77,7 @@ fn visit(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, Valu
         } else if (source.handle == 0) dropCells(f, site, type.element(), dest, "release");
         else {
             def value := m.loadBuffer(storage, source);
-            def data := m.extract(value, 0);
-            def length := m.extract(value, 1);
+            def data, length := m.extract(value, 0), m.extract(value, 1);
             // Detach the borrowed descriptor before assigning its cells.
             m.storeBuffer(storage, dest, m.initial(storage));
             assignCells(f, site, type.element(), dest, data, length);
@@ -137,8 +135,7 @@ pub fn<FunctionRef> emitBufferHelper(FunctionLowering f, NodeId site, ResolvedTy
 pub fn<ValueRef> cloneBuffers(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value) {
     def m := f.module;
     def storage := f.owner.valueType(f.context, site, type);
-    def target := m.allocate(storage);
-    def source := m.allocate(storage);
+    def target, source := m.allocate(storage), m.allocate(storage);
     m.store(value, source);
     m.invoke(f.owner.bufferHelper(f, site, type, true), [target, source]);
     return m.load(target);

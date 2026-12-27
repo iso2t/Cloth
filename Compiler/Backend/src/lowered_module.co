@@ -311,8 +311,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         checkedValue(if (valid() && type.belongsTo(h.context) && base.belongsTo(h.context) && index.belongsTo(h.context))
                      buildElementAddress(h.builder, type.handle, base.handle, index.handle, buffer) else 0, "Invalid array address");
     pub mt<ValueRef> objectBacking(ValueRef handle, TypeRef storage, BlockRef entry) {
-        def bytes := objectLayout(storage, false);
-        def alignment := objectLayout(storage, true);
+        def bytes, alignment := objectLayout(storage, false), objectLayout(storage, true);
         return checkedValue(if (valid() && handle.belongsTo(h.context) && (entry.handle == 0 || entry.belongsTo(h.context)))
             buildObjectBacking(h.builder, handle.handle, bytes.handle, alignment.handle, entry.handle) else 0,
             "Invalid class field backing");

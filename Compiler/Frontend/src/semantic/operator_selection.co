@@ -74,8 +74,7 @@ pub fn<usize> binaryTarget(Body b, NodeId site, string op, ResolvedType left, Re
     Match[] matches = [];
     for (def i <- 0..2) {
         bool reverse := i == 1;
-        def receiver := if (reverse) right else left;
-        def peer := if (reverse) left else right;
+        def receiver, peer := if (reverse) { right, left; } else { left, right; };
         continue |!hasReceiver(receiver)|;
         for (def candidate <- b.members(receiver.symbol, op)) {
             def symbol := b.table.get(candidate);

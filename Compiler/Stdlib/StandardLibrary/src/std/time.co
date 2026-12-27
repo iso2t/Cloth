@@ -89,12 +89,9 @@ namespace std {
     pub fn<DateTime> fromUnix (int<64> current, int<64> offset) {
         int<64> ts = current + offset;
 
-        int<64> days = std::floorDiv(ts, 86_400);
-        int rem = (std::floorMod(ts, 86_400)) -> int;
+        int<64> days, int rem = std::floorDiv(ts, 86_400), (std::floorMod(ts, 86_400)) -> int;
 
-        int hour = rem / 3_600;
-        int minute = (rem % 3_600) / 60;
-        int second = rem % 60;
+        int hour, minute, second = rem / 3_600, (rem % 3_600) / 60, rem % 60;
 
         int weekday = (std::floorMod(days + 4, 7)) -> int; // Jan 1 1970 was a Thursday (4)
 

@@ -31,8 +31,8 @@ fn<ResolvedType> operandHint(Body b, ResolvedType type, string op) {
     def binary := updateOperation(op);
     return plain("") |isShift(binary)|;
     return type |!hasReceiver(type)|;
-    ResolvedType? hint = peerHint(b, type, op);
-    hint = peerHint(b, type, binary) |hint == null|;
+    def hint = peerHint(b, type, op);
+    hint ?:= peerHint(b, type, binary);
     return hint ?: plain("");
 }
 

@@ -36,8 +36,7 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
     if (selected != null) {
         ValueRef result = {0, 0};
         if (isEquality(op) || op == Operator.OIdentity) {
-            def a := f.typeOf(f.unit.child(id, 0));
-            def b := f.typeOf(f.unit.child(id, 1));
+            def a, b := f.typeOf(f.unit.child(id, 0)), f.typeOf(f.unit.child(id, 1));
             bool reverse := rightReceiver(f, selected.target);
             if ((if (reverse) b else a).nullable() || ((if (reverse) a else b).nullable()
                 && !f.owner.program.signature(selected.body).parameters[0].type.nullable()))
@@ -56,8 +55,7 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
         return result;
     }
     if (isLogical(op)) return logical(f, id, op == Operator.OAnd);
-    NodeId a := f.unit.child(id, 0);
-    NodeId b := f.unit.child(id, 1);
+    NodeId a, b := f.unit.child(id, 0), f.unit.child(id, 1);
     if (isRangeOperator(op)) {
         if (f.owner.program.isRange(f.typeOf(id))) return rangeValue(f, id);
         // A terminating endpoint leaves no range value to construct.
@@ -68,8 +66,7 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
     }
     if (isEquality(op) || op == Operator.OIdentity) {
         def program := f.owner.program;
-        def x := f.typeOf(a).payload();
-        def y := f.typeOf(b).payload();
+        def x, y := f.typeOf(a).payload(), f.typeOf(b).payload();
         if ((program.isObject(x) && program.isObject(y)) || (program.isNumber(x) && y.numeric())
             || (program.isNumber(y) && x.numeric())) return objectComparison(f, a, b, op);
     }

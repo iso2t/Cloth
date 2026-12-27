@@ -11,8 +11,7 @@ using value_types: TypeRef, ValueRef;
 pub fn<ValueRef> typeTest(FunctionLowering f, NodeId id) {
     def m := f.module;
     NodeId operand := f.unit.child(id, 0);
-    def source := f.typeOf(operand);
-    def target := f.typeOf(f.unit.child(id, 1));
+    def source, target := f.typeOf(operand), f.typeOf(f.unit.child(id, 1));
     def value := expression(f, operand);
     return {0, 0} |!f.active()|;
     def byte := m.integer(8);
@@ -58,8 +57,7 @@ pub fn<ValueRef> convertNullable(FunctionLowering f, NodeId id, ValueRef value, 
     if (from.array() && dest.array()) {
         // Only a present array has an extent to check or cells to borrow.
         def entry := m.current();
-        def present := m.block("array.present");
-        def end := m.block("array.converted");
+        def present, end := m.block("array.present"), m.block("array.converted");
         m.branch(tag, present, end);
         m.position(present);
         def array := f.convertValue(id, m.extract(value, 1), from, dest);
@@ -81,8 +79,7 @@ pub fn<ValueRef> convertNullable(FunctionLowering f, NodeId id, ValueRef value, 
 // Only evaluate the fallback on the missing edge. A fallback that
 // returns or jumps contributes no value to the merge.
 pub fn<ValueRef> fallback(FunctionLowering f, NodeId id) {
-    NodeId a := f.unit.child(id, 0);
-    NodeId b := f.unit.child(id, 1);
+    NodeId a, b := f.unit.child(id, 0), f.unit.child(id, 1);
     def left := f.typeOf(a);
     def result := f.typeOf(id);
     return f.lowerAs(b, result) |left.name == Keyword.KNull|;
@@ -92,8 +89,7 @@ pub fn<ValueRef> fallback(FunctionLowering f, NodeId id) {
     def m := f.module;
     def present := if (result.nullable()) value else m.extract(value, 1);
     def entry := m.current();
-    def missing := m.block("nullable.fallback");
-    def end := m.block("nullable.end");
+    def missing, end := m.block("nullable.fallback"), m.block("nullable.end");
     m.branch(m.extract(value, 0), end, missing);
     m.position(missing);
     def other := f.lowerAs(b, result);

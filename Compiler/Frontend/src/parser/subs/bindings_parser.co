@@ -15,8 +15,7 @@ fn<bool> bindingName(Parser p, usize i) =
 
 pub fn<bool> startsBinding(Parser p) {
     return true |p.at(Keyword.KDef)|;
-    usize start = 0;
-    usize past = typedTargetEnd(p);
+    usize start, past = 0, typedTargetEnd(p);
     return false |past == 0|;
     while (true) {
         // A * b, A & b and A < B > c can also be expressions.
@@ -47,14 +46,11 @@ pub fn bindingType(Parser p) {
 fn braceInitializer(Parser p, bool inferred, bool namedType) {
     if (inferred || namedType) {
         Mark start := p.mark();
-        bool savedTrial := p.tentative;
-        bool savedReturn := p.bindingReturn;
-        p.tentative = true;
-        p.bindingReturn = false;
+        bool savedTrial, savedReturn := p.tentative, p.bindingReturn;
+        p.tentative, p.bindingReturn = true, false;
         parseStructLiteral(p);
         bool literal := !p.failed && (p.last().childCount > 1 || (namedType && !p.bindingReturn));
-        p.tentative = savedTrial;
-        p.bindingReturn = savedReturn;
+        p.tentative, p.bindingReturn = savedTrial, savedReturn;
         if (literal) {
             continueExpression(p, start);
             finishResults(p, start);

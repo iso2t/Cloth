@@ -121,8 +121,7 @@ pub fn<ValueRef> equalNumbers(FunctionLowering f, ValueRef x, ValueRef y, bool l
                               bool directLeft ?: false, bool directRight ?: false) {
     def m := f.module;
     def byte := m.integer(8);
-    def left := handleOf(f, x, leftNullable);
-    def right := handleOf(f, y, rightNullable);
+    def left, right := handleOf(f, x, leftNullable), handleOf(f, y, rightNullable);
     def result := m.runtime("number_equal", byte, [left, right, m.constant(byte, if (directLeft) 1 else 0),
                                                  m.constant(byte, if (directRight) 1 else 0)]);
     return m.compare(Operator.ONotEqual, result, m.constant(byte, 0), false);

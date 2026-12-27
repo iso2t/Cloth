@@ -247,7 +247,7 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
             return false;
         }
         source = next;
-        privateAccess = false |privateAccess, table.get(source).file != edge.file|;
+        privateAccess &&= table.get(source).file == edge.file;
         if (header != null && !opening && !publish && alias == null)
             destination = table.namespaceAt(destination, header, part.lexeme, part.span);
         return false |table.failed|;

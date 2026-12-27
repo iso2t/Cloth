@@ -158,7 +158,7 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
                 Node bound := u.node(part);
                 if (bound.kind == NodeKind.ConstructorBound
                     || (bound.kind == NodeKind.TypeBound && bound.value != EQUALITY_BOUND)) bounds++;
-                width = part |bound.kind == NodeKind.TypeBound, numericWidthBound(bound.value), width == null|;
+                width ?:= part |bound.kind == NodeKind.TypeBound, numericWidthBound(bound.value)|;
                 if (bound.kind == NodeKind.ConstructorBound) table.addConstructorBound(id, part);
                 if (bound.kind == NodeKind.DefaultType || (bound.kind == NodeKind.TypeBound
                     && bound.value != EQUALITY_BOUND && !numericWidthBound(bound.value))) resolveType(table, id, part);

@@ -22,8 +22,7 @@ pub fn<ValueRef> constant(FunctionLowering f, NodeId id, ConstantValue value) {
 
 pub fn<ValueRef> constantRange(FunctionLowering f, NodeId id, ResolvedType endpoint, ConstantValue value) {
     def m := f.module;
-    def start := scalar(f, id, endpoint, value.lower);
-    def finish := scalar(f, id, endpoint, value.upper);
+    def start, finish := scalar(f, id, endpoint, value.lower), scalar(f, id, endpoint, value.upper);
     def flag := m.constant(m.integer(8), if (value.inclusive) 1 else 0);
     def bounds := m.insert(m.initial(m.range(f.owner.valueType(f.context, id, endpoint))), 0, start);
     return m.insert(m.insert(bounds, 1, finish), 2, flag);
