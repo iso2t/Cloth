@@ -1066,8 +1066,8 @@ directly to exercise the LLVM bindings in isolation.
 Install the first seed
 ----------------------
 
-This checkout requires `cloth-0.1.4
-<https://github.com/iso2t/Cloth/releases/tag/cloth-0.1.4>`_ or newer.
+This checkout requires `cloth-0.1.5
+<https://github.com/iso2t/Cloth/releases/tag/cloth-0.1.5>`_ or newer.
 On a fresh checkout, ``make`` installs the seed from the `latest full release
 <https://github.com/iso2t/Cloth/releases>`_. Run ``make seed`` to
 install or update just the seed. Subsequent builds reuse it offline.
