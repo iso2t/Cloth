@@ -5,6 +5,7 @@
 
 using Diagnostics: DiagnosticCode, report;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using semantic.import_views: ImportView, bindingSpan, explainSelection;
 using std::collections;
 using token.token: Keyword, Operator, Token, TokenSpan, TokenType;
 using util.unicode_identifier: Identifiers, asciiName;
@@ -84,6 +85,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
     // The driver owns the entry file. Imported syntax and source buffers
     // must stay alive through the last diagnostic and lowering pass.
     pub def<std::OwningList<Object>> imports = std::OwningList<Object>::new;
+    pub def<ImportView[]> importViews = [];
     def<Entry[]> entries = [];
     def<usize[]> heads = [];
     def<usize[]> tails = [];
@@ -297,6 +299,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
             retiredFree(where);
             return [];
         }
+        if (local && explainSelection(self, owner, name, where)) return [];
         if (local && syntax(owner).kind == NodeKind.NamespaceDeclaration) {
             def space := get(owner);
             fail(DiagnosticCode.UnknownName, #"Namespace '{space.name}' has no declaration named '{name}'", where);
@@ -319,10 +322,43 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
         return id;
     }
 
+    mt<string> aliasPath(SourceUnit source, NodeId id) {
+        def node := source.node(id);
+        return node.value |node.kind == NodeKind.ImportDeclaration, source.first(id, NodeKind.ImportAlias) != null|;
+        return "";
+    }
+
+    // An alias can select a whole namespace or a type with nested types.
+    // Give their generic arguments the same spelling across importing files.
+    pub mt recordAliasTypes(usize target, string path, string name) {
+        if (get(target).kind == SymbolKind.Namespace) {
+            // A nested namespace precedes the file in a qualified path.
+            usize? split := path.lastIndexOf(Operator.OColonColon.spelling);
+            usize start := if (split == null) 0 else split + 2;
+            path = path.substring(0, start) + name + Operator.OColonColon.spelling + path.substring(start, path::size);
+            name = "";
+        } else {
+            selections.append({target, path + Operator.OPound.spelling + name});
+            name += Operator.ODot.spelling;
+        }
+        usize index = head(target);
+        while (index != 0) {
+            def item := entry(index);
+            if (item.exported && get(item.target).kind == |(.Namespace, .Type))
+                recordAliasTypes(item.target, path, name + item.name);
+            index = item.next;
+        }
+    }
+
     pub mt bind(usize scope, string name, usize target, bool exported, bool local ?: true)
         |scope != 0, scope <= symbols::size, target != 0, target <= symbols::size| {
         if (name.contains(Operator.OPound.spelling) && get(target).kind == SymbolKind.Type)
             selections.append({target, name});
+        else if (get(scope).kind == SymbolKind.Namespace && get(target).kind == |(.Namespace, .Type)
+                 && name == get(target).name) {
+            string path := aliasPath(unit(scope), get(scope).declaration);
+            if (path != "") recordAliasTypes(target, path, name);
+        }
         entries.append({name, target, exported, local, asciiName(name), 0});
         usize tail := tails[scope - 1];
         if (tail == 0) heads[scope - 1] = entries::size;
@@ -379,8 +415,12 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
             def e := entry(index);
             if (e.local && identifiers.same(e.name, name)) {
                 def prior := get(e.target);
-                if (prior.kind != SymbolKind.Namespace) {
-                    fail(DiagnosticCode.ImportNameConflict, #"Conflicting import of '{name}'", span, "", prior.span);
+                // Ordinary namespace views can merge across files. An alias
+                // can only be extended by another selection of the same path.
+                if (prior.kind != SymbolKind.Namespace || !identifiers.same(
+                    aliasPath(unit(e.target), prior.declaration), aliasPath(unit(owner), id))) {
+                    fail(DiagnosticCode.ImportNameConflict, #"Conflicting import of '{name}'", span, "",
+                         bindingSpan(self, owner, name, e.target));
                     return 0;
                 }
                 return e.target |prior.file == fileIndex|;

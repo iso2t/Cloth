@@ -7,6 +7,14 @@ pub using outer::inner::
     lib.Types: Value, N;
 using namespace outer::inner;
 pub using ::own::api: *;
+using fs = std::paths;
+using grid =
+    outer::inner::lib.Types: Value, N;
+using api: {
+    Request,
+    Response
+};
+pub using fs = std::paths: { Path };
 
 // CHECK: ImportDeclaration: std::console
 // CHECK-NEXT: ImportDeclaration: program::math.math
@@ -19,6 +27,19 @@ pub using ::own::api: *;
 // CHECK-NEXT: ImportDeclaration: ::own::api
 // CHECK-NEXT: Modifier: pub
 // CHECK-NEXT: ImportSelection: *
+// CHECK-NEXT: ImportDeclaration: std::paths
+// CHECK-NEXT: ImportAlias: fs [10:7-10:9]
+// CHECK-NEXT: ImportDeclaration: outer::inner::lib.Types
+// CHECK-NEXT: ImportAlias: grid
+// CHECK-NEXT: ImportSelection: Value
+// CHECK-NEXT: ImportSelection: N
+// CHECK-NEXT: ImportDeclaration: api
+// CHECK-NEXT: ImportSelection: Request [14:5-14:12]
+// CHECK-NEXT: ImportSelection: Response [15:5-15:13]
+// CHECK-NEXT: ImportDeclaration: std::paths
+// CHECK-NEXT: Modifier: pub
+// CHECK-NEXT: ImportAlias: fs
+// CHECK-NEXT: ImportSelection: Path
 
 // The file selection is part of a name. A dot after it starts member access.
 fn<outer::inner::lib.Types#Value> f(int n) {
@@ -51,3 +72,37 @@ fn<outer::inner::lib.Types#Value> f(int n) {
 // ORDER: [C2000] Error: Write the namespace before the dotted module path
 // ORDER: .co:1:16
 // ORDER: using program::math.math: add;
+
+// RUN: echo 'using fs = ;' > "%t.co"
+// RUN: %expect_exit 1 %cloth -P --src "%t.co" 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=PATH --input-file "%t.err"
+// PATH: [C2000] Error: Expected an import path identifier, found ';'
+// PATH: .co:1:12
+
+// A comma always requires another name, including before a closing brace.
+// RUN: echo 'using api: { A, B, };' > "%t.co"
+// RUN: %expect_exit 1 %cloth -P --src "%t.co" 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=TRAILING --input-file "%t.err"
+// TRAILING: [C2000] Error: Expected an imported declaration name after ',', found '}'
+// TRAILING: .co:1:20
+
+// RUN: echo 'using api: {};' > "%t.co"
+// RUN: %expect_exit 1 %cloth -P --src "%t.co" 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=EMPTY --input-file "%t.err"
+// EMPTY: [C2000] Error: Expected an imported declaration name after '{', found '}'
+
+// RUN: echo 'using api: { * };' > "%t.co"
+// RUN: %expect_exit 1 %cloth -P --src "%t.co" 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=WILDCARD --input-file "%t.err"
+// WILDCARD: [C2000] Error: Expected an imported declaration name after '{', found '*'
+
+// RUN: echo 'using api: { A, B;' > "%t.co"
+// RUN: %expect_exit 1 %cloth -P --src "%t.co" 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=CLOSE --input-file "%t.err"
+// CLOSE: [C2000] Error: Expected '}', found ';'
+
+// RUN: echo 'using api: { A, A };' > "%t.co"
+// RUN: %expect_exit 1 %cloth -P --src "%t.co" 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=REPEATED --input-file "%t.err"
+// REPEATED: [C2010] Error: Import selection 'A' is repeated
+// REPEATED: First selection here

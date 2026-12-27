@@ -36,7 +36,7 @@
 # RUN: echo 'using app::Tools: seed; fn<int> f() = app::Tools#answer() + app::answer();' > "%t.dir/main.co"
 # RUN: %expect_exit 1 %cloth --src "%t.dir/main.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=HIDDEN --input-file "%t.err"
-# HIDDEN: [C3102] Error: Unknown imported name 'answer'
+# HIDDEN: [C3102] Error: The import of 'app::Tools' omits 'answer'
 # RUN: echo 'fn f() { std::console#println(); std::println(); }' > "%t.dir/main.co"
 # RUN: %expect_exit 1 %cloth --stdlib "%stdlib" --src "%t.dir/main.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=SHORT --input-file "%t.err"

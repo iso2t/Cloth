@@ -40,7 +40,7 @@ pub fn<bool> filePrefix(Parser p) {
     return false |!p.at(Operator.OPound, end)|;
     Mark start := p.mark();
     for (def i <- 0..end) p.advance();
-    p.unit.modulePaths.append({null, start.token, start.token + end, p.spelling(start)});
+    p.unit.modulePaths.append({null, start.token, start.token + end, p.spelling(start), null, false});
     p.advance();
     if (!p.isToken(TokenType.Identifier)) p.expected("a public declaration name after '#'");
     return true;

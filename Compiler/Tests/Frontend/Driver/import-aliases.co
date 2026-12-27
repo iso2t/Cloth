@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --stdlib "%stdlib" --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --stdout-line "routes/home" --empty-stderr 0 "%t.exe"
+
+using fs = std::paths;
+using io = std::console: println;
+using math = std::math: {
+    PI,
+    sqrt
+};
+using std::paths: Path;
+
+typedef<struct> Path {
+    pub string name;
+}
+
+fn<fs::Path> outputFile(Path route, fs::Path directory) =
+    directory.join(route.name);
+
+const float<64> TAU = math::PI * 2.0;
+
+pub fn<int> main() {
+    Path route = {"home"};
+    std::Path directory = fs::pathOf("routes");
+    std::paths#Path file = outputFile(route, directory);
+    if (math::sqrt(9.0) != 3.0 || TAU != std::math#TAU) return 1;
+    io::println(file.spelling);
+    return 0;
+}

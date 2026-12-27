@@ -8,9 +8,10 @@ using file.compiler_path: CompilerPaths;
 using file.module_directory: ModuleDirectories;
 using file.source_file: SourceFile, normalizeSeparators, readSource, sameFile, sourceExists;
 using parser.parser: parse;
+using semantic.import_views: bindingSpan, importMembers, openingPath;
 using semantic.symbol_table: Entry, SourceScope, Symbol, SymbolKind, SymbolTable;
 using std::memory;
-using token.token: Keyword, Operator, Token, TokenSpan;
+using token.token: Operator, Token, TokenSpan;
 
 pub fn<string> directoryOf(string path) {
     string normalized := normalizeSeparators(path);
@@ -114,7 +115,7 @@ fn<usize> locate(SymbolTable table, CompilerPaths paths, SourceScope file, Impor
     // Only the standard library includes the namespace in its filesystem path.
     string relative = module.replace(Operator.ODot.spelling, "/");
     relative = "std/" + relative |edge.component|;
-    usize start := if (edge.component) edge.path.first else edge.path.first + 2 * edge.depth;
+    usize start := if (edge.path.groupPrefix != null) edge.path.first else edge.path.first + 2 * edge.depth;
     string[] parts := relative.split("/");
     // A bare entry filename and ./file.co have the same source root.
     // If it is also the library root, search it once as a library.
@@ -130,7 +131,9 @@ fn<usize> locate(SymbolTable table, CompilerPaths paths, SourceScope file, Impor
         for (def i <- 0..parts::size - 1) {
             string folder, bool conflict = directories.find(parent, parts[i], true);
             if (conflict) {
-                table.fail(DiagnosticCode.AmbiguousImportSource, ambiguous, file.unit.token(start + 2 * i).span);
+                usize part := if (edge.component && i == 0) edge.path.groupPrefix ?: edge.path.first
+                              else start + 2 * (if (edge.component) i - 1 else i);
+                table.fail(DiagnosticCode.AmbiguousImportSource, ambiguous, file.unit.token(part).span);
                 return 0;
             }
             if (folder == "") { missing = true; break; }
@@ -177,8 +180,10 @@ fn<bool> install(SymbolTable table, usize scope, string name, usize symbol, bool
     for (def prior <- table.find(scope, name, publish)) {
         return false |prior == symbol|;
         Symbol first := table.get(prior);
-        if (first.owner != table.get(symbol).owner || first.file != table.get(symbol).file) {
-            table.fail(DiagnosticCode.ImportNameConflict, #"Conflicting import of '{name}'", use, "", first.span);
+        def next := table.get(symbol);
+        if (first.owner != next.owner || first.file != next.file || !table.identifiers.same(first.name, next.name)) {
+            table.fail(DiagnosticCode.ImportNameConflict, #"Conflicting import of '{name}'", use, "",
+                       bindingSpan(table, scope, name, prior));
             return false;
         }
     }
@@ -188,16 +193,20 @@ fn<bool> install(SymbolTable table, usize scope, string name, usize symbol, bool
     return true;
 }
 
-fn<bool> selectName(SymbolTable table, usize source, usize destination, string name, TokenSpan span,
-                    bool publish, bool privateAccess, bool pending, usize forwards, string prefix ?: "") {
-    usize[] group = table.find(source, name, !privateAccess);
-    if (group::size == 0 && forwards != 0) {
-        for (def id <- table.find(forwards, name, true)) |table.get(id).owner != forwards|
-            group.append(id);
-    }
-    if (group::size == 0 && !pending) table.scopeMembers(source, name, span, privateAccess);
+fn<bool> selectName(SymbolTable table, usize source, usize destination, Token original, Token binding,
+                    bool publish, bool privateAccess, bool pending, usize forwards, string path ?: "") {
+    def group := importMembers(table, source, original.lexeme, privateAccess, forwards);
+    if (group::size == 0 && !pending) table.scopeMembers(source, original.lexeme, original.span, privateAccess);
     bool changed = false;
-    for (def id <- group) if (install(table, destination, prefix + name, id, publish, span)) changed = true;
+    for (def id <- group) {
+        continue |!install(table, destination, binding.lexeme, id, publish, binding.span)|;
+        changed = true;
+        if (original.lexeme != binding.lexeme && !binding.lexeme.contains(Operator.OPound.spelling)
+            && table.get(id).kind == |(.Type, .Namespace)) {
+            string origin := if (path == "") openingPath(table, source, id) else path;
+            if (origin != "") table.recordAliasTypes(id, origin, table.get(id).name);
+        }
+    }
     return changed;
 }
 
@@ -220,12 +229,14 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
     SourceUnit u := file.unit;
     NodeId? header := edge.path.header;
     bool opening := header != null && u.node(header).kind == NodeKind.NamespaceOpening;
+    NodeId? alias = null;
+    alias = u.first(header, NodeKind.ImportAlias) |header != null, !publish|;
     bool rooted := edge.path.value.startsWith(Operator.OColonColon.spelling);
-    bool privateAccess = (rooted && header != null && !u.modifier(header, Keyword.KPublic)) || opening;
+    bool privateAccess = (rooted && !edge.path.published) || opening;
     usize destination = file.globals;
     usize source = edge.target;
     for (def i <- 0..edge.depth) {
-        Token part := u.token(edge.path.first + 2 * i);
+        Token part := u.token((edge.path.groupPrefix ?: edge.path.first) + 2 * i);
         usize next = table.member(source, part.lexeme, SymbolKind.Namespace, !privateAccess);
         next = table.member(source, part.lexeme, SymbolKind.File) |opening, i == 0, next == 0|;
         if (next == 0 && !edge.component) {
@@ -237,7 +248,7 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
         }
         source = next;
         privateAccess = false |privateAccess, table.get(source).file != edge.file|;
-        if (header != null && !opening && !publish)
+        if (header != null && !opening && !publish && alias == null)
             destination = table.namespaceAt(destination, header, part.lexeme, part.span);
         return false |table.failed|;
     }
@@ -248,12 +259,22 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
         // Only the complete spelling can find this binding. Neither locals
         // nor a namespace view installed by "using" can redirect it.
         def name := u.token(edge.path.past + 1);
-        return selectName(table, source, destination, name.lexeme, name.span, false, false, false,
-                          forwards, edge.path.value + Operator.OPound.spelling);
+        Token binding = name;
+        binding.lexeme = edge.path.value + Operator.OPound.spelling + name.lexeme;
+        return selectName(table, source, destination, name, binding, false, false, false, forwards);
     }
     def n := u.node(header);
     NodeId? first := u.first(header, NodeKind.ImportSelection);
-    if (first == null && edge.depth == 0) {
+    // An alias replaces the entire local qualifier, even for a nested
+    // namespace. Only this import's selections enter the alias scope.
+    if (alias != null) {
+        def qualifier := u.node(alias);
+        destination = table.namespaceAt(file.globals, header, qualifier.value, qualifier.span);
+        return false |table.failed|;
+    }
+    if (!publish) table.importViews.append({destination, source, forwards, header,
+                                          edge.path.groupPrefix != null, edge.path.published});
+    if (alias == null && first == null && edge.depth == 0) {
         Token qualifier := u.token(n.pastToken - 2);
         return install(table, destination, qualifier.lexeme, source, false, qualifier.span);
     }
@@ -265,8 +286,11 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
     } else {
         for (def j <- 0..n.childCount) {
             Node item := u.childNode(header, j);
-            if (item.kind == NodeKind.ImportSelection && selectName(table, source, destination, item.value,
-                item.span, publish, privateAccess, pending, forwards)) changed = true;
+            continue |item.kind != NodeKind.ImportSelection|;
+            Token original := u.token(item.pastToken - 1);
+            Token binding := if (publish) original else u.token(item.firstToken);
+            if (selectName(table, source, destination, original, binding, publish, privateAccess, pending,
+                           forwards, if (opening) "" else edge.path.value)) changed = true;
         }
     }
     return changed;
@@ -372,9 +396,7 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
     while (changed && !table.failed) {
         changed = false;
         for (Import edge <- imports) {
-            NodeId? id := edge.path.header;
-            if (id != null && table.file(edge.file).unit.modifier(id, Keyword.KPublic) && connect(table, edge, true, true))
-                changed = true;
+            if (edge.path.published && connect(table, edge, true, true)) changed = true;
         }
     }
     for (def depth <- 0..=maxDepth) {

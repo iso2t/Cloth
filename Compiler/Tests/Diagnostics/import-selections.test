@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: mkdir -p "%t.dir"
+# DEFINE: %{check} = %cloth --stdlib "%stdlib" --src "%t.dir/main.co"
+# DEFINE: %{reject} = %expect_exit --empty-stdout 1 %{check} 2> "%t.err"
+
+# The primary location is the use. The earlier selection gets its own label.
+# RUN: echo 'using fs = std::paths: Path;' > "%t.dir/main.co"
+# RUN: echo '' >> "%t.dir/main.co"
+# RUN: echo 'fn<fs::Path> root() = fs::pathOf("routes");' >> "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=CALL --input-file "%t.err"
+# CALL: [C3102] Error: The import of 'std::paths' omits 'pathOf'
+# CALL: main.co:3:27
+# CALL: using fs = std::paths: Path;
+# CALL: only 'Path' selected here
+# CALL: fn<fs::Path> root() = fs::pathOf("routes");
+# CALL: 'pathOf' is unavailable through 'fs'
+# CALL: Help: Change the import to 'using fs = std::paths: Path, pathOf;'.
+# RUN: echo 'using fs = std::paths: Path, pathOf; fn<fs::Path> root() = fs::pathOf("routes");' > "%t.dir/main.co"
+# RUN: %{check}
+
+# Grouped fixes preserve the alias and add braces when a new comma would start a file.
+# RUN: echo 'using std::{math: { PI, sqrt }, fs = paths: pathOf}; fn<fs::Path> root() = fs::pathOf("x");' > "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=TYPE --input-file "%t.err"
+# TYPE: [C3102] Error: The import of 'std::paths' omits 'Path'
+# TYPE: Help: Change the entry to 'fs = paths: { pathOf, Path }'.
+# RUN: echo 'using std::{math: { PI, sqrt }, fs = paths: { pathOf, Path }}; const float<64> C = std::TAU;' > "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=CONST --input-file "%t.err"
+# CONST: [C3102] Error: The import of 'std::math' omits 'TAU'
+# CONST: Help: Change the entry to 'math: { PI, sqrt, TAU }'.
+# RUN: echo 'using std::{math: { PI, sqrt, TAU }, fs = paths: { pathOf, Path }}; const float<64> C = std::TAU; fn<fs::Path> root() = fs::pathOf("x");' > "%t.dir/main.co"
+# RUN: %{check}
+
+# Keep the existing rename, comments and public API intact.
+# RUN: echo 'using fs = std::paths: FilePath = Path; fn f(fs::Path directory) {}' > "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=RENAMED --input-file "%t.err"
+# RENAMED: [C3102] Error: 'Path' was imported as 'FilePath'
+# RENAMED: renamed here
+# RENAMED: Help: Use 'FilePath' in place of 'Path'.
+# RUN: echo 'using fs = std::paths: {' > "%t.dir/main.co"
+# RUN: echo '    Path // directories' >> "%t.dir/main.co"
+# RUN: echo '}; fn<fs::Path> f() = fs::pathOf("x");' >> "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=MULTI --input-file "%t.err"
+# MULTI: Help: Add 'pathOf' to the selection for 'std::paths'.
+# RUN: echo 'pub using fs = std::paths: Path; fn<fs::Path> f() = fs::pathOf("x");' > "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=PUBLIC --input-file "%t.err"
+# PUBLIC: Help: Add 'using fs = std::paths: pathOf;' to import 'pathOf' locally.
+
+# The component's public forwards count even if it has no std block.
+# RUN: mkdir -p "%t.dir/lib/std"
+# RUN: echo 'namespace std { pub const int A = 1; pub const int B = 2; const int C = 3; }' > "%t.dir/lib/std/core.co"
+# RUN: echo 'pub using std::core: A, B;' > "%t.dir/lib/std/api.co"
+# RUN: echo 'using std::api: A; const int Z = std::B;' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t.dir/lib" --src "%t.dir/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=FORWARD --input-file "%t.err"
+# FORWARD: [C3102] Error: The import of 'std::api' omits 'B'
+# FORWARD: Change the import to 'using std::api: A, B;'
+
+# Avoid speculative edits for private, unknown or ambiguous members.
+# RUN: echo 'namespace a { pub const int A = 1; pub const int B = 2; const int C = 3; }' > "%t.dir/One.co"
+# RUN: echo 'namespace a { pub const int D = 4; pub const int B = 5; }' > "%t.dir/Two.co"
+# RUN: echo 'using a::{One: A, Two: D}; const int n = a::B;' > "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=UNKNOWN --input-file "%t.err"
+# RUN: echo 'using a::One: A; const int n = a::C;' > "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=UNKNOWN --input-file "%t.err"
+# RUN: echo 'using a::One: A; const int n = a::X;' > "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=UNKNOWN --input-file "%t.err"
+# UNKNOWN: [C3102] Error: Unknown imported name
+# UNKNOWN-NOT: Help:
+
+# Canonically equivalent local names still point at their original UTF-8 tokens.
+# RUN: %python -c "from pathlib import Path; Path(r'%t.dir/main.co').write_bytes('using a::One: caf\u00e9 = A;\r\nusing a::One: cafe\u0301 = B;\r\n'.encode())"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=COLLIDE --input-file "%t.err"
+# COLLIDE: [C3104] Error: Conflicting import
+# COLLIDE: main.co:2:15
+# COLLIDE: declared here
+# COLLIDE: Conflicting import

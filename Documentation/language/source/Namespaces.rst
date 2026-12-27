@@ -123,6 +123,21 @@ public member of that namespace in the file.
    * - ``using program::math.math;`` or ``using program::math.math: *;``
      - Every public member of ``program`` in that file
 
+You can enclose a list of names in braces. The following import selects
+the same names as ``using program::math.math: add, twice;``.
+
+.. code-block:: text
+
+   using program::math.math: {
+       add,
+       twice
+   };
+
+Include at least one name and put commas only between names. A trailing
+comma is invalid, even on a multiline list. Keep the semicolon after
+the closing brace. The same rules apply to aliases and ``pub using``.
+Write the wildcard as ``: *`` without braces.
+
 The wildcard applies to one namespace in one file. If ``math/math.co``
 also declares ``namespace stats``, its members have their own import,
 ``using stats::math.math;``. Calling ``program::subtract`` still requires
@@ -136,9 +151,136 @@ in the import from ``math.math``.
 
 If two selections bind different declarations to the same qualified name,
 or opening a namespace brings a name into conflict at file scope, the
-compiler reports ``C3104``. Listing a name twice in one selection reports
-``C2010``. See the `namespace selection tests
+compiler reports ``C3104``. Listing the same source name twice in one
+selection reports ``C2010``, even with different aliases. See the
+`namespace selection tests
 <../../../Compiler/Tests/Frontend/Semantic/namespace-selections.test>`_.
+
+Import aliases
+--------------
+
+Write ``using fs = std::paths;`` to use ``fs::Path`` and ``fs::pathOf`` in
+this file. The alias is optional. Writing ``using std::paths;`` still gives
+you ``std::Path`` and ``std::pathOf``.
+
+Here ``Path`` describes a route and ``fs::Path`` describes a filesystem path.
+The second import selects just ``println`` from the console component.
+
+.. code-block:: text
+
+   using fs = std::paths;
+   using io = std::console: println;
+
+   typedef<struct> Path {
+       pub string name;
+   }
+
+   fn<fs::Path> outputFile(Path route, fs::Path directory) =
+       directory.join(route.name);
+
+   pub fn main() {
+       Path route = {"home"};
+       io::println(outputFile(route, fs::pathOf("routes")).spelling);
+   }
+
+This prints ``routes/home``. To limit the first import to the two names
+used here, write ``using fs = std::paths: Path, pathOf;``. Omitting the
+selection or writing ``: *`` gives access to all public names in the
+selected scope. You can open an alias with ``using namespace fs;`` to make
+its selected names available directly. In this example that would conflict
+with the local ``Path``.
+
+An alias replaces the whole qualifier. For example,
+``using grid = geometry::grid::lib.Points: Point;`` gives you ``grid::Point``.
+For a module's file-level declarations, ``using tools = samples.Tools: LIMIT;``
+gives you ``tools::LIMIT``. Repeating an alias for the same path combines
+the selections. Reusing it for a different path or a file-level declaration
+reports ``C3104``.
+
+You can combine aliased and ordinary imports. Each controls its own names,
+and ``fs::Path``, ``std::Path`` and ``std::paths#Path`` all refer to the same
+type when both imports are present. An alias never changes the file lookup
+before ``#``. See the `runnable example
+<../../../Compiler/Tests/Frontend/Driver/import-aliases.co>`_ and
+`alias tests <../../../Compiler/Tests/Frontend/Semantic/import-aliases.test>`_.
+
+Renaming a selection
+--------------------
+
+Write ``local = original`` inside the selection to rename one declaration.
+Here the import binds ``std::FilePath`` and ``std::pathOf``. Opening ``std``
+leaves the short name ``Path`` available for the route.
+
+.. code-block:: text
+
+   using std::paths: { FilePath = Path, pathOf };
+   using namespace std;
+
+   typedef<struct> Path { pub string name; }
+
+   fn<FilePath> outputFile(Path route, FilePath directory) =
+       directory.join(route.name);
+
+A rename binds only the local spelling. It preserves the type's identity
+or the function's full set of public overloads and parameter defaults.
+You can combine both kinds of alias. For example,
+``using fs = std::paths: FilePath = Path;`` gives you ``fs::FilePath``.
+The original type is still available as ``std::paths#Path``.
+To select the same declaration under two names, use separate imports.
+The wildcard ``*`` cannot be renamed.
+
+Opening selected names
+----------------------
+
+Select just the names you want to use without a qualifier. This example
+keeps ``fs::Path`` qualified and makes ``pathOf`` available both ways.
+
+.. code-block:: text
+
+   using fs = std::paths;
+   using namespace fs: pathOf;
+
+   fn<fs::Path> defaultDirectory() = pathOf("routes");
+
+An opening uses the names visible through the qualifier after the file's
+imports have been resolved. The two directives above can appear in either
+order. If the first selects only ``Path``, the second reports ``C3102``.
+Add ``pathOf`` to the first selection to make the opening valid.
+
+Use ``using namespace fs: { FilePath = Path, pathOf };`` to give the
+type a short name while keeping ``fs::Path``. If the import already
+renamed ``Path`` to ``FilePath``, select ``FilePath`` in the opening.
+Both ``using namespace fs;`` and ``using namespace fs: *;`` open every
+visible member.
+
+Grouping files
+--------------
+
+When several files share a namespace, write the prefix once. Each entry
+works like a separate import and can have its own alias and selection.
+
+.. code-block:: text
+
+   using std::{
+       console: println,
+       math: { PI, root = sqrt },
+       fs = paths,
+       collections: List
+   };
+
+This gives you ``std::println``, ``std::PI``, ``std::root``, ``std::List``
+and the public members of ``std::paths`` through ``fs::``. A comma at the
+outer level starts a new file. Use braces around multiple names from
+one file. Both lists require at least one entry and reject a trailing
+comma. Put one semicolon after the group.
+
+Use dotted paths to select files in subdirectories. For example,
+``using program::{ math.math: add, foo.bar: subtract };`` replaces
+the first two imports in ``src/main.co`` above. A nested namespace
+works too, as in ``using geometry::grid::{ lib.Points: Point };``. See the
+`runnable group example <../../../Compiler/Tests/Frontend/Driver/import-groups.co>`_
+and the `grouped and separate import tests
+<../../../Compiler/Tests/Frontend/Semantic/import-groups.test>`_.
 
 Namespace blocks
 ----------------
@@ -207,6 +349,12 @@ Code in ``Arithmetic.co`` can call ``program::add(1, 3)``. A client that
 imports ``using Arithmetic;`` can call ``Arithmetic::add(1, 3)``. Use
 ``: *`` to publish all public members of the selected scope. Re-exported
 declarations retain their type identity, overloads, and parameter defaults.
+
+Both kinds of alias stay local to the file. For example,
+``pub using calc = program::math.math: sum = add;`` lets ``Arithmetic.co``
+call ``calc::sum(1, 3)``. Its clients still call ``Arithmetic::add(1, 3)``.
+In a public group, every file needs an explicit selection, as in
+``pub using program::{ math.math: *, foo.bar: subtract };``.
 
 A leading ``::`` selects a namespace declared in the current file. For
 example, putting ``pub using ::program: add;`` before the namespace block

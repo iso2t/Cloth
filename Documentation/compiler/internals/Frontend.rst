@@ -30,6 +30,29 @@ file. For example, ``std::console#input()`` is a ``CallExpression`` named
 A type such as ``std::random#Random`` resolves to the same declaration
 as ``std::Random`` after a header import.
 
+An ``ImportGroup`` has one ``ImportDeclaration`` and one ``ModulePath``
+per file. For ``using std::{ console, fs = paths: FilePath = Path };``,
+the second path's value is ``std::paths``. Its ``groupPrefix`` points to
+``std`` and its token range ``[first, past)`` covers ``paths``. This
+keeps diagnostics on the original tokens even when the prefix and file
+are separated. Each path records whether the directive was public.
+
+The parser attaches ``fs`` as an ``ImportAlias`` child of the declaration
+and ``FilePath`` as an ``ImportAlias`` child of the ``Path`` selection.
+The resolver looks up ``Path`` and installs that symbol as ``fs::FilePath``
+in the consuming file. Public selections forward the source spelling.
+The `symbol table <../../../Compiler/Frontend/src/semantic/symbol_table.co>`_
+records the file-qualified names of types reached through either alias.
+
+After binding imports, the resolver opens namespaces using the members
+already visible to the file. Each `import view
+<../../../Compiler/Frontend/src/semantic/import_views.co>`_ records the
+source, destination and header separately from the bindings. On a failed
+qualified lookup, these records let the checker identify an omitted
+public name and label its selection without changing what the file can
+access. See the `rendered diagnostic
+<../driver/Diagnostics.rst#a-name-missing-from-a-selection>`_.
+
 Generic argument lists store type names as text. The
 `type resolver <../../../Compiler/Frontend/src/semantic/types.co>`_ and
 `generic substitution <../../../Compiler/Frontend/src/semantic/calls.co>`_

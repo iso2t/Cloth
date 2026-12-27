@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Namespaces.rst
+// See Documentation/compiler/driver/Diagnostics.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using semantic.symbol_table: SymbolKind, SymbolTable;
+using token.token: Operator, TokenSpan;
+
+// Keep each contributor to a merged namespace separate. These records
+// describe where bindings came from and never participate in lookup.
+pub typedef<struct> ImportView {
+    pub usize destination, pub usize source, pub usize forwards, pub NodeId header;
+    pub bool grouped, pub bool published;
+}
+
+// An omitted name is actionable only if the same import could select it.
+pub fn<usize[]> importMembers(SymbolTable table, usize source, string name, bool privateAccess, usize forwards) {
+    usize[] group = table.find(source, name, !privateAccess);
+    if (group::size == 0 && forwards != 0) {
+        for (def id <- table.find(forwards, name, true)) |table.get(id).owner != forwards|
+            group.append(id);
+    }
+    return group;
+}
+
+// When an opening renames a type, recover its original path. A member
+// of a local namespace or a whole file may have no namespace import.
+pub fn<string> openingPath(SymbolTable table, usize scope, usize target) {
+    def symbol := table.get(target);
+    for (def view <- table.importViews) |view.destination == scope| {
+        for (def id <- importMembers(table, view.source, symbol.name, false, view.forwards)) |id == target|
+            return table.unit(scope).node(view.header).value;
+    }
+    string prefix = "";
+    while (table.get(scope).kind == SymbolKind.Namespace) {
+        prefix = table.get(scope).name + Operator.OColonColon.spelling + prefix;
+        scope = table.get(scope).owner;
+    }
+    return prefix + table.get(scope).name;
+}
+
+// A conflict belongs on the two local bindings, even if the original
+// declaration of the first one lives in another file.
+pub fn<TokenSpan> bindingSpan(SymbolTable table, usize scope, string name, usize target) {
+    def prior := table.get(target);
+    return prior.span |prior.owner == scope|;
+    def u := table.unit(scope);
+    for (def view <- table.importViews) |view.destination == scope| {
+        def header := u.node(view.header);
+        NodeId? first := u.first(view.header, NodeKind.ImportSelection);
+        bool local := view.source != 0 && table.get(view.source).file == table.get(scope).file;
+        if (first == null || u.node(first).value == Operator.OMul) {
+            if (view.source == target && prior.kind == SymbolKind.File)
+                return u.token(header.pastToken - 2).span;
+            for (def id <- importMembers(table, view.source, name, local, view.forwards)) |id == target|
+                return if (first == null) header.span else u.node(first).span;
+            continue;
+        }
+        for (def i <- 0..header.childCount) {
+            def item := u.childNode(view.header, i);
+            continue |item.kind != NodeKind.ImportSelection|;
+            def binding := u.token(item.firstToken);
+            continue |!table.identifiers.same(binding.lexeme, name)|;
+            // An opening can rename an already renamed member.
+            for (def id <- importMembers(table, view.source, item.value, local, view.forwards)) |id == target|
+                return binding.span;
+        }
+    }
+    return prior.span;
+}
+
+fn<string> correction(SourceUnit u, ImportView view, Node first, Node last, string name) {
+    def header := u.node(view.header);
+    def span := header.span;
+    // A change to a public selection would also change the file's API.
+    if (view.published) {
+        NodeId? alias := u.first(view.header, NodeKind.ImportAlias);
+        string prefix := if (alias == null) "" else u.node(alias).value + " = ";
+        return #"Add 'using {prefix}{header.value}: {name};' to import '{name}' locally.";
+    }
+    string hint := #"Add '{name}' to the selection for '{header.value}'.";
+    return hint |span.start.line != span.end.line|;
+    def text := span.source.slice(span.start.offset, span.end.offset);
+    return hint |text.contains("/*") || text.contains("//")|;
+    // In a group, a comma outside the inner braces starts a new file.
+    bool wrap := view.grouped && u.token(first.firstToken - 1).op != Operator.OBraceOpen;
+    string start = span.source.slice(span.start.offset, last.span.end.offset);
+    string end = span.source.slice(last.span.end.offset, span.end.offset);
+    if (wrap) {
+        start = span.source.slice(span.start.offset, first.span.start.offset) + Operator.OBraceOpen.spelling
+            + " " + span.source.slice(first.span.start.offset, last.span.end.offset);
+        end = " " + Operator.OBraceClose.spelling + end;
+    }
+    string what := if (view.grouped) "entry" else "import";
+    return #"Change the {what} to '{start}, {name}{end}'.";
+}
+
+pub fn<bool> explainSelection(SymbolTable table, usize scope, string name, TokenSpan where) {
+    return false |scope == 0 || table.get(scope).kind != SymbolKind.Namespace|;
+    def u := table.unit(scope);
+    ImportView? candidate = null;
+    NodeId? selection = null;
+    NodeId? renamed = null;
+    for (def view <- table.importViews) |view.destination == scope| {
+        NodeId? first := u.first(view.header, NodeKind.ImportSelection);
+        continue |first == null || u.node(first).value == Operator.OMul|;
+        continue |importMembers(table, view.source, name, false, view.forwards)::size == 0|;
+        // Different providers might supply entirely different declarations.
+        if (candidate != null && (candidate.source != view.source || candidate.forwards != view.forwards))
+            return false;
+        if (candidate == null) {
+            candidate = view;
+            selection = first;
+        }
+        for (def i <- 0..u.node(view.header).childCount) {
+            def id := u.child(view.header, i);
+            def item := u.node(id);
+            if (item.kind == NodeKind.ImportSelection && item.childCount != 0 && table.identifiers.same(item.value, name))
+                renamed = id;
+        }
+    }
+    return false |candidate == null || selection == null|;
+    def space := table.get(scope).name;
+    if (renamed != null) {
+        def alias := u.token(u.node(renamed).firstToken);
+        table.fail(DiagnosticCode.ImportNameNotFound, #"'{name}' was imported as '{alias.lexeme}'",
+                   where, #"'{name}' is unavailable through '{space}'", alias.span, "renamed here",
+                   #"Use '{alias.lexeme}' in place of '{name}'.");
+        return true;
+    }
+    def header := u.node(candidate.header);
+    def first := u.node(selection);
+    def last := u.childNode(candidate.header, header.childCount - 1);
+    TokenSpan selected = first.span;
+    selected.end = last.span.end;
+    string label := if (first.firstToken == last.firstToken && first.childCount == 0)
+                    #"only '{first.value}' selected here" else "names selected here";
+    table.fail(DiagnosticCode.ImportNameNotFound, #"The import of '{header.value}' omits '{name}'",
+               where, #"'{name}' is unavailable through '{space}'", selected, label,
+               correction(u, candidate, first, last, name));
+    return true;
+}

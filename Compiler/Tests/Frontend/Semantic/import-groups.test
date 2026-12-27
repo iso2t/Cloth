@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: mkdir -p "%t.dir/lib"
+# RUN: echo 'namespace app::api { pub typedef<struct> Item { pub int n; } pub typedef<struct> Box<T> { pub T value; }' > "%t.dir/lib/Data.co"
+# RUN: echo 'pub fn<int> read(Item x) = x.n; pub fn<int> read(int x) = x; pub const int LIMIT = 2; fn hidden() {} }' >> "%t.dir/lib/Data.co"
+# RUN: echo 'namespace app::api { pub fn<int> read(int x) = x + 1; pub fn<int> twice(int x) = x + x; }' > "%t.dir/More.co"
+# RUN: echo 'using app::api::lib.Data; pub fn<int> check(app::api::Box<app::api::Item> x) = x.value.n;' > "%t.dir/Reader.co"
+# DEFINE: %{check} = %cloth --src "%t.dir/main.co"
+# DEFINE: %{reject} = %expect_exit --empty-stdout 1 %{check} 2> "%t.err"
+
+# The two spellings preserve overloads and generic arguments across files.
+# RUN: echo 'using namespace data: { Cell = Item, get = pick };' > "%t.dir/main.co"
+# RUN: echo 'using app::api::{ data = lib.Data: { Item, Box, pick = read, N = LIMIT }, More: { read, twice } };' >> "%t.dir/main.co"
+# RUN: echo 'using Reader: verify = check;' > "%t.dir/body"
+# RUN: echo 'pub fn<int> main() { Cell x = {19}; data::Box<Cell> b = {x}; return get(get(x)) + app::api::read(verify(b)) + data::N + app::api::twice(1) - 1; }' >> "%t.dir/body"
+# RUN: cat "%t.dir/body" >> "%t.dir/main.co"
+# RUN: %{check} --kind executable --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+# RUN: echo 'using data = app::api::lib.Data: Item, Box, pick = read, N = LIMIT; using app::api::More: read, twice;' > "%t.dir/main.co"
+# RUN: echo 'using namespace data: Cell = Item, get = pick;' >> "%t.dir/main.co"
+# RUN: cat "%t.dir/body" >> "%t.dir/main.co"
+# RUN: %{check} --kind executable --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+# A public group publishes each selection under its source name.
+# RUN: echo 'pub using app::api::{ d = lib.Data: { Cell = Item, get = read }, More: twice };' > "%t.dir/API.co"
+# RUN: echo 'pub fn<int> local(d::Cell item) = app::api::twice(d::get(item));' >> "%t.dir/API.co"
+# RUN: echo 'using API: Item, read, local, twice; fn<int> f(Item item) = twice(read(item)) + local(item);' > "%t.dir/main.co"
+# RUN: %{check}
+# RUN: echo 'using API: Cell;' > "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=LOCAL --input-file "%t.err"
+# LOCAL: [C3102] Error: Unknown imported name 'Cell'
+
+# A selection can be repeated with a different local name in a separate import.
+# RUN: echo 'using app::api::lib.Data: A = Item; using app::api::lib.Data: B = Item, Wrap = Box; using Reader: check;' > "%t.dir/main.co"
+# RUN: echo 'fn<app::api::A> f(app::api::B x) = x; fn<int> g(app::api::Wrap<app::api::A> x) = check(x);' >> "%t.dir/main.co"
+# RUN: %{check}
+# RUN: echo 'using API; using namespace API: Other = Item; typedef<struct> Box<T> { T x; } fn<Box<API::Item>> f(Box<Other> x) = x;' > "%t.dir/main.co"
+# RUN: %{check}
+
+# Openings see the local view, including unexported members of a local namespace.
+# RUN: echo 'using namespace local::detail: B = A, number = N; namespace local::detail { typedef<struct> A {} }' > "%t.dir/main.co"
+# RUN: echo 'namespace local { namespace detail { const int N = 42; } } typedef<struct> Box<T> { T x; } fn<Box<local::detail::A>> f(Box<B> x) = x; fn<int> g() = number;' >> "%t.dir/main.co"
+# RUN: %{check}
+# RUN: echo 'using app::api::{lib.Data: LIMIT, m = More: *}; using namespace m: *; fn<int> f() = twice(app::api::LIMIT);' > "%t.dir/main.co"
+# RUN: %{check}
+# RUN: echo 'using d = app::api::lib.Data; using namespace d: read; fn<int> f() = LIMIT;' > "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=BARE --input-file "%t.err"
+# BARE: [C3020] Error: Unknown name 'LIMIT'
+# RUN: echo 'using namespace d: read; using d = app::api::lib.Data: Item;' > "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=NARROW --input-file "%t.err"
+# NARROW: [C3102] Error: The import of 'app::api::lib.Data' omits 'read'
+# NARROW: Change the import to 'using d = app::api::lib.Data: Item, read;'
+
+# Renaming an overloaded function twice still refers to the first local binding.
+# RUN: echo 'using d = app::api::lib.Data: pick = read, LIMIT;' > "%t.dir/main.co"
+# RUN: echo 'using namespace d: value = pick;' >> "%t.dir/main.co"
+# RUN: echo 'using namespace d: value = LIMIT;' >> "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=CONFLICT --input-file "%t.err"
+# CONFLICT: [C3104] Error: Conflicting import of 'value'
+# CONFLICT: main.co:3:20
+# CONFLICT: using namespace d: value = pick;
+# CONFLICT: declared here
+# CONFLICT: using namespace d: value = LIMIT;
+
+# An opening also conflicts with a whole module bound at file scope.
+# RUN: echo 'using API; using d = app::api::lib.Data: API = Item; using namespace d: *;' > "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=WHOLE --input-file "%t.err"
+# WHOLE: [C3104] Error: Conflicting import of 'API'
+# WHOLE: main.co:1:
+# WHOLE-NOT: API.co:
+# WHOLE: declared here
+
+# Grouped diagnostics refer to the original component or shared prefix.
+# RUN: echo 'using app::api::{lib.Data: Item, other = lib.Missing};' > "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=MISSING --input-file "%t.err"
+# MISSING: [C3098] Error: Cannot find source for 'app::api::lib.Missing'
+# MISSING: main.co:1:42
+# RUN: echo 'using app::bad::{lib.Data: Item};' > "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=PREFIX --input-file "%t.err"
+# PREFIX: [C3020] Error: Unknown namespace 'bad'
+# PREFIX: main.co:1:12
+# RUN: echo 'using app::api::{lib.Data: visible = hidden};' > "%t.dir/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=PRIVATE --input-file "%t.err"
+# PRIVATE: [C3103] Error: 'hidden' is private
+# PRIVATE: main.co:1:38

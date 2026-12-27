@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --stdlib "%stdlib" --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --stdout-line "routes/home" --empty-stderr 0 "%t.exe"
+
+using std::{
+    console: println,
+    math: { PI, root = sqrt },
+    fs = paths,
+    collections: List
+};
+using namespace fs: { FilePath = Path, pathOf };
+using namespace std: println;
+
+typedef<struct> Path { pub string name; }
+
+fn<FilePath> outputFile(Path route, fs::Path directory) =
+    directory.join(route.name);
+
+pub fn<int> main() {
+    Path route = {"home"};
+    std::List<FilePath> files = std::List<fs::Path>::new;
+    files.append(outputFile(route, pathOf("routes")));
+    if (std::root(9.0) != 3.0 || std::PI != std::math#PI) return 1;
+    println(files.get(0).spelling);
+    return 0;
+}

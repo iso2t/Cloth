@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: mkdir -p "%t.dir/lib"
+# RUN: echo 'namespace demo::api { pub typedef<struct> Item { pub int n; } pub typedef<struct> Box<T> { pub T item; }' > "%t.dir/lib/Types.co"
+# RUN: echo 'pub fn<int> read(Item x) = x.n; pub fn<int> read(int x) = x; pub const int LIMIT = 2; fn secret() {} }' >> "%t.dir/lib/Types.co"
+# RUN: echo 'namespace demo::api { pub typedef<struct> Item { pub int n; } pub fn<int> read(Item x) = x.n + 1; }' > "%t.dir/lib/Other.co"
+# DEFINE: %{check} = %cloth --src "%t.dir/main.co"
+
+# Each alias replaces the entire namespace path. The same names can refer
+# to different types and overloads. A literal file selection ignores the alias.
+# RUN: echo 'pub fn<int> read() = 1;' > "%t.dir/a.co"
+# RUN: echo 'using a = demo::api::lib.Types: Item, read; using b = demo::api::lib.Other: *;' > "%t.dir/main.co"
+# RUN: echo 'pub fn<int> main() { a::Item x = {19}; b::Item y = {21}; return a::read(a::read(x)) + b::read(y) + a#read(); }' >> "%t.dir/main.co"
+# RUN: %{check} --kind executable --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+# Repeated selections of one path extend only that alias. Opening it
+# keeps the selection, and a local receiver shadows the alias.
+# RUN: echo 'using namespace a; using a = demo::api::lib.Types: Item; using a = demo::api::lib.Types: read;' > "%t.dir/main.co"
+# RUN: echo 'fn<int> f(Item x) = a::read(read(x)); fn<string> show(int a) = a::str;' >> "%t.dir/main.co"
+# RUN: %{check}
+# RUN: echo 'fn<int> hidden() = LIMIT;' >> "%t.dir/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=BARE --input-file "%t.err"
+# BARE: [C3020] Error: Unknown name 'LIMIT'
+
+# A generic type argument keeps its identity across alias and file boundaries.
+# RUN: echo 'using demo::api::lib.Types; pub fn<int> get(demo::api::Box<demo::api::Item> box) = box.item.n;' > "%t.dir/Reader.co"
+# RUN: echo 'using a = demo::api::lib.Types; using b = demo::api::lib.Types: Item; using r = Reader;' > "%t.dir/main.co"
+# RUN: echo 'fn<int> read(a::Box<b::Item> box) = r::get(box);' >> "%t.dir/main.co"
+# RUN: %{check}
+# RUN: echo 'using a = lib.Types; using b = demo::lib.Types; fn<b::api::Box<b::api::Item>> f(a::demo::api::Box<a::demo::api::Item> x) = x;' > "%t.dir/main.co"
+# RUN: %{check}
+# RUN: echo 'using a = demo::api::lib.Types; using b = demo::api::lib.Other; fn<a::Box<a::Item>> f(a::Box<b::Item> x) = x;' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=DIFFERENT --input-file "%t.err"
+# DIFFERENT: [C3032] Error: Expected Box<demo::api::lib.Types#Item>, found Box<demo::api::lib.Other#Item>
+# RUN: echo 'using fs = std::paths; typedef<struct> Path {} fn<fs::Path> f(Path x) = x;' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %{check} --stdlib "%stdlib" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=MISMATCH --input-file "%t.err"
+# MISMATCH: [C3032] Error: Expected std::paths#Path, found Path
+
+# Public selections export the selected names. The alias stays in the facade.
+# RUN: echo 'pub using a = demo::api::lib.Types: { Item, read }; pub fn<int> run(a::Item x) = a::read(x);' > "%t.dir/Facade.co"
+# RUN: echo 'using f = Facade: { Item, run }; fn<int> use(f::Item x) = f::run(x);' > "%t.dir/main.co"
+# RUN: %{check}
+# RUN: echo 'using Facade: a;' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=LOCAL --input-file "%t.err"
+# LOCAL: [C3102] Error: Unknown imported name 'a'
+
+# Neither a full import nor a second alias widens a narrower selection.
+# RUN: echo 'using fs = std::paths: Path; using other = std::paths; using std::paths; fn<fs::Path> f() = fs::pathOf("x");' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %{check} --stdlib "%stdlib" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=FILTER --input-file "%t.err"
+# FILTER: [C3102] Error: The import of 'std::paths' omits 'pathOf'
+# RUN: echo 'using fs = std::paths; fn<std::Path> f() = fs::pathOf("x");' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %{check} --stdlib "%stdlib" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=ORIGINAL --input-file "%t.err"
+# ORIGINAL: [C3020] Error: Unknown namespace or module in 'std::Path'
+# RUN: echo 'using a = demo::api::lib.Types: secret;' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PRIVATE --input-file "%t.err"
+# PRIVATE: [C3103] Error: 'secret' is private
+
+# An alias cannot merge unrelated sources or extend a declared namespace.
+# RUN: echo 'using a = demo::api::lib.Types: LIMIT;' > "%t.dir/main.co"
+# RUN: echo 'using a = demo::api::lib.Other: read;' >> "%t.dir/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefixes=CONFLICT,SITES --input-file "%t.err"
+# CONFLICT: [C3104] Error: Conflicting import of 'a'
+# SITES: main.co:2:7
+# SITES: using a = demo::api::lib.Types
+# SITES: declared here
+# SITES: using a = demo::api::lib.Other
+# RUN: echo 'using a = demo::api::lib.Types; namespace a {}' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CONFLICT --input-file "%t.err"

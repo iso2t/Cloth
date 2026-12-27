@@ -11,6 +11,12 @@
 # RUN: %cc "%t.dir/callback.o" "%t.dir/lib.o" -o "%t.dir/callback.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.dir/callback.exe"
 
+# Aliasing an external module preserves overloads, default arguments and linkage.
+# RUN: echo "using calc = Arithmetic: { choose = pick, start = seed }; pub fn<int> main() = calc::choose(calc::start());" > "%t.dir/alias.co"
+# RUN: %cloth --kind executable --extern "Arithmetic=%S/Inputs/native-library/api.co" --src "%t.dir/alias.co" --emit-object "%t.dir/alias.o"
+# RUN: %cc "%t.dir/alias.o" "%t.dir/lib.o" -o "%t.dir/alias.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.dir/alias.exe"
+
 # An ordinary client can link a scalar provider with a mutable parameter on its own.
 # RUN: echo "pub fn<int> increment(int value) { value += 1; return value; }" > "%t.dir/increment.co"
 # RUN: echo "using Counter : increment; pub fn<int> main() = increment(41);" > "%t.dir/copied.co"

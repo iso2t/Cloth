@@ -74,6 +74,35 @@ Use `lexer mode <../Flags.rst#lexer-modes>`_ to inspect the tokens when a
 literal or a statement boundary is in doubt. A lexer-only run stops
 before parsing the file.
 
+A name missing from a selection
+-------------------------------
+
+Here ``fs::Path`` resolves, but the import omits the function called on
+line 3. The compiler points to both the call and the selection that
+controls which names are available.
+
+.. code-block:: text
+
+   [C3102] Error: The import of 'std::paths' omits 'pathOf'
+      ,-[ main.co:3:27 ]
+      |
+    1 | using fs = std::paths: Path;
+      |                        ^^|^
+      |                          `--- only 'Path' selected here
+      |
+    3 | fn<fs::Path> root() = fs::pathOf("routes");
+      |                           ^^^|^^
+      |                              `---- 'pathOf' is unavailable through 'fs'
+      |
+      | Help: Change the import to 'using fs = std::paths: Path, pathOf;'.
+   ---'
+
+The suggested import keeps ``fs`` and adds only ``pathOf``. If the
+selection already renamed the member, the help gives its local name.
+When several files could supply the missing name, the compiler leaves
+the choice to you. See the `import selection diagnostics
+<../../../Compiler/Tests/Diagnostics/import-selections.test>`_.
+
 Failed preconditions
 --------------------
 

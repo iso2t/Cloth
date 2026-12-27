@@ -10,7 +10,7 @@ using semantic.constant_values: ConstantScalar;
 using semantic.signatures: checkAppliedType;
 using semantic.states: StateFacts, changeState, newInstance, unknownStates;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
-using semantic.types: ResolvedType, compatible, concretePrimitive, genericBound, genericName, genericParameter,
+using semantic.types: ResolvedType, argumentName, compatible, concretePrimitive, genericBound, genericName, genericParameter,
                       lookup, numericWidthBound, plain, resolveType, valueType;
 using std::strings;
 using token.token: Keyword, Operator, TokenSpan, isLogical;
@@ -790,7 +790,13 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     pub mt require(ResolvedType expected, ResolvedType actual, TokenSpan where, bool returning ?: false) {
         return |failed() || accepts(expected, actual)|;
-        string message := #"Expected {expected.name}, found {actual.name}";
+        string wanted = expected.name;
+        string found = actual.name;
+        if (wanted == found && expected.symbol != actual.symbol) {
+            wanted = argumentName(table, expected, wanted);
+            found = argumentName(table, actual, found);
+        }
+        string message := #"Expected {wanted}, found {found}";
         if (returning) table.fail(DiagnosticCode.ReturnType, message, where, "", returnSite());
         else table.fail(DiagnosticCode.TypeMismatch, message, where);
     }

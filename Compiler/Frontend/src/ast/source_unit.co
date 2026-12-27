@@ -5,7 +5,7 @@ using token.token: Keyword, Operator, Token, TokenSpan, TokenType;
 
 pub typedef<enum> NodeKind {
     pub {
-        SourceUnit, ImportDeclaration, NamespaceOpening, ImportSelection,
+        SourceUnit, ImportGroup, ImportDeclaration, NamespaceOpening, ImportAlias, ImportSelection,
         CPreamble, NamespaceDeclaration, PublicBlock, Modifier, ConstantDeclaration,
         FunctionDeclaration, MethodDeclaration, ConstructorDeclaration, DestructorDeclaration,
         OperatorDeclaration, StructDeclaration, ClassDeclaration, EnumDeclaration, EnumCase,
@@ -33,8 +33,11 @@ pub typedef<struct> NodeId { pub usize index; }
 
 // Header imports and # selections both name dependencies. A selection
 // inside a type or expression has no header node. Its path ends at #.
+// For grouped entries [first, past) covers just the file. The prefix
+// starts at groupPrefix and the enclosing group supplies visibility.
 pub typedef<struct> ModulePath {
     pub NodeId? header, pub usize first, pub usize past, pub string value;
+    pub usize? groupPrefix, pub bool published;
 }
 
 pub typedef<struct> Node |firstToken <= pastToken| {
