@@ -4,7 +4,7 @@ How To Build
 ============
 
 Run GNU Make from the repository root. Building Cloth requires
-``cloth-0.1.4`` or newer. If you have an older seed, run ``make seed``
+``cloth-0.1.5`` or newer. If you have an older seed, run ``make seed``
 to update it before rebuilding.
 
 A clean build installs the latest verified release seed, builds Shuttle
