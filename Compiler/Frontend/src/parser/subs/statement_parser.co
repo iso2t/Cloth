@@ -77,7 +77,6 @@ fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
     // once, then let the following operator distinguish the two lists.
     bool discard = false;
     bool places = true;
-    bool names = true;
     do {
         if (p.at(Operator.OUnderscore)) {
             discard = true;
@@ -86,7 +85,6 @@ fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
             parseExpression(p, 0, true);
             return false |p.failed|;
             places = false |!writable(p)|;
-            names = false |p.last().kind != NodeKind.NameExpression|;
         }
         // A comma after a value arm belongs to its surrounding list.
     } while (!valueArm && p.take(Operator.OComma));
@@ -110,7 +108,7 @@ fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
     }
     if (op == Operator.OFinalAssign) p.fail(DiagnosticCode.InvalidReassignment,
         "':=' is only allowed in a binding declaration; use '=' for reassignment", p.peek().span);
-    if (!places || (list && !names && op == Operator.OAssign)) p.expected("a writable assignment target");
+    if (!places) p.expected("a writable assignment target");
     p.consumeOperator(op);
     bool update := isStep(op);
     if (!update) parseToPipe(p, list || op == Operator.OAssign);

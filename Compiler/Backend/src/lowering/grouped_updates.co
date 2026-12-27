@@ -2,17 +2,19 @@
 
 // See Documentation/language/statements/Bindings.rst
 
-using Frontend: IndexedAccess, Keyword, NodeId, NodeKind, Operator, ResolvedType, UpdateTarget, isShift, updateOperation;
+using Frontend: IndexedAccess, Keyword, NodeId, NodeKind, Operator, ResolvedType, UpdateTarget, isConditionalAssignment, isShift, updateOperation;
+using lowered_module: BlockRef;
 using lowering.aggregate_storage: allocateLocal, readSlot;
 using lowering.array_place: Destination, destination, refresh;
 using lowering.array_shape: SlotAddress;
 using lowering.array_storage: snapshot;
+using lowering.conditional_updates: conditionalValues;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
-using lowering.index_operators: IndexPlace, captureIndex, invokeUpdate, readIndexPlace, writeIndexPlace;
+using lowering.index_operators: IndexPlace, captureIndex, invokeUpdate, readIndexPlace, writeIndexResult;
 using lowering.invariants: checkOwners, owners;
 using lowering.object_value: directSelf;
-using lowering.rectangular: RowWrite, rowAddress;
+using lowering.rectangular: RowWrite, rowAddress, writeRow;
 using lowering.results: distributedValue, resultSource, selectResult;
 using lowering.scalars: operation, unitValue;
 using lowering.statements: store;
@@ -65,7 +67,7 @@ fn<SlotAddress> address(FunctionLowering f, NodeId site, Destination dest) {
     return {rowAddress(f, row), {0, 0}};
 }
 
-fn<ValueRef> readOriginal(FunctionLowering f, UpdateTarget target, Capture item) {
+fn<ValueRef> readOriginal(FunctionLowering f, UpdateTarget target, Capture item, string op) {
     def site := target.site;
     IndexPlace? index := item.indexed;
     Destination? direct := item.direct;
@@ -74,6 +76,10 @@ fn<ValueRef> readOriginal(FunctionLowering f, UpdateTarget target, Capture item)
     else if (direct != null) old = readSlot(f, site, target.storage, address(f, site, direct).operand);
     else return old;
     return {0, 0} |!f.active()|;
+    // Conditional updates only need the original truth or presence bit.
+    if (op == Operator.OElvisEqual) return f.module.unary(Operator.ONot, f.module.extract(old, 0));
+    if (op == Operator.OOrEqual) return f.module.unary(Operator.ONot, old);
+    if (op == Operator.OAndEqual) return old;
     old = f.module.extract(old, 1) |target.storage.nullable()|;
     return snapshot(f, site, target.storage.payload(), old);
 }
@@ -131,38 +137,68 @@ fn<ValueRef> mutate(FunctionLowering f, UpdateTarget target, Capture item, bool 
     return readSlot(f, site, type, slot);
 }
 
-fn writeBack(FunctionLowering f, NodeId id, final UpdateTarget[] targets, final Capture[] items, bool step) {
+fn<ValueRef> writeResult(FunctionLowering f, UpdateTarget target, Capture item, ValueRef result) {
+    def site := target.site;
+    def type := target.storage;
+    IndexPlace? index := item.indexed;
+    if (index != null) {
+        def parameter := f.owner.program.signature(index.access.setter).parameters[1].type;
+        writeIndexResult(f, index, f.convertValue(site, result, type, parameter));
+        return {0, 0};
+    }
+    Destination? dest := item.direct;
+    if (dest == null) { f.fail(site, "Expected a captured update destination"); return {0, 0}; }
+    RowWrite? row = dest.row;
+    if (row != null && type.hasArrayShape()) {
+        row.place = refresh(f, dest) |dest.path::size != 0|;
+        writeRow(f, site, row, result);
+    } else store(f, site, type, address(f, site, dest), result);
+    if (f.owner.program.invariantBorrows && f.active()) {
+        def chain := owners(f, site);
+        if (!f.module.isZero(chain)) return chain;
+    }
+    return {0, 0};
+}
+
+fn writeBack(FunctionLowering f, NodeId id, final UpdateTarget[] targets, final Capture[] items, bool step,
+             final ValueRef[] tests ?: []) {
+    def m := f.module;
     ValueRef[] affected = [];
+    bool conditional := tests::size != 0;
     for (def i <- 0..targets::size) {
         def target := targets[i];
-        continue |target.storage.name == ""|;
         def item := items[i];
-        def site := target.site;
+        continue |target.skipped || (conditional && item.replacement.handle == 0)|;
         def type := target.storage;
-        IndexPlace? index := item.indexed;
-        // Complete outstanding invariant checks before arbitrary user code.
-        if (item.mutating || index != null || f.containsObjects(type)) {
-            checkOwners(f, id, affected);
-            affected = [];
+        def prior := m.current();
+        BlockRef end = {0, 0};
+        if (conditional) {
+            def write := m.block("update.store");
+            end = m.block("update.next");
+            m.branch(tests[i], write, end);
+            m.position(write);
         }
-        ValueRef value := if (item.mutating) mutate(f, target, item, step) else item.replacement;
+        // An ineligible setter must not interrupt a group of direct writes.
+        bool flush := item.mutating || item.indexed != null || f.containsObjects(type);
+        if (flush) checkOwners(f, id, affected);
+        ValueRef value = if (item.mutating) mutate(f, target, item, step) else item.replacement;
         return |!f.active()|;
-        continue |value.handle == 0|;
-        def result := f.convertValue(site, value, type.payload(), type);
-        if (index != null) {
-            def parameter := f.owner.program.signature(index.access.setter).parameters[1].type;
-            def converted := f.convertValue(site, result, type, parameter);
-            writeIndexPlace(f, index, snapshot(f, site, parameter, converted));
-        } else {
-            Destination? dest := item.direct;
-            if (dest == null) { f.fail(site, "Expected a captured update destination"); return; }
-            store(f, site, type, address(f, site, dest), result);
-            if (f.owner.program.invariantBorrows && f.active()) {
-                def chain := owners(f, site);
-                if (!f.module.isZero(chain)) affected.append(chain);
+        ValueRef chain = {0, 0};
+        if (value.handle != 0) {
+            if (!conditional) value = f.convertValue(target.site, value, type.payload(), type);
+            chain = writeResult(f, target, item, value);
+        }
+        return |!f.active()|;
+        if (conditional) {
+            def from := m.jump(end);
+            m.position(end);
+            def none := m.initial(m.pointer());
+            if (flush) {
+                for (def j <- 0..affected::size) affected[j] = m.phi(affected[j], prior, none, from);
             }
-        }
-        return |!f.active()|;
+            if (chain.handle != 0) chain = m.phi(none, prior, chain, from);
+        } else if (flush) affected = [];
+        if (chain.handle != 0) affected.append(chain);
     }
     checkOwners(f, id, affected);
 }
@@ -175,9 +211,21 @@ fn lowerGroup(FunctionLowering f, NodeId id, final UpdateTarget[] targets) {
         items.append(capture(f, target, n.value));
         return |!f.active()|;
     }
+    bool conditional := isConditionalAssignment(n.value);
+    ValueRef[] tests = [];
     for (def i <- 0..targets::size) {
-        items[i].old = readOriginal(f, targets[i], items[i]);
+        def old := readOriginal(f, targets[i], items[i], n.value);
         return |!f.active()|;
+        if (conditional) tests.append(old);
+        else items[i].old = old;
+    }
+    if (conditional) {
+        def source := f.unit.child(id, n.targetCount());
+        def values := conditionalValues(f, source, targets, tests);
+        return |!f.active() || values::size == 0|;
+        for (def i <- 0..targets::size) items[i].replacement = values[i];
+        writeBack(f, id, targets, items, false, tests);
+        return;
     }
     if (!step) {
         def source := f.unit.child(id, n.targetCount());

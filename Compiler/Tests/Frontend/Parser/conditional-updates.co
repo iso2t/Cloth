@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// RUN: %expect_exit --empty-stderr 0xD00002 %cloth -L --src "%s" > "%t.tokens"
+// RUN: %filecheck "%s" --check-prefix=TOKEN --input-file "%t.tokens"
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn example() {
+    found||=search()|ready|;
+    a, b&&=true, test();
+    value?:=fallback();
+    i, values[i], item.field = 1, 2, 3;
+    a, _ ?:= pair();
+}
+
+// TOKEN: "||=" OR_EQUAL 7:10-7:13
+// TOKEN: "&&=" AND_EQUAL 8:9-8:12
+// TOKEN: "?:=" ELVIS_EQUAL 9:10-9:13
+// CHECK: AssignmentGuard
+// CHECK-NEXT: NameExpression: ready
+// CHECK-NEXT: Assignment: ||=
+// CHECK-NEXT: NameExpression: found
+// CHECK-NEXT: CallExpression: search
+// CHECK-NEXT: Assignment: &&=
+// CHECK-NEXT: NameExpression: a
+// CHECK-NEXT: NameExpression: b
+// CHECK-NEXT: ResultList
+// CHECK-NEXT: BooleanLiteral: true
+// CHECK-NEXT: CallExpression: test
+// CHECK-NEXT: Assignment: ?:=
+// CHECK-NEXT: NameExpression: value
+// CHECK-NEXT: CallExpression: fallback
+// CHECK-NEXT: Assignment: =
+// CHECK-NEXT: NameExpression: i
+// CHECK-NEXT: IndexExpression
+// CHECK-NEXT: NameExpression: values
+// CHECK-NEXT: NameExpression: i
+// CHECK-NEXT: MemberExpression: field
+// CHECK-NEXT: NameExpression: item
+// CHECK-NEXT: ResultList
+// CHECK: Assignment: ?:=
+// CHECK-NEXT: NameExpression: a
+// CHECK-NEXT: Discard: _
+// CHECK-NEXT: CallExpression: pair

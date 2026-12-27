@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --kind executable --stdlib %stdlib --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --kind executable --stdlib %stdlib --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --stdout-line 3 --stdout-line 11 --stdout-line 10 --stdout-line 5 --stdout-line 2 --stdout-line 4 --empty-stderr 42 "%t.exe"
+
+using std::console;
+
+typedef<class> Thing(pub int n) { pub ~Thing { std::println(n); } }
+fn<Thing, Thing> fresh() = Thing::new(2), Thing::new(3);
+
+typedef<struct> Point { pub int x, pub int y; }
+
+fn<int> aggregates() {
+    Point? a, b = null;
+    a, b ?:= {12, 9};
+    if (a.x + b.y != 21) return 1;
+    int[]? left, right = null;
+    left, right ?:= [12, 8];
+    left[0] = 1;
+    if (right[0] != 12) return 2;
+    string? word, name = null;
+    word, name ?:= "C", "loth";
+    if (word + name != "Cloth") return 3;
+    int?[] cells = [null, null];
+    cells[0], cells[1] ?:= 12, 30;
+    return cells[0] + cells[1];
+}
+
+pub fn<int> main() {
+    Thing? x, y = null;
+    x, y ?:= Thing::new(4);
+    if (x.n != 4 || y.n != 4) return 1;
+    x, y ?:= fresh();
+
+    // Only a needs its result. The unused instance is released here.
+    Thing? a, b = null, Thing::new(5);
+    a, b ?:= fresh();
+    if (a.n != 2 || b.n != 5) return 2;
+    Thing? c, d = null;
+    c, d ?:= Thing::new(10), Thing::new(11);
+    if (c.n + d.n != 21) return 3;
+    return aggregates();
+}

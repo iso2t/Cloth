@@ -440,7 +440,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     // A field store captures its owner before the RHS runs. A call can
     // replace a shared field on the path back to that captured storage.
-    mt<bool> sharedAddress(NodeId id, bool includeField ?: false) {
+    pub mt<bool> sharedAddress(NodeId id, bool includeField ?: false) {
         if (node(id).kind == NodeKind.UnaryExpression && node(id).value == Operator.OMul) return !includeField;
         NodeId root = if (!includeField && node(id).kind == NodeKind.MemberExpression) child(id, 0) else id;
         while (node(root).kind == |(.MemberExpression, .IndexExpression, .GroupExpression)) {

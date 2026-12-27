@@ -880,6 +880,20 @@ setter or mutating operator. The `grouped destination tests
 <../../../Compiler/Tests/Frontend/Driver/grouped-destinations.co>`_ cover
 index effects, a replaced array buffer and two fields of a guarded struct.
 
+For `conditional updates
+<../../../Compiler/Backend/src/lowering/conditional_updates.co>`_, save the
+truth or presence test for every destination before lowering any operand.
+Branch on the union of the tests for a shared producer. Branch separately
+for each pairwise operand, conversion and store. A skipped setter keeps
+the pending invariant checks for surrounding direct writes. The
+`ownership tests <../../../Compiler/Tests/Frontend/Driver/conditional-ownership.co>`_
+exercise unused class results and independent array snapshots.
+
+Plain multiple assignment saves the results first. During writeback
+`receive <../../../Compiler/Backend/src/lowering/statements.co>`_ selects
+one destination at a time, including the receiver and key of a custom
+index setter. This lets later indices observe earlier stores.
+
 For ``CallableGuard`` and ``TypeGuard``, `checkContract
 <../../../Compiler/Backend/src/lowering/function.co>`_ lowers each child
 in order. A successful check leads to the next test. The failure branch

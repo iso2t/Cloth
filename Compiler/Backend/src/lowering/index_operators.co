@@ -3,6 +3,7 @@
 using Frontend: CallTarget, IndexedAccess, Keyword, NodeId, NodeKind, Operator, ResolvedType, isShift, updateOperation;
 using class_objects: objectData;
 using lowering.aggregate_storage: allocateLocal, readSlot;
+using lowering.aggregate_ownership: Transfer;
 using lowering.array_storage: snapshot;
 using lowering.calls: OwnerArgument, aggregateArgument, instanceArgument, passArguments;
 using lowering.expressions: expression;
@@ -126,6 +127,29 @@ pub fn<ValueRef> writeIndexPlace(FunctionLowering f, IndexPlace place, ValueRef 
     return {0, 0} |!f.active()|;
     passArguments(f, pending, 2);
     return invoke(f, access.site, access.setter, place.type, [place.receiver, place.index, value]);
+}
+
+// A distributed value has already been evaluated. Protect its owner
+// until the setter's bounds check succeeds, just as for a scalar write.
+pub fn writeIndexResult(FunctionLowering f, IndexPlace place, ValueRef value) {
+    def program := f.owner.program;
+    def site := place.access.site;
+    def setter := place.access.setter;
+    def type := program.signature(setter).parameters[1].type;
+    OwnerArgument[] pending = [];
+    if (f.containsObjects(type) && program.ownership.claimsParameter(program, setter, 1)) {
+        if (program.isAggregate(type)) {
+            def copy, owner := aggregateArgument(f, site, type, value, 1, Transfer.Copy);
+            value = copy;
+            pending.append(owner);
+        } else {
+            def handle := handleOf(f, value, type.nullable());
+            def slot := f.objectSlot(site, true);
+            f.transferObject(handle, slot, 0, true);
+            pending.append(instanceArgument(f, slot, handle, 1, 2));
+        }
+    } else value = snapshot(f, site, type, value);
+    if (f.active()) writeIndexPlace(f, place, value, pending);
 }
 
 pub fn<ValueRef> indexed(FunctionLowering f, IndexedAccess access, NodeId? write ?: null) {

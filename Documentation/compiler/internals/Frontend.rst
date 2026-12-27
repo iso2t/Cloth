@@ -205,6 +205,22 @@ type, operand type, operator body and operand projection per target and
 specialization. This keeps operator selection separate from any call
 used to obtain a destination or produce several results.
 
+For plain multiple assignment, inspect declarations for contextual
+types before checking the producer. Resolve each writable place in
+store order, so an earlier store can establish presence for a later
+index. An indexed setter uses its corresponding result type during
+overload selection.
+
+The `conditional assignment checker
+<../../../Compiler/Frontend/src/semantic/conditional_updates.co>`_ uses
+the declared storage type even when a read would see the payload.
+Check each optional operand against its skipped path. Track the original
+nullable slots through intervening writes and merge borrow targets.
+The `lifetime pass <../../../Compiler/Frontend/src/semantic/move_lifetime.co>`_
+visits a shared operand once and merges each possible move with the
+skipped path. See the `conditional assignment cases
+<../../../Compiler/Tests/Frontend/Semantic/conditional-updates-cases.test>`_.
+
 The `callable parser <../../../Compiler/Frontend/src/parser/subs/function_parser.co>`_
 places a ``CallableGuard`` after the parameters, with one child per
 precondition in source order. The checked signature identifies the

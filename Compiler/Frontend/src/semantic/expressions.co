@@ -74,14 +74,15 @@ pub fn<ResolvedType> scalar(Body b, NodeId id, ResolvedType? hint ?: null, CallS
     return info.first();
 }
 
-pub fn<ExpressionInfo> subscript(Body b, NodeId id, string op, NodeId? rhs ?: null) {
+pub fn<ExpressionInfo> subscript(Body b, NodeId id, string op, NodeId? rhs ?: null,
+                                  ResolvedType? replacement ?: null) {
     Node n := b.node(id);
     ResolvedType array = scalar(b, b.child(id, 0));
     if (!array.array() && array.symbol == 0) {
         string bound := genericBound(b.table, b.context, array.name);
         array = typeNamed(b.table, b.context, bound) |bound.endsWith(Operator.OBracketClose.spelling)|;
     }
-    if (!array.array() && array.symbol != 0 && !array.nullable()) return indexed(b, id, array, op, rhs);
+    if (!array.array() && array.symbol != 0 && !array.nullable()) return indexed(b, id, array, op, rhs, replacement);
     NodeId[] proofs = [];
     proofs = b.receiverProofs(id, true) |b.selectsDestination(id)|;
     ResolvedType index := scalar(b, b.child(id, 1));

@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Resolve storage from the declared type, including a narrowed nullable.
+EXPECT: OK
+fn f(int? x, int? y) { x, y ?:= 1, 2; x, y++; x ?:= null; x++; }
+
+EXPECT: OK
+fn<int, int> pair() = 2, 3;
+fn<int> f(int? x, int? y) { x, y ?:= pair(); return x + y; }
+
+EXPECT: OK
+fn f(bool a, bool b) { a, b &&= true, false; a, _, b ||= false, 1, true; }
+
+EXPECT: OK
+fn f(int? x) { x ?:= if (true) { return; } else 1; x++; }
+
+EXPECT: OK
+fn f(int? x) { x ?:= 1 |x == null|; x++; }
+
+EXPECT: OK
+fn f(int?[] a) { a[0], a[1] ?:= 1; a[0], a[1]++; }
+
+EXPECT: OK
+fn f(int?& x) { x ?:= 1; x++; }
+
+EXPECT: OK
+typedef<class> Cell(pub def<int?> n) {}
+fn<int> next() = 42;
+fn<int> f(Cell c) { c.n ?:= next(); return c.n; }
+
+EXPECT: OK
+fn<int> clear(int?& x) { x = null; return 1; }
+fn<int> f(int? a, int? b) { a, b ?:= clear(a), 2; return a + b; }
+
+EXPECT: C3003
+fn f(int? x, int? y) { x ?:= y; int n = x; }
+
+EXPECT: C3003
+fn f(int? x, bool run) { x ?:= 1 |run|; int n = x; }
+
+EXPECT: C3003
+fn f(int? x, int? y) { x, y ?:= 1, null; int n = y; }
+
+EXPECT: C3003
+fn<int> clear(int?& n) { n = null; return 5; }
+fn f(int? a, int? b) { a, b ?:= clear(b), 2; int n = b; }
+
+EXPECT: C3003
+fn f(int? a, int? b) { a, b ?:= 1, "bad" |false|; }
+
+EXPECT: C3063
+fn f(int n) { n ?:= 1; }
+
+EXPECT: C3007
+fn f(bool? flag) { flag ||= true; }
+
+EXPECT: C3007
+fn f(int n) { n &&= true; }
+
+EXPECT: C3007
+fn f(bool a, bool b) { a, b &&= true, 1; }
+
+EXPECT: C3007
+fn f(bool a, bool? b) { a ||= b; }
+
+EXPECT: C3002
+fn f() { int? x := null; x ?:= 1; }
+
+EXPECT: C3001
+fn f(int? x) { x, x ?:= 2; }
+
+EXPECT: C3022
+fn f() { _, _ ||= true; }
+
+EXPECT: C3057
+fn f(int? x, int? y) { x, y ?:= 1, 2, 3; }
+
+EXPECT: C3055
+fn<int, int> pair() = 2, 3;
+fn f(int? a, int? b) { a, b ?:= pair(), 3; }
+
+EXPECT: C3004
+fn f(int<16>? x, int<8>? y) { x, y ?:= 128; }
+
+EXPECT: C3093
+typedef<class> C { pub operator &&=(bool other) {} }
+
+EXPECT: C3093
+typedef<class> C { pub operator ||=(bool other) {} }
+
+EXPECT: C3093
+typedef<class> C { pub operator ?:=(int other) {} }
+
+# A possible move consumes its source. A discarded pairwise operand never runs.
+EXPECT: C3161
+using std::memory;
+fn<bool> take(int[] xs) = true;
+fn f(bool a) { int[] xs = [1]; a &&= take(std::move(xs)); std::move(xs); }
+
+EXPECT: OK
+using std::memory;
+fn f(bool a) { int[] xs = [1]; a, _ ||= false, std::move(xs); std::move(xs); }
+
+EXPECT: C3147
+fn f() { int*? p = null; if (true) { int i = 0; p ?:= &i; } }
+
+# Plain multiple assignment selects each destination after the earlier writes.
+EXPECT: OK
+fn f(int? i, int[] a) { i, a[i] = 0, 42; }
+
+EXPECT: C3002
+fn f() { int[] a := [1]; int x = 0; x, a[0] = 2, 3; }
+
+EXPECT: C3146
+fn<int> get() = 1;
+fn f(int x) { x, get() = 1, 2; }
+
+EXPECT: C3146
+fn<int?> get() = null;
+fn f() { get() ?:= 42; }
+
+EXPECT: C3003
+typedef<struct> Point { pub int x; }
+fn f(int n, Point p) { n, p.x = 1, "wrong"; }
+
+EXPECT: C3004
+typedef<struct> Point { pub int<8> x; }
+fn f(int n, Point p) { n, p.x = 128; }

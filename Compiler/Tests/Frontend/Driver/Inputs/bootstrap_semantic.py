@@ -37,6 +37,10 @@ def check_sources(compiler, bootstrap, root, stdlib):
     compare("fn f() { 1 is void; }", "C3029")
     compare("fn f() { null is int; }", "C3061")
     compare("fn<int,int> pair() = 1, 2; fn f(){int a, b = pair(); a, b += pair();}")
+    compare("fn f(int? a, int? b) { a, b ?:= 1, 2; a, b++; }")
+    compare("fn f(bool x, bool y) { x,y&&=true; x||=y|true|; }")
+    compare("fn f(int i, int[] a) { i, a[i] = 1, 42; }")
+    compare("fn f(int x) { x ?:= 1; }", "C3063")
     compare("fn f(int? n){def x = n;}")
     compare('using std::system; fn f(int a, int b) {} fn g() { f(std::exit(0), "later"); }',
             "C3024", library=stdlib)

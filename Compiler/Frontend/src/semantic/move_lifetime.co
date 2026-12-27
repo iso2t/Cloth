@@ -5,7 +5,7 @@ using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using semantic.checked_program: CheckedProgram, LocalReference;
 using semantic.ownership: Consumption;
 using semantic.object_lifetime: ObjectLifetime, ObjectPath;
-using token.token: Operator, isLogical;
+using token.token: Operator, isConditionalAssignment, isLogical;
 
 typedef<struct> Path { pub bool reachable, pub Consumption[] consumed, pub ObjectPath instances; }
 typedef<struct> Deferred { pub NodeId declaration, pub NodeId block, pub usize index; }
@@ -204,6 +204,20 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         ObjectLifetime? lifetime := objects;
         n.kind... {
             when .BindingDeclaration = bind(id);
+            when .Assignment |isConditionalAssignment(n.value)| = {
+                def targets := program.updateTargets(body, id);
+                def rhs := unit.child(id, n.targetCount());
+                bool pairwise := unit.node(rhs).kind == NodeKind.ResultList;
+                for (def item <- targets) visit(item.site);
+                return |!path.reachable || program.table.failed|;
+                for (def i <- 0..targets::size) |!targets[i].skipped| {
+                    def before := path;
+                    visit(if (pairwise) unit.child(rhs, i) else rhs);
+                    path = merge(before, path);
+                    break |!pairwise|;
+                }
+                if (lifetime != null && !program.table.failed) path.instances = lifetime.visit(path.instances, id);
+            };
             when .MatchPattern = {
                 def test := unit.child(id, 0);
                 def read := unit.child(test, 0);
@@ -242,7 +256,10 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
 
     mt visitChildren(NodeId id, Node n) {
         if (n.kind == |(.NameExpression, .CallExpression)) use(id);
-        for (def i <- 0..n.childCount) visit(unit.child(id, i));
+        bool parallel := n.kind == NodeKind.Assignment && n.value == Operator.OAssign && n.childCount > 2;
+        if (parallel) visit(unit.child(id, n.childCount - 1));
+        usize count := if (parallel) n.childCount - 1 else n.childCount;
+        for (def i <- 0..count) visit(unit.child(id, i));
         return |!path.reachable || program.table.failed|;
         n.kind... {
             when .BreakStatement = { breaks = merge(breaks, path); };

@@ -3,7 +3,7 @@
 // See Documentation/compiler/internals/Backend.rst
 
 using Frontend: ConstantValue, CallTarget, IndexedAccess, Keyword, LocalReference, NodeId, NodeKind, Operator,
-                ResolvedType, isShift, updateOperation;
+                ResolvedType, isConditionalAssignment, isShift, updateOperation;
 using lowering.aggregate_storage: allocateLocal, readSlot, writeSlot;
 using lowering.aggregate_ownership: MemberAction, Replacement, Transfer, beforeStore, afterStore;
 using lowering.array_place: Destination, destination, refresh;
@@ -18,7 +18,7 @@ using lowering.invariants: owners, checkOwners, mutated;
 using lowering.function: FunctionLowering;
 using lowering.grouped_updates: groupedUpdate;
 using lowering.object_value: updateFieldOwner;
-using lowering.index_operators: indexed, updateOperator;
+using lowering.index_operators: IndexPlace, captureIndex, indexed, updateOperator, writeIndexResult;
 using lowering.struct_receiver: memberReceiver, pack;
 using lowering.struct_value: fieldRoot;
 using lowering.ranges: rangeLoop;
@@ -41,6 +41,14 @@ pub fn store(FunctionLowering f, NodeId target, ResolvedType type, SlotAddress p
     if (f.active() && f.owner.program.isObject(type.payload()))
         updateFieldOwner(f, target, type, place.operand, value);
     afterStore(f, prior, place.operand, transfer);
+}
+
+fn<bool> callsDuringSelection(FunctionLowering f, NodeId id) {
+    def program := f.owner.program;
+    if (program.callTarget(f.context, id) != null || program.indexed(f.context, id) != null) return true;
+    def n := f.unit.node(id);
+    for (def i <- 0..n.childCount) if (callsDuringSelection(f, f.unit.child(id, i))) return true;
+    return false;
 }
 
 // Capture every source before the first write. A broadcast uses the
@@ -68,12 +76,17 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
     }
     usize end := f.mark();
     for (def i <- 0..count) {
-        NodeId target := f.unit.child(id, i);
+        NodeId target := f.unit.ungroup(f.unit.child(id, i));
         continue |f.unit.node(target).kind == NodeKind.Discard|;
         usize index := if (types::size == 1) 0 else i;
         if (deferred) {
             f.bindDeferred(target, source, index);
             continue;
+        }
+        if (!bind && !f.owner.program.expression(f.context, target).fallsThrough
+            && f.owner.program.local(f.context, target) == null) {
+            expression(f, target);
+            break;
         }
         LocalReference? local := f.owner.program.local(f.context, target);
         def type := if (local != null) local.type else f.declaredType(target);
@@ -85,9 +98,26 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
             f.bind(target, type, value, n.value == Operator.OFinalAssign);
         }
         else {
-            def place := f.place(target);
+            if (affected::size != 0 && (f.containsObjects(type) || callsDuringSelection(f, target))) {
+                checkOwners(f, id, affected);
+                affected = [];
+            }
+            IndexedAccess? access := f.owner.program.indexed(f.context, target);
+            if (access != null) {
+                IndexPlace? indexPlace := captureIndex(f, access);
+                if (indexPlace != null) writeIndexResult(f, indexPlace, value);
+                break |!f.active()|;
+                continue;
+            }
+            def dest := destination(f, target, false);
+            break |!f.active()|;
             f.checkReceiverAccess(target);
-            store(f, target, type, place, value);
+            RowWrite? row = dest.row;
+            if (row != null) {
+                row.place = refresh(f, dest) |dest.path::size != 0|;
+                writeRow(f, target, row, value);
+            } else store(f, target, type, refresh(f, dest), value);
+            break |!f.active()|;
             if (f.active() && f.owner.program.invariantBorrows) {
                 def chain := owners(f, target);
                 if (!f.module.isZero(chain)) affected.append(chain);
@@ -111,7 +141,7 @@ fn assign(FunctionLowering f, NodeId id) {
     def n := f.unit.node(id);
     bool bind := n.kind == NodeKind.BindingDeclaration;
     bool update := n.kind == NodeKind.Update;
-    if (!bind && n.value != Operator.OAssign && n.targetCount() > 1) {
+    if (!bind && (isConditionalAssignment(n.value) || (n.value != Operator.OAssign && n.targetCount() > 1))) {
         groupedUpdate(f, id);
         return;
     }

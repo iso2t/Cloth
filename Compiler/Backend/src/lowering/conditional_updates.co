@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/Bindings.rst
+
+using Frontend: NodeId, NodeKind, Operator, UpdateTarget;
+using lowering.array_storage: snapshot;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.results: distributedValue, selectResult;
+using value_types: ValueRef;
+
+// Keep a producer shared by several destinations behind one branch.
+// The zero on the skipped edge is never consumed by a store.
+fn<ValueRef> sharedOperand(FunctionLowering f, NodeId source, ValueRef any) {
+    def m := f.module;
+    def prior := m.current();
+    def run := m.block("update.producer");
+    def end := m.block("update.results");
+    m.branch(any, run, end);
+    m.position(run);
+    def value := expression(f, source);
+    return {0, 0} |!f.valid()|;
+    if (!f.active()) {
+        m.position(end);
+        return {0, 0};
+    }
+    def types := f.owner.program.expression(f.context, source).results;
+    def empty := m.initial(f.owner.resultsType(f.context, source, types));
+    def from := m.jump(end);
+    m.position(end);
+    return m.phi(empty, prior, value, from);
+}
+
+// Pairwise operands have independent control flow. Even when the producer
+// is shared, each conversion and snapshot belongs to its own enabled edge.
+fn<ValueRef> replacement(FunctionLowering f, UpdateTarget target, ValueRef test, NodeId source,
+                          ValueRef shared, usize position) {
+    def m := f.module;
+    def prior := m.current();
+    def run := m.block("update.operand");
+    def end := m.block("update.ready");
+    m.branch(test, run, end);
+    m.position(run);
+    ValueRef input = shared;
+    if (shared.handle == 0) input = expression(f, source);
+    if (!f.active()) {
+        if (f.valid()) m.position(end);
+        return {0, 0};
+    }
+    def types := f.owner.program.expression(f.context, source).results;
+    usize index := if (types::size == 1) 0 else position;
+    def part := selectResult(f, input, types::size, index);
+    def value := distributedValue(f, source, part, types[index], target.storage);
+    def saved := snapshot(f, source, target.storage, value);
+    return {0, 0} |!f.active()|;
+    def empty := m.initial(f.owner.valueType(f.context, source, target.storage));
+    def from := m.jump(end);
+    m.position(end);
+    def result := m.phi(empty, prior, saved, from);
+    f.holdPointer(result, target.storage);
+    return result;
+}
+
+pub fn<ValueRef[]> conditionalValues(FunctionLowering f, NodeId rhs, final UpdateTarget[] targets, final ValueRef[] tests) {
+    bool pairwise := f.unit.node(rhs).kind == NodeKind.ResultList;
+    ValueRef[] values = [];
+    ValueRef shared = {0, 0};
+    if (!pairwise && targets::size > 1) {
+        ValueRef any = {0, 0};
+        for (def i <- 0..targets::size) |!targets[i].skipped|
+            any = if (any.handle == 0) tests[i] else f.module.binary(Operator.OPipe, any, tests[i], false);
+        return values |any.handle == 0|;
+        shared = sharedOperand(f, rhs, any);
+        return values |shared.handle == 0|;
+    }
+    for (def i <- 0..targets::size) {
+        if (targets[i].skipped) values.append({0, 0});
+        else {
+            def site := if (pairwise) f.unit.child(rhs, i) else rhs;
+            values.append(replacement(f, targets[i], tests[i], site, shared, i));
+            return values |!f.active()|;
+        }
+    }
+    return values;
+}

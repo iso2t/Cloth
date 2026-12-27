@@ -58,9 +58,26 @@ fn<usize> validator(Body b, NodeId id, ResolvedType receiver, usize operation) {
     return 0;
 }
 
+// A group can ask for a literal context before the key is evaluated.
+// Only a shared parameter type is usable without choosing an overload.
+pub fn<ResolvedType?> setterHint(Body b, ResolvedType receiver, ResolvedType? key ?: null) {
+    ResolvedType? expected = null;
+    for (def target <- b.members(receiver.symbol, Operator.OIndexWrite.spelling)) {
+        def info := b.program.signature(target);
+        def owner := b.table.get(target).owner;
+        continue |info.parameters::size != 2|;
+        continue |key != null, !b.accepts(memberType(b, info.parameters[0].type, receiver, owner), key)|;
+        def type := memberType(b, info.parameters[1].type, receiver, owner);
+        return null |expected != null, !sameType(type, expected)|;
+        expected = type;
+    }
+    return expected;
+}
+
 // A plain write needs only the setter. An update reads and writes through
 // the same captured index, so both operations must share the validator.
-pub fn<ExpressionInfo> indexed(Body b, NodeId id, ResolvedType receiver, string op, NodeId? rhs) {
+pub fn<ExpressionInfo> indexed(Body b, NodeId id, ResolvedType receiver, string op, NodeId? rhs,
+                                ResolvedType? replacement) {
     bool read := op != Operator.OAssign;
     bool write := op != "";
     string name := if (read) Operator.OIndexRead.spelling else Operator.OIndexWrite.spelling;
@@ -77,7 +94,7 @@ pub fn<ExpressionInfo> indexed(Body b, NodeId id, ResolvedType receiver, string 
     return empty(false) |b.stopped || b.failed()|;
     usize getter = 0;
     usize setter = 0;
-    ResolvedType? element = null;
+    ResolvedType? element = replacement;
     if (read) {
         getter = findIndex(b, id, receiver, Operator.OIndexRead.spelling, key);
         if (getter == 0 || b.program.signature(getter).results::size != 1) {
@@ -90,15 +107,7 @@ pub fn<ExpressionInfo> indexed(Body b, NodeId id, ResolvedType receiver, string 
         if (rhs != null) {
             // Distinct setters can share an index type. Use a common value
             // type as the literal hint, then rank both arguments together.
-            ResolvedType? expected = null;
-            for (def target <- b.members(receiver.symbol, Operator.OIndexWrite.spelling)) {
-                def info := b.program.signature(target);
-                def owner := b.table.get(target).owner;
-                if (info.parameters::size != 2 || !b.accepts(memberType(b, info.parameters[0].type, receiver, owner), key)) continue;
-                def type := memberType(b, info.parameters[1].type, receiver, owner);
-                if (expected != null && !sameType(type, expected)) { expected = null; break; }
-                expected = type;
-            }
+            ResolvedType? expected := setterHint(b, receiver, key);
             element = scalar(b, rhs, expected);
             return empty(false) |b.stopped || b.failed()|;
         }

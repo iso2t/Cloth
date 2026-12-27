@@ -129,7 +129,7 @@ pub typedef<struct> IndexedAccess {
 // for every position, even when they all share one producer.
 pub typedef<struct> UpdateTarget {
     pub NodeId site, pub ResolvedType storage, pub ResolvedType operand,
-    pub usize method, pub usize projection;
+    pub usize method, pub usize projection, pub bool skipped;
 }
 typedef<struct> UpdateGroup { pub usize context, pub NodeId site, pub UpdateTarget[] targets; }
 

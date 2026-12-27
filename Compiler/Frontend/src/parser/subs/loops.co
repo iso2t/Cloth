@@ -8,7 +8,7 @@ using parser.cursor: Mark, Parser;
 using parser.subs.bindings_parser: bindingType;
 using parser.subs.expression_parser: assignment, parseExpression, parseGuard;
 using parser.subs.statement_parser: parseBlock, parseStatement;
-using token.token: Keyword, Operator, TokenType, isStep;
+using token.token: Keyword, Operator, TokenType, isConditionalAssignment, isStep;
 
 fn stepper(Parser p, string counter) {
     Mark start := p.mark();
@@ -16,7 +16,7 @@ fn stepper(Parser p, string counter) {
         p.expected(#"the loop counter '{counter}' as the stepper target");
     p.leaf(NodeKind.NameExpression);
     string op := p.peekOperator();
-    if (!assignment(op) || op == Operator.OFinalAssign) p.expected("a counter assignment/update operator");
+    if (!assignment(op) || op == Operator.OFinalAssign || isConditionalAssignment(op)) p.expected("a counter assignment/update operator");
     p.consumeOperator(op);
     bool update := isStep(op);
     if (!update) parseExpression(p);

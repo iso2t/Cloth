@@ -86,6 +86,8 @@ prefix of a comparison group like ``n == |(1, 2)`` stay in that expression.
 * ``when READ|WRITE|verbose|=1;`` matches the combined mask and tests
   ``verbose`` before taking the arm.
 * ``flags|=mask|ready|;`` applies the compound assignment ``|=`` conditionally.
+* ``found||=search()|ready|;`` calls ``search`` only when ``ready`` is
+  true and ``found`` is false.
 
 Use parentheses to put a bitwise expression inside a condition, as in
 ``return value | (bits | mask) == wanted |;``. Logical OR is still ``||``.
@@ -425,12 +427,20 @@ Updates return ``void``. In a `grouped update
 <../statements/Bindings.rst#grouped-updates>`_, each destination resolves
 its operator independently.
 
+The `conditional assignments
+<../statements/Bindings.rst#conditional-assignment>`_ ``&&=``, ``||=`` and
+``?:=`` have their own short-circuit rules. They cannot be overloaded
+and never dispatch to a binary overload.
+
 To support ``items[i]``, declare ``operator [](Index i) -> T``. For writes,
 declare ``operator []=(Index i, T value)`` and a bounds validator
 ``operator []?(Index i) -> bool`` on the setter's declaring type. The
-validator can be private and must be read-only. The write captures the
+validator can be private and must be read-only. A single write captures the
 receiver and index, checks the index before evaluating the new value,
-and checks it again before storing. See the `List implementation
+and checks it again before storing. In a `multiple assignment
+<../statements/Bindings.rst#multiple-assignment>`_, the value is already
+available when the destination is selected. Cloth validates the index
+before calling the setter. See the `List implementation
 <../../../Compiler/Stdlib/StandardLibrary/src/std/collections.co>`_.
 
 A compound update on a user-defined collection requires a getter and

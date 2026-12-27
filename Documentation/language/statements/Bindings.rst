@@ -27,8 +27,9 @@ A mutable numeric local also accepts ``+=``, ``-=``, ``*=``, ``/=``,
 ``%=``, ``**=``, and standalone ``++`` or ``--``. Integers also accept ``&=``,
 ``|=``, ``^=``, ``<<=``, and ``>>=`` for
 `bitwise operations <../expressions/Operators.rst#integer-arithmetic>`_.
-To start a nullable integer
-at ``null``, write ``int? count = null;``. A ``for`` loop also accepts
+To start a nullable integer at ``null``, write ``int? count = null;``.
+Use `conditional assignment <#conditional-assignment>`_ to supply a
+default with ``count ?:= 0;``. A ``for`` loop also accepts
 a type or ``def`` before its binding name. See `Control flow
 <ControlFlow.rst>`_.
 
@@ -455,6 +456,31 @@ expression keeps its type and must be assignable to each destination.
 See the `declaration examples
 <../../../Compiler/Tests/Frontend/Driver/declaration-groups.co>`_.
 
+Multiple assignment
+-------------------
+
+With several destinations, ``=`` evaluates and saves all results first.
+Cloth then selects and writes each destination from left to right.
+Destinations can include fields, array cells, custom index setters,
+pointer dereferences and calls returning writable references.
+
+.. code-block:: text
+
+   pub fn<int> main() {
+       int i = 0;
+       int[] values = [10, 20];
+       i, values[i] = 1, 42;
+       values[0], values[1] = values[1], values[0];
+       return values[0];
+   }
+
+The first store changes ``i`` to 1, so the second writes 42 into
+``values[1]``. The swap reads both elements before changing either
+one. The program returns 42. A single assignment such as
+``values[i] = next();`` selects its destination before calling ``next``.
+See the `multiple assignment examples
+<../../../Compiler/Tests/Frontend/Driver/parallel-destinations.co>`_.
+
 Grouped updates
 ---------------
 
@@ -497,6 +523,59 @@ earlier writes in place. See the `grouped update examples
 <../../../Compiler/Tests/Frontend/Driver/grouped-updates.co>`_ and
 `indexed and overloaded destinations
 <../../../Compiler/Tests/Frontend/Driver/grouped-destinations.co>`_.
+
+Conditional assignment
+----------------------
+
+Each operator reads its destination to decide whether to evaluate the
+operand and write a replacement.
+
+* ``ok &&= check();`` calls ``check`` only when ``ok`` is true.
+* ``found ||= search();`` calls ``search`` only when ``found`` is false.
+* ``name ?:= defaultName();`` calls ``defaultName`` only when ``name``
+  is absent. A present ``false``, zero or empty string keeps its value.
+
+Both logical assignments require a non-nullable ``bool`` destination and
+operand. Fallback assignment requires nullable storage and accepts any
+replacement assignable to that storage. It tests the presence flag
+directly. All three operators are built in and cannot be overloaded.
+
+.. code-block:: text
+
+   fn<int> fallback(int& calls) {
+       calls++;
+       return 20;
+   }
+
+   pub fn<int> main() {
+       int? a, b = null;
+       int calls = 0;
+       a, b ?:= fallback(calls);
+       a, b ?:= fallback(calls);
+       return a + b + calls;
+   }
+
+The first assignment calls ``fallback`` once and gives both names 20.
+The second skips the call entirely. The program returns 41. A function
+returning several results follows the same rule. If any position needs
+a replacement, the call runs once and unused results receive their
+usual cleanup.
+
+With separate operands, ``a, b ?:= first(), second();`` decides which
+calls to make before running either one. Even if ``first`` changes
+``b``, the decision for ``second`` stands. A discard always skips its
+own operand. An indexed destination still calls its getter, and only a
+selected write calls its setter. A false trailing `assignment guard
+<#assignment-guards>`_ skips the entire group, including the getters.
+
+After ``count ?:= 0;`` a local ``count`` is present, so ``count++;`` is
+valid. A nullable replacement, a guard that can skip the write or an
+intervening change through an alias can leave a value absent. In those
+cases, check for ``null`` before using the payload. See the
+`conditional assignment examples
+<../../../Compiler/Tests/Frontend/Driver/conditional-updates.co>`_ and
+`indexed and borrowed destinations
+<../../../Compiler/Tests/Frontend/Driver/conditional-destinations.co>`_.
 
 Deferred bindings
 -----------------

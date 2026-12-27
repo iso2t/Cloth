@@ -7,6 +7,7 @@ using ast.source_unit: NodeId, NodeKind;
 using semantic.body_checker: Body;
 using semantic.calls: memberType;
 using semantic.checked_program: LocalReference, UpdateTarget;
+using semantic.conditional_updates: checkConditional;
 using semantic.constants: numericOperation;
 using semantic.constant_values: ConstantScalar, ConstantValue, scalarValue, textValue;
 using semantic.expressions: broadcastType;
@@ -15,7 +16,7 @@ using semantic.operators: checkIntegerOperation, integerOperand;
 using semantic.statements: assignmentValues, constraintOperand, constraintWrite, writable;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, genericName, plain, sameType;
-using token.token: Keyword, Operator, TokenSpan, isShift, updateOperation;
+using token.token: Keyword, Operator, TokenSpan, isConditionalAssignment, isShift, updateOperation;
 
 // A reference-returning call can have effects even when its return
 // address is known. Only compare stable names, fields and array cells.
@@ -144,10 +145,10 @@ pub fn checkUpdates(Body b, NodeId id) {
             }
         } else named = true;
         def storage := writable(b, site, n.value);
-        targets.append({site, storage, plain(""), 0, 0});
+        targets.append({site, storage, plain(""), 0, 0, b.node(site).kind == NodeKind.Discard});
         return |b.failed()|;
         if (b.stopped) {
-            if (count > 1) b.program.recordUpdates(b.body, id, targets);
+            if (count > 1 || isConditionalAssignment(n.value)) b.program.recordUpdates(b.body, id, targets);
             return;
         }
         if (count > 1) {
@@ -165,6 +166,10 @@ pub fn checkUpdates(Body b, NodeId id) {
         return;
     }
     NodeId rhs := b.child(id, n.childCount - 1);
+    if (isConditionalAssignment(n.value)) {
+        checkConditional(b, id, rhs, targets);
+        return;
+    }
     ResolvedType[] left = [];
     ResolvedType[] results = [];
     for (def target <- targets) {
