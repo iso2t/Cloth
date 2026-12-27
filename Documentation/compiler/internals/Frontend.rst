@@ -194,6 +194,17 @@ on either path consumes the source binding for later uses. See the
 <../../../Compiler/Tests/Frontend/Parser/assignment-guards.co>`_ and
 `assignment guard cases <../../../Compiler/Tests/Frontend/Semantic/assignment-guard-cases.test>`_.
 
+For an eager ``BindingDeclaration``, the `statement checker
+<../../../Compiler/Frontend/src/semantic/statements.co>`_ expands inherited
+types into one hint per position. An empty hint requests independent
+inference. Declarations and assignments share the result count check.
+An ``Assignment`` stores its targets before the source, while every child
+of an ``Update`` is a target. The `update checker
+<../../../Compiler/Frontend/src/semantic/updates.co>`_ records the storage
+type, operand type, operator body and operand projection per target and
+specialization. This keeps operator selection separate from any call
+used to obtain a destination or produce several results.
+
 The `callable parser <../../../Compiler/Frontend/src/parser/subs/function_parser.co>`_
 places a ``CallableGuard`` after the parameters, with one child per
 precondition in source order. The checked signature identifies the

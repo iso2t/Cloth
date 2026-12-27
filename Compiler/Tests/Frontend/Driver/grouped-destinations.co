@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --kind executable --stdlib %stdlib --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --kind executable --stdlib %stdlib --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<struct> Pair |low <= high| {
+    pub int low, pub int high;
+    pub mt translate(int step) { low, high += step; }
+}
+
+typedef<struct> Vector {
+    pub int x, pub int y;
+    pub operator +=(Vector other) { x, y += other.x, other.y; }
+    pub operator ++() { x, y++; }
+    pub operator *(int n) -> Vector = {x * n, y * n};
+}
+
+typedef<class> Counter(pub def<int> value) {
+    pub operator +=(int n) { value += n; }
+}
+
+typedef<class> Cell {
+    pub def<int> trace = 0;
+    pub def<int> value = 40;
+    operator []?(int i) -> bool = i == 0;
+    pub operator [](int i) -> int { trace = trace * 10 + 4; return value; }
+    pub operator []=(int i, int next) { trace = trace * 10 + 6; value = next; }
+}
+
+fn<int> mark(Cell cell, int digit, int result) {
+    cell.trace = cell.trace * 10 + digit;
+    return result;
+}
+
+fn<int&> slot(int& n, int& calls) { calls++; return n; }
+fn<int> change(int& n) { n = 100; return 2; }
+
+typedef<class> Buffer(pub def<int[]> items) {
+    pub mt<int> replace() {
+        items = [100, 200, 300];
+        return 2;
+    }
+}
+
+typedef<struct> Exponent {
+    pub int n;
+    pub operator **=(int other) { n += other; }
+    pub operator -(int start, self) -> int = start - n;
+}
+
+pub fn<int> main() {
+    int x, y, calls = 1, 2, 0;
+    slot(x, calls), slot(y, calls) += change(x), x;
+    if (x != 3 || y != 102 || calls != 2) return 1;
+    int* p := &x;
+    int* q := &y;
+    *p, *q--;
+    if (x != 2 || y != 101) return 2;
+
+    // Both destinations select the same cell at runtime. The second
+    // replacement uses the original value and is stored last.
+    int[] values = [10, 20];
+    values[0], values[1] *= 2, 3;
+    int i, j = 0;
+    values[i], values[j] += 1, 2;
+    if (values[0] != 22 || values[1] != 60) return 3;
+
+    // The full set of direct stores must satisfy the invariant.
+    Pair pair = {10, 20};
+    pair.low, pair.high += 15;
+    pair.translate(12);
+    if (pair.low != 37 || pair.high != 47) return 4;
+
+    Vector a, b = {1, 2}, {3, 4};
+    a, b += b, a;
+    if (a.x != 4 || a.y != 6 || b.x != 4 || b.y != 6) return 5;
+    a, b++;
+    a, b *= 2;
+    if (a.x != 10 || b.y != 14) return 6;
+    Counter c, d = Counter::new(10), Counter::new(20);
+    c, d += 2;
+    if (c.value != 12 || d.value != 22) return 7;
+
+    // Select both indices before reading the first value.
+    Cell cell := Cell::new;
+    cell[mark(cell, 1, 0)], values[mark(cell, 2, 1)] += mark(cell, 5, 2) |false|;
+    if (cell.trace != 0) return 9;
+    cell[mark(cell, 1, 0)], values[mark(cell, 2, 1)] += mark(cell, 5, 2);
+    if (cell.trace != 12456 || cell.value != 42 || values[1] != 62) return 8;
+
+    // The write must resolve both coordinates against the new buffer.
+    def buffer := Buffer::new([10, 20]);
+    buffer.items[0], buffer.items[1] += buffer.replace();
+    if (buffer.items[0] != 12 || buffer.items[1] != 22 || buffer.items[2] != 300) return 10;
+    int[][] matrix = [[1, 2], [3, 4]];
+    matrix[0][1], matrix[1][0] += -1, 1;
+    if (matrix[0][1] != 1 || matrix[1][0] != 4) return 11;
+
+    Exponent exponent = {3};
+    x, exponent **= 2;
+    if (x != 4 || exponent.n != 5) return 12;
+    x, y -= exponent;
+    if (x != -1 || y != 96) return 13;
+    return 42;
+}

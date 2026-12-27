@@ -430,6 +430,19 @@ fn<ExpressionInfo> floatingLiteral(Body b, NodeId id, ResolvedType? hint) {
     return value(type);
 }
 
+// Literals have no intrinsic width. Check every broadcast context without
+// rechecking a source expression that could have effects or move an owner.
+pub fn<ResolvedType> broadcastType(Body b, NodeId source, ResolvedType actual, ResolvedType hint) {
+    def root := b.unit.ungroup(source);
+    def n := b.node(root);
+    bool signed := n.kind == NodeKind.UnaryExpression && n.value == |(Operator.OMinus, Operator.OPlus);
+    def item := if (signed) b.child(root, 0) else root;
+    def kind := b.node(item).kind;
+    if (kind == NodeKind.IntegerLiteral) return integer(b, item, hint, signed && n.value == Operator.OMinus).first();
+    if (kind == NodeKind.FloatLiteral) return floatingLiteral(b, item, hint).first();
+    return actual;
+}
+
 fn<ExpressionInfo> interpolatedString(Body b, NodeId id) {
     Node n := b.node(id);
     for (def i <- 0..n.childCount) {

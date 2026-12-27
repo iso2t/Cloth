@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --kind executable --stdlib %stdlib --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --kind executable --stdlib %stdlib --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+fn<int?> maybe(int x) = if (x == 0) null else x;
+fn<int, bool, int> dimensions() = 6, true, 7;
+fn<int> next(int& calls) { calls++; return 42; }
+
+pub fn<int> main() {
+    int width, _, height := dimensions();
+    int x, ?y, z, def enabled, name, ?extra = 10, null, 30, true, "Cloth", 2;
+    if (!enabled || name != "Cloth" || y != null || x + z != 40 || extra == null) return 1;
+    extra = null;
+    def a, b, int c, d = maybe(0), maybe(5), 11, 15;
+    if (a != null || b == null || b != 5 || c + d != 26) return 2;
+    b = null;
+    int? first, second, string? title = null;
+    if (first != null || second != null || title != null) return 3;
+
+    // The inferred position takes the default width. Each float literal
+    // rounds from its spelling, even when the first destination is narrow.
+    int<8> narrow, int<16> wide, def normal = 2;
+    if (narrow::type::width != 8 || wide::type::width != 16 || normal::type::width != 32) return 4;
+    float<16> half, float<64> large = 1.00000001;
+    if (half != 1.0 || large == 1.0) return 5;
+
+    int calls = 0;
+    int one, int two, def three := next(calls);
+    if (calls != 1 || one != 42 || two != 42 || three != 42) return 6;
+    int[] left, ?backup, right = [1], null, [2];
+    if (backup != null || left[0] + right[0] != 3) return 7;
+    // All initializers resolve in the enclosing scope.
+    if (enabled) {
+        int x, other = 1, x;
+        if (x != 1 || other != 10) return 8;
+    }
+    return width * height;
+}

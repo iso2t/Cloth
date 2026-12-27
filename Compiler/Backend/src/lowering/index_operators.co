@@ -29,6 +29,11 @@ fn<ValueRef> invoke(FunctionLowering f, NodeId site, usize body, ResolvedType ty
     return f.adoptValue(site, results[0], value);
 }
 
+pub fn<ValueRef> invokeUpdate(FunctionLowering f, NodeId site, usize body, ResolvedType type, ValueRef[] args, bool direct) {
+    check(f, type, args[0], direct);
+    return invoke(f, site, body, type, args);
+}
+
 fn validate(FunctionLowering f, IndexedAccess access, ResolvedType type, ValueRef receiver, ValueRef index, bool direct) {
     check(f, type, receiver, direct);
     return |access.validator == 0 || !f.active()|;
@@ -55,8 +60,7 @@ pub fn<ValueRef> updateOperator(FunctionLowering f, NodeId id, CallTarget target
         return {0, 0} |!f.active()|;
         args.append(snapshot(f, rhs, parameter, value));
     }
-    check(f, type, receiver, direct);
-    return invoke(f, id, target.body, type, args);
+    return invokeUpdate(f, id, target.body, type, args, direct);
 }
 
 fn<ValueRef> updatedElement(FunctionLowering f, NodeId id, NodeId site, ValueRef old, ResolvedType type) {
@@ -85,9 +89,13 @@ fn<ValueRef> updatedElement(FunctionLowering f, NodeId id, NodeId site, ValueRef
     return operation(f, id, op, type, left, right, f.typeOf(rhs));
 }
 
-// Capture receiver and key once. The validator can fail a second time
-// when evaluating the replacement changed the collection.
-pub fn<ValueRef> indexed(FunctionLowering f, IndexedAccess access, NodeId? write ?: null) {
+pub typedef<struct> IndexPlace {
+    pub IndexedAccess access, pub ResolvedType type, pub ValueRef receiver, pub ValueRef index, pub bool direct;
+}
+
+// Keep selection separate from the getter so a group can evaluate all
+// its receivers and keys before reading any of the selected values.
+pub fn<IndexPlace?> captureIndex(FunctionLowering f, IndexedAccess access) {
     def program := f.owner.program;
     def site := access.site;
     def base := f.unit.child(site, 0);
@@ -95,20 +103,39 @@ pub fn<ValueRef> indexed(FunctionLowering f, IndexedAccess access, NodeId? write
     def type := f.typeOf(base);
     bool direct := directSelf(f, base);
     def receiver := if (program.isStruct(type)) memberReceiver(f, base) else expression(f, base);
-    return {0, 0} |!f.active()|;
+    return null |!f.active()|;
     check(f, type, receiver, direct);
-    def signature := program.signature(if (write == null) access.getter else access.setter);
+    def signature := program.signature(if (access.setter == 0) access.getter else access.setter);
     def parameter := signature.parameters[0].type;
     def index := snapshot(f, key, parameter, f.convert(key, expression(f, key), parameter));
+    return null |!f.active()|;
+    return {access, type, receiver, index, direct};
+}
+
+pub fn<ValueRef> readIndexPlace(FunctionLowering f, IndexPlace place) {
+    def access := place.access;
+    validate(f, access, place.type, place.receiver, place.index, place.direct);
+    return {0, 0} |access.getter == 0 || !f.active()|;
+    return invoke(f, access.site, access.getter, place.type, [place.receiver, place.index]);
+}
+
+// The right side or an earlier write may have changed the collection.
+pub fn<ValueRef> writeIndexPlace(FunctionLowering f, IndexPlace place, ValueRef value, OwnerArgument[] pending ?: []) {
+    def access := place.access;
+    validate(f, access, place.type, place.receiver, place.index, place.direct);
     return {0, 0} |!f.active()|;
-    validate(f, access, type, receiver, index, direct);
-    ValueRef value = {0, 0};
-    if (access.getter != 0) {
-        value = invoke(f, site, access.getter, type, [receiver, index]);
-        return value |write == null || !f.active()|;
-    }
-    return {0, 0} |write == null|;
-    def destination := signature.parameters[1].type;
+    passArguments(f, pending, 2);
+    return invoke(f, access.site, access.setter, place.type, [place.receiver, place.index, value]);
+}
+
+pub fn<ValueRef> indexed(FunctionLowering f, IndexedAccess access, NodeId? write ?: null) {
+    IndexPlace? place := captureIndex(f, access);
+    return {0, 0} |place == null|;
+    ValueRef value = readIndexPlace(f, place);
+    return value |write == null || !f.active()|;
+    def program := f.owner.program;
+    def site := access.site;
+    def destination := program.signature(access.setter).parameters[1].type;
     OwnerArgument[] pending = [];
     if (access.getter == 0) {
         def rhs := f.unit.child(write, 1);
@@ -134,7 +161,5 @@ pub fn<ValueRef> indexed(FunctionLowering f, IndexedAccess access, NodeId? write
         value = snapshot(f, site, destination, f.convertValue(site, value, element, destination));
     }
     return {0, 0} |!f.active()|;
-    validate(f, access, type, receiver, index, direct);
-    passArguments(f, pending, 2);
-    return invoke(f, site, access.setter, type, [receiver, index, value]);
+    return writeIndexPlace(f, place, value, pending);
 }

@@ -309,18 +309,22 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
             }
             f.lowerAs(operand, f.typeOf(id));
         };
-        when |(.FloatLiteral, .IntegerLiteral, .CharacterLiteral, .BooleanLiteral) = {
+        when .FloatLiteral = floatLiteral(f, id, f.typeOf(id));
+        when |(.IntegerLiteral, .CharacterLiteral, .BooleanLiteral) = {
             TypeRef type := f.llvmType(id);
             return {0, 0} |!f.valid()|;
-            if (n.kind == NodeKind.FloatLiteral) {
-                def source := f.typeOf(id);
-                if (source.softwareFloat()) return f.module.realValue(type, f.owner.program.floats.parse(n.value, source.width(0)));
-                return f.module.real(type, n.value);
-            }
             if (n.kind == NodeKind.BooleanLiteral) return f.module.constant(type, if (n.value == Keyword.KTrue) 1 else 0);
             f.module.decimal(type, n.value);
         };
         when .UnaryExpression = unary(f, id, n.value);
         when _ = unsupported(f, id);
     };
+}
+
+pub fn<ValueRef> floatLiteral(FunctionLowering f, NodeId site, ResolvedType type) {
+    def storage := f.owner.valueType(f.context, site, type);
+    return {0, 0} |!f.valid()|;
+    def text := f.unit.node(site).value;
+    if (type.softwareFloat()) return f.module.realValue(storage, f.owner.program.floats.parse(text, type.width(0)));
+    return f.module.real(storage, text);
 }

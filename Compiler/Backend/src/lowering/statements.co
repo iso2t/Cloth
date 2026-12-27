@@ -16,13 +16,14 @@ using lowering.control_flow: conditional, loop, loopJump;
 using lowering.expressions: expression;
 using lowering.invariants: owners, checkOwners, mutated;
 using lowering.function: FunctionLowering;
+using lowering.grouped_updates: groupedUpdate;
 using lowering.object_value: updateFieldOwner;
 using lowering.index_operators: indexed, updateOperator;
 using lowering.struct_receiver: memberReceiver, pack;
 using lowering.struct_value: fieldRoot;
 using lowering.ranges: rangeLoop;
 using lowering.rectangular: RowWrite, writeRow;
-using lowering.results: resultSource, selectResult;
+using lowering.results: distributedValue, resultSource, selectResult;
 using lowering.scalars: operation, unitValue;
 using value_types: ValueRef;
 
@@ -76,7 +77,7 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
         }
         LocalReference? local := f.owner.program.local(f.context, target);
         def type := if (local != null) local.type else f.declaredType(target);
-        def value := f.convertValue(resultSource(f, source, index), values[index], types[index], type);
+        def value := distributedValue(f, resultSource(f, source, index), values[index], types[index], type);
         if (!f.active()) { f.releasePointers(pending); return; }
         if (separate && f.containsObjects(type)) f.resultOwners(start, end, index, MemberAction.Select);
         if (bind) {
@@ -110,6 +111,10 @@ fn assign(FunctionLowering f, NodeId id) {
     def n := f.unit.node(id);
     bool bind := n.kind == NodeKind.BindingDeclaration;
     bool update := n.kind == NodeKind.Update;
+    if (!bind && n.value != Operator.OAssign && n.targetCount() > 1) {
+        groupedUpdate(f, id);
+        return;
+    }
     if (bind && n.childCount == 3 && f.unit.childNode(id, 1).kind == NodeKind.BindingGuard) {
         NodeId target := f.unit.child(id, 0);
         NodeId source := f.unit.child(id, 2);

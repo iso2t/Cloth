@@ -5,7 +5,7 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
 using parser.cursor: Mark, Parser;
-using parser.subs.bindings_parser: parseBinding, receiving, startsBinding;
+using parser.subs.bindings_parser: parseBinding, startsBinding;
 using parser.subs.expression_parser: assignment, continueExpression, finishResults, parseExpression, parseGuard, parseToPipe;
 using parser.subs.loops: parseLoop;
 using token.token: Keyword, Operator, isStep;
@@ -44,16 +44,6 @@ pub fn parseIf(Parser p, bool statement) {
     p.finish(start, if (statement) NodeKind.IfStatement else NodeKind.IfExpression);
 }
 
-fn<bool> assignmentList(Parser p) {
-    return false |!receiving(p, 0, true)|;
-    usize i = 1;
-    while (p.at(Operator.OComma, i)) {
-        return false |!receiving(p, i + 1, true)|;
-        i += 2;
-    }
-    return (i > 1 || p.at(Operator.OUnderscore)) && (p.at(Operator.OAssign, i) || p.at(Operator.OFinalAssign, i));
-}
-
 fn<bool> writable(Parser p) {
     NodeId id = p.unit.lastId();
     Node n = p.unit.node(id);
@@ -83,24 +73,35 @@ fn trailingGuard(Parser p, Mark start, NodeKind kind) {
 }
 
 fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
-    bool list := assignmentList(p);
-    if (list) {
-        do {
-            p.leaf(if (p.at(Operator.OUnderscore)) NodeKind.Discard else NodeKind.NameExpression);
-        } while (p.take(Operator.OComma));
-    } else parseExpression(p, 0, true);
-    return false |p.failed|;
+    // A comma can separate results or destinations. Parse each expression
+    // once, then let the following operator distinguish the two lists.
+    bool discard = false;
+    bool places = true;
+    bool names = true;
+    do {
+        if (p.at(Operator.OUnderscore)) {
+            discard = true;
+            p.leaf(NodeKind.Discard);
+        } else {
+            parseExpression(p, 0, true);
+            return false |p.failed|;
+            places = false |!writable(p)|;
+            names = false |p.last().kind != NodeKind.NameExpression|;
+        }
+        // A comma after a value arm belongs to its surrounding list.
+    } while (!valueArm && p.take(Operator.OComma));
+    bool list := p.unit.height() > start.base + 1;
     string op := p.peekOperator();
+    if (!assignment(op)) {
+        if (discard) p.expected("an assignment after '_'");
+        if (list) p.finish(start, NodeKind.ResultList);
+    }
     if (!valueArm && op == |(Operator.OPipe, Operator.OOr)) {
         p.finish(start, NodeKind.ExpressionStatement);
         trailingGuard(p, start, NodeKind.StateGuard);
         return false;
     }
-    if (!assignment(op)) {
-        // A comma after a value arm belongs to its surrounding result or argument list.
-        if (!valueArm) finishResults(p, start);
-        return true;
-    }
+    if (!assignment(op)) return true;
     if (!list && p.last().kind == NodeKind.ProviderExpression
         && p.unit.node(p.unit.child(p.unit.lastId(), 0)).kind != NodeKind.NameExpression) {
         p.fail(DiagnosticCode.ReadOnlyProvider, #"Compiler data accessor '{p.last().value}' is read-only", p.previous().span,
@@ -109,10 +110,10 @@ fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
     }
     if (op == Operator.OFinalAssign) p.fail(DiagnosticCode.InvalidReassignment,
         "':=' is only allowed in a binding declaration; use '=' for reassignment", p.peek().span);
-    if (!list && !writable(p)) p.expected("a writable assignment target");
+    if (!places || (list && !names && op == Operator.OAssign)) p.expected("a writable assignment target");
     p.consumeOperator(op);
     bool update := isStep(op);
-    if (!update) parseToPipe(p, op == Operator.OAssign);
+    if (!update) parseToPipe(p, list || op == Operator.OAssign);
     p.finish(start, if (update) NodeKind.Update else NodeKind.Assignment, op);
     trailingGuard(p, start, NodeKind.AssignmentGuard);
     return false;

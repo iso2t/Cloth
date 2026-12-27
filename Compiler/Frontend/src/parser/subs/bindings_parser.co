@@ -10,8 +10,8 @@ using parser.subs.statement_parser: parseBlock;
 using parser.subs.type_parser: named, parseType, typedTargetEnd;
 using token.token: Keyword, Operator, TokenType;
 
-pub fn<bool> receiving(Parser p, usize i, bool write) =
-    p.isToken(TokenType.Identifier, i) || p.at(Operator.OUnderscore, i) || (write && p.at(Keyword.KSelf, i));
+fn<bool> bindingName(Parser p, usize i) =
+    p.isToken(TokenType.Identifier, i) || p.at(Operator.OUnderscore, i);
 
 pub fn<bool> startsBinding(Parser p) {
     return true |p.at(Keyword.KDef)|;
@@ -25,12 +25,13 @@ pub fn<bool> startsBinding(Parser p) {
             if (!named(p, start)
                 || before != &(Operator.OGreater, Operator.OMul, Operator.OMulMul, Operator.OAmpersand)) return true;
         } else {
-            return false |!receiving(p, start, false)|;
+            return false |!bindingName(p, start)|;
             past = start + 1;
         }
         if (!p.at(Operator.OComma, past))
             return p.at(Operator.OAssign, past) || p.at(Operator.OFinalAssign, past);
         start = past + 1;
+        if (p.at(Keyword.KDef, start) || p.at(Operator.OQuestion, start)) return true;
         past = typedTargetEnd(p, start);
     }
 }
@@ -79,8 +80,15 @@ pub fn parseBinding(Parser p) {
     bool discard = false;
     do {
         Mark target := if (count == 0) start else p.mark();
-        if (count > 0 && !inferred && typedTargetEnd(p) != 0) bindingType(p);
-        if (!receiving(p, 0, false)) p.expected("a binding or assignment target name or '_'");
+        if (count > 0) {
+            if (p.at(Keyword.KDef)) p.leaf(NodeKind.Modifier);
+            else if (typedTargetEnd(p) != 0) bindingType(p);
+            else if (p.at(Operator.OQuestion)) {
+                p.leaf(NodeKind.Modifier);
+                if (!p.isToken(TokenType.Identifier)) p.expected("a binding name after '?'");
+            }
+        }
+        if (!bindingName(p, 0)) p.expected("a binding or assignment target name or '_'");
         discard = p.at(Operator.OUnderscore);
         string name := p.advance().lexeme;
         p.finish(target, if (discard) NodeKind.Discard else NodeKind.BindingTarget, name);

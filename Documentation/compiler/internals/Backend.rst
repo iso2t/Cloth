@@ -869,6 +869,17 @@ false branch skips all of that work. The `assignment guard tests
 <../../../Compiler/Tests/Frontend/Driver/assignment-guards.co>`_ trace
 an overloaded indexed update and both values of a swap.
 
+For a `grouped update <../../../Compiler/Backend/src/lowering/grouped_updates.co>`_,
+capture each destination before loading the original values. Preserve
+array coordinates and borrow descriptors across operand evaluation.
+Lower a shared producer once and select each result before computing
+replacements. During writeback, refresh growable array addresses and
+validate overloaded indices again. Check the enclosing invariants after
+each uninterrupted sequence of direct stores and before invoking a
+setter or mutating operator. The `grouped destination tests
+<../../../Compiler/Tests/Frontend/Driver/grouped-destinations.co>`_ cover
+index effects, a replaced array buffer and two fields of a guarded struct.
+
 For ``CallableGuard`` and ``TypeGuard``, `checkContract
 <../../../Compiler/Backend/src/lowering/function.co>`_ lowers each child
 in order. A successful check leads to the next test. The failure branch

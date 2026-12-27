@@ -812,8 +812,14 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     // An open element can itself be nullable unless a type or
     // constructor bound guarantees that it has a value.
-    pub mt checkInferred(ResolvedType type, TokenSpan where) {
-        ResolvedType leaf = type;
+    pub mt checkInferred(ResolvedType type, TokenSpan where, bool eager ?: false) {
+        if (eager && type.name == Keyword.KNull) {
+            table.fail(DiagnosticCode.ExplicitNullableType, "Cannot infer a type from null. Specify a nullable type", where);
+            return;
+        }
+        // An eager local can keep a known outer nullable type. Element
+        // inference, borrowed storage and open type parameters stay strict.
+        ResolvedType leaf = if (eager && !type.borrowed()) type.payload() else type;
         while (leaf.array()) leaf = leaf.element();
         if (!leaf.nullable() && leaf.name != Keyword.KNull) {
             return |leaf.symbol != 0 || leaf.pointer()|;

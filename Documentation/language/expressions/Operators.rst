@@ -420,7 +420,10 @@ a nullable value to ``?:``.
 An explicit binary overload evaluates both operands in source order,
 including overloads of ``&&``, ``||``, and ``?:``. A dedicated compound
 update such as ``+=`` takes precedence over applying the arithmetic
-operator and assigning its result. Updates return ``void``.
+operator and assigning its result. This includes ``**=`` for exponentiation.
+Updates return ``void``. In a `grouped update
+<../statements/Bindings.rst#grouped-updates>`_, each destination resolves
+its operator independently.
 
 To support ``items[i]``, declare ``operator [](Index i) -> T``. For writes,
 declare ``operator []=(Index i, T value)`` and a bounds validator

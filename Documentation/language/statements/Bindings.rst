@@ -24,7 +24,7 @@ For class instances, see `Local owners <../objects/Ownership.rst#local-owners>`_
 for the difference between receiving a new instance and copying an alias.
 
 A mutable numeric local also accepts ``+=``, ``-=``, ``*=``, ``/=``,
-``%=``, and standalone ``++`` or ``--``. Integers also accept ``&=``,
+``%=``, ``**=``, and standalone ``++`` or ``--``. Integers also accept ``&=``,
 ``|=``, ``^=``, ``<<=``, and ``>>=`` for
 `bitwise operations <../expressions/Operators.rst#integer-arithmetic>`_.
 To start a nullable integer
@@ -410,22 +410,93 @@ example <../../../Compiler/Tests/Frontend/Driver/Inputs/binding-constraint-state
 Receiving several results
 -------------------------
 
-A function's results are ordered. Give each result a typed name, or
-use ``def`` to infer the types.
+A declaration can receive one value for every name, one expression per
+position, or the ordered results of one call. An explicit type applies
+to the following names until another type or ``def`` appears. The
+declaration operator applies to the whole group.
 
 .. code-block:: text
 
    fn<int, int> limits() = 1, 4;
 
    fn<int> span() {
-       int low, int high = limits();
+       int low, high := limits();
        return high - low;
    }
 
-In an assignment, ``_, high = limits();`` discards the first result and
-stores the second in ``high``. A single value can initialize several
-names. In ``int low, high = 0;``, both bindings receive zero. See
-`Calls and results <../expressions/Calls.rst#return-values-and-bindings>`_.
+   fn example() {
+       int x, y = 0;
+       int width, height, float scale = 1920, 1080, 1.0;
+       int first, ?second, third = 1, null, 3;
+       def name, enabled, int retries, limit := "Cloth", true, 0, 3;
+       _, y = limits();
+   }
+
+Both ``x`` and ``y`` start at zero. A shared initializer runs once. With
+separate expressions, Cloth evaluates them from left to right before
+introducing any of the new names. Each expression in a list must produce
+one value. Use a multiple-result call on its own. A discard ``_`` consumes
+a result without changing the type for the next name.
+
+The prefix ``?`` makes just ``second`` nullable. In ``int? a, b = null;``
+both names are nullable. In ``int[] data, ?backup = [1], null;``,
+``backup`` has type ``int[]?``.
+
+After ``def``, each name takes its type from its own result. Here
+``name`` is a string and ``enabled`` is a boolean. An eager local can
+infer a known nullable value type. For example, if ``find()`` returns
+``string?``, ``def label = find();`` gives ``label`` type ``string?``.
+Use an explicit type for a bare ``null``. Even ``def a, ?b = 1, null;``
+leaves the payload type of ``b`` unknown.
+
+Each destination gives a shared numeric literal its own width. In
+``int<8> small, def normal = 1;``, ``normal`` has type ``int``. A typed
+expression keeps its type and must be assignable to each destination.
+See the `declaration examples
+<../../../Compiler/Tests/Frontend/Driver/declaration-groups.co>`_.
+
+Grouped updates
+---------------
+
+Use one compound operator for all destinations. A single operand applies
+to every target. A list or a multiple-result call supplies one operand
+per position. Each target selects its own built-in operation or overload.
+
+.. code-block:: text
+
+   fn<int, int> velocity() = 2, 3;
+
+   fn<int> example() {
+       int x, y = 10, 20;
+       x, y += velocity();
+       x, y += y, x;
+       x, y++;
+       return x + y;
+   }
+
+The first update gives ``x`` and ``y`` the values 12 and 23. The second
+uses both original values, so each becomes 35. The postfix statement
+increments both and the function returns 72. In ``x, _ += 1, log();``,
+``log()`` must produce one result. It still runs. A postfix update accepts
+only writable targets.
+
+An `assignment guard <#assignment-guards>`_ applies to the whole group.
+When it passes, Cloth selects the destinations from left to right,
+reads their original values, then evaluates the operands in order.
+In ``items[first()], items[second()] *= factor();``, each call runs
+once. Cloth computes the replacements before writing them from left
+to right. An early return during operand evaluation skips all stores.
+
+Repeating a known destination, as in ``x, x++;``, is an error. If
+``items[i], items[j] += 1, 2;`` selects the same cell twice at runtime
+and its initial value is 10, the replacements are 11 and 12. The last
+store leaves 12. Dedicated mutating operators run in destination order,
+so a later operator can observe an earlier mutation through an alias.
+Each store retains its own constraint checks. A failed store leaves
+earlier writes in place. See the `grouped update examples
+<../../../Compiler/Tests/Frontend/Driver/grouped-updates.co>`_ and
+`indexed and overloaded destinations
+<../../../Compiler/Tests/Frontend/Driver/grouped-destinations.co>`_.
 
 Deferred bindings
 -----------------

@@ -94,6 +94,7 @@ pub typedef<enum> Operator(pub string spelling, pub string label, pub bool token
         OMinusEqual("-=", "MINUS_EQUAL"),
         OMul("*", "MULTIPLY"),
         OMulMul("**", "MUL_MUL"),
+        OMulMulEqual("**=", "MUL_MUL_EQUAL"),
         OMulEqual("*=", "MUL_EQUAL"),
         ODiv("/", "DIVIDE"),
         ODivEqual("/=", "DIV_EQUAL"),
@@ -176,6 +177,7 @@ pub fn<string> updateOperation(string op) = op... {
     when |(Operator.OPlusEqual.spelling, Operator.OPlusPlus.spelling) = Operator.OPlus.spelling;
     when |(Operator.OMinusEqual.spelling, Operator.OMinusMinus.spelling) = Operator.OMinus.spelling;
     when Operator.OMulEqual.spelling = Operator.OMul.spelling;
+    when Operator.OMulMulEqual.spelling = Operator.OMulMul.spelling;
     when Operator.ODivEqual.spelling = Operator.ODiv.spelling;
     when Operator.OModEqual.spelling = Operator.OMod.spelling;
     when Operator.OAmpersandEqual.spelling = Operator.OAmpersand.spelling;
