@@ -5,24 +5,27 @@
 ## Bindings, assignments, and results
 
 ~~~cloth
-typedef<struct> Point { int x, int y; }
+typedef<struct> Point { pub int x, pub int y; }
 
 fn<int, int> limits() = 1, 4;
 
 fn update() {
-    int low, int high = limits();
+    int low, high = limits();
     _, high = limits();
     Point point = {low, high};
     int[2] pair = [point.x, point.y];
-    pair[1] *= 2;
-    point.x++;
+    pair[1], point.x *= 2;
     int later := { return high; };
 }
 ~~~
 
-`def name = value` declares a mutable binding, and `def name := value` declares an immutable one. An explicitly typed local starts with its type, as in `int<12> x = 1`. For several results, write a type before each target. A single shared type, as in `int low, high = 0`, assigns one scalar to both names. A comma-separated target list can include `_` for a discarded position. Returns and equals bodies also accept comma-separated result expressions. The parser retains the target and result lists for later checking. [Binding parser](../../../../Compiler/Frontend/src/parser/subs/bindings_parser.co) · [Results and receiving targets](../../../../Compiler/Frontend/src/parser/parser.co)
+`=` declares mutable bindings and `:=` declares immutable ones. The choice applies to the whole declaration. Each explicit type covers the following names until a new type or `def` appears. In `int x, ?y, def label, ready = 1, null, "go", true;`, only `y` adds outer nullability. The last two names infer independently. An eager local can infer a known nullable type, but bare `null` needs an annotation. [Binding parser](../../../../Compiler/Frontend/src/parser/subs/bindings_parser.co) · [Receiving several results](../../../../Documentation/language/statements/Bindings.rst#receiving-several-results)
 
-Use `=` for reassignment. Names, fields, and indexed places also accept `+=`, `-=`, `*=`, `/=`, `%=` and standalone postfix `++` or `--`. A binding initializer has two brace forms. In the example, `{low, high}` constructs a struct-literal node, and `{ return high; }` constructs a deferred function-block node. The binding annotation and brace contents guide the parser. [Statement and binding-brace parsing](../../../../Compiler/Frontend/src/parser/parser.co)
+A group accepts one shared scalar, one scalar per position or one producer with the matching result count. Use `_` to discard a position. With several destinations, `=` captures the results before selecting the destinations. For compound updates, Cloth captures all destinations and their original values before evaluating operands. Use one operator per statement, such as `x, y += dx, dy;`, `x, y **= 2;` or `x, y++;`. Postfix updates require writable targets throughout. A trailing guard applies to the whole group. [Grouped updates](../../../../Documentation/language/statements/Bindings.rst#grouped-updates)
+
+`&&=`, `||=` and `?:=` update true, false and absent destinations respectively. A skipped position skips its operand and store. A shared producer runs once if any destination needs it. [Conditional assignment](../../../../Documentation/language/statements/Bindings.rst#conditional-assignment)
+
+A binding initializer has two brace forms. In the example, `{low, high}` constructs a struct literal and `{ return high; }` supplies a deferred block. [Statement parser](../../../../Compiler/Frontend/src/parser/subs/statement_parser.co)
 
 ## Conditions and loops
 

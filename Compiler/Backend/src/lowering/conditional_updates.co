@@ -3,6 +3,7 @@
 // See Documentation/language/statements/Bindings.rst
 
 using Frontend: NodeId, NodeKind, Operator, UpdateTarget;
+using lowering.aggregate_ownership: MemberAction;
 using lowering.array_storage: snapshot;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
@@ -34,7 +35,7 @@ fn<ValueRef> sharedOperand(FunctionLowering f, NodeId source, ValueRef any) {
 // Pairwise operands have independent control flow. Even when the producer
 // is shared, each conversion and snapshot belongs to its own enabled edge.
 fn<ValueRef> replacement(FunctionLowering f, UpdateTarget target, ValueRef test, NodeId source,
-                          ValueRef shared, usize position) {
+                          ValueRef shared, usize position, bool separate) {
     def m := f.module;
     def prior := m.current();
     def run := m.block("update.operand");
@@ -42,6 +43,7 @@ fn<ValueRef> replacement(FunctionLowering f, UpdateTarget target, ValueRef test,
     m.branch(test, run, end);
     m.position(run);
     ValueRef input = shared;
+    usize start := f.mark();
     if (shared.handle == 0) input = expression(f, source);
     if (!f.active()) {
         if (f.valid()) m.position(end);
@@ -49,6 +51,8 @@ fn<ValueRef> replacement(FunctionLowering f, UpdateTarget target, ValueRef test,
     }
     def types := f.owner.program.expression(f.context, source).results;
     usize index := if (types::size == 1) 0 else position;
+    if (separate && shared.handle == 0 && f.containsObjects(types[index]))
+        f.resultOwners(start, f.mark(), position, MemberAction.Reserve);
     def part := selectResult(f, input, types::size, index);
     def value := distributedValue(f, source, part, types[index], target.storage);
     def saved := snapshot(f, source, target.storage, value);
@@ -61,7 +65,8 @@ fn<ValueRef> replacement(FunctionLowering f, UpdateTarget target, ValueRef test,
     return result;
 }
 
-pub fn<ValueRef[]> conditionalValues(FunctionLowering f, NodeId rhs, final UpdateTarget[] targets, final ValueRef[] tests) {
+pub fn<ValueRef[]> conditionalValues(FunctionLowering f, NodeId rhs, final UpdateTarget[] targets, final ValueRef[] tests,
+                                     bool separate) {
     bool pairwise := f.unit.node(rhs).kind == NodeKind.ResultList;
     ValueRef[] values = [];
     ValueRef shared = {0, 0};
@@ -77,7 +82,7 @@ pub fn<ValueRef[]> conditionalValues(FunctionLowering f, NodeId rhs, final Updat
         if (targets[i].skipped) values.append({0, 0});
         else {
             def site := if (pairwise) f.unit.child(rhs, i) else rhs;
-            values.append(replacement(f, targets[i], tests[i], site, shared, i));
+            values.append(replacement(f, targets[i], tests[i], site, shared, i, separate));
             return values |!f.active()|;
         }
     }

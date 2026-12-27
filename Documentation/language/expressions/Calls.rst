@@ -737,8 +737,13 @@ end of its block or at a bare ``return``. Here ``touch()`` returns to
 
    fn<void> touch() {}
 
-To bind several results by position or discard one with ``_``, see
-`Receiving several results <../statements/Bindings.rst#receiving-several-results>`_.
+A call that returns several results can supply an entire declaration,
+assignment or `grouped update <../statements/Bindings.rst#grouped-updates>`_.
+For example, if ``velocity()`` returns two integers, ``x, y += velocity();``
+calls it once and adds one result to each coordinate. Each expression
+in a comma-separated list must supply a single value. To discard a
+position with ``_``, see `Receiving several results
+<../statements/Bindings.rst#receiving-several-results>`_.
 A block initializer can also provide its results on each read. See
 `Deferred bindings <../statements/Bindings.rst#deferred-bindings>`_.
 

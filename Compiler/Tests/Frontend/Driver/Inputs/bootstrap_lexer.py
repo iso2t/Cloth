@@ -29,13 +29,18 @@ def main():
     _, table, errors = compare(Path(frontend) / "lexer/lexer.co")
     assert table and not errors, errors
 
+    for mode in ("-L", "-P", "-S"):
+        _, output, errors = compare(Path(__file__).parents[1] / "grouped-bindings.co", mode)
+        assert output and not errors, (mode, errors)
+
     source = scratch / "lex 計算.CLIB"
     for text in (
         "",
         "pub fn<bool> ready() = true; // eof",
         "auto namespace intrinsic private _ _x _𐐀٢ e\u0301 fn\u0301",
-        "+ ++ += - -- -= * ** *= / /= % %= = := == === != ! && & || | ^ << >> &= |= ^= <<= >>= "
+        "+ ++ += - -- -= * ** *= **= / /= % %= = := == === != ! && &&= & || ||= | ^ << >> &= |= ^= <<= >>= "
         "> < >= <= -> <- ? ?. ?: ?:: ?... . .. ..= ... () {} [] []? []= , : ` ~ # :: ; _",
+        "x?:=y; x ?: = y; x** = 2; a && = b; c || = d; flags|=mask|enabled|;",
         "0xFE_01 0o71 0b10_11 ４.２E+𝟘_𝟙F 1.f 7I 1..2 1.foo 0x1e3",
         "// line\r\n/* comment\r\n */\r\"\"\"é\n\0🐈\"\"\" \t'λ' '\\\\' \"\\n\\t\"",
         '#"{{{1}}} {#"inner {2}"}" /* gap */\n"next { {3} }"',

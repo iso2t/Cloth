@@ -38,6 +38,8 @@ def check_sources(compiler, bootstrap, root, stdlib):
     compare("fn f() { null is int; }", "C3061")
     compare("fn<int,int> pair() = 1, 2; fn f(){int a, b = pair(); a, b += pair();}")
     compare("fn f(int? a, int? b) { a, b ?:= 1, 2; a, b++; }")
+    compare('fn f() { int a, b, c = 1, 2, "hello"; }', "C3003")
+    compare("fn f(int[] a) { a[0], a[1 - 1]++; }", "C3001")
     compare("fn f(bool x, bool y) { x,y&&=true; x||=y|true|; }")
     compare("fn f(int i, int[] a) { i, a[i] = 1, 42; }")
     compare("fn f(int x) { x ?:= 1; }", "C3063")

@@ -1,5 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+# Show the inherited annotation and the initializer for the named position.
+# RUN: echo 'fn f() { int a, b, c = 1, 2, "hello"; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=INHERITED --input-file "%t.err"
+# INHERITED: [C3003] Error: Binding 'c' requires int, found string
+# INHERITED: .co:1:30
+# INHERITED: ^|^ {{ *}}^^^|^^^
+# INHERITED: incompatible initializer
+# INHERITED: type inherited from here
+
+# Mark both occurrences, even when another destination separates them.
+# RUN: echo 'fn f(int a, int b) { a, b, a += 1; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=DUPLICATE --input-file "%t.err"
+# DUPLICATE: [C3001] Error: Duplicate update destination
+# DUPLICATE: .co:1:28
+# DUPLICATE: updated again here
+# DUPLICATE: first updated here
+
 # A loop guard highlights the condition inside the pipes.
 # RUN: echo 'fn f(int count) { while (true) |count| break; }' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"

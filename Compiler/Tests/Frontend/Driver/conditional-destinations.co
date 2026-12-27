@@ -22,7 +22,20 @@ fn<int?&> slot(int?& val, int& calls) { calls++; return val; }
 
 typedef<struct> Pair |left == right| { pub int? left, pub int? right; }
 
+typedef<class> Buffer(pub def<int?[]> items) {
+    pub mt<int> replace() { items = [100, 200, 300]; return 2; }
+}
+
+fn<int> alias(int?[] a, int i, int j) {
+    a[i], a[j] ?:= 7, 41;
+    return a[0] ?: 0;
+}
+
 pub fn<int> main() {
+    def buffer := Buffer::new([null, 5]);
+    buffer.items[0], buffer.items[1] ?:= buffer.replace();
+    if (buffer.items[0] != 2 || buffer.items[1] != 200 || buffer.items[2] != 300) return 7;
+    if (alias([null], 0, 0) != 41 || alias([1], 0, 0) != 1) return 8;
     Cell cell := Cell::new;
     int?[] values = [null, 5];
     cell[mark(cell, 1, 0)], values[mark(cell, 2, 1)] ?:= mark(cell, 5, 42) |false|;

@@ -39,6 +39,26 @@ and points immediately after ``42``. Write ``42; // result`` to terminate
 the function before the comment. The same diagnostic applies when the
 file is reached through an import.
 
+Grouped bindings and updates
+----------------------------
+
+In ``int a, b, c = 1, 2, "hello";`` the type of ``c`` comes from
+``int``. Diagnostic ``C3003`` names ``c`` and labels both the string
+and the inherited annotation. Write ``int a, b, string c = 1, 2, "hello";``
+to start a new type group at ``c``.
+
+* ``C3057`` means the number of results does not match the targets.
+  Count each ``_``. One scalar can supply the entire group.
+* ``C3061`` on ``def a, ?b = 1, null;`` means the compiler still needs
+  the payload type. Use ``int? b`` or an expression of known nullable type.
+* ``C3001`` on ``a, b, a += 1;`` labels both uses of ``a``. If the
+  second update should see the first one's result, split the statements.
+
+See `receiving several results
+<../../language/statements/Bindings.rst#receiving-several-results>`_
+and the `diagnostic label tests
+<../../../Compiler/Tests/Frontend/Semantic/diagnostic-output.test>`_.
+
 An argument supplied twice
 --------------------------
 

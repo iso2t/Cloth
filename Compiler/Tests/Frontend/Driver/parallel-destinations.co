@@ -31,6 +31,8 @@ pub fn<int> main() {
     Bounds b = {1, 2};
     b.lo, b.hi = 4, 5;
     if (b.lo != 4 || b.hi != 5) return 3;
+    b, b.hi = {1, 2}, b.hi;
+    if (b.lo != 1 || b.hi != 5) return 9;
 
     def sink := Sink::new;
     slot(i), sink[i] = 2, 40;

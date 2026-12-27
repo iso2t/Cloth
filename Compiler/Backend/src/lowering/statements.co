@@ -206,6 +206,10 @@ fn assign(FunctionLowering f, NodeId id) {
     CallTarget? custom := f.owner.program.callTarget(f.context, id);
     if (custom != null && f.owner.program.table.get(custom.target).name == n.value) {
         def type := f.typeOf(target);
+        if (f.owner.program.isStruct(type) && f.unit.node(fieldRoot(f, target)).kind == NodeKind.IndexExpression) {
+            groupedUpdate(f, id);
+            return;
+        }
         def receiver := if (f.owner.program.isStruct(type)) memberReceiver(f, target) else expression(f, target);
         if (f.active()) updateOperator(f, id, custom, type, receiver);
         return;

@@ -7,6 +7,7 @@ using lowering.expressions: expression;
 using lowering.invariants: rememberParent;
 using lowering.function: FunctionLowering, ObjectAccess;
 using lowering.rectangular: RowWrite, rowAddress, selectRow;
+using lowering.struct_receiver: ReceiverBorrow;
 using lowering.struct_value: fieldIndex, fieldRoot, projectSlot;
 using value_types: TypeRef, ValueRef;
 
@@ -63,7 +64,7 @@ pub fn<Destination> guardedDestination(FunctionLowering f, NodeId member, Destin
     return dest;
 }
 
-fn<SlotAddress> project(FunctionLowering f, SlotAddress base, Projection step) {
+fn<SlotAddress> project(FunctionLowering f, SlotAddress base, Projection step, ReceiverBorrow? borrow) {
     def m := f.module;
     NodeId id := step.index;
     NodeId array := f.unit.child(id, 0);
@@ -72,11 +73,12 @@ fn<SlotAddress> project(FunctionLowering f, SlotAddress base, Projection step) {
     bool guarded := f.unit.node(id).kind == NodeKind.SafeMemberExpression;
     if (row != null) {
         row.place = base;
-        cell = rowAddress(f, row);
+        cell = rowAddress(f, row, borrow = borrow);
     } else if (guarded) cell = base.operand;
     else if (f.typeOf(array).dynamicArray()) {
         def type := f.owner.slotType(f.context, id, f.declaredType(id));
         def data := writableBuffer(f, array, base, type);
+        if (borrow != null) borrow.extend(f, data.data);
         ValueRef offset = step.offset;
         if (step.raw)
             offset = checkedIndex(f, f.unit.child(id, 1), offset, data.length, f.owner.program.sizeBits);
@@ -87,7 +89,7 @@ fn<SlotAddress> project(FunctionLowering f, SlotAddress base, Projection step) {
     return field(f, id, step.target, cell);
 }
 
-pub fn<SlotAddress> refresh(FunctionLowering f, Destination dest) {
+pub fn<SlotAddress> refresh(FunctionLowering f, Destination dest, ReceiverBorrow? borrow ?: null) {
     return dest.place |dest.path::size == 0|;
     // Reading an inner buffer first validates its owner, then reloads
     // the parent slot. Only form the addresses after checking the path.
@@ -100,7 +102,7 @@ pub fn<SlotAddress> refresh(FunctionLowering f, Destination dest) {
         if (f.typeOf(array).dynamicArray()) checkBuffer(f, array);
     }
     SlotAddress current = dest.anchor;
-    for (def step <- dest.path) current = project(f, current, step);
+    for (def step <- dest.path) current = project(f, current, step, borrow);
     return current;
 }
 

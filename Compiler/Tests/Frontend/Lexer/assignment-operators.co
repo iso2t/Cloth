@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %expect_exit --empty-stderr 0xD00002 %cloth -L --src "%s" > "%t.tokens"
+// RUN: %filecheck "%s" --input-file "%t.tokens"
+
+**= &&= ||= ?:=
+** = && = || = ?: =
+flags|=mask|enabled|;
+found||=search()|enabled|;
+
+// CHECK: "**=" MUL_MUL_EQUAL 6:1-6:4
+// CHECK-NEXT: "&&=" AND_EQUAL 6:5-6:8
+// CHECK-NEXT: "||=" OR_EQUAL 6:9-6:12
+// CHECK-NEXT: "?:=" ELVIS_EQUAL 6:13-6:16
+// CHECK: "**" MUL_MUL 7:1-7:3
+// CHECK-NEXT: "=" ASSIGN
+// CHECK-NEXT: "&&" AND
+// CHECK-NEXT: "=" ASSIGN
+// CHECK-NEXT: "||" OR
+// CHECK-NEXT: "=" ASSIGN
+// CHECK-NEXT: "?:" ELVIS
+// CHECK-NEXT: "=" ASSIGN
+// CHECK: "|=" PIPE_EQUAL 8:6-8:8
+// CHECK-NEXT: "mask" Identifier
+// CHECK-NEXT: "|" PIPE
+// CHECK-NEXT: "enabled" Identifier
+// CHECK-NEXT: "|" PIPE
+// CHECK: "||=" OR_EQUAL 9:6-9:9
+// CHECK-NEXT: "search" Identifier
+// CHECK: "|" PIPE
+// CHECK-NEXT: "enabled" Identifier
+// CHECK-NEXT: "|" PIPE

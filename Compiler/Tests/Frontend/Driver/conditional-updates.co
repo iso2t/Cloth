@@ -8,6 +8,7 @@
 fn<int> fallback(int& calls, int n) { calls++; return n; }
 fn<int, int> values(int& calls) { calls++; return 5, 6; }
 fn<bool> test(int& calls, bool value) { calls++; return value; }
+fn<bool, bool, bool> triple(int& calls, bool value) { calls++; return value, value, value; }
 fn<int> clear(int?& other) { other = null; return 11; }
 fn<int> rebind(int?& other) { other = 7; return 9; }
 
@@ -22,7 +23,24 @@ fn<int> leave(int?& first, int?& second) {
     return 7;
 }
 
+// Exercise every eligibility mask with a single producer. In the two
+// all-skipped cases even the invalid index in the last operand is safe.
+fn<bool> logical(int mask, int[] empty) {
+    bool a, b, c = (mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0;
+    int calls = 0;
+    a, b, c &&= triple(calls, false);
+    if (a || b || c || calls != (if (mask == 0) 0 else 1)) return false;
+    a, b, c &&= false, false, empty[0] == 0;
+    a, b, c = (mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0;
+    calls = 0;
+    a, b, c ||= triple(calls, true);
+    if (!a || !b || !c || calls != (if (mask == 7) 0 else 1)) return false;
+    a, b, c ||= true, true, empty[0] == 0;
+    return true;
+}
+
 pub fn<int> main() {
+    for (def mask <- 0..8) if (!logical(mask, [])) return 15;
     if (!bothPresent(0, 42)) return 12;
     int? a, b = null;
     int calls = 0;

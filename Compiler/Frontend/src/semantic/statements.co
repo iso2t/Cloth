@@ -179,25 +179,46 @@ fn checkConstraint(Body b, NodeId target, NodeId guard, ResolvedType type) {
 
 // A constrained value is a flow fact, never a general-purpose constant.
 // Only a write to the declaration itself can discharge its range check.
-pub fn constraintWrite(Body b, NodeId declaration, NodeId target, NodeId site, ResolvedType type, ConstantValue? value) {
-    return |value == null || b.failed()|;
+fn<bool> acceptsWrite(Body b, NodeId declaration, NodeId target, ResolvedType type, ConstantValue? value) {
+    return true |value == null || b.failed()|;
     ConstantValue? bounds := b.program.constraint(b.body, declaration);
-    return |bounds == null|;
+    return true |bounds == null|;
     def number := converted(b.program, value, type);
-    if (rangeMatch(b.program.floats, bounds, number, b.program.rangeOf(type), type)) {
-        b.narrowed.append({b.storageKey(declaration), plain(""), false, "", number.lower, null});
-        b.program.proveStore(b.body, target);
-        return;
-    }
+    return false |!rangeMatch(b.program.floats, bounds, number, b.program.rangeOf(type), type)|;
+    b.narrowed.append({b.storageKey(declaration), plain(""), false, "", number.lower, null});
+    b.program.proveStore(b.body, target);
+    return true;
+}
+
+fn outsideConstraint(Body b, NodeId declaration, NodeId site) {
     NodeId? guard := b.program.constraintSite(b.body, declaration);
     if (guard != null) b.table.fail(DiagnosticCode.BindingConstraintViolation,
         #"Value is outside the constraint on '{b.node(declaration).value}'", b.node(site).span,
         "this value is outside the interval", b.node(guard).span, "constraint declared here");
 }
 
-pub fn<ConstantValue?> constraintOperand(Body b, NodeId source) {
+pub fn constraintWrite(Body b, NodeId declaration, NodeId target, NodeId site, ResolvedType type, ConstantValue? value) {
+    if (!acceptsWrite(b, declaration, target, type, value)) outsideConstraint(b, declaration, site);
+}
+
+fn<ConstantValue?> constraintOperand(Body b, NodeId source, bool current ?: true) {
     return null |b.program.ownership.consumed(b.body, source) != null|;
-    return evaluateConstant(b.program, b.body, source, false, false, b);
+    return evaluateConstant(b.program, b.body, source, false, false, if (current) b else null);
+}
+
+// Save the proofs with the results, before the first destination can
+// change them. A later operand may have overwritten a local read by an
+// earlier one, so only the final operand can use the current flow facts.
+pub fn<ConstantValue?[]> constraintResults(Body b, NodeId rhs, final ResolvedType[] types) {
+    ConstantValue?[] values = [];
+    return values |b.constrained::size == 0|;
+    bool list := b.node(rhs).kind == NodeKind.ResultList;
+    return values |!list, types::size != 1|;
+    for (def i <- 0..types::size) {
+        def site := if (list) b.child(rhs, i) else rhs;
+        values.append(if (types[i].numeric()) constraintOperand(b, b.unit.ungroup(site), i + 1 == types::size) else null);
+    }
+    return values;
 }
 
 // A single producer can be shared, but a positional list must match
@@ -539,9 +560,18 @@ fn assign(Body b, NodeId id) {
     def result := assignmentValues(b, id, rhs, targets);
     return |b.failed()|;
     if (!result.fallsThrough) {
+        // Even unreachable writes must name writable storage.
+        if (parallel) for (def i <- 0..targets::size) {
+            b.stopped = false;
+            writable(b, b.unit.ungroup(b.child(id, i)), n.value);
+            break |b.failed()|;
+        }
         b.stopped = true;
         return;
     }
+    ConstantValue?[] candidates := constraintResults(b, rhs, result.results);
+    NodeId? violation = null;
+    NodeId operand = rhs;
     bool receiving := targets::size > 1 || b.part(id, 0).kind == NodeKind.Discard;
     if (b.table.hasInvariants && !receiving) b.program.noteFieldWrite(b.body, id);
     TokenSpan op = if (receiving) b.node(rhs).span else b.part(id, 0).span;
@@ -580,9 +610,6 @@ fn assign(Body b, NodeId id) {
             checkAddressWrite(b, slots, site, values);
         }
         string pointee := if (t.payload().pointer() && result.results::size == 1) b.pointerValue(rhs) else "";
-        ConstantValue? candidate = null;
-        if (b.constrained::size != 0 && t.numeric() && result.results::size == 1 && b.part(id, i).kind == NodeKind.NameExpression)
-            candidate = constraintOperand(b, b.unit.ungroup(rhs));
         // Overwriting a value can run any owned child's destructor.
         if (b.program.containsObjects(b.body, t)) b.unknownEffect();
         b.assigned(target, t, actual, before != b.sharedWrites, destination);
@@ -594,12 +621,18 @@ fn assign(Body b, NodeId id) {
         if (name.kind == NodeKind.NameExpression) {
             usize slot := b.local(name.value);
             if (slot != 0) {
-                if (candidate != null)
-                    constraintWrite(b, b.locals[slot - 1].declaration, b.child(id, i), b.unit.ungroup(rhs), t, candidate);
+                // Keep type and mutability errors ahead of a failed
+                // range check, even if they occur at a later position.
+                if (candidates::size != 0 && t.numeric() && sameType(actual, result.results[source])
+                    && violation == null && !acceptsWrite(b, b.locals[slot - 1].declaration, target, t, candidates[source])) {
+                    violation = b.locals[slot - 1].declaration;
+                    operand = b.unit.ungroup(site);
+                }
                 b.assignLocal(slot, site, b.arrayLength(site, actual));
             }
         }
     }
+    if (violation != null && !b.failed()) outsideConstraint(b, violation, operand);
 }
 
 fn condition(Body b, NodeId id, NodeKind owner) {

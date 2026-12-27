@@ -43,8 +43,8 @@ the assignment. Effects of checks that ran remain.
 
 A write to a field also has to preserve any `struct or class guard
 <../types/Declarations.rst#struct-and-class-guards>`_. The assignment guard
-runs before the write. The type guard checks the result after the whole
-assignment succeeds.
+runs before the write. The type guard checks the stored value after
+each uninterrupted group of direct writes.
 
 .. code-block:: text
 
@@ -414,7 +414,9 @@ Receiving several results
 A declaration can receive one value for every name, one expression per
 position, or the ordered results of one call. An explicit type applies
 to the following names until another type or ``def`` appears. The
-declaration operator applies to the whole group.
+complete type carries over, including signedness, numeric width, type
+arguments, array dimensions and nullability. The declaration operator
+applies to the whole group.
 
 .. code-block:: text
 
@@ -437,11 +439,13 @@ Both ``x`` and ``y`` start at zero. A shared initializer runs once. With
 separate expressions, Cloth evaluates them from left to right before
 introducing any of the new names. Each expression in a list must produce
 one value. Use a multiple-result call on its own. A discard ``_`` consumes
-a result without changing the type for the next name.
+a result without changing the type for the next name. Count every
+position, including discards, when matching the number of results.
 
 The prefix ``?`` makes just ``second`` nullable. In ``int? a, b = null;``
 both names are nullable. In ``int[] data, ?backup = [1], null;``,
-``backup`` has type ``int[]?``.
+``backup`` has type ``int[]?``. Applying ``?`` to a name that already
+inherits a nullable type leaves that type unchanged.
 
 After ``def``, each name takes its type from its own result. Here
 ``name`` is a string and ``enabled`` is a boolean. An eager local can
@@ -488,6 +492,18 @@ Use one compound operator for all destinations. A single operand applies
 to every target. A list or a multiple-result call supplies one operand
 per position. Each target selects its own built-in operation or overload.
 
+* Arithmetic updates accept ``+=``, ``-=``, ``*=``, ``/=``, ``%=`` and ``**=``.
+  In ``x **= 2 ** 3;`` the exponent is eight. The operation follows the
+  same arithmetic and conversion rules as ``**``.
+* Bitwise updates accept ``&=``, ``|=``, ``^=``, ``<<=`` and ``>>=``.
+  Shift counts can have a different integer width from the destination.
+* Postfix ``++`` and ``--`` take no operand. For ``&&=``, ``||=`` and ``?:=``,
+  see `Conditional assignment <#conditional-assignment>`_.
+
+Assignments and updates are statements. Write ``x, y++;`` to increment
+both. Use separate statements for different operators. A compound
+assignment needs at least one writable destination.
+
 .. code-block:: text
 
    fn<int, int> velocity() = 2, 3;
@@ -512,6 +528,9 @@ reads their original values, then evaluates the operands in order.
 In ``items[first()], items[second()] *= factor();``, each call runs
 once. Cloth computes the replacements before writing them from left
 to right. An early return during operand evaluation skips all stores.
+For a single target the original value is saved too. If ``x`` starts
+at 40 and ``replace(x)`` sets it to 100 and returns 2, then
+``x += replace(x);`` leaves 42.
 
 Repeating a known destination, as in ``x, x++;``, is an error. If
 ``items[i], items[j] += 1, 2;`` selects the same cell twice at runtime
@@ -519,7 +538,9 @@ and its initial value is 10, the replacements are 11 and 12. The last
 store leaves 12. Dedicated mutating operators run in destination order,
 so a later operator can observe an earlier mutation through an alias.
 Each store retains its own constraint checks. A failed store leaves
-earlier writes in place. See the `grouped update examples
+earlier writes in place. See `when Cloth checks an invariant
+<../types/Declarations.rst#when-cloth-checks-the-invariant>`_,
+the `grouped update examples
 <../../../Compiler/Tests/Frontend/Driver/grouped-updates.co>`_ and
 `indexed and overloaded destinations
 <../../../Compiler/Tests/Frontend/Driver/grouped-destinations.co>`_.

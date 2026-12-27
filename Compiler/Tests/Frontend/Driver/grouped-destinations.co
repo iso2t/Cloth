@@ -4,6 +4,11 @@
 // RUN: %cloth --kind executable --stdlib %stdlib --src "%s" --emit-object "%t.o"
 // RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.exe" borrow
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" interrupted 2> "%t.err"
+// RUN: %filecheck "%s" --input-file "%t.err"
+// CHECK: [C5002] Error: Invariant violated in 'Pair'
+// CHECK: pair.low, cell[0], pair.high += 15, 1, 15;
 
 typedef<struct> Pair |low <= high| {
     pub int low, pub int high;
@@ -50,7 +55,30 @@ typedef<struct> Exponent {
     pub operator -(int start, self) -> int = start - n;
 }
 
-pub fn<int> main() {
+typedef<struct> Meter {
+    pub int n;
+    pub operator +=(int delta) { n += delta; }
+    pub operator +=(Store s) { s.cells.reserve(32); n++; }
+}
+
+typedef<class> Store(pub def<Meter[]> cells) {
+    pub mt<int> replace() { cells = [{40}, {40}, {0}]; return 2; }
+}
+
+fn<int> next(int& calls) { calls++; return calls - 1; }
+
+pub fn<int> main(string[] args) {
+    def s := Store::new([{1}, {2}]);
+    if (args::size != 0 && args[0] == "borrow") {
+        // The receiver borrow must stay valid throughout the operator body.
+        s.cells[0], s.cells[1] += s;
+        return 20;
+    }
+    int indices = 0;
+    s.cells[next(indices)], s.cells[next(indices)] += s.replace();
+    if (indices != 2 || s.cells[0].n != 42 || s.cells[1].n != 42) return 14;
+    s.cells[0] += s.replace();
+    if (s.cells[0].n != 42 || s.cells[1].n != 40) return 15;
     int x, y, calls = 1, 2, 0;
     slot(x, calls), slot(y, calls) += change(x), x;
     if (x != 3 || y != 102 || calls != 2) return 1;
@@ -69,6 +97,12 @@ pub fn<int> main() {
 
     // The full set of direct stores must satisfy the invariant.
     Pair pair = {10, 20};
+    Cell cell := Cell::new;
+    if (args::size != 0) {
+        // A setter must not observe the invalid intermediate pair.
+        pair.low, cell[0], pair.high += 15, 1, 15;
+        return 21;
+    }
     pair.low, pair.high += 15;
     pair.translate(12);
     if (pair.low != 37 || pair.high != 47) return 4;
@@ -79,12 +113,17 @@ pub fn<int> main() {
     a, b++;
     a, b *= 2;
     if (a.x != 10 || b.y != 14) return 6;
+    // The second store overlaps the first. Both use the original x.
+    a, a.x *= 2, 3;
+    if (a.x != 30 || a.y != 28) return 17;
     Counter c, d = Counter::new(10), Counter::new(20);
     c, d += 2;
     if (c.value != 12 || d.value != 22) return 7;
+    Counter alias = c;
+    c, alias += 1, 2;
+    if (c.value != 15) return 16;
 
     // Select both indices before reading the first value.
-    Cell cell := Cell::new;
     cell[mark(cell, 1, 0)], values[mark(cell, 2, 1)] += mark(cell, 5, 2) |false|;
     if (cell.trace != 0) return 9;
     cell[mark(cell, 1, 0)], values[mark(cell, 2, 1)] += mark(cell, 5, 2);

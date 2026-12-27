@@ -10,6 +10,7 @@ using lowering.array_shape: SlotAddress, updateGrowableWitness;
 using lowering.array_storage: word;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.struct_receiver: ReceiverBorrow;
 using value_types: ValueRef;
 
 pub fn<ValueRef> mutateRows(FunctionLowering f, NodeId id, ResolvedType array, ValueRef slot, Destination dest) {
@@ -62,7 +63,7 @@ pub typedef<struct> RowWrite {
 
 // A later index or the right operand can replace an enclosing buffer.
 // Replay checked offsets against its current descriptors, never the AST.
-pub fn<ValueRef> rowAddress(FunctionLowering f, RowWrite path, bool rootOnly ?: false) {
+pub fn<ValueRef> rowAddress(FunctionLowering f, RowWrite path, bool rootOnly ?: false, ReceiverBorrow? borrow ?: null) {
     def m := f.module;
     if (!f.checkObjectAccess(path.root, true)) f.checkReceiverAccess(path.root);
     def stored := f.declaredType(path.root);
@@ -75,6 +76,7 @@ pub fn<ValueRef> rowAddress(FunctionLowering f, RowWrite path, bool rootOnly ?: 
         type = type.payload().element();
         def element := f.owner.slotType(f.context, path.root, type);
         def data := elements(f, m.load(slot), element);
+        if (borrow != null) borrow.extend(f, data.data);
         m.checkArray(m.compare(Operator.OGreaterEqual, offset, data.length, false));
         slot = m.cell(element, data.data, offset, true);
     }

@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %cloth -S --src "%s" | %filecheck "%s"
+// CHECK: private Function velocity() -> int, int
+// CHECK: public Function main() -> int
+
+fn<int, int> velocity() = 2, 3;
+
+typedef<struct> Vector {
+    pub int x, pub int y;
+    pub operator +(Vector other) -> Vector = {x + other.x, y + other.y};
+    pub operator +=(Vector other) { x, y += other.x, other.y; }
+    pub operator *=(int scalar) { x, y *= scalar; }
+    pub operator ++() { x, y++; }
+}
+
+pub fn<int> main() {
+    int x, y, ?bonus, def enabled = 10, 20, null, true;
+    x, y += velocity() |enabled|;
+    x, y++;
+    bonus ?:= 5;
+    if (x + y + bonus != 42) return 1;
+
+    int a, b = 10, 20;
+    a, b += b, a;
+    if (a + b != 60) return 2;
+
+    // Adjacent operators, compact guards and generalized destinations.
+    bool ready, found = true, false;
+    ready&&=false;
+    found||=enabled|!ready|;
+    int[2] cells = [0, 0];
+    x, cells[x] = 1, 2;
+    cells[1]**=2 ** 3|found|;
+    if (cells[1] != 256) return 3;
+
+    Vector position, speed = {2, 3}, {1, 4};
+    position += speed;
+    position *= 4;
+    position++;
+    return position.x + position.y;
+}
