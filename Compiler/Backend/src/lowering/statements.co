@@ -61,7 +61,7 @@ fn storeBits(FunctionLowering f, BitSlice slice, Destination dest, ValueRef repl
     ValueRef bits = replacement;
     if (slice.width != slice.sourceWidth) {
         def prior = f.view(base, readSlot(f, base, stored, place.operand));
-        prior = m.unary("bits", prior) |native|;
+        prior = m.floatBits(prior) |native|;
         def wide := m.integer(slice.sourceWidth);
         def mask = m.integerCast(m.constant(m.integer(slice.width), -1), wide, false);
         bits = m.integerCast(bits, wide, false);

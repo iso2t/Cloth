@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit llvm-ir -o "%t.ll"
+// RUN: %llvm_as "%t.ll" -o "%t.bc"
+// RUN: %filecheck "%s" --input-file "%t.ll"
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array index out of bounds" 1 "%t.exe" bounds
+
+typedef<enum> Mode { pub Off, pub On; }
+const unsigned int<12> HEADER = 0xB5B;
+const Mode SELECTED = Mode::values[HEADER[8]];
+
+typedef<struct> Window {
+    pub int start;
+    operator []?(int i) -> bool = i >= 0;
+    pub operator [](int i) -> int = start + i;
+    pub operator [](Range<int> r) -> int = start + r.end - r.start + (if (r.inclusive) 1 else 0);
+    pub operator []=(int i, int n) { start = n - i; }
+}
+
+typedef<struct> Packet {
+    pub unsigned int<12> header, pub float<14> sample, pub float gain, pub unsigned int<65> counter;
+}
+
+// Slicing the fields keeps the ordinary aggregate layout and call signature.
+// CHECK: alloca [2 x { i12, i14, float, i65 }]
+// CHECK-LABEL: define internal { i12, i14, float, i65 } @cloth.update({ i12, i14, float, i65 } {{%[0-9]+}}, i4
+// CHECK: store i12
+// CHECK: store i14
+// CHECK: store float
+// CHECK: store i65
+// CHECK: ret { i12, i14, float, i65 }
+fn<Packet> update(Packet packet, unsigned int<4> tag) {
+    packet.header[11..8], packet.sample[13], packet.gain[31], packet.counter[64] = tag, 0, 0, 1;
+    return packet;
+}
+
+fn<int> decode(unsigned int<12> header) {
+    def mode := Mode::values[header[8]];
+    return header[7..4]... {
+        when 5 |mode == Mode.On| = 42;
+        when 5 = 1;
+        when _ = 0;
+    };
+}
+
+fn<int> lookup(unsigned int<12> header) {
+    int[2] codes = [7, 42];
+    return codes[header[1..0]];
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) return lookup(HEADER);
+    if (SELECTED != Mode.On || decode(HEADER) != 42 || decode(0xA5B) != 1 || decode(0xA4B) != 0) return 1;
+    if (lookup(0xA59) != 42) return 2;
+
+    Window view = {10};
+    if (view[2..7] != 15 || view[2..=7] != 16 || view[2..=7][4] != 1) return 3;
+    def open := 2..7;
+    if (7 : open || !(7 : 2..=7) || view[open] != 15) return 4;
+    unsigned int<12> word = HEADER;
+    // The index getter must see the original start before the setter runs.
+    view[2], word[7..4] = 42, view[2][3..0];
+    if (view[2] != 42 || word != 0xBCB) return 5;
+
+    Packet[2] packets = [{HEADER, -1.5, -1.0, 7}, {0xFFF, -1.0, -2.0, 1}];
+    packets[0] = update(packets[0], 3);
+    if (packets[0].header != 0x35B || packets[0].sample != 1.5 || packets[0].gain != 1.0 ||
+        packets[0].counter != 0x10000000000000007) return 6;
+    if (packets[1].header != 0xFFF || packets[1].sample != -1.0 || packets[1].gain != -2.0 ||
+        packets[1].counter != 1) return 7;
+    if (int<1>::size != 1 || int<12>::size != 2 || unsigned int<65>::size != 16) return 8;
+    if (float<2>::size != 1 || float<14>::size != 2 || float::size != 4 ||
+        float<873>::size != 112 || float<65536>::size != 8192) return 9;
+    unsigned int raw := packets[0].gain[31..0];
+    if (raw != 0x3F800000 || (raw -> float) != 1065353216.0) return 10;
+    return 42;
+}

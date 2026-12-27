@@ -43,12 +43,24 @@ const unsigned int<4> HIGH_FOUR = NEGATIVE[4..1];
 const unsigned int<65> WIDE = 0x1A123456789ABCDEF;
 const unsigned int<36> FIELD = WIDE[64..29];
 const unsigned int<4> CHAIN = WIDE[64..29][35..32];
+const int<1> SINGLE = -1;
+const unsigned int<12> WORD = 0xABC;
+const unsigned int<65> EDGE = 0x1A000000000000000;
+// The high 72 bits start at bit 801. Dropping a nibble at each end
+// leaves a 64-bit field spanning three of the evaluator's 32-bit words.
+const unsigned int<873> LARGE = (0xD4A58C653219785B42 << 801) | 0x45;
 const int<65536> MINIMUM = int<65536>::min;
 const unsigned int<1> HIGHEST = MINIMUM[65535];
+const bool SMALL_FIELDS = SINGLE[0] == 1 && SINGLE[0..0] == 1 &&
+    WORD[11..4][3..0] == 0xB && WORD[3..0] == 0xC && EDGE[64..60] == 0x1A;
+const bool LARGE_FIELDS = LARGE[872..865] == 0xD4 && LARGE[868..805] == 0x4A58C653219785B4 &&
+    LARGE[7..0] == 0x45 && MINIMUM[65535..0][65535..65528] == 0x80 && MINIMUM[0] == 0;
 
 fn<unsigned int<4>> nibble<T: unsigned int<_>>(T x) = x[HIGH..LOW + 1];
 fn<unsigned int<1>> bottom<T: int<_>>(T x) = x[0..0];
 fn<unsigned int<5>> crossing(unsigned int<65> x) = x[64..60];
+fn<bool> largeParts(unsigned int<873> x) =
+    x[872..865] == 0xD4 && x[868..805] == 0x4A58C653219785B4 && x[7..0] == 0x45;
 fn<unsigned int<1>> top(int<65536> x) = x[65535];
 
 fn<int> select(unsigned int<1> bit) = 1;
@@ -79,9 +91,9 @@ pub fn<int> main() {
     if (select(x[4]) != 1 || select(x[4..1]) != 4) return 3;
     if (bottom<int<1>>(-1) != 1 || bottom<int<5>>(x) != 0) return 4;
     if (nibble<unsigned int<8>>(0xAB) != 0xA || nibble<unsigned int<873>>(0xCD) != 0xC) return 5;
-    if (crossing(0x1A000000000000000) != 0x1A || top(-1) != 1) return 6;
+    if (crossing(EDGE) != 0x1A || top(MINIMUM) != 1) return 6;
     int calls = 0;
-    unsigned int<12>[2] words = [0, 0xABC];
+    unsigned int<12>[2] words = [0, WORD];
     def part := words[next(calls)][11..4][3..0];
     if (calls != 1 || part != 0xB) return 7;
     if (classify(0xA1) != 42 || classify(0xA0) != 1 || classify(null) != 0) return 8;
@@ -89,6 +101,8 @@ pub fn<int> main() {
     if (low(0xF9) != 9 || x[4]::type::width != 1 || part::type::width != 4) return 10;
     if (FLAGS != 0xA2 || flags(HEADER) != FLAGS || RAW != 30 || HIGH_FOUR != 15) return 11;
     if (FIELD != 0xD091A2B3C || CHAIN != 13 || HIGHEST != 1) return 12;
+    if (!SMALL_FIELDS || words[1][3..0] != 0xC) return 13;
+    if (!LARGE_FIELDS || !largeParts(LARGE)) return 14;
     Window view = {37};
     return view[2..7];
 }

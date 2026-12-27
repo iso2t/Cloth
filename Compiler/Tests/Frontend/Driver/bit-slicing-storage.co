@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 // RUN: %if cross-target %{ %cloth --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit llvm-ir -o "%t.ll"
+// RUN: %llvm_as "%t.ll" -o "%t.bc"
+// RUN: %filecheck "%s" --input-file "%t.ll"
 // RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" valid
@@ -121,6 +124,17 @@ fn set(int input) {
     int word |0..=100| = input;
     word[7] = 1;
 }
+// CHECK-LABEL: define internal void @cloth.set(
+// CHECK: [[MERGED:%[0-9]+]] = or i32 {{.*}}, 128
+// CHECK-NEXT: icmp sle i32 0, [[MERGED]]
+// CHECK-NEXT: icmp sle i32 [[MERGED]], 100
+// CHECK-NOT: store i32
+// CHECK: br i1 {{.*}}, label %[[FAIL:[^,]+]], label %[[PASS:[a-zA-Z0-9.]+]]
+// CHECK: {{^}}[[FAIL]]:
+// CHECK-NEXT: call void @cloth_rt_error(
+// CHECK-NEXT: unreachable
+// CHECK: {{^}}[[PASS]]:
+// CHECK-NEXT: store i32 [[MERGED]],
 
 // At the start of the second iteration, setting bit zero produces 3.
 fn repeat(int count) {

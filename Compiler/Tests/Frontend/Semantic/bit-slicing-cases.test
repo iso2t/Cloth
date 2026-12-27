@@ -54,6 +54,10 @@ fn<unsigned int<8>> byte<T: int<_>>(T x) = x[7..0];
 fn f() { byte<int<12>>(1); byte<int<5>>(1); }
 
 EXPECT: C3039
+fn patch<T: int<_>>(T x) { x[7..0], x[0] = 1; }
+fn f() { patch<int<12>>(1); patch<int<5>>(1); }
+
+EXPECT: C3039
 fn f(int<12> x) { def y := x[12]; }
 
 EXPECT: C3039
@@ -119,6 +123,9 @@ EXPECT: C3039
 fn f(float<2> x) { def y := x[4]; }
 
 EXPECT: C3039
+fn f(float<65536> x) { x[65536] = 0; }
+
+EXPECT: C3039
 fn f(float<14> x) { def y := x[12..13]; }
 
 EXPECT: C3039
@@ -151,6 +158,14 @@ fn f(int x) { unsigned int<1>* bit = &x[0]; }
 EXPECT: C3146
 fn f(int x) { unsigned int<4>& ref := x[3..0]; }
 
+EXPECT: C3146
+fn inspect(final unsigned int<8>& bits) {}
+fn f(float x) { inspect(x[30..23]); }
+
+EXPECT: C3146
+fn replace(unsigned int<8>& bits) { bits = 0; }
+fn f(float x) { replace(x[30..23]); }
+
 EXPECT: OK
 fn f(int x) { x[7..4] = 0 |false|; }
 
@@ -159,6 +174,12 @@ fn f(int x) { x[3..0] = 16 |false|; }
 
 EXPECT: C3004
 fn f(int x) { x[0] = 2; }
+
+EXPECT: C3004
+fn f(float x) { x[31] = -1; }
+
+EXPECT: C3003
+fn f(int x, unsigned int<1> bit) { x[3..0] = bit; }
 
 EXPECT: C3003
 fn f(int x, int<4> signed) { x[3..0] = signed; }
@@ -177,6 +198,18 @@ fn f(int x) { x[7..4]++; }
 
 EXPECT: C3039
 fn f(int x) { x[0] ||= 1; }
+
+EXPECT: C3039
+fn f(float x) { x[31] &&= 1; }
+
+EXPECT: C3039
+fn f(float x) { x[31] ?:= 1; }
+
+EXPECT: C3039
+fn f(float x) { x[30..23]--; }
+
+EXPECT: C3039
+fn f(int x) { x[7..0] <<= 1; }
 
 EXPECT: C3039
 fn f(int x) { x[0], x[1] += 1; }

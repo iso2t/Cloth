@@ -71,6 +71,22 @@ In ``spread``, the guard covers the entire swap. The same rule applies
 to calls returning several results, including ``_, high = limits() |ready|;``.
 If ``ready`` is false, Cloth skips the call.
 
+For a single bit slice, the guard runs before Cloth selects the
+containing number. Consider this write to an array of integers.
+
+.. code-block:: text
+
+   words[index(trace, 1)][3..0] = produce(trace, 2) |enabled|;
+
+When ``enabled`` is false, neither call runs. Otherwise Cloth calls
+``index`` once and checks the array bounds before calling ``produce`` once.
+If the array moves during ``produce``, Cloth uses the saved index in the
+new storage. If the element has disappeared, the write fails its bounds
+check. The write replaces only the low four bits of the current element.
+If the right side exits the enclosing function, the write never runs.
+See ``sequence`` and ``fields`` in the
+`storage examples <../../../Compiler/Tests/Frontend/Driver/bit-slicing-storage.co>`_.
+
 Compound assignments and standalone updates also accept a guard.
 For example, ``items[index()] += amount() |ready|;`` skips both calls,
 the index checks and the write when ``ready`` is false. When it is true,
@@ -494,7 +510,11 @@ See the `multiple assignment examples
 To exchange the two halves of a byte, write
 ``word[7..4], word[3..0] = word[3..0], word[7..4];``. Starting with
 ``0xAB``, this gives ``0xBA``. If two destinations overlap, the later
-write wins on the shared bits. See the
+write wins on the shared bits. Following the swap with
+``word[7..4], word[5..2] = 0, 15;`` first produces ``0x0A``, then ``0x3E``.
+A shared literal must fit each slice. For example,
+``word[7..4], word[0] = 1;`` works, but 2 would overflow the single bit.
+See the
 `bit slice assignment examples <../../../Compiler/Tests/Frontend/Driver/bit-slicing-storage.co>`_.
 
 Grouped updates

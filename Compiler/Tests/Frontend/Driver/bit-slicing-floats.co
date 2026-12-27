@@ -3,7 +3,7 @@
 // RUN: %if cross-target %{ %cloth --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
 // RUN: %cloth --kind executable --src "%s" --emit llvm-ir -o "%t.ll"
 // RUN: %llvm_as "%t.ll" -o "%t.bc"
-// RUN: %filecheck "%s" --input-file "%t.ll" --implicit-check-not=cloth_rt_shift_count_out_of_range --implicit-check-not=cloth_rt_float_
+// RUN: %filecheck "%s" --check-prefixes=CHECK,BITS%native_bits --input-file "%t.ll" --implicit-check-not=cloth_rt_shift_count_out_of_range --implicit-check-not=cloth_rt_float_
 // RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
@@ -27,10 +27,14 @@ const unsigned int<64> ZERO64 = NEGATIVE_ZERO[63..0];
 
 const float<2> ZERO = -0.0;
 const unsigned int<4> ZERO_BITS = ZERO[3..0];
+const unsigned int<1> ZERO_SIGN = ZERO[3];
 const float<4> TINY_INF = 1.0 / 0.0;
 const float<4> TINY_NAN = 0.0 / 0.0;
 const float<14> CUSTOM = -1.5;
 const unsigned int<14> CUSTOM_BITS = CUSTOM[13..0];
+const unsigned int<1> CUSTOM_SIGN = CUSTOM[13];
+const unsigned int<5> CUSTOM_EXPONENT = CUSTOM[12..8];
+const unsigned int<8> CUSTOM_FRACTION = CUSTOM[7..0];
 const float<14> TINY = 2.384185791015625e-7;
 const unsigned int<8> FRACTION = TINY[7..0];
 const float<14> CUSTOM_NAN = 0.0 / 0.0;
@@ -43,22 +47,26 @@ const unsigned int<8> TOP = MAX_WIDTH[65535..65528];
 
 fn<unsigned int<16>> halfBits(float<16> x) = x[15..0];
 // CHECK-LABEL: define internal i16 @cloth.halfBits(half
-// CHECK: bitcast half {{.*}} to i16
+// BITS64: bitcast half {{.*}} to i16
+// BITS32: {{load i16, ptr|bitcast half .* to i16}}
 // CHECK-NEXT: ret i16
 
 fn<unsigned int> raw(float x) = x[31..0];
 // CHECK-LABEL: define internal i32 @cloth.raw(float
-// CHECK: bitcast float {{.*}} to i32
+// BITS64: bitcast float {{.*}} to i32
+// BITS32: {{load i32, ptr|bitcast float .* to i32}}
 // CHECK-NEXT: ret i32
 
 fn<unsigned int<64>> doubleBits(float<64> x) = x[63..0];
 // CHECK-LABEL: define internal i64 @cloth.doubleBits(double
-// CHECK: bitcast double {{.*}} to i64
+// BITS64: bitcast double {{.*}} to i64
+// BITS32: {{load i64, ptr|bitcast double .* to i64}}
 // CHECK-NEXT: ret i64
 
 fn<unsigned int<8>> exponent(float x) = x[30..23];
 // CHECK-LABEL: define internal i8 @cloth.exponent(float
-// CHECK: bitcast float {{.*}} to i32
+// BITS64: bitcast float {{.*}} to i32
+// BITS32: {{load i32, ptr|bitcast float .* to i32}}
 // CHECK-NEXT: lshr i32 {{.*}}, 23
 // CHECK-NEXT: trunc i32 {{.*}} to i8
 // CHECK-NEXT: ret i8
@@ -69,6 +77,8 @@ fn<unsigned int<5>> customExponent(float<14> x) = x[12..8];
 // CHECK: lshr i14 {{.*}}, 8
 // CHECK-NEXT: trunc i14 {{.*}} to i5
 // CHECK-NEXT: ret i5
+
+fn<bool> customFields(float<14> x) = x[13] == 1 && x[7..0] == 0x80;
 
 fn<float> convert(unsigned int x) = x -> float;
 // CHECK-LABEL: define internal float @cloth.convert(i32
@@ -104,8 +114,9 @@ pub fn<int> main() {
     if (raw(0.0) != 0 || raw(-0.0) != 0x80000000 || sign(-0.0) != 1 || sign(null) != 0) return 6;
     if (!UNORDERED || !isNan(NAN) || raw(NAN) != NAN_BITS || isNan(INF) || isNan(-INF) || isNan(SINGLE)) return 7;
     if (raw(INF) != 0x7F800000 || raw(-INF) != 0xFF800000) return 8;
-    if (ZERO_BITS != 8 || low<float<2>>(ZERO) != ZERO_BITS || low<float>(SINGLE) != 3) return 9;
-    if (CUSTOM_BITS != 0x2F80 || customExponent(CUSTOM) != 15 || CUSTOM[7..0] != 128) return 10;
+    if (ZERO_SIGN != 1 || ZERO_BITS != 8 || low<float<2>>(ZERO) != 8 || low<float>(SINGLE) != 3) return 9;
+    if (CUSTOM_BITS != 0x2F80 || CUSTOM_SIGN != 1 || CUSTOM_EXPONENT != 15 || CUSTOM_FRACTION != 0x80 ||
+        customExponent(CUSTOM) != 15 || !customFields(CUSTOM)) return 10;
     if (PREFIX != 0xBF || prefix(WIDE) != PREFIX || TOP != 0xBF || top(MAX_WIDTH) != TOP) return 11;
     if (convert(0x3F800000) != 1065353216.0 || raw(convert(1)) != 0x3F800000) return 12;
     if (NEGATED_NAN != (NAN_BITS ^ 0x80000000) || raw(-NAN) != NEGATED_NAN) return 13;

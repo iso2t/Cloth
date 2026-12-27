@@ -149,6 +149,10 @@ The same checks apply to a brace initializer such as
 and iteration check the current endpoints of stored floating-point ranges
 because their public fields can change.
 
+Inside a `bit slice <#reading-integer-and-floating-point-bits>`_ such as
+``word[7..4]``, the two numbers are inclusive bit positions. This use of
+``..`` creates no range value.
+
 The standard prelude supplies the name ``Range``. Import ``std::range`` to
 call the factory. For example, ``std::range(1, 4)`` gives the same bounds
 as ``1..4``, and ``std::range(1, 4, inclusive = true)`` gives ``1..=4``.
@@ -302,7 +306,8 @@ Reading integer and floating-point bits
 ---------------------------------------
 
 Use ``x[hi..lo]`` to read both endpoint bits and every bit between
-them. Bit zero is the least significant bit. For example,
+them. Bit zero is the least significant bit, regardless of byte order.
+Bit ``lo`` becomes bit zero of the result. For example,
 ``flags(0x1A2B3C4D)`` returns ``0xA2``.
 
 .. code-block:: text
@@ -312,12 +317,17 @@ them. Bit zero is the least significant bit. For example,
 For an ``int<N>``, ``unsigned int<N>`` or ``float<N>``, the result has type
 ``unsigned int<K>``, where ``K = hi - lo + 1``. Plain ``int``, ``unsigned int``
 and ``float`` have 32 bits. Reading ``x[i]`` is equivalent to ``x[i..i]``
-and produces an ``unsigned int<1>`` with value 0 or 1.
+and produces an ``unsigned int<1>`` with value 0 or 1. To use a bit as
+a ``bool`` condition, compare it with 1.
 
-Signed integers expose their two's-complement bits. A floating-point
-slice reads the stored encoding, including the sign of zero and the
-payload of a NaN. For example, ``SINGLE_BITS`` below is ``0xC048F5C3``.
-The numeric conversion ``SINGLE -> int`` gives -3.
+Signed integers expose their two's-complement bits. Given
+``int<5> x := -2;``, the full slice ``x[4..0]`` gives 30 and ``x[4..1]``
+gives 15.
+
+A floating-point slice reads the stored encoding, including the sign
+of zero and the payload of a NaN. For example, ``SINGLE_BITS`` below
+is ``0xC048F5C3`` and the biased exponent is 128. The numeric conversion
+``SINGLE -> int`` gives -3.
 
 .. code-block:: text
 
@@ -330,17 +340,28 @@ floating-point value, use the `effective width <../types/Types.rst#floating-poin
 as ``N``. For example, ``float<2>`` has four bits and its sign is bit 3.
 Padding in storage is outside the slice.
 
-The indices must be integer constants satisfying ``0 <= lo <= hi < N``.
-They may have type ``isize`` or ``usize``, but the value being sliced must
-have a fixed width. In a generic function, the indices must be known when
-the declaration is checked. The compiler checks the bounds again at each
-concrete width.
+On 32-bit x86, a direct slice preserves the stored bits of a signaling
+NaN. Passing or returning a floating-point value through an x87 register
+can quiet the NaN. To preserve the exact encoding across a call, pass
+or return the full-width unsigned slice, such as ``value[31..0]`` for
+a ``float<32>``. See the
+`encoding round trips <../../../Compiler/Tests/Frontend/Driver/bit-slicing-writes.co>`_.
 
-Inside a numeric subscript, ``..`` selects bits directly. Writing
-``..=`` or passing a stored range is an error. The compiler evaluates
-``x`` once. See the
+The indices must be compile-time integer expressions satisfying
+``0 <= lo <= hi < N``. Named constants work in either position, including
+constants of type ``isize`` or ``usize``. The number being sliced must have
+a fixed width. A nullable number must be known to be present. In a generic
+function, the indices must be known when the declaration is checked.
+The compiler checks the bounds again at each concrete width.
+
+Cloth evaluates ``x`` once. Its type determines how to interpret the
+brackets. In ``words[i][7..4]``, the array index ``i`` can vary at runtime.
+Only the bit positions must be constant. Writing ``..=`` or passing a
+stored range to a number is an error. An overloaded indexer that takes
+a ``Range<int>`` still accepts ``view[2..=7]``. See the
 `integer bit slices <../../../Compiler/Tests/Frontend/Driver/bit-slicing.co>`_
-and `floating-point bit slices <../../../Compiler/Tests/Frontend/Driver/bit-slicing-floats.co>`_.
+and `indexing examples
+<../../../Compiler/Tests/Frontend/Driver/bit-slicing-compatibility.co>`_.
 
 Writing integer and floating-point bits
 ---------------------------------------
@@ -365,15 +386,20 @@ error because one bit can hold only 0 or 1.
 ``withFlags(0x1A2B3C4D, 0xFF)`` returns ``0x1FFB3C4D``.
 ``clearSign(-3.14)`` returns ``3.14`` by clearing the sign bit.
 A full-width write replaces the entire encoding. For a 32-bit float,
-``value[31..0] = 0x3F800000;`` sets ``value`` to ``1.0``.
+``value[31..0] = 0x3F800000;`` sets ``value`` to ``1.0``. A
+`numeric conversion <#numeric-conversions>`_ keeps its usual meaning.
+Given ``unsigned int raw := 0x3F800000;``, the expression ``raw -> float``
+gives ``1065353216.0``.
 
 A single assignment selects the containing number once, before the
 right side runs. The write preserves the other bits as they are
-when the right side finishes. For example, if ``next(word)`` changes
+when the right side finishes. For example, if ``change(word)`` changes
 ``word`` from ``0xA0`` to ``0xB0`` and returns 5, then
-``word[3..0] = next(word);`` leaves ``word`` equal to ``0xB5``.
+``word[3..0] = change(word);`` leaves ``word`` equal to ``0xB5``.
 An `assignment guard <../statements/Bindings.rst#assignment-guards>`_
 such as ``word[0] = 1 |ready|;`` skips both sides when false.
+A `binding constraint <../statements/Bindings.rst#numeric-binding-constraints>`_
+applies to the entire updated number.
 
 The number can be a local, field, array cell or other writable storage.
 A slice itself has no address. You cannot borrow it, write through

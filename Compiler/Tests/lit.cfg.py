@@ -51,9 +51,11 @@ elif shutil.which("clang"):
     config.available_features.add("clang")
 if os.environ.get("CLOTH_SANITIZERS") == "1":
     config.available_features.add("sanitizers")
-# Use the compiler's configured targets even when the Python interpreter has a different architecture.
+# Match the runtime selected by Make, independently of Python's architecture.
 compiler = params["cloth"]
-native_triple = subprocess.check_output([compiler, "--print-target"], text=True).strip()
+runtime_bits = os.environ.get("CLOTH_TEST_TARGET_BITS")
+target_args = ["--target-bits", runtime_bits] if runtime_bits else []
+native_triple = subprocess.check_output([compiler, "--print-target", *target_args], text=True).strip()
 if "CLOTH_TEST_LLVM_LIBS" in os.environ:
     config.available_features.add("llvm-c")
     config.substitutions.extend([
@@ -75,14 +77,14 @@ for bits in (32, 64):
         config.substitutions.append((f"%triple_{bits}", target.stdout.strip()))
         if target.stdout.strip() == native_triple:
             native_bits = bits
-        else:
+        elif not runtime_bits:
             config.available_features.add("cross-target")
             config.substitutions.append(("%cross_bits", str(bits)))
 if native_bits is None:
     lit_config.fatal(f"Neither pointer width matches the compiler's native target '{native_triple}'.")
 config.substitutions.extend([
     ("%python", tool_path(sys.executable)),
-    ("%cloth", tool_path(params["cloth"])),
+    ("%cloth", shlex.join([Path(compiler).as_posix(), *target_args])),
     ("%filecheck", tool_path(params["filecheck"])),
     ("%llvm_readobj", tool_path(params.get("readobj", "llvm-readobj"))),
     ("%llvm_mc", tool_path(params.get("llvm_mc", "llvm-mc"))),

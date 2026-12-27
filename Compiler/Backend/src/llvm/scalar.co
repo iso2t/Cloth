@@ -93,11 +93,14 @@ interop<C> {
         return 8 * LLVMPointerSize(LLVMGetModuleDataLayout(ownerModule(b)));
     }
 
-    static bool usesX87(LLVMBuilderRef b) {
-        if (targetBits(b) != 32) return false;
-        const char *triple = LLVMGetTarget(ownerModule(b));
+    static bool x87Target(LLVMModuleRef module) {
+        const char *triple = LLVMGetTarget(module);
         return triple && triple[0] == 'i' && triple[1] >= '3' && triple[1] <= '6'
             && triple[2] == '8' && triple[3] == '6' && (!triple[4] || triple[4] == '-');
+    }
+
+    static bool usesX87(LLVMBuilderRef b) {
+        return targetBits(b) == 32 && x87Target(ownerModule(b));
     }
 
     // x87 can keep excess precision across operations. Round through a
@@ -475,6 +478,43 @@ pub fn<usize> shift(usize builder, usize value, usize count, bool right, bool si
     y = LLVMBuildIntCast2(b, y, type, 0, "");
     if (!right) return (uintptr_t)LLVMBuildShl(b, x, y, "");
     return (uintptr_t)(sign ? LLVMBuildAShr(b, x, y, "") : LLVMBuildLShr(b, x, y, ""));
+};
+
+// An x87 load can quiet a signaling NaN before a bitcast observes it.
+// Load the integer at the original position. An immutable binding may
+// keep that snapshot for several slices across intervening writes.
+pub fn foldFloatLoads(usize module, usize builder, usize refs, usize count) = interop<C> {
+    if (!x87Target((LLVMModuleRef)module)) return;
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    for (size_t i = 0; i < count; ++i) {
+        LLVMValueRef bits = ((LLVMValueRef *)refs)[i];
+        if (!LLVMIsABitCastInst(bits)) continue;
+        LLVMValueRef source = LLVMGetOperand(bits, 0);
+        // A previous slice of the same binding already converted the load.
+        if (LLVMIsABitCastInst(source) && LLVMTypeOf(LLVMGetOperand(source, 0)) == LLVMTypeOf(bits)) {
+            LLVMReplaceAllUsesWith(bits, LLVMGetOperand(source, 0));
+            LLVMInstructionEraseFromParent(bits);
+            if (!LLVMGetFirstUse(source)) LLVMInstructionEraseFromParent(source);
+            continue;
+        }
+        bool field = LLVMIsAExtractValueInst(source) && LLVMGetNumIndices(source) == 1;
+        LLVMValueRef load = field ? LLVMGetOperand(source, 0) : source;
+        if (!LLVMIsALoadInst(load) || LLVMGetVolatile(load) || LLVMGetOrdering(load) != LLVMAtomicOrderingNotAtomic) continue;
+        if (field && LLVMGetTypeKind(LLVMTypeOf(load)) != LLVMStructTypeKind) continue;
+        LLVMPositionBuilderBefore(b, load);
+        LLVMValueRef address = LLVMGetOperand(load, 0);
+        // A narrowed nullable reads its payload after the presence byte.
+        if (field) address = LLVMBuildStructGEP2(b, LLVMTypeOf(load), address, LLVMGetIndices(source)[0], "");
+        LLVMValueRef raw = LLVMBuildLoad2(b, LLVMTypeOf(bits), address, "");
+        LLVMSetAlignment(raw, field ? 1 : LLVMGetAlignment(load));
+        LLVMReplaceAllUsesWith(bits, raw);
+        LLVMInstructionEraseFromParent(bits);
+        if (LLVMGetFirstUse(source))
+            LLVMReplaceAllUsesWith(source, LLVMBuildBitCast(b, raw, LLVMTypeOf(source), ""));
+        LLVMInstructionEraseFromParent(source);
+        if (field && !LLVMGetFirstUse(load)) LLVMInstructionEraseFromParent(load);
+    }
+    LLVMClearInsertionPosition(b);
 };
 
 pub fn<usize> floatFromBits(usize builder, usize value, usize type) = interop<C> {

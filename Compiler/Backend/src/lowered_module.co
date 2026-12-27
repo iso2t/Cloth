@@ -5,7 +5,7 @@ using api: openModule, closeModule, verifyIr, emitModule, integerType, wordBuffe
            buildBinary, buildScalar, buildIntegerCast, buildBoolean, buildReturn, appendBlock,
            positionBlock, deleteBlock, buildCondition, buildJump, buildPhi,
            insertionBlock, buildUnreachable, startPhi, addIncoming,
-           constReal, foldedReal, floatPattern, buildFloatFromBits, buildNumericCast, buildUnary,
+           constReal, foldedReal, floatPattern, buildFloatFromBits, finishFloatLoads, buildNumericCast, buildUnary,
            buildShift, buildPredicate, buildSelect,
            buildOverflow, extractOverflow, buildGuard, buildDivisorCheck, buildRangeCheck, buildRoundedFloat, constantZero,
            rangeType, arrayType, descriptorType, initialValue, constantValue, constantIndex, buildInsert, buildExtract,
@@ -57,6 +57,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     def<Handles> h = openModule(triple, sizeBits);
     def<bool> failed = false;
     def<ValueRef[]> entries = [];
+    def<ValueRef[]> bitReads = [];
     def<bool> imports = false;
 
     // LLVM consumes the arrays during the call. Dispatch tables and
@@ -397,6 +398,22 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     pub mt<ValueRef> real(TypeRef type, string text) =
         checkedValue(if (valid() && type.belongsTo(h.context)) constReal(type.handle, text) else 0,
                      "Expected a floating-point literal");
+
+    pub mt<ValueRef> floatBits(ValueRef value) {
+        def bits := unary("bits", value);
+        if (valid() && sizeBits == 32) bitReads.append(bits);
+        return bits;
+    }
+
+    // Only rewrite the loads after the last body has used its saved SSA
+    // values. The rewrite can replace a load shared by several expressions.
+    pub mt finishBitReads() {
+        return |!valid() || bitReads::size == 0|;
+        usize refs := valueRefs(scratch, h.context, bitReads);
+        if (refs == 0) fail("Invalid floating-point bit read");
+        else finishFloatLoads(h.module, h.builder, refs, bitReads::size);
+        bitReads.clear();
+    }
 
     pub mt<ValueRef> floatFromBits(ValueRef value, TypeRef type) =
         checkedValue(if (valid() && value.belongsTo(h.context) && type.belongsTo(h.context))

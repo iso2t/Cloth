@@ -4,134 +4,151 @@
 // reference material unless implemented.
 
 using std::console;
-using std::numeric;
+
 
 // ============================================================
-// Combat phases
+// Decoded data
 // ============================================================
 
-typedef<state> Armored(int defense) {
-    pub mt<int> defend(int power) =
-        if (power > state.defense) power - state.defense else 0;
-}
-
-typedef<state> Exposed {
-    pub mt<int> defend(int power) = power * 2;
-}
-
-typedef<state> Fallen {
-    pub mt<int> defend(int power) = 0;
+typedef<struct> Reading {
+    pub unsigned int<4> channel,
+    pub int<16> value;
 }
 
 
 // ============================================================
-// Independent effects
+// Decoder states
 // ============================================================
 
-typedef<state> Warded(int capacity) |!(self is Fallen)| {
-    int remaining = capacity;
+typedef<state> Header {}
 
-    pub mt<int> wardLeft() = state.remaining;
+typedef<state> Payload(unsigned int<4> channel, unsigned int<4> count) {
+    unsigned int<4> remaining = count;
 
-    pub mt<int> absorb(int damage) |damage >= 0| {
-        def absorbed := damage.smaller(state.remaining);
+    pub mt<Reading> emit(int<16> value) |state.remaining > 0| {
+        state.remaining--;
 
-        state.remaining -= absorbed;
+        return {state.channel, value};
+    }
 
-        self <- Warded |state.remaining == 0|;
+    pub mt<bool> complete() = state.remaining == 0;
+}
 
-        return damage - absorbed;
+
+// A partially received sample can only exist during a payload.
+
+typedef<state> HighByte(unsigned int<8> high) |self is Payload| {
+
+    pub mt<unsigned int<16>> combine(unsigned int<8> low) {
+        unsigned int<16> bits = 0;
+
+        bits[15..8], bits[7..0] = state.high, low;
+
+        self <- HighByte;
+
+        return bits;
     }
 }
 
 
 // ============================================================
-// The boss
+// Streaming decoder
 // ============================================================
 
-:state(default Armored(10) | Exposed | Fallen):
-:state(Warded):
-typedef<class> Knight(pub string name) |hp >= 0| {
-    int hp = 100;
+:state(default Header | Payload):
+:state(HighByte):
+typedef<class> Decoder {
+    usize offset = 0;
 
-    pub mt raiseWard(int strength) |strength > 0| {
-        self -> Warded(strength) |!(self is Fallen)|;
-    }
+    pub mt<Reading?> push(unsigned int<8> byte) {
+        offset++;
 
-    pub mt<int> takeHit(int power, bool bypassWard ?: false)
-        |power >= 0| {
+        // Decode the packet header.
+        if (self is Header) {
+            def count := byte[3..0];
 
-        def damage := power
-            |> self.defend(_)
-            |> _... hit {
-                when > 0 |self is Warded, !bypassWard| =
-                    self.absorb(hit);
+            self -> Payload(byte[7..4], count) |count > 0|;
 
-                when _ = hit;
-            }
-            |> hp.smaller(_);
-
-        return 0 |damage == 0|;
-
-        hp -= damage;
-
-        self -> Exposed |self is Armored, hp : 1..=40|;
-
-        self <- Warded |hp == 0|;
-        self -> Fallen |hp == 0|;
-
-        return damage;
-    }
-
-    pub mt<string> status() {
-        def phase := self... {
-            when is Armored = "armored";
-            when is Exposed = "exposed";
-            when is Fallen = "fallen";
-        };
-
-        def effect := if (self is Warded)
-            #", {self.wardLeft()} ward"
-        else "";
-
-        return #"{name} [{hp} HP, {phase}{effect}]";
-    }
-}
-
-
-// ============================================================
-// Combat
-// ============================================================
-
-fn attack(Knight target, string skill, int power,
-          bool bypassWard ?: false) |power > 0| {
-
-    return |target is Fallen|;
-
-    power
-        |> target.takeHit(_, bypassWard)
-        |> _... damage {
-            when 0 = "was blocked.";
-            when _ |target is Fallen| = #"dealt {damage} (lethal).";
-            when _ = #"dealt {damage}.";
+            return null;
         }
-        |> std::println(target.status(), "  ", skill, " ", _);
+
+        // Save the first half of a sample.
+        if (!(self is HighByte)) {
+            self -> HighByte(byte);
+
+            return null;
+        }
+
+        // Assemble, interpret and emit the completed sample.
+        def reading := byte
+            |> self.combine(_)
+            |> _ -> int<16>
+            |> self.emit(_);
+
+        self -> Header |self.complete()|;
+
+        return reading;
+    }
+
+    pub mt<string?> finish() = self... {
+        when is Header = null;
+
+        when is Payload |self is HighByte| =
+            #"EOF at offset {offset}, expected a low byte";
+
+        when is Payload =
+            #"EOF at offset {offset}, expected another sample";
+    };
 }
 
 
 // ============================================================
-// Encounter
+// Telemetry interpretation
+// ============================================================
+
+fn<string> describe(Reading r) = r.channel... {
+    when 1 = #"Temperature {r.value} °C";
+    when 2 = #"Supply {r.value} mV";
+    when 3 = #"Pressure {r.value} hPa";
+    when 4 = #"Motor speed {r.value} RPM";
+
+    when _ = #"Channel {r.channel} = {r.value}";
+};
+
+
+// ============================================================
+// Stream processing
+// ============================================================
+
+fn feed(Decoder decoder, final unsigned int<8>[] bytes) {
+    for (def byte <- bytes) {
+        byte
+            |> decoder.push(_)
+            |> _... reading {
+                when null = continue;
+                when _ = describe(reading);
+            }
+            |> std::println(_);
+    }
+}
+
+
+// ============================================================
+// Simulated incoming data
 // ============================================================
 
 pub fn main() {
-    def knight := Knight::new("Dark Knight");
+    def decoder := Decoder::new();
 
-    knight.raiseWard(40);
+    // A temperature packet split across three reads.
+    feed(decoder, [0x12, 0x00]);
+    feed(decoder, [0x17, 0xFF]);
 
-    std::println(knight.status());
+    // Finish the temperature packet and begin a voltage packet.
+    feed(decoder, [0xFB, 0x21, 0x0C]);
 
-    attack(knight, "Slash", 20);
-    attack(knight, "Ghost Lance", 70, bypassWard = true);
-    attack(knight, "Slash", 20);
-    attack(knight, "Slash", 20);
+    // Finish the voltage packet and begin a truncated packet.
+    feed(decoder, [0xE4, 0x11, 0x00]);
+
+    std::println(decoder.finish() ?: "Clean EOF");
 }

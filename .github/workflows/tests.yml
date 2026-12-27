@@ -71,6 +71,14 @@ jobs:
         run: |
           python -c "from pathlib import Path; Path('build/Tests/reports').mkdir(parents=True, exist_ok=True)"
           ${{ matrix.make }} -j2 -k test-bootstrap 2>&1 | tee build/Tests/reports/bootstrap.log
+      - name: Run bit-slicing programs on 32-bit x86
+        if: matrix.os == 'ubuntu-24.04'
+        env:
+          LIT_OPTS: >-
+            -j2 --timeout=180 --filter=Frontend/Driver/bit-slicing
+            --output=build/Tests/reports/bit-slicing-32.json
+            --xunit-xml-output=build/Tests/reports/bit-slicing-32.xml
+        run: make -j2 RUNTIME_TARGET_BITS=32 test-driver 2>&1 | tee build/Tests/reports/bit-slicing-32.log
       - name: Check the C runtime with UBSan
         if: runner.os == 'Linux'
         env:
