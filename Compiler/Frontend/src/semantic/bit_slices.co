@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.constant_integers: compareIntegers;
+using semantic.constants: evaluateConstant, operandSpan;
+using semantic.expressions: scalar;
+using semantic.types: MAX_NUMERIC_BITS, ResolvedType, unsignedIntegerType;
+using std::strings;
+using token.token: Keyword, Operator, isRangeOperator;
+
+fn<usize?> bitIndex(Body b, NodeId id, ResolvedType base, usize limit) {
+    def type := scalar(b, id);
+    return null |b.failed()|;
+    def span := operandSpan(b.unit, id);
+    def bound := if (type.integer()) evaluateConstant(b.program, b.body, id, false) else null;
+    if (bound == null) {
+        b.table.fail(DiagnosticCode.InvalidIndex, "A bit index must be a compile-time integer constant", span);
+        return null;
+    }
+    // An index may be wider than the host. Narrow only after the range check.
+    string digits := bound.lower.text;
+    if (!digits.startsWith("-") && compareIntegers(digits, limit::str) < 0) {
+        int? index := std::parse<int>(digits);
+        return index -> usize |index != null|;
+    }
+    b.table.fail(DiagnosticCode.InvalidIndex,
+                 #"Bit index must be between 0 and {limit - 1} for {base.name}", span);
+    return null;
+}
+
+pub fn<ExpressionInfo> checkBitSlice(Body b, NodeId id, ResolvedType base) {
+    def source, selector := b.child(id, 0), b.unit.ungroup(b.child(id, 1));
+    if (base.nullable()) {
+        b.table.fail(DiagnosticCode.InvalidIndex, "Check that the integer is present before reading its bits",
+                     b.node(source).span);
+        return empty();
+    }
+    if (base.name == |(Keyword.KIsize, Keyword.KUsize)) {
+        b.table.fail(DiagnosticCode.InvalidIndex, "Bit slicing requires a fixed-width integer", b.node(source).span);
+        return empty();
+    }
+    if (b.selectsDestination(id)) {
+        b.table.fail(DiagnosticCode.InvalidIndex, "Bit slices are read-only", b.node(id).span);
+        return empty();
+    }
+    // Only a numeric receiver gives .. its inclusive high-to-low meaning.
+    // Checking the selector as a range would also impose a common endpoint type.
+    def n := b.node(selector);
+    bool range := n.kind == NodeKind.BinaryExpression && isRangeOperator(n.value);
+    if (range && n.value == Operator.ORangeInclusive) {
+        b.table.fail(DiagnosticCode.InvalidIndex, "Use [hi..lo] to select both endpoint bits", n.span);
+        return empty();
+    }
+    def highSite := if (range) b.child(selector, 0) else selector;
+    // An integer-bound generic is checked again at each concrete width.
+    usize width := base.width(b.program.sizeBits);
+    usize limit := if (width == 0) MAX_NUMERIC_BITS -> usize else width;
+    usize? high := bitIndex(b, highSite, base, limit);
+    return empty() |high == null|;
+    usize low = high;
+    if (range) {
+        def lowSite := b.child(selector, 1);
+        usize? last := bitIndex(b, lowSite, base, limit);
+        return empty() |last == null|;
+        if (last > high) {
+            b.table.fail(DiagnosticCode.InvalidIndex, "The high bit must be at least the low bit",
+                         operandSpan(b.unit, highSite), "high bit", operandSpan(b.unit, lowSite), "low bit");
+            return empty();
+        }
+        low = last;
+    }
+    usize count := high - low + 1;
+    if (width != 0) b.program.recordBitSlice(b.body, id, {source, width, low, count});
+    return value(unsignedIntegerType(count));
+}

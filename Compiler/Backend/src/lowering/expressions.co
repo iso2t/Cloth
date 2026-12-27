@@ -2,8 +2,8 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
-using Frontend: ConstantValue, CallTarget, IndexedAccess, Keyword, NodeId, NodeKind, Operator, ResolvedType, SymbolKind,
-                isEquality, isLogical, isOrdering, isRangeOperator, isShift;
+using Frontend: BitSlice, ConstantValue, CallTarget, IndexedAccess, Keyword, NodeId, NodeKind, Operator, ResolvedType,
+                SymbolKind, isEquality, isLogical, isOrdering, isRangeOperator, isShift;
 using lowering.array_access: mutate, readIndex;
 using lowering.array_iteration: arrayComparison;
 using lowering.array_storage: arraySize, literal, snapshot, word;
@@ -158,6 +158,17 @@ fn<ValueRef> unary(FunctionLowering f, NodeId id, string op) {
     };
 }
 
+fn<ValueRef> readBits(FunctionLowering f, BitSlice slice) {
+    def bits = expression(f, slice.base);
+    return bits |!f.active() || slice.width == slice.sourceWidth|;
+    def m := f.module;
+    if (slice.low != 0) {
+        def count := m.constant(m.integer(), slice.low -> int<64>);
+        bits = m.shift(bits, count, true, false, false);
+    }
+    return m.integerCast(bits, m.integer(slice.width), false);
+}
+
 fn<ValueRef> namedValue(FunctionLowering f, NodeId id) {
     usize target := f.owner.program.expression(f.context, id).target;
     if (f.enumField(id)) return f.view(id, readEnumField(f, id, target));
@@ -285,6 +296,8 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
             {0, 0};
         };
         when .IndexExpression = {
+            BitSlice? slice := f.owner.program.bitSlice(f.context, id);
+            return readBits(f, slice) |slice != null|;
             IndexedAccess? access := f.owner.program.indexed(f.context, id);
             f.view(id, if (access != null) indexed(f, access) else readIndex(f, id));
         };

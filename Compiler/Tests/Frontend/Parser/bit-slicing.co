@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn read(int x, int[] words, int i, bool ready) {
+    def bit := x[3];
+    def field := x[7..4];
+    def part := words[i][7..4];
+    x[7..4] = 5 |ready|;
+    def match := x[1..0]... { when _ = 42; };
+}
+
+// CHECK-LABEL: FunctionDeclaration: read
+// CHECK: IndexExpression [6:16-6:20]
+// CHECK-NEXT: NameExpression: x
+// CHECK-NEXT: IntegerLiteral: 3 [6:18-6:19]
+// CHECK: IndexExpression [7:18-7:25]
+// CHECK-NEXT: NameExpression: x
+// CHECK-NEXT: BinaryExpression: .. [7:20-7:24]
+// CHECK-NEXT: IntegerLiteral: 7 [7:20-7:21]
+// CHECK-NEXT: IntegerLiteral: 4 [7:23-7:24]
+// CHECK: IndexExpression [8:17-8:31]
+// CHECK-NEXT: IndexExpression [8:17-8:25]
+// CHECK-NEXT: NameExpression: words
+// CHECK-NEXT: NameExpression: i
+// CHECK-NEXT: BinaryExpression: ..
+// CHECK: AssignmentGuard
+// CHECK-NEXT: NameExpression: ready
+// CHECK-NEXT: Assignment: =
+// CHECK-NEXT: IndexExpression
+// CHECK-NEXT: NameExpression: x
+// CHECK-NEXT: BinaryExpression: ..
+// CHECK: MatchExpression
+// CHECK-NEXT: IndexExpression
+// CHECK-NEXT: NameExpression: x
+// CHECK-NEXT: BinaryExpression: ..
+
+typedef<struct> Window {
+    pub operator [](Range<int> span) -> int = span.end;
+}
+fn<int> end(Window view) = view[2..7];
+
+// CHECK-LABEL: FunctionDeclaration: end
+// CHECK: IndexExpression
+// CHECK-NEXT: NameExpression: view
+// CHECK-NEXT: BinaryExpression: ..
+// CHECK-NEXT: IntegerLiteral: 2
+// CHECK-NEXT: IntegerLiteral: 7

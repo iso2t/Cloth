@@ -298,6 +298,34 @@ error, and ends the program with status 1.
      - ``C3149``
      - ``Cloth runtime error: shift count out of range``
 
+Reading integer bits
+--------------------
+
+Use ``x[hi..lo]`` to read both endpoint bits and every bit between
+them. Bit zero is the least significant bit. For example,
+``flags(0x1A2B3C4D)`` returns ``0xA2``.
+
+.. code-block:: text
+
+   fn<unsigned int<8>> flags(unsigned int<32> header) = header[27..20];
+
+For an ``int<N>`` or ``unsigned int<N>``, the result has type
+``unsigned int<K>``, where ``K = hi - lo + 1``. Plain ``int`` and
+``unsigned int`` have 32 bits. Signed values expose their two's-complement
+bits. Reading ``x[i]`` is equivalent to ``x[i..i]`` and produces an
+``unsigned int<1>`` with value 0 or 1.
+
+The indices must be integer constants satisfying ``0 <= lo <= hi < N``.
+They may have type ``isize`` or ``usize``, but the value being sliced must
+have a fixed width. In a generic function, the indices must be known when
+the declaration is checked. The compiler checks the bounds again at each
+concrete width.
+
+Inside an integer subscript, ``..`` selects bits directly. Writing
+``..=`` or passing a stored range is an error. The compiler evaluates
+``x`` once. A slice is a read-only value. See the
+`runnable bit slice examples <../../../Compiler/Tests/Frontend/Driver/bit-slicing.co>`_.
+
 Numeric conversions
 -------------------
 

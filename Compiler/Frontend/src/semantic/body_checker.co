@@ -300,8 +300,9 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             return if (n.value == Keyword.KSelf) Keyword.KSelf.spelling else "self." + n.value;
         }
         return "" |n.kind != &(.MemberExpression, .SafeMemberExpression, .IndexExpression)|;
-        // A user-defined index getter computes a new value on every call.
-        return "" |n.kind == NodeKind.IndexExpression, program.indexed(body, id) != null|;
+        // Index getters and bit slices produce values without a storage path.
+        if (n.kind == NodeKind.IndexExpression)
+            return "" |program.indexed(body, id) != null || program.bitSlice(body, id) != null|;
         // A case literal is a value, not a binding with stable field storage.
         if (n.kind == NodeKind.MemberExpression) {
             usize target := program.expression(body, id).target;

@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Numeric selection is independent of the prelude and the expected type.
+EXPECT: OK bare
+fn<unsigned int<8>> flags(unsigned int<32> header) = header[27..20];
+
+EXPECT: OK
+fn<unsigned int<32>> raw(int x) = x[31..0];
+fn<unsigned int<1>> last(unsigned int x) = x[int::type::width - 1];
+
+EXPECT: OK
+const usize HIGH = 7;
+const isize LOW = 1;
+fn<unsigned int<6>> field(int<8> x) = x[(HIGH - 1)..LOW];
+
+EXPECT: OK
+fn<unsigned int<1>> bit(int<1> x) = x[0];
+fn<unsigned int<1>> same(int<1> x) = x[0..0];
+
+EXPECT: OK
+fn<unsigned int<65536>> all(int<65536> x) = x[65535..0];
+fn<unsigned int<1>> high(unsigned int<65536> x) = x[65535];
+
+EXPECT: OK
+fn<unsigned int<4>> read(int<12>[] values, int i) = values[i][11..4][3..0];
+fn write(int[] values, int x) { values[x[0]] = 42; }
+
+EXPECT: OK
+fn<unsigned int<1>> read(int? x) { return 0 |x == null|; return x[3]; }
+
+EXPECT: OK
+fn<unsigned int<3>> pick(int<8>?[] data) {
+    return 0 |data[0] == null|;
+    return data[0][4..2];
+}
+
+EXPECT: OK
+fn f(int x) { unsigned int<4> saved = x[7..4]; saved++; }
+
+EXPECT: C3003
+fn f(int x) { unsigned int<8> tooWide = x[6..0]; }
+
+EXPECT: C3003
+fn f(int x) { int<8> signed = x[7..0]; }
+
+EXPECT: C3003
+fn f(int x) { unsigned int<2> pair = x[0]; }
+
+# Check the concrete width again when instantiating a generic declaration.
+EXPECT: C3039
+fn<unsigned int<8>> byte<T: int<_>>(T x) = x[7..0];
+fn f() { byte<int<12>>(1); byte<int<5>>(1); }
+
+EXPECT: C3039
+fn f(int<12> x) { def y := x[12]; }
+
+EXPECT: C3039
+fn f(int<12> x) { def y := x[15..8]; }
+
+EXPECT: C3039
+fn f(int x) { def y := x[-1]; }
+
+EXPECT: C3039
+fn f(int x) { def y := x[3..(1 - 2)]; }
+
+EXPECT: C3039
+fn f(int x) { def y := x[4..8]; }
+
+EXPECT: C3039
+fn f(int x) { def y := x[7..=0]; }
+
+EXPECT: C3039
+fn f(int x) { def y := x[(1 -> int<97>) << 65]; }
+
+EXPECT: C3039
+fn f(int x, int i) { def y := x[i]; }
+
+EXPECT: C3039
+fn f(int x, int i) { def y := x[i..0]; }
+
+EXPECT: C3039
+fn f(int x, int i) { def y := x[7..i]; }
+
+EXPECT: C3039
+fn f(int x) { int i |0..=7| = 2; def y := x[i]; }
+
+EXPECT: C3039
+fn f(int x) { def y := x[true]; }
+
+EXPECT: C3039
+fn f(int x) { def y := x[7..1.0]; }
+
+EXPECT: C3039
+fn f(int x) { def span := 7..4; def y := x[span]; }
+
+EXPECT: C3039
+fn f(int? x) { def y := x[0]; }
+
+EXPECT: C3039
+fn f(int? x) { if (x == null) { def y := x[0]; } }
+
+EXPECT: C3039
+fn f(usize x) { def y := x[0]; }
+
+EXPECT: C3039
+fn f(isize x) { def y := x[0]; }
+
+EXPECT: C3039
+fn f(float x) { def y := x[31]; }
+
+EXPECT: C3039
+fn f(int[] data) { def y := data[7..4]; }
+
+# Preserve errors from the operands themselves.
+EXPECT: C3020
+fn f(int x) { def y := x[missing..0]; }
+
+EXPECT: C3004
+fn f(int x) { def y := x[2147483648]; }
+
+# Reads do not produce storage. Even a skipped update is checked.
+EXPECT: C3146
+fn f(int x) { unsigned int<1>* bit = &x[0]; }
+
+EXPECT: C3146
+fn f(int x) { unsigned int<4>& ref := x[3..0]; }
+
+EXPECT: C3039
+fn f(int x) { x[7..4] = 0 |false|; }
+
+EXPECT: C3039
+fn f(int x) { x[0] ^= 1; }
+
+EXPECT: C3039
+fn f(int x) { x[7..4]++; }
+
+EXPECT: C3039
+fn f(int x) { x[7..4], x[3..0] = 1, 2; }

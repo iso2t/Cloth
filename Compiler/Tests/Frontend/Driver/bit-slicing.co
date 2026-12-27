@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit llvm-ir -o "%t.ll"
+// RUN: %llvm_as "%t.ll" -o "%t.bc"
+// RUN: %filecheck "%s" --input-file "%t.ll" --implicit-check-not=cloth_rt_shift_count_out_of_range
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+fn<unsigned int<8>> flags(unsigned int<32> header) = header[27..20];
+// CHECK-LABEL: define internal i8 @cloth.flags(
+// CHECK-NOT: call
+// CHECK: lshr i32 {{.*}}, 20
+// CHECK-NEXT: trunc i32 {{.*}} to i8
+// CHECK-NEXT: ret i8
+
+fn<unsigned int<1>> sign(int<5> x) = x[4];
+// CHECK-LABEL: define internal i1 @cloth.sign(
+// CHECK: lshr i5 {{.*}}, 4
+// CHECK-NEXT: trunc i5 {{.*}} to i1
+// CHECK-NEXT: ret i1
+
+fn<unsigned int<5>> raw(int<5> x) = x[4..0];
+// CHECK-LABEL: define internal i5 @cloth.raw(
+// CHECK-NOT: shr
+// CHECK-NOT: trunc
+// CHECK: ret i5
+
+fn<unsigned int<4>> low(unsigned int x) = x[3..0];
+// CHECK-LABEL: define internal i4 @cloth.low(
+// CHECK-NOT: shr
+// CHECK: trunc i32 {{.*}} to i4
+// CHECK-NEXT: ret i4
+
+const usize HIGH = 7;
+const isize LOW = 3;
+fn<unsigned int<4>> nibble<T: unsigned int<_>>(T x) = x[HIGH..LOW + 1];
+fn<unsigned int<1>> bottom<T: int<_>>(T x) = x[0..0];
+fn<unsigned int<5>> crossing(unsigned int<65> x) = x[64..60];
+fn<unsigned int<1>> top(int<65536> x) = x[65535];
+
+fn<int> select(unsigned int<1> bit) = 1;
+fn<int> select(bool bit) = 2;
+fn<int> select(unsigned int<4> bits) = 4;
+fn<int> classify(int? x) {
+    return 0 |x == null|;
+    return x[7..4]... {
+        when 0xA |x[0] == 1| = 42;
+        when _ = 1;
+    };
+}
+
+fn<int> next(int& calls) { calls++; return 1; }
+fn<int> early(bool skip) {
+    def bits := (if (skip) { return 1; } else { return 2; })[7..4];
+}
+
+typedef<struct> Window {
+    pub int offset;
+    pub operator [](Range<int> span) -> int = offset + span.end - span.start;
+}
+
+pub fn<int> main() {
+    if (flags(0x1A2B3C4D) != 0xA2) return 1;
+    int<5> x := -2;
+    if (sign(x) != 1 || raw(x) != 30 || x[4..1] != 15) return 2;
+    if (select(x[4]) != 1 || select(x[4..1]) != 4) return 3;
+    if (bottom<int<1>>(-1) != 1 || bottom<int<5>>(x) != 0) return 4;
+    if (nibble<unsigned int<8>>(0xAB) != 0xA || nibble<unsigned int<873>>(0xCD) != 0xC) return 5;
+    if (crossing(0x1A000000000000000) != 0x1A || top(-1) != 1) return 6;
+    int calls = 0;
+    unsigned int<12>[2] words = [0, 0xABC];
+    def part := words[next(calls)][11..4][3..0];
+    if (calls != 1 || part != 0xB) return 7;
+    if (classify(0xA1) != 42 || classify(0xA0) != 1 || classify(null) != 0) return 8;
+    if (early(false) != 2 || early(true) != 1) return 9;
+    if (low(0xF9) != 9 || x[4]::type::width != 1 || part::type::width != 4) return 10;
+    Window view = {37};
+    return view[2..7];
+}
