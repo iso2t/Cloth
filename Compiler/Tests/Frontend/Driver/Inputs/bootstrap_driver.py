@@ -10,7 +10,8 @@ from tempfile import TemporaryDirectory
 
 
 def main():
-    compiler, bootstrap, stdlib = (Path(value).resolve() for value in sys.argv[1:])
+    compiler, bootstrap, stdlib = (Path(value).resolve() for value in sys.argv[1:4])
+    native_bits, *cross_bits = sys.argv[4:]
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         binary = root / "installed" / bootstrap.name
@@ -21,6 +22,8 @@ def main():
         work.mkdir()
 
         def run(driver, *flags):
+            if driver == compiler and "--target-bits" not in flags:
+                flags = ("--target-bits", native_bits, *flags)
             result = subprocess.run([driver, *flags], cwd=work, capture_output=True, timeout=30)
             return result.returncode, result.stdout, result.stderr
 
@@ -91,11 +94,10 @@ def main():
         prior = work / "previous.o"
         prior.write_bytes(b"previous object")
         contents = set(work.iterdir())
-        for width in ("32", "64"):
+        for width in (native_bits, *cross_bits):
             target_flags = ("--target-bits", width)
             status, target, _ = run(compiler, "--print-target", *target_flags)
-            if status:
-                continue
+            assert status == 0, width
             def array(extent):
                 return f"typedef<enum> Mode(pub int{extent}? values = null) {{ pub On; }}"
 

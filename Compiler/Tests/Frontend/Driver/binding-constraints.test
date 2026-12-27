@@ -82,7 +82,7 @@
 # RUN: %expect_exit --stdout-line 2 --stderr-line "%{violation}" 1 "%t.writes.exe" deferred
 
 # Check each folded boundary, then feed the same candidates to a runtime write.
-# RUN: %python "%S/Inputs/binding_constraint_boundaries.py" %cloth "%t.bounds"
+# RUN: %python "%S/Inputs/binding_constraint_boundaries.py" %cloth_path "%t.bounds"
 # RUN: %if cross-target %{ %cloth --kind executable --target-bits %cross_bits --src "%t.bounds/bounds%cross_bits.co" --emit-object "%t.bounds/cross.o" %}
 # RUN: %cloth --kind executable --src "%t.bounds/bounds%native_bits.co" --emit-object "%t.bounds/host.o"
 # RUN: %cc "%t.bounds/host.o" %runtime -o "%t.bounds/host.exe"

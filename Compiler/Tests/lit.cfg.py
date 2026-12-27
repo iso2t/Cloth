@@ -14,6 +14,10 @@ def tool_path(path):
     return shlex.quote(Path(path).as_posix())
 
 
+def tool_command(path, args):
+    return shlex.join([Path(path).as_posix(), *args])
+
+
 suite = Path(__file__).resolve().parent
 params = lit_config.params
 config.name = "Cloth"
@@ -82,12 +86,19 @@ for bits in (32, 64):
             config.substitutions.append(("%cross_bits", str(bits)))
 if native_bits is None:
     lit_config.fatal(f"Neither pointer width matches the compiler's native target '{native_triple}'.")
+# Assembly has no target metadata, and Clang overrides the triple in LLVM IR.
+mc_args = [f"--triple={native_triple}"] if runtime_bits else []
+clang_args = [f"--target={native_triple}"] if runtime_bits else []
 config.substitutions.extend([
     ("%python", tool_path(sys.executable)),
-    ("%cloth", shlex.join([Path(compiler).as_posix(), *target_args])),
+    # Match the longer name first. Only a command can include target flags.
+    ("%cloth_path", tool_path(compiler)),
+    ("%target_args", shlex.join(target_args)),
+    ("%cloth", tool_command(compiler, target_args)),
     ("%filecheck", tool_path(params["filecheck"])),
     ("%llvm_readobj", tool_path(params.get("readobj", "llvm-readobj"))),
-    ("%llvm_mc", tool_path(params.get("llvm_mc", "llvm-mc"))),
+    ("%llvm_mc", tool_command(params.get("llvm_mc", "llvm-mc"), mc_args)),
+    ("%clang", tool_command(os.environ.get("CLOTH_CLANG", "clang"), clang_args)),
     ("%llvm_as", tool_path(params.get("llvm_as", "llvm-as"))),
     ("%llc", tool_path(params.get("llc", "llc"))),
     ("%cc", params.get("cc", "gcc" if sys.platform == "win32" else "cc")),

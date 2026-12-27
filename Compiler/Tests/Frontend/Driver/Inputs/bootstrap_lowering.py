@@ -17,15 +17,15 @@ def succeed(*args):
 
 
 def main():
-    compiler, bootstrap, directory, stdlib = sys.argv[1:]
+    compiler, bootstrap, directory, stdlib, *target_args = sys.argv[1:]
     root = Path(directory)
     root.mkdir()
     source = root / "main.co"
     output = root / "main.ll"
     expected = root / "native.ll"
-    triple = subprocess.check_output([compiler, "--print-target"], text=True).strip()
+    triple = subprocess.check_output([compiler, "--print-target", *target_args], text=True).strip()
 
-    def compare(text, target=triple, options=(), *, obj=None):
+    def compare(text, target=triple, options=target_args, *, obj=None):
         source.write_text(text, encoding="utf-8")
         args = ("--kind", "executable", "--src", source, "--stdlib", stdlib, *options)
         succeed(compiler, *args, "--emit", "llvm-ir", "-o", expected)
@@ -736,7 +736,7 @@ def main():
             "C3018", "C3022", "C3023", "C3037", "C3038", "C3039", "C3044", "C3049", "C3050", "C3051", "C3057", "C3062",
             "C3063", "C3064", "C3065", "C3070", "C3071", "C3079", "C3081", "C3107", "C3109", "C3136", "C3139", "C3149",
         ):
-            native = run(compiler, "--stdlib", stdlib, "--kind", "executable", "--src", source)
+            native = run(compiler, *target_args, "--stdlib", stdlib, "--kind", "executable", "--src", source)
             assert (native.returncode, native.stderr) == (1, result.stderr), (text, native, result)
 
     # Link and run the resulting objects in the lit fixture. The short-circuit
@@ -1190,7 +1190,7 @@ def main():
     compare("pub fn<int> main() = sum(6); fn<int> sum(int n) = if (n == 0) 21 else n + sum(n - 1);")
     for kind, suffix in (("assembly", "s"), ("object", "o")):
         reference = root / f"native.{suffix}"
-        succeed(compiler, "--kind", "executable", "--src", source, "--emit", kind, "-o", reference)
+        succeed(compiler, *target_args, "--kind", "executable", "--src", source, "--emit", kind, "-o", reference)
         args = ("--emit-object", root / "sum.o") if kind == "object" else ("--emit", kind)
         succeed(bootstrap, "--target", triple, source, *args)
         actual = root / "sum.o" if kind == "object" else source.with_suffix(".s")

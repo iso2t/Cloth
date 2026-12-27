@@ -53,7 +53,7 @@ $(lit_link_tests): export CLOTH_TEST_TARGET_BITS := $(RUNTIME_TARGET_BITS)
 $(lit_link_tests): lit_target_flags := $(runtime_cflags)
 endif
 $(lit_link_tests): export CLOTH_TEST_LLVM_INCLUDES := --c-include "$(call llvm_query,--includedir)" --c-include "$(call llvm_query,--prefix)/include"
-$(lit_link_tests): export CLOTH_TEST_LLVM_LINKER := $(CXX) $(LDFLAGS) $(compiler_stack_ldflags)
+$(lit_link_tests): export CLOTH_TEST_LLVM_LINKER = $(CXX) $(lit_target_flags) $(LDFLAGS) $(compiler_stack_ldflags)
 $(lit_link_tests): export CLOTH_TEST_LLVM_LIBS := $(llvm_link_flags) $(LDLIBS)
 
 $(lit_link_tests) lit-lexer lit-diagnostics test-parser test-semantic: $(LIT_COMPILER) $(runtime_archive)

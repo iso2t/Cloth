@@ -15,14 +15,14 @@ def limit_file_size():
 
 
 def main():
-    compiler, source, output_name = sys.argv[1:]
+    compiler, source, output_name, *target_args = sys.argv[1:]
     output = Path(output_name)
     previous = output.read_bytes()
     files = set(output.parent.iterdir())
     # An open file denies replacement on Windows. On POSIX, limit the temporary file's size.
     with output.open("rb"):
         result = subprocess.run(
-            [compiler, "--kind", "executable", "--src", source, "--emit-object", output],
+            [compiler, *target_args, "--kind", "executable", "--src", source, "--emit-object", output],
             capture_output=True, preexec_fn=limit_file_size if os.name == "posix" else None,
         )
     if result.returncode != 1 or result.stdout or b"[C0013]" not in result.stderr:

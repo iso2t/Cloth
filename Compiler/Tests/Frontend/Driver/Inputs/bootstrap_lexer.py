@@ -13,13 +13,13 @@ def run(program, *args):
 
 
 def main():
-    compiler, bootstrap, directory, frontend = sys.argv[1:]
+    compiler, bootstrap, directory, frontend, *target_args = sys.argv[1:]
     scratch = Path(directory)
     scratch.mkdir(exist_ok=True)
 
     def compare(path, mode="-L"):
         args = (mode, "--src", path)
-        expected = run(compiler, *args)
+        expected = run(compiler, *target_args, *args)
         actual = run(bootstrap, *args)
         for field, want, got in zip(("status", "stdout", "stderr"), expected, actual):
             if want != got:
@@ -53,7 +53,7 @@ def main():
     # A bare path is the convenience token dump. --src selects the
     # native driver's check mode unless an inspection flag is present.
     source.write_text("pub fn<int> main() = 42;", encoding="utf-8")
-    assert run(bootstrap, "--src", source) == run(compiler, "--src", source) == (0, b"", b"")
+    assert run(bootstrap, "--src", source) == run(compiler, *target_args, "--src", source) == (0, b"", b"")
     compare(source, "-l")
 
     for text in (

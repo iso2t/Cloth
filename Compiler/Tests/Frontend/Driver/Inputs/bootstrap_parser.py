@@ -12,7 +12,7 @@ def run(program, *args):
 
 
 def main():
-    compiler, bootstrap, directory, root = sys.argv[1:]
+    compiler, bootstrap, directory, root, *target_args = sys.argv[1:]
     path = Path(directory) / "parse 計算.clib"
 
     def tree(text):
@@ -206,7 +206,7 @@ pub { namespace test {
         "fn ok() {}\nfn<int> bad() = ;", nested(257), "fn<int> huge() = 0x1" + "0" * 16384 + ";",
     ):
         path.write_bytes(text.encode())
-        expected = run(compiler, "--src", path)
+        expected = run(compiler, *target_args, "--src", path)
         actual = run(bootstrap, "-P", path)
         assert expected.returncode == actual.returncode == 1, text
         assert not actual.stdout and actual.stderr == expected.stderr, (text, expected.stderr, actual.stderr)
