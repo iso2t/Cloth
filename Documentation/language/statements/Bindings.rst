@@ -304,6 +304,12 @@ and exits with status 1 before storing 4. Writing ``retries = 4;``
 directly in the function gives the compile-time error ``C3144``, which
 points to both the write and the guard.
 
+A `bit slice assignment <../expressions/Operators.rst#writing-integer-and-floating-point-bits>`_
+checks the whole number after replacing the selected bits. For example,
+given ``int health |0..=100| = 50;``, writing ``health[7] = 1;`` would
+produce 178, so Cloth reports ``C3144``. If the result depends on a
+runtime value, Cloth checks it before storing it.
+
 Both ``int n | 0..4 | = 2;`` and ``int n|0..4|=2;`` declare the same
 constraint. Here the closing pipe ends the range and ``=`` starts the
 initializer. Bitwise OR still works inside an endpoint, as in
@@ -465,7 +471,7 @@ Multiple assignment
 
 With several destinations, ``=`` evaluates and saves all results first.
 Cloth then selects and writes each destination from left to right.
-Destinations can include fields, array cells, custom index setters,
+Destinations can include fields, array cells, bit slices, custom index setters,
 pointer dereferences and calls returning writable references.
 
 .. code-block:: text
@@ -484,6 +490,12 @@ one. The program returns 42. A single assignment such as
 ``values[i] = next();`` selects its destination before calling ``next``.
 See the `multiple assignment examples
 <../../../Compiler/Tests/Frontend/Driver/parallel-destinations.co>`_.
+
+To exchange the two halves of a byte, write
+``word[7..4], word[3..0] = word[3..0], word[7..4];``. Starting with
+``0xAB``, this gives ``0xBA``. If two destinations overlap, the later
+write wins on the shared bits. See the
+`bit slice assignment examples <../../../Compiler/Tests/Frontend/Driver/bit-slicing-storage.co>`_.
 
 Grouped updates
 ---------------

@@ -366,6 +366,7 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
         when .IndexExpression = {
             BitSlice? slice := program.bitSlice(body, id);
             return enumIndex(program, body, id, required) |slice == null|;
+            return null |slice.sourceWidth == 0|;
             ConstantValue? source := evaluateConstant(program, body, slice.base, required, false, flow, testing, inputs);
             return null |source == null|;
             def words := if (source.lower.text == "") program.floats.words(source.lower.real, slice.sourceWidth)

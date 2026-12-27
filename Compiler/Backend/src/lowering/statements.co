@@ -2,7 +2,7 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
-using Frontend: ConstantValue, CallTarget, IndexedAccess, Keyword, LocalReference, NodeId, NodeKind, Operator,
+using Frontend: BitSlice, ConstantValue, CallTarget, IndexedAccess, Keyword, LocalReference, NodeId, NodeKind, Operator,
                 ResolvedType, isConditionalAssignment, isShift, updateOperation;
 using lowering.aggregate_storage: allocateLocal, readSlot, writeSlot;
 using lowering.aggregate_ownership: MemberAction, Replacement, Transfer, beforeStore, afterStore;
@@ -22,7 +22,7 @@ using lowering.index_operators: IndexPlace, captureIndex, indexed, updateOperato
 using lowering.struct_receiver: memberReceiver, pack;
 using lowering.struct_value: fieldRoot;
 using lowering.ranges: rangeLoop;
-using lowering.rectangular: RowWrite, writeRow;
+using lowering.rectangular: RowWrite, rowAddress, writeRow;
 using lowering.results: distributedValue, resultSource, selectResult;
 using lowering.scalars: operation, unitValue;
 using value_types: ValueRef;
@@ -41,6 +41,41 @@ pub fn store(FunctionLowering f, NodeId target, ResolvedType type, SlotAddress p
     if (f.active() && f.owner.program.isObject(type.payload()))
         updateFieldOwner(f, target, type, place.operand, value);
     afterStore(f, prior, place.operand, transfer);
+}
+
+// The RHS can move a cell or write unrelated bits of the same number.
+// Refresh the captured address and merge into its current contents.
+fn storeBits(FunctionLowering f, BitSlice slice, Destination dest, ValueRef replacement) {
+    def base := f.unit.ungroup(slice.base);
+    f.checkReceiverAccess(base);
+    SlotAddress place = refresh(f, dest);
+    RowWrite? row = dest.row;
+    if (row != null) {
+        if (dest.path::size != 0) row.place = place;
+        place.operand = rowAddress(f, row);
+    }
+    return |!f.active()|;
+    def m := f.module;
+    def stored, type := f.declaredType(base), f.typeOf(base);
+    bool native := type.floating() && !type.softwareFloat();
+    ValueRef bits = replacement;
+    if (slice.width != slice.sourceWidth) {
+        def prior = f.view(base, readSlot(f, base, stored, place.operand));
+        prior = m.unary("bits", prior) |native|;
+        def wide := m.integer(slice.sourceWidth);
+        def mask = m.integerCast(m.constant(m.integer(slice.width), -1), wide, false);
+        bits = m.integerCast(bits, wide, false);
+        if (slice.low != 0) {
+            def distance := m.constant(m.integer(), slice.low -> int<64>);
+            mask = m.shift(mask, distance, false, false, false);
+            bits = m.shift(bits, distance, false, false, false);
+        }
+        def kept := m.binary(Operator.OAmpersand, prior, m.unary(Operator.OTilde, mask), false);
+        bits = m.binary(Operator.OPipe, kept, bits, false);
+    }
+    bits = m.floatFromBits(bits, f.llvmType(base)) |native|;
+    bits = f.convertValue(base, bits, type, stored) |stored.nullable()|;
+    store(f, base, stored, place, bits);
 }
 
 fn<bool> callsDuringSelection(FunctionLowering f, NodeId id) {
@@ -109,17 +144,22 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
                 break |!f.active()|;
                 continue;
             }
-            def dest := destination(f, target, false);
+            BitSlice? slice := f.owner.program.bitSlice(f.context, target);
+            def base := if (slice == null) target else f.unit.ungroup(slice.base);
+            def dest := destination(f, base, slice != null);
             break |!f.active()|;
-            f.checkReceiverAccess(target);
-            RowWrite? row = dest.row;
-            if (row != null) {
-                row.place = refresh(f, dest) |dest.path::size != 0|;
-                writeRow(f, target, row, value);
-            } else store(f, target, type, refresh(f, dest), value);
+            if (slice != null) storeBits(f, slice, dest, value);
+            else {
+                f.checkReceiverAccess(target);
+                RowWrite? row = dest.row;
+                if (row != null) {
+                    row.place = refresh(f, dest) |dest.path::size != 0|;
+                    writeRow(f, target, row, value);
+                } else store(f, target, type, refresh(f, dest), value);
+            }
             break |!f.active()|;
             if (f.active() && f.owner.program.invariantBorrows) {
-                def chain := owners(f, target);
+                def chain := owners(f, base);
                 if (!f.module.isZero(chain)) affected.append(chain);
             }
         }
@@ -202,6 +242,22 @@ fn assign(FunctionLowering f, NodeId id) {
             expression(f, base);
             return;
         }
+    }
+    BitSlice? slice := f.owner.program.bitSlice(f.context, target);
+    if (slice != null) {
+        def base := f.unit.ungroup(slice.base);
+        def dest := destination(f, base, true);
+        return |!f.active()|;
+        usize pending := f.pendingMark();
+        f.holdDescriptor(f.borrowDescriptor(fieldRoot(f, base)));
+        if (f.unit.node(base).kind == NodeKind.UnaryExpression || f.returnsReference(base)) f.checkReceiverAccess(base);
+        def value := f.lowerAs(f.unit.child(id, 1), f.typeOf(target));
+        if (f.active()) {
+            storeBits(f, slice, dest, value);
+            mutated(f, base);
+        }
+        f.releasePointers(pending);
+        return;
     }
     CallTarget? custom := f.owner.program.callTarget(f.context, id);
     if (custom != null && f.owner.program.table.get(custom.target).name == n.value) {

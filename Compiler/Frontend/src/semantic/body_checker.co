@@ -364,14 +364,15 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         return proofs;
     }
 
-    pub mt requireReceiverProofs(NodeId[] proofs, bool forWrite ?: false) {
+    pub mt requireReceiverProofs(NodeId[] proofs, bool forWrite ?: false, bool bitStore ?: false) {
         return |failed() || stopped|;
         usize i = proofs::size;
         while (i != 0) {
             i--;
             if (!present(proofs[i], true)) {
                 table.fail(DiagnosticCode.NullablePayloadAccess,
-                    if (forWrite) "Receiver storage must remain present while evaluating the assignment index"
+                    if (bitStore) "Receiver storage must remain present while evaluating the bit slice assignment"
+                    else if (forWrite) "Receiver storage must remain present while evaluating the assignment index"
                     else "Receiver storage must remain present after evaluating the arguments", node(proofs[i]).span);
                 return;
             }

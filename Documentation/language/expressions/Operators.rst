@@ -338,9 +338,51 @@ concrete width.
 
 Inside a numeric subscript, ``..`` selects bits directly. Writing
 ``..=`` or passing a stored range is an error. The compiler evaluates
-``x`` once. A slice is a read-only value. See the
+``x`` once. See the
 `integer bit slices <../../../Compiler/Tests/Frontend/Driver/bit-slicing.co>`_
 and `floating-point bit slices <../../../Compiler/Tests/Frontend/Driver/bit-slicing-floats.co>`_.
+
+Writing integer and floating-point bits
+---------------------------------------
+
+Use ``=`` to replace bits in a mutable number. The replacement must
+have type ``unsigned int<K>`` for a selection of ``K`` bits. An integer
+literal must fit that width. For example, ``header[19] = 2;`` is an
+error because one bit can hold only 0 or 1.
+
+.. code-block:: text
+
+   fn<unsigned int> withFlags(unsigned int header, unsigned int<8> field) {
+       header[27..20] = field;
+       return header;
+   }
+
+   fn<float> clearSign(float value) {
+       value[31] = 0;
+       return value;
+   }
+
+``withFlags(0x1A2B3C4D, 0xFF)`` returns ``0x1FFB3C4D``.
+``clearSign(-3.14)`` returns ``3.14`` by clearing the sign bit.
+A full-width write replaces the entire encoding. For a 32-bit float,
+``value[31..0] = 0x3F800000;`` sets ``value`` to ``1.0``.
+
+A single assignment selects the containing number once, before the
+right side runs. The write preserves the other bits as they are
+when the right side finishes. For example, if ``next(word)`` changes
+``word`` from ``0xA0`` to ``0xB0`` and returns 5, then
+``word[3..0] = next(word);`` leaves ``word`` equal to ``0xB5``.
+An `assignment guard <../statements/Bindings.rst#assignment-guards>`_
+such as ``word[0] = 1 |ready|;`` skips both sides when false.
+
+The number can be a local, field, array cell or other writable storage.
+A slice itself has no address. You cannot borrow it, write through
+a second slice such as ``word[7..4][0]``, or modify a temporary copy.
+Slices support plain ``=``, including
+`multiple assignment <../statements/Bindings.rst#multiple-assignment>`_.
+Compound assignments, conditional assignments and postfix updates
+on slices are errors. See the
+`runnable bit writes <../../../Compiler/Tests/Frontend/Driver/bit-slicing-writes.co>`_.
 
 Numeric conversions
 -------------------

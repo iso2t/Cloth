@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" valid
+// DEFINE: %{bounds} = Cloth runtime error: array index out of bounds
+// RUN: %expect_exit --empty-stdout --stderr-line "%{bounds}" 1 "%t.exe" shrink
+// RUN: %expect_exit --empty-stdout --stderr-line "%{bounds}" 1 "%t.exe" before
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.exe" stale
+// DEFINE: %{range} = Cloth runtime error: binding constraint violated
+// RUN: %expect_exit --empty-stdout --stderr-line "%{range}" 1 "%t.exe" constrained
+// RUN: %expect_exit --empty-stdout --stderr-line "%{range}" 1 "%t.exe" borrowed
+// RUN: %expect_exit --empty-stdout --stderr-line "%{range}" 1 "%t.exe" pointer
+// RUN: %expect_exit --empty-stdout --stderr-line "%{range}" 1 "%t.exe" alias
+// RUN: %expect_exit --empty-stdout --stderr-line "%{range}" 1 "%t.exe" repeat
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" invariant 2>&1 | %filecheck "%s" --check-prefix=GUARD
+// GUARD: [C5002]
+// GUARD-SAME: Invariant violated in 'Bounds'
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" class 2>&1 | %filecheck "%s" --check-prefix=CLASS
+// CLASS: [C5002]
+// CLASS-SAME: Invariant violated in 'Counter'
+
+typedef<struct> Bounds |lo <= hi| { pub int lo, pub int hi; }
+typedef<struct> Packet { pub int header; }
+typedef<class> Store(pub def<int[]> words);
+typedef<class> Counter(pub def<int> count) |count < 10|;
+
+fn<unsigned int<4>> change(int& word) { word = 0xB0; return 5; }
+fn<int&> slot(int& word, int& calls) { calls++; return word; }
+fn<int> index(int& trace, int digit) { trace = trace * 10 + digit; return 0; }
+fn<unsigned int<4>> produce(int& trace, int digit) {
+    trace = trace * 10 + digit;
+    return digit -> unsigned int<4>;
+}
+fn<unsigned int<4>, unsigned int<4>> pair() = 3, 4;
+fn<unsigned int<4>> grow(Store store) {
+    store.words.reserve(1024);
+    store.words[0] = 0xB0;
+    return 5;
+}
+fn<unsigned int<4>> shrink(Store store) { store.words.clear(); return 5; }
+fn<unsigned int<4>> extend(Store store) { store.words.append(1); return 5; }
+
+fn early(int& word, bool stop) {
+    word[3..0] = if (stop) { return; } else 5;
+}
+
+fn<bool> sequence(bool enabled) {
+    int trace = 0;
+    int[] words = [0xA0];
+    words[index(trace, 1)][3..0] = produce(trace, 2) |enabled|;
+    if (!enabled) return trace == 0 && words[0] == 0xA0;
+    if (trace != 12 || words[0] != 0xA2) return false;
+    trace = 0;
+    words[index(trace, 3)][7..4], words[index(trace, 4)][3..0] = produce(trace, 1), produce(trace, 2);
+    return trace == 1234 && words[0] == 0x12;
+}
+
+fn<bool> parallel() {
+    int word = 0xAB;
+    word[7..4], word[3..0] = word[3..0], word[7..4];
+    if (word != 0xBA) return false;
+    word[7..4], word[5..2] = 0, 15;
+    if (word != 0x3E) return false;
+    word[7..4], word[3..0] = pair();
+    if (word != 0x34) return false;
+    int calls = 0;
+    word[7..4], word[3..0] = produce(calls, 5);
+    if (word != 0x55 || calls != 5) return false;
+    word[7..4], word[0] = 1;
+    if (word != 0x15) return false;
+    int i = 0;
+    int[2] words = [0, 0];
+    i, words[i][7..0] = 1, 42;
+    return words[0] == 0 && words[1] == 42;
+}
+
+fn<bool> aliases() {
+    int word = 0xA0;
+    word[3..0] = change(word);
+    if (word != 0xB5) return false;
+    int& view = word;
+    view[7..4] = 2;
+    int* p := &word;
+    (*p)[3..0] = 8;
+    int calls = 0;
+    slot(word, calls)[1] = 1;
+    if (word != 42 || calls != 1) return false;
+    early(word, true);
+    if (word != 42) return false;
+    early(word, false);
+    if (word != 0x25) return false;
+    int other = 0;
+    int* dst = &word;
+    (*dst)[3..0] = if (word != 0) { dst = &other; 10; } else 0;
+    return word == 42 && *dst == 0;
+}
+
+fn<bool> fields(Store store) {
+    store.words[0][3..0] = grow(store);
+    if (store.words[0] != 0xB5) return false;
+    Packet[] packets = [{0}];
+    packets[0].header[7..4] = if (true) { packets.reserve(100); 2; } else 0;
+    if (packets[0].header != 32) return false;
+    int[][] matrix = [[2]];
+    matrix[0][0][5..3] = 5;
+    if (matrix[0][0] != 42) return false;
+    int? value = 2;
+    value[5..3] = 5;
+    if (value != 42) return false;
+    Bounds bounds = {1, 2};
+    bounds.lo[3..0], bounds.hi[3..0] = 4, 5;
+    return bounds.lo == 4 && bounds.hi == 5;
+}
+
+fn constrained(int& word) { word[7] = 1; }
+fn indirect(int* p) { (*p)[7] = 1; }
+fn<unsigned int<1>> setHigh(int& word) { word = 2; return 1; }
+fn set(int input) {
+    int word |0..=100| = input;
+    word[7] = 1;
+}
+
+// At the start of the second iteration, setting bit zero produces 3.
+fn repeat(int count) {
+    int word |0..=2| = 0;
+    for (def i <- 0..count) {
+        word[0] = 1;
+        word[0] = 0;
+        word[1] = 1;
+    }
+}
+
+pub fn<int> main(string[] args) {
+    def store := Store::new([0xA0]);
+    int word |0..=100| = 50;
+    if (args[0] == "shrink") store.words[0][3..0] = shrink(store);
+    // Evaluating the right side first would make this index valid.
+    if (args[0] == "before") store.words[1][3..0] = extend(store);
+    // A borrowed element cannot follow a reallocation like a direct index.
+    if (args[0] == "stale") {
+        int& saved = store.words[0];
+        saved[3..0] = grow(store);
+    }
+    if (args[0] == "constrained") set(50);
+    if (args[0] == "borrowed") constrained(word);
+    if (args[0] == "pointer") indirect(&word);
+    if (args[0] == "alias") {
+        int limited |0..=2| = 0;
+        limited[0] = setHigh(limited);
+    }
+    if (args[0] == "repeat") repeat(2);
+    if (args[0] == "invariant") {
+        Bounds b = {1, 2};
+        b.lo[2] = 1;
+    }
+    if (args[0] == "class") {
+        def counter := Counter::new(0);
+        counter.count[3], counter.count[1] = 1;
+    }
+    if (!sequence(true) || !sequence(false)) return 2;
+    if (!parallel()) return 3;
+    if (!aliases()) return 4;
+    if (!fields(store)) return 5;
+    word[5..3] = 5;
+    return word;
+}

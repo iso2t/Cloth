@@ -39,10 +39,24 @@
 # NULLABLE: [C3039] Error: Check that the value is present before reading its bits
 # NULLABLE: .co:1:25
 
-# RUN: echo 'fn f(int x) { x[3..0] = 5; }' > "%t.co"
+# RUN: echo 'fn f(int x) { x[3..0] ^= 5; }' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=WRITE --input-file "%t.err"
-# WRITE: [C3039] Error: Bit slices are read-only
+# WRITE: [C3039] Error: A bit slice only supports plain assignment
+
+# RUN: echo 'fn f(int x) { x[3..0] = 16; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=FIT --input-file "%t.err"
+# FIT: [C3004] Error: Integer literal is outside unsigned int<4>
+# FIT: .co:1:25
+
+# RUN: echo 'fn f() { int x |0..=100| = 50; x[7] = 1; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=LIMIT --input-file "%t.err"
+# LIMIT: [C3144] Error: Value is outside the constraint on 'x'
+# LIMIT: .co:1:32
+# LIMIT-DAG: replacing these bits puts the whole value outside the interval
+# LIMIT-DAG: constraint declared here
 
 # RUN: echo 'fn f(float<2> x) { def a := x[4]; }' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"

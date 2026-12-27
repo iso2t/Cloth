@@ -127,7 +127,7 @@ fn f(float<64> x, int i) { def y := x[63..i]; }
 EXPECT: C3039
 fn f(float? x) { def y := x[31]; }
 
-EXPECT: C3039
+EXPECT: OK
 fn f(float x) { x[31] = 0; }
 
 EXPECT: C3039
@@ -151,8 +151,23 @@ fn f(int x) { unsigned int<1>* bit = &x[0]; }
 EXPECT: C3146
 fn f(int x) { unsigned int<4>& ref := x[3..0]; }
 
-EXPECT: C3039
+EXPECT: OK
 fn f(int x) { x[7..4] = 0 |false|; }
+
+EXPECT: C3004
+fn f(int x) { x[3..0] = 16 |false|; }
+
+EXPECT: C3004
+fn f(int x) { x[0] = 2; }
+
+EXPECT: C3003
+fn f(int x, int<4> signed) { x[3..0] = signed; }
+
+EXPECT: C3003
+fn f(int x, unsigned int<5> wide) { x[3..0] = wide; }
+
+EXPECT: C3003
+fn f(float x) { x[31] = false; }
 
 EXPECT: C3039
 fn f(int x) { x[0] ^= 1; }
@@ -161,7 +176,95 @@ EXPECT: C3039
 fn f(int x) { x[7..4]++; }
 
 EXPECT: C3039
+fn f(int x) { x[0] ||= 1; }
+
+EXPECT: C3039
+fn f(int x) { x[0], x[1] += 1; }
+
+EXPECT: OK
 fn f(int x) { x[7..4], x[3..0] = 1, 2; }
+
+EXPECT: C3004
+fn f(int x) { x[3..0], x[0] = 3; }
+
+EXPECT: C3004
+fn f(int x) { x[3..0], x[0] = 1, 2; }
+
+# Only the enclosing scalar provides writable storage.
+EXPECT: OK bare
+fn f(int& x, float* p) { x[7..0] = 255; (*p)[31] = 0; }
+
+EXPECT: OK
+fn f(float? x) { if (x != null) x[31] = 0; }
+
+EXPECT: C3062
+fn<unsigned int<1>> clear(int?& x) { x = null; return 1; }
+fn f(int? x) { if (x != null) x[0] = clear(x); }
+
+EXPECT: C3002
+fn f() { int x := 0; x[0] = 1; }
+
+EXPECT: C3002
+const int X = 0;
+fn f() { X[0] = 1; }
+
+EXPECT: C3002
+fn f(final int& x) { x[0] = 1; }
+
+EXPECT: C3002
+fn f(const int* p) { (*p)[0] = 1; }
+
+EXPECT: C3002
+fn f() { int[] words := [1]; words[0][0] = 1; }
+
+EXPECT: C3002
+typedef<class> Word(pub int data);
+fn f(Word w) { w.data[3..0] = 1; }
+
+EXPECT: C3146
+fn f(int x) { x[3..0][2] = 0; }
+
+EXPECT: C3146
+fn f(int x) { (x + 1)[3..0] = 0; }
+
+EXPECT: C3146
+fn<float> temporary() = 1.0;
+fn f() { temporary()[31] = 0; }
+
+EXPECT: C3146
+typedef<struct> Word { pub operator [](int i) -> int = i; }
+fn f(Word w) { w[0][3] = 1; }
+
+# Constraints are checked against the full value after each merge.
+EXPECT: C3144
+fn f() { int x |0..=100| = 50; x[7] = 1; }
+
+EXPECT: OK
+fn f() { int<5> x |-2..=1| = 0; x[4..0] = 31; }
+
+EXPECT: C3144
+fn f(int n) { int x |0..=10| = n; x[31..0] = 11; }
+
+EXPECT: C3144
+fn f() { int x |0..=50| = 0; x[5], x[4], x[1], x[0] = 1; }
+
+EXPECT: C3002
+fn f() { int x |0..=100| = 50; int y := 0; x[7], y = 1, 2; }
+
+EXPECT: C3003
+fn f() { int x |0..=100| = 50; int y = 0; x[7], y = 1, true; }
+
+EXPECT: C3144
+fn f() { int x |0..=100| = 50; x[7..0] = 3; x += 98; }
+
+EXPECT: C3144
+fn f() { float x |0.0..=2.0| = 1.0; x[30..23] = 128; x[0] = 1; }
+
+EXPECT: C3144
+fn f() { float<14> x |0.0..=1.0| = 0.5; x[13] = 1; }
+
+EXPECT: C3144
+fn f() { float x |0.0..=1.0| = 0.0; x[31..0] = 0x7F800001; }
 
 # A folded slice can be a bound or a constraint candidate. A mutable
 # receiver stays ineligible as the source of a compile-time index.

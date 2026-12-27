@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// This is testing a possible future syntax. Do not use this as
+// reference material unless implemented.
+
+using std::console;
+using std::numeric;
+
+// ============================================================
+// Combat phases
+// ============================================================
+
+typedef<state> Armored(int defense) {
+    pub mt<int> defend(int power) =
+        if (power > state.defense) power - state.defense else 0;
+}
+
+typedef<state> Exposed {
+    pub mt<int> defend(int power) = power * 2;
+}
+
+typedef<state> Fallen {
+    pub mt<int> defend(int power) = 0;
+}
+
+
+// ============================================================
+// Independent effects
+// ============================================================
+
+typedef<state> Warded(int capacity) |!(self is Fallen)| {
+    int remaining = capacity;
+
+    pub mt<int> wardLeft() = state.remaining;
+
+    pub mt<int> absorb(int damage) |damage >= 0| {
+        def absorbed := damage.smaller(state.remaining);
+
+        state.remaining -= absorbed;
+
+        self <- Warded |state.remaining == 0|;
+
+        return damage - absorbed;
+    }
+}
+
+
+// ============================================================
+// The boss
+// ============================================================
+
+:state(default Armored(10) | Exposed | Fallen):
+:state(Warded):
+typedef<class> Knight(pub string name) |hp >= 0| {
+    int hp = 100;
+
+    pub mt raiseWard(int strength) |strength > 0| {
+        self -> Warded(strength) |!(self is Fallen)|;
+    }
+
+    pub mt<int> takeHit(int power, bool bypassWard ?: false)
+        |power >= 0| {
+
+        def damage := power
+            |> self.defend(_)
+            |> _... hit {
+                when > 0 |self is Warded, !bypassWard| =
+                    self.absorb(hit);
+
+                when _ = hit;
+            }
+            |> hp.smaller(_);
+
+        return 0 |damage == 0|;
+
+        hp -= damage;
+
+        self -> Exposed |self is Armored, hp : 1..=40|;
+
+        self <- Warded |hp == 0|;
+        self -> Fallen |hp == 0|;
+
+        return damage;
+    }
+
+    pub mt<string> status() {
+        def phase := self... {
+            when is Armored = "armored";
+            when is Exposed = "exposed";
+            when is Fallen = "fallen";
+        };
+
+        def effect := if (self is Warded)
+            #", {self.wardLeft()} ward"
+        else "";
+
+        return #"{name} [{hp} HP, {phase}{effect}]";
+    }
+}
+
+
+// ============================================================
+// Combat
+// ============================================================
+
+fn attack(Knight target, string skill, int power,
+          bool bypassWard ?: false) |power > 0| {
+
+    return |target is Fallen|;
+
+    power
+        |> target.takeHit(_, bypassWard)
+        |> _... damage {
+            when 0 = "was blocked.";
+            when _ |target is Fallen| = #"dealt {damage} (lethal).";
+            when _ = #"dealt {damage}.";
+        }
+        |> std::println(target.status(), "  ", skill, " ", _);
+}
+
+
+// ============================================================
+// Encounter
+// ============================================================
+
+pub fn main() {
+    def knight := Knight::new("Dark Knight");
+
+    knight.raiseWard(40);
+
+    std::println(knight.status());
+
+    attack(knight, "Slash", 20);
+    attack(knight, "Ghost Lance", 70, bypassWard = true);
+    attack(knight, "Slash", 20);
+    attack(knight, "Slash", 20);
+}

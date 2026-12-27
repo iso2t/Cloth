@@ -124,7 +124,7 @@ pub typedef<struct> IndexedAccess {
     pub usize context, pub NodeId site, pub usize getter, pub usize setter, pub usize validator;
 }
 
-// Bounds have already been checked against the concrete source width.
+// Open numeric generics have sourceWidth zero until specialization.
 pub typedef<struct> BitSlice {
     pub NodeId base, pub usize sourceWidth, pub usize low, pub usize width;
 }

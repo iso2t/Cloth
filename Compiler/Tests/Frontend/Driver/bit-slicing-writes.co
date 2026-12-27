@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit llvm-ir -o "%t.ll"
+// RUN: %llvm_as "%t.ll" -o "%t.bc"
+// RUN: %filecheck "%s" --input-file "%t.ll" --implicit-check-not=cloth_rt_shift_count_out_of_range --implicit-check-not=cloth_rt_float_
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+fn<unsigned int> flags(unsigned int header, unsigned int<8> field) {
+    header[27..20] = field;
+    return header;
+}
+// CHECK-LABEL: define internal i32 @cloth.flags(
+// CHECK: zext i8 {{.*}} to i32
+// CHECK-NEXT: shl i32 {{.*}}, 20
+// CHECK-NEXT: and i32 {{.*}}, -267386881
+// CHECK-NEXT: or i32
+// CHECK-NEXT: store i32
+
+fn<float> clearSign(float value) {
+    value[31] = 0;
+    return value;
+}
+// CHECK-LABEL: define internal float @cloth.clearSign(
+// CHECK: bitcast float {{.*}} to i32
+// CHECK-NEXT: and i32 {{.*}}, 2147483647
+// CHECK: bitcast i32 {{.*}} to float
+
+fn<float> restore(unsigned int bits) {
+    float value = 0.0;
+    value[31..0] = bits;
+    return value;
+}
+// CHECK-LABEL: define internal float @cloth.restore(
+// CHECK-NOT: load float
+// CHECK-NOT: shl
+// CHECK: bitcast i32 {{.*}} to float
+// CHECK-NEXT: store float
+
+fn<unsigned int<16>> half(unsigned int<16> bits) {
+    float<16> value = 0.0;
+    value[15..0] = bits;
+    return value[15..0];
+}
+
+fn<unsigned int<64>> wide(unsigned int<64> bits) {
+    float<64> value = 0.0;
+    value[63..0] = bits;
+    return value[63..0];
+}
+
+fn<T> patch<T: int<_>>(T x) {
+    x[3..0] = 3;
+    return x;
+}
+
+fn<bool> customFloats() {
+    for (def i <- 0..16) {
+        float<2> x = 0.0;
+        x[3..0] = i -> unsigned int<4>;
+        if (x[3..0] != (i -> unsigned int<4>)) return false;
+    }
+    float<14> x = -1.5;
+    x[13], x[12..8] = 0, 16;
+    if (x[13..0] != 0x1080) return false;
+    float<873> big = 0.0;
+    big[872], big[132..61] = 1, 0xFEDCBA9876543210FF;
+    return big[872] == 1 && big[133..60] == 0x1FDB97530ECA86421FE;
+}
+
+fn<bool> boundaries() {
+    int<1> single = 0;
+    single[0] = 1;
+    int<5> signed = -2;
+    signed[4..1] = 1;
+    if (single != -1 || signed != 2 || patch<int<5>>(-1) != -13) return false;
+    unsigned int<65> cross = 0xFFFFFFFFFFFFFFFF;
+    cross[64..60] = 0x1A;
+    if (cross != 0x1AFFFFFFFFFFFFFFF) return false;
+    int<65536> huge = -1;
+    huge[65535..65464] = 0;
+    if (huge[65535..65463] != 1) return false;
+    float<65536> largest = 0.0;
+    largest[65535] = 1;
+    return largest[65535..65528] == 0x80;
+}
+
+pub fn<int> main() {
+    if (flags(0x1A2B3C4D, 0xFF) != 0x1FFB3C4D) return 1;
+    if (clearSign(-3.14)[31..0] != 0x4048F5C3 || clearSign(-0.0)[31..0] != 0) return 2;
+    if (restore(0x3F800000) != 1.0) return 3;
+    unsigned int<16>[] h := [0, 0x8000, 1, 0x7C00, 0x7C01, 0xFE42];
+    for (def bits <- h) if (half(bits) != bits) return 4;
+    unsigned int[] s := [0, 0x80000000, 1, 0x7F800000, 0x7F800001, 0xFFC00042];
+    for (def bits <- s) if (restore(bits)[31..0] != bits) return 5;
+    unsigned int<64>[] d := [0, 0x8000000000000000, 1, 0x7FF0000000000000, 0x7FF0000000000001, 0xFFF8000000000042];
+    for (def bits <- d) if (wide(bits) != bits) return 6;
+    if (!customFloats()) return 7;
+    if (!boundaries()) return 8;
+    return 42;
+}

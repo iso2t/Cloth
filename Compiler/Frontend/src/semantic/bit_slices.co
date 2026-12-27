@@ -5,8 +5,9 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
 using semantic.body_checker: Body;
-using semantic.checked_program: ExpressionInfo, empty, value;
-using semantic.constant_integers: compareIntegers;
+using semantic.checked_program: BitSlice, ExpressionInfo, empty, value;
+using semantic.constant_integers: compareIntegers, insertBits, number, pattern;
+using semantic.constant_values: ConstantValue, realValue, textValue;
 using semantic.constants: evaluateConstant, operandSpan;
 using semantic.expressions: scalar;
 using semantic.types: MAX_NUMERIC_BITS, ResolvedType, numericWidthBound, unsignedIntegerType;
@@ -50,10 +51,11 @@ pub fn<ExpressionInfo> checkBitSlice(Body b, NodeId id, ResolvedType base) {
         b.table.fail(DiagnosticCode.InvalidIndex, "Bit slicing requires a fixed-width number", b.node(source).span);
         return empty();
     }
-    if (b.selectsDestination(id)) {
-        b.table.fail(DiagnosticCode.InvalidIndex, "Bit slices are read-only", b.node(id).span);
-        return empty();
-    }
+    // A parallel assignment can already have checked these constant
+    // endpoints while finding the corresponding operand's literal type.
+    usize width := base.width(b.program.sizeBits);
+    BitSlice? known := b.program.bitSlice(b.body, id);
+    if (known != null && known.sourceWidth == width) return value(unsignedIntegerType(known.width));
     // Only a numeric receiver gives .. its inclusive high-to-low meaning.
     // Checking the selector as a range would also impose a common endpoint type.
     def n := b.node(selector);
@@ -64,7 +66,6 @@ pub fn<ExpressionInfo> checkBitSlice(Body b, NodeId id, ResolvedType base) {
     }
     def highSite := if (range) b.child(selector, 0) else selector;
     // A numeric generic is checked again at each concrete width.
-    usize width := base.width(b.program.sizeBits);
     usize limit := if (width == 0) MAX_NUMERIC_BITS -> usize else width;
     usize? high := bitIndex(b, highSite, base, limit);
     return empty() |high == null|;
@@ -81,6 +82,23 @@ pub fn<ExpressionInfo> checkBitSlice(Body b, NodeId id, ResolvedType base) {
         low = last;
     }
     usize count := high - low + 1;
-    if (width != 0) b.program.recordBitSlice(b.body, id, {source, width, low, count});
+    b.program.recordBitSlice(b.body, id, {source, width, low, count});
     return value(unsignedIntegerType(count));
+}
+
+// A declaration guard constrains the whole number. For a partial write
+// the relevant prior value is the one still known after checking the RHS.
+pub fn<ConstantValue?> sliceCandidate(Body b, BitSlice slice, NodeId declaration, ResolvedType type,
+                                      ConstantValue? replacement) {
+    return null |replacement == null || slice.sourceWidth == 0 || replacement.lower.text == ""|;
+    def words = pattern(replacement.lower.text, slice.width);
+    if (slice.width != slice.sourceWidth) {
+        def prior := b.constrainedValue(b.storageKey(declaration));
+        return null |prior == null|;
+        def original := if (type.floating()) b.program.floats.words(prior.real, slice.sourceWidth)
+                        else pattern(prior.text, slice.sourceWidth);
+        words = insertBits(original, slice.low, words, 0, slice.width);
+    }
+    if (type.floating()) return realValue(b.program.floats.fromWords(words, slice.sourceWidth));
+    return textValue(number(words, slice.sourceWidth, !type.unsignedInteger()));
 }
