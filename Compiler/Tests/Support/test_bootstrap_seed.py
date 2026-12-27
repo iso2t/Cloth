@@ -2,19 +2,19 @@
 
 """Exercise release installation and staged rebuilds without network or a compiler."""
 
-from contextlib import redirect_stderr, redirect_stdout
-from io import BytesIO, StringIO
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+import zipfile
+from contextlib import redirect_stderr, redirect_stdout
+from io import BytesIO, StringIO
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.error import HTTPError
-import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from Bootstrap import seed
@@ -25,18 +25,23 @@ class SeedTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
-        self.metadata = dict(format=1, host=seed.host(), target="test-unknown-linux-gnu",
-                             version="Cloth Compiler v0.1.4", llvm="18.1.8", revision="a" * 40)
+        self.metadata = dict(
+            format=1, host=seed.host(), target="test-unknown-linux-gnu",
+            version="Cloth Compiler v0.1.5", llvm="18.1.8", revision="a" * 40
+        )
         self.stage = self.root / "source"
         self.runtime = seed.runtime(self.metadata["target"])
         for name in (seed.COMPILER, self.runtime, f"{seed.STDLIB}/Library.co",
-                     f"{seed.STDLIB}/std/prelude.co", f"{seed.STDLIB}/std/example.clib"):
+                     f"{seed.STDLIB}/std/prelude.co",
+                     f"{seed.STDLIB}/std/example.clib"):
             path = self.stage / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(name.encode())
         self.dest = self.root / "installed seed"
         self.enterContext(redirect_stdout(StringIO()))
-        self.output = self.enterContext(patch.object(seed, "output", side_effect=self.tool_output))
+        self.output = self.enterContext(
+            patch.object(seed, "output", side_effect=self.tool_output)
+        )
         self.smoke = self.enterContext(patch.object(seed, "smoke_test"))
 
     def tool_output(self, tool, *args):
@@ -62,10 +67,21 @@ class SeedTests(unittest.TestCase):
         with zipfile.ZipFile(asset, "w") as bundle:
             for path in (inner.archive, inner.archive.with_suffix(".zip.sha256")):
                 bundle.write(path, path.name)
-        pin = dict(asset=asset.name, sha256=seed.digest(asset),
-                   seed=inner.archive.name, seed_sha256=inner.sha256)
-        release = dict(tag="test-release", revision=self.metadata["revision"], hosts={self.metadata["host"]: pin})
-        args = SimpleNamespace(archive=asset, manifest=self.root / "seeds.json", destination=self.dest, update=False)
+        pin = dict(
+            asset=asset.name, sha256=seed.digest(asset),
+            seed=inner.archive.name, seed_sha256=inner.sha256
+        )
+        release = dict(
+            tag="test-release",
+            revision=self.metadata["revision"],
+            hosts={self.metadata["host"]: pin}
+        )
+        args = SimpleNamespace(
+            archive=asset,
+            manifest=self.root / "seeds.json",
+            destination=self.dest,
+            update=False
+        )
         args.manifest.write_text(json.dumps(release))
         return args, release
 
@@ -74,8 +90,10 @@ class SeedTests(unittest.TestCase):
         args, release = self.release()
         calls = []
         base = "https://github.com/iso2t/Cloth/releases/download/test-release/"
-        responses = {seed.LATEST: b'{"tag_name":"test-release"}', base + "seeds.json": args.manifest.read_bytes(),
-                     base + "seeds.json.sigstore.json": b"bundle", base + args.archive.name: args.archive.read_bytes()}
+        responses = {seed.LATEST: b'{"tag_name":"test-release"}',
+                     base + "seeds.json": args.manifest.read_bytes(),
+                     base + "seeds.json.sigstore.json": b"bundle",
+                     base + args.archive.name: args.archive.read_bytes()}
 
         def download(url, timeout):
             if not calls:
@@ -89,14 +107,20 @@ class SeedTests(unittest.TestCase):
             self.assertEqual(command[:3], ["gh", "attestation", "verify"])
             self.assertEqual(command[3].read_bytes(), responses[base + "seeds.json"])
             self.assertEqual(command[5].read_bytes(), b"bundle")
-            self.assertEqual(command[6:], ["--repo", "iso2t/Cloth", "--signer-workflow",
-                                          "iso2t/Cloth/.github/workflows/bootstrap-seeds.yml",
-                                          "--source-ref", "refs/heads/master", "--source-digest",
-                                          release["revision"], "--deny-self-hosted-runners"])
+            self.assertEqual(
+                command[6:], ["--repo", "iso2t/Cloth", "--signer-workflow",
+                              "iso2t/Cloth/.github/workflows/bootstrap-seeds.yml",
+                              "--source-ref", "refs/heads/master", "--source-digest",
+                              release["revision"], "--deny-self-hosted-runners"]
+            )
             self.assertEqual(calls, list(responses)[:3])
 
         args.archive = args.manifest = None
-        with patch.object(seed, "urlopen", side_effect=download), patch.object(subprocess, "run", side_effect=verify):
+        with patch.object(seed, "urlopen", side_effect=download), patch.object(
+                subprocess,
+                "run",
+                side_effect=verify
+        ):
             seed.fetch(args)
             with self.assertRaisesRegex(ValueError, "already exists"):
                 seed.fetch(args)
@@ -110,24 +134,44 @@ class SeedTests(unittest.TestCase):
         args.archive = args.manifest = None
         for code, manifest in ((404, False), (403, False), (404, True)):
             responses = [BytesIO(b'{"tag_name":"test-release"}')] if manifest else []
-            responses.append(self.enterContext(HTTPError(seed.LATEST, code, "unavailable", {}, BytesIO())))
-            with self.subTest(code=code, manifest=manifest), patch.object(seed, "urlopen", side_effect=responses) as download:
+            responses.append(
+                self.enterContext(
+                    HTTPError(seed.LATEST, code, "unavailable", {}, BytesIO())
+                )
+            )
+            with self.subTest(code=code, manifest=manifest), patch.object(
+                    seed,
+                    "urlopen",
+                    side_effect=responses
+            ) as download:
                 with self.assertRaises(HTTPError) as error:
                     seed.fetch(args)
                 self.assertEqual(error.exception.code, code)
                 self.assertEqual(download.call_count, len(responses))
-                self.assertIsNone(download.call_args_list[0].args[0].get_header("Authorization"))
+                self.assertIsNone(
+                    download.call_args_list[0].args[0].get_header("Authorization")
+                )
                 self.assertFalse(self.dest.exists())
         self.smoke.assert_not_called()
 
     def test_bad_attestation_or_tag_stops_before_asset_download(self):
         args, release = self.release()
         args.archive = args.manifest = None
-        for tag, error in (("wrong", "invalid manifest"), ("test-release", "attestation")):
-            responses = [BytesIO(json.dumps(dict(tag_name=tag)).encode()), BytesIO(json.dumps(release).encode()),
+        for tag, error in (("wrong", "invalid manifest"),
+                           ("test-release", "attestation")):
+            responses = [BytesIO(json.dumps(dict(tag_name=tag)).encode()),
+                         BytesIO(json.dumps(release).encode()),
                          BytesIO(b"bundle")]
-            with self.subTest(tag=tag), patch.object(seed, "urlopen", side_effect=responses) as download, \
-                    patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, "gh")), \
+            with self.subTest(tag=tag), patch.object(
+                    seed,
+                    "urlopen",
+                    side_effect=responses
+            ) as download, \
+                    patch.object(
+                        subprocess,
+                        "run",
+                        side_effect=subprocess.CalledProcessError(1, "gh")
+                    ), \
                     self.assertRaisesRegex(ValueError, error):
                 seed.fetch(args)
             self.assertEqual(download.call_count, 3)
@@ -137,7 +181,11 @@ class SeedTests(unittest.TestCase):
     def test_unsupported_host_does_not_download(self):
         args, release = self.release()
         args.archive = args.manifest = None
-        with patch.object(seed, "latest_release", return_value=release), patch.object(seed, "host", return_value="unknown"), \
+        with patch.object(seed, "latest_release", return_value=release), patch.object(
+                seed,
+                "host",
+                return_value="unknown"
+        ), \
                 patch.object(seed, "urlopen") as download:
             with self.assertRaisesRegex(ValueError, "no seed"):
                 seed.fetch(args)
@@ -148,10 +196,14 @@ class SeedTests(unittest.TestCase):
         args, release = self.release()
         pin = release["hosts"][seed.host()]
         for record, key, value, error in ((pin, "sha256", "0" * 64, "SHA-256 mismatch"),
-                                          (pin, "seed_sha256", "0" * 64, "SHA-256 mismatch"),
-                                          (release, "revision", "b" * 40, "does not match release revision"),
-                                          (release, "revision", "", "invalid release revision"),
-                                          (pin, "seed", "other.zip", "unexpected release asset")):
+                                          (pin, "seed_sha256", "0" * 64,
+                                           "SHA-256 mismatch"),
+                                          (release, "revision", "b" * 40,
+                                           "does not match release revision"),
+                                          (release, "revision", "",
+                                           "invalid release revision"),
+                                          (pin, "seed", "other.zip",
+                                           "unexpected release asset")):
             with self.subTest(key=key, value=value), patch.dict(record, {key: value}):
                 args.manifest.write_text(json.dumps(release))
                 with self.assertRaisesRegex(ValueError, error):
@@ -167,11 +219,18 @@ class SeedTests(unittest.TestCase):
                 args, release = self.release()
                 hosts.update(release["hosts"])
         args.manifest.unlink()
-        with patch.object(seed, "output", return_value="b" * 40), self.assertRaisesRegex(ValueError, "wrong revision"):
+        with patch.object(
+                seed,
+                "output",
+                return_value="b" * 40
+        ), self.assertRaisesRegex(ValueError, "wrong revision"):
             seed.manifest(index)
         self.assertFalse(args.manifest.exists())
         seed.manifest(index)
-        self.assertEqual(json.loads(args.manifest.read_bytes()), dict(release, hosts=hosts))
+        self.assertEqual(
+            json.loads(args.manifest.read_bytes()),
+            dict(release, hosts=hosts)
+        )
         duplicate = self.root / "bootstrap-seed-duplicate.zip"
         duplicate.write_bytes(args.archive.read_bytes())
         with self.assertRaisesRegex(ValueError, "duplicate"):
@@ -214,7 +273,10 @@ class SeedTests(unittest.TestCase):
 
     def test_offline_install_and_update_preserve_working_seed_on_failure(self):
         args, _ = self.release()
-        with patch.object(seed, "urlopen") as download, patch.object(subprocess, "run") as external:
+        with patch.object(seed, "urlopen") as download, patch.object(
+                subprocess,
+                "run"
+        ) as external:
             seed.fetch(args)
             args.update = True
             seed.fetch(args)
@@ -232,7 +294,10 @@ class SeedTests(unittest.TestCase):
         self.assertEqual((self.dest / "seed.json").read_bytes(), original)
         self.smoke.side_effect = None
         seed.fetch(new)
-        self.assertEqual(json.loads((self.dest / "seed.json").read_bytes())["revision"], release["revision"])
+        self.assertEqual(
+            json.loads((self.dest / "seed.json").read_bytes())["revision"],
+            release["revision"]
+        )
         backup, = self.root.glob("previous-seed-*/installed seed/seed.json")
         self.assertEqual(backup.read_bytes(), original)
 
@@ -250,7 +315,10 @@ class SeedTests(unittest.TestCase):
                 raise OSError("failed to move new seed")
             return rename(source, target)
 
-        with patch.object(Path, "rename", fail_publish), self.assertRaisesRegex(OSError, "failed to move"):
+        with patch.object(Path, "rename", fail_publish), self.assertRaisesRegex(
+                OSError,
+                "failed to move"
+        ):
             seed.fetch(new)
         self.assertEqual((self.dest / "seed.json").read_bytes(), original)
         self.assertTrue((self.dest / seed.COMPILER).is_file())
@@ -271,29 +339,50 @@ class SeedTests(unittest.TestCase):
             with self.subTest(version=version):
                 seed.require_seed_version(f"Cloth Compiler v{version}")
         for version in ("0.0.99", "0.1.3", "0.1.4-rc.1", "0.1", "unknown"):
-            with self.subTest(version=version), self.assertRaisesRegex(ValueError, r"cloth-0\.1\.4.*make seed"):
+            with self.subTest(version=version), self.assertRaisesRegex(
+                    ValueError,
+                    r"cloth-0\.1\.4.*make seed"
+            ):
                 seed.require_seed_version(f"Cloth Compiler v{version}")
 
     def test_old_starter_stops_before_building(self):
         previous = self.root / "old compiler"
         previous.write_bytes(b"previous")
-        args = SimpleNamespace(shuttle="shuttle", output=self.dest, runtime=self.stage / self.runtime, single_stage=True)
-        with patch.object(seed, "SEED", self.stage), patch.object(seed, "build") as build, \
+        args = SimpleNamespace(
+            shuttle="shuttle",
+            output=self.dest,
+            runtime=self.stage / self.runtime,
+            single_stage=True
+        )
+        with patch.object(seed, "SEED", self.stage), patch.object(
+                seed,
+                "build"
+        ) as build, \
                 patch.dict(self.metadata, version="Cloth Compiler v0.1.3"):
             for action, compiler in ((seed.rebuild, None), (seed.rebuild, previous),
-                                     (seed.package, None), (seed.package, previous), (seed.verify, None)):
+                                     (seed.package, None), (seed.package, previous),
+                                     (seed.verify, None)):
                 with self.subTest(action=action.__name__, compiler=compiler):
                     args.compiler = compiler
                     self.output.reset_mock()
-                    with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.4.*0\.1\.3.*make seed"):
+                    with self.assertRaisesRegex(
+                            ValueError,
+                            r"cloth-0\.1\.4.*0\.1\.3.*make seed"
+                    ):
                         action(args)
-                    self.output.assert_called_once_with(compiler or self.stage / seed.COMPILER, "--version")
+                    self.output.assert_called_once_with(
+                        compiler or self.stage / seed.COMPILER,
+                        "--version"
+                    )
         build.assert_not_called()
         self.assertFalse(self.dest.exists())
         self.assertEqual(previous.read_bytes(), b"previous")
 
     def test_failed_version_query_reports_how_to_update(self):
-        self.output.side_effect = subprocess.CalledProcessError(1, "Bootstrap --version")
+        self.output.side_effect = subprocess.CalledProcessError(
+            1,
+            "Bootstrap --version"
+        )
         with self.assertRaisesRegex(ValueError, "make seed"):
             seed.seed_target(self.stage / seed.COMPILER)
 
@@ -303,7 +392,9 @@ class SeedTests(unittest.TestCase):
             self.dest.mkdir()
             (self.dest / seed.COMPILER).write_bytes(b"old compiler")
             (self.dest / "seed.json").write_text(json.dumps(self.metadata))
-            (self.dest / "release.sha256").write_text(release["hosts"][seed.host()]["seed_sha256"])
+            (self.dest / "release.sha256").write_text(
+                release["hosts"][seed.host()]["seed_sha256"]
+            )
         old.update = True
         with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.4"):
             seed.fetch(old)
@@ -311,14 +402,21 @@ class SeedTests(unittest.TestCase):
             new, _ = self.release()
         new.update = True
         seed.fetch(new)
-        self.assertEqual(json.loads((self.dest / "seed.json").read_bytes())["version"], self.metadata["version"])
+        self.assertEqual(
+            json.loads((self.dest / "seed.json").read_bytes())["version"],
+            self.metadata["version"]
+        )
         self.smoke.assert_called_once()
 
     def test_old_archive_cannot_replace_a_working_seed(self):
         args, _ = self.release()
         seed.fetch(args)
         original = (self.dest / "seed.json").read_bytes()
-        with patch.dict(self.metadata, version="Cloth Compiler v0.1.3", revision="b" * 40):
+        with patch.dict(
+                self.metadata,
+                version="Cloth Compiler v0.1.3",
+                revision="b" * 40
+        ):
             old, _ = self.release()
         old.update = True
         self.smoke.reset_mock()
@@ -333,11 +431,16 @@ class SeedTests(unittest.TestCase):
         built = self.root / "cloth"
         library = self.stage / seed.STDLIB
         runtime = self.stage / "lib/cloth"
-        common = ("shuttle", "build", "--manifest-path", seed.PROJECT, "--cc", seed.LINKER)
+        common = ("shuttle", "build", "--manifest-path", seed.PROJECT, "--cc",
+                  seed.LINKER)
         extra = ("--stdlib", library, "--runtime-dir", runtime)
         for compiler, paths in ((None, extra), (starter, ("--compiler", starter))):
             responses = ["sdk/include", "sdk", str(built), target]
-            with self.subTest(compiler=compiler), patch.object(seed, "output", side_effect=responses) as output:
+            with self.subTest(compiler=compiler), patch.object(
+                    seed,
+                    "output",
+                    side_effect=responses
+            ) as output:
                 if compiler:
                     result = seed.build("shuttle", compiler, target)
                     bundled = compiler.parent / seed.STDLIB
@@ -349,21 +452,36 @@ class SeedTests(unittest.TestCase):
                 self.assertEqual(invocation.args, common + paths)
                 env = invocation.kwargs["env"]
                 self.assertEqual(env["CLOTH_BOOTSTRAP_TARGET"], target)
-                self.assertEqual(env["CLOTH_BOOTSTRAP_SOURCE_PREFIX"], str(seed.ROOT) + os.sep)
-                self.assertEqual(env["CLOTH_BOOTSTRAP_STDLIB_PREFIX"], str(bundled.resolve()) + os.sep)
+                self.assertEqual(
+                    env["CLOTH_BOOTSTRAP_SOURCE_PREFIX"],
+                    str(seed.ROOT) + os.sep
+                )
+                self.assertEqual(
+                    env["CLOTH_BOOTSTRAP_STDLIB_PREFIX"],
+                    str(bundled.resolve()) + os.sep
+                )
 
     def test_single_stage_builds_once_and_leaves_seed_untouched(self):
         built = self.root / "first"
         built.write_bytes(b"new compiler")
-        command = ["seed.py", "rebuild", "--single-stage", "--runtime", str(self.stage / self.runtime),
+        command = ["seed.py", "rebuild", "--single-stage", "--runtime",
+                   str(self.stage / self.runtime),
                    "--output", str(self.dest)]
-        with patch.object(sys, "argv", command), patch.object(seed, "SEED", self.stage), \
+        with patch.object(sys, "argv", command), patch.object(
+                seed, "SEED",
+                self.stage
+        ), \
                 patch.object(seed, "build", return_value=built) as build:
             seed.main()
-        build.assert_called_once_with("shuttle", None, self.metadata["target"],
-                                      self.dest / seed.STDLIB, self.dest / "lib/cloth")
+        build.assert_called_once_with(
+            "shuttle", None, self.metadata["target"],
+            self.dest / seed.STDLIB, self.dest / "lib/cloth"
+        )
         self.assertEqual((self.dest / seed.DRIVER).read_bytes(), built.read_bytes())
-        self.assertEqual((self.stage / seed.COMPILER).read_bytes(), seed.COMPILER.encode())
+        self.assertEqual(
+            (self.stage / seed.COMPILER).read_bytes(),
+            seed.COMPILER.encode()
+        )
 
     def test_selfhost_uses_previous_driver_and_publishes_only_on_success(self):
         previous = self.dest / seed.DRIVER
@@ -372,9 +490,18 @@ class SeedTests(unittest.TestCase):
         built = self.root / "rebuilt"
         built.write_bytes(b"new compiler")
         command = ["seed.py", "rebuild", "--single-stage", "--compiler", str(previous),
-                   "--runtime", str(self.stage / self.runtime), "--output", str(self.dest)]
-        with patch.object(sys, "argv", command), patch.object(seed, "SEED", self.root / "missing"), \
-                patch.object(seed, "build", side_effect=[ValueError("build failed"), built]) as build:
+                   "--runtime", str(self.stage / self.runtime), "--output",
+                   str(self.dest)]
+        with patch.object(sys, "argv", command), patch.object(
+                seed,
+                "SEED",
+                self.root / "missing"
+        ), \
+                patch.object(
+                    seed,
+                    "build",
+                    side_effect=[ValueError("build failed"), built]
+                ) as build:
             with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit):
                 seed.main()
             self.assertIn("build failed", error.getvalue())
@@ -382,34 +509,56 @@ class SeedTests(unittest.TestCase):
             seed.main()
         self.assertEqual(build.call_count, 2)
         self.output.assert_called_with(previous, "--print-target")
-        build.assert_called_with("shuttle", previous, self.metadata["target"], self.dest / seed.STDLIB,
-                                 self.dest / "lib/cloth")
+        build.assert_called_with(
+            "shuttle", previous, self.metadata["target"], self.dest / seed.STDLIB,
+                                                          self.dest / "lib/cloth"
+        )
         self.assertEqual(previous.read_bytes(), built.read_bytes())
 
     def test_rebuild_uses_current_libraries_and_compares_new_stages(self):
         archive = self.root / "current.a"
         archive.write_bytes(b"updated runtime")
-        args = SimpleNamespace(compiler=None, shuttle="shuttle", output=self.dest, runtime=archive, single_stage=False)
+        args = SimpleNamespace(
+            compiler=None,
+            shuttle="shuttle",
+            output=self.dest,
+            runtime=archive,
+            single_stage=False
+        )
         built = self.root / "built"
         built.write_bytes(b"new compiler")
-        with patch.object(seed, "SEED", self.stage), patch.object(seed, "build", return_value=built) as build:
+        with patch.object(seed, "SEED", self.stage), patch.object(
+                seed,
+                "build",
+                return_value=built
+        ) as build:
             seed.rebuild(args)
         first, second = build.call_args_list
-        self.assertEqual(first.args, ("shuttle", None, self.metadata["target"],
-                                      self.dest / seed.STDLIB, self.dest / "lib/cloth"))
+        self.assertEqual(
+            first.args, ("shuttle", None, self.metadata["target"],
+                         self.dest / seed.STDLIB, self.dest / "lib/cloth")
+        )
         self.assertEqual(second.args[1].parent, self.dest)
         self.assertFalse(second.args[1].exists())
         self.assertEqual((self.dest / self.runtime).read_bytes(), archive.read_bytes())
         self.assertEqual((self.dest / seed.DRIVER).read_bytes(), built.read_bytes())
-        self.assertEqual((self.stage / seed.COMPILER).read_bytes(), seed.COMPILER.encode())
+        self.assertEqual(
+            (self.stage / seed.COMPILER).read_bytes(),
+            seed.COMPILER.encode()
+        )
 
     def test_rebuild_preserves_installed_seed_and_previous_compiler(self):
         previous = self.dest / seed.DRIVER
         self.dest.mkdir()
         previous.write_bytes(b"previous")
         starter = self.stage / seed.COMPILER
-        args = SimpleNamespace(compiler=None, shuttle="shuttle", output=self.stage, runtime=self.stage / self.runtime,
-                               single_stage=False)
+        args = SimpleNamespace(
+            compiler=None,
+            shuttle="shuttle",
+            output=self.stage,
+            runtime=self.stage / self.runtime,
+            single_stage=False
+        )
         with patch.object(seed, "SEED", self.stage), \
                 patch.object(seed, "build", side_effect=[starter, previous]) as build:
             with self.assertRaisesRegex(ValueError, "separate"):
@@ -443,7 +592,8 @@ class SeedTests(unittest.TestCase):
         self.assertFalse(self.dest.exists())
 
     def test_incompatible_host_or_llvm(self):
-        for field, value, error in (("host", "another-host", "this host"), ("llvm", "19.1", "requires LLVM")):
+        for field, value, error in (("host", "another-host", "this host"),
+                                    ("llvm", "19.1", "requires LLVM")):
             with self.subTest(field=field), patch.dict(self.metadata, {field: value}):
                 with self.assertRaisesRegex(ValueError, error):
                     seed.install(self.pack())
@@ -461,7 +611,8 @@ class SeedTests(unittest.TestCase):
         args = self.pack()
         with zipfile.ZipFile(args.archive) as z:
             original = {name: z.read(name) for name in z.namelist()}
-        for name, error in ((seed.COMPILER, "checksum mismatch"), ("../outside", "unexpected seed path")):
+        for name, error in ((seed.COMPILER, "checksum mismatch"),
+                            ("../outside", "unexpected seed path")):
             with self.subTest(name=name):
                 contents = dict(original)
                 contents[name] = b"changed"
@@ -486,12 +637,28 @@ class SeedTests(unittest.TestCase):
 
     def test_package_uses_installed_seed_and_current_libraries(self):
         starter = self.stage / seed.COMPILER
+
+        def package_output(tool, *args):
+            if tool == starter and args == ("--version",):
+                return "Cloth Compiler v" + ".".join(map(str, seed.MINIMUM_SEED))
+            return self.tool_output(tool, *args)
+
+        self.output.side_effect = package_output
         current = self.root / "runtime.a"
         current.write_bytes(b"current runtime")
         rebuilt = self.root / "new compiler"
         rebuilt.write_bytes(b"rebuilt compiler")
-        args = SimpleNamespace(compiler=None, output=self.root, shuttle="shuttle", runtime=current)
-        with patch.object(seed, "SEED", self.stage), patch.object(seed, "build", return_value=rebuilt) as build:
+        args = SimpleNamespace(
+            compiler=None,
+            output=self.root,
+            shuttle="shuttle",
+            runtime=current
+        )
+        with patch.object(seed, "SEED", self.stage), patch.object(
+                seed,
+                "build",
+                return_value=rebuilt
+        ) as build:
             seed.package(args)
         self.assertEqual(build.call_count, 2)
         self.assertIsNone(build.call_args_list[0].args[1])
@@ -499,17 +666,26 @@ class SeedTests(unittest.TestCase):
         self.assertEqual(starter.read_bytes(), seed.COMPILER.encode())
         archive, = self.root.glob("*.zip")
         with zipfile.ZipFile(archive) as bundle:
+            self.assertEqual(json.loads(bundle.read("seed.json"))["version"], self.metadata["version"])
             self.assertEqual(bundle.read(seed.COMPILER), rebuilt.read_bytes())
             self.assertEqual(bundle.read(self.runtime), current.read_bytes())
             library = seed.PROJECT / "Stdlib/StandardLibrary/src/Library.co"
-            self.assertEqual(bundle.read(f"{seed.STDLIB}/Library.co"), library.read_bytes())
+            self.assertEqual(
+                bundle.read(f"{seed.STDLIB}/Library.co"),
+                library.read_bytes()
+            )
             self.assertTrue(set(seed.LICENSES).issubset(bundle.namelist()))
 
     def test_different_stages_do_not_produce_an_archive(self):
         first = self.stage / seed.COMPILER
         second = self.root / "second"
         second.write_bytes(b"different")
-        args = SimpleNamespace(compiler=first, output=self.root, shuttle="shuttle", runtime=self.stage / self.runtime)
+        args = SimpleNamespace(
+            compiler=first,
+            output=self.root,
+            shuttle="shuttle",
+            runtime=self.stage / self.runtime
+        )
         with patch.object(seed, "build", side_effect=[first, second]):
             with self.assertRaisesRegex(ValueError, "executables differ"):
                 seed.package(args)

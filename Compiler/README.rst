@@ -212,7 +212,8 @@ It also reads payloads from case arguments and header defaults.
 Emit a program
 --------------
 
-Use Cloth 0.1.4 or newer to generate objects for this runtime. See
+Use Cloth 0.1.5 to generate objects for this runtime. Objects from the
+0.1.4 release remain compatible. See
 `runtime compatibility <../Documentation/compiler/driver/Objects.rst#runtime-compatibility>`_
 before reusing prebuilt libraries.
 
@@ -1066,8 +1067,8 @@ directly to exercise the LLVM bindings in isolation.
 Install the first seed
 ----------------------
 
-This checkout requires `cloth-0.1.5
-<https://github.com/iso2t/Cloth/releases/tag/cloth-0.1.5>`_ or newer.
+To build Cloth 0.1.5, start with the `cloth-0.1.4 seed
+<https://github.com/iso2t/Cloth/releases/tag/cloth-0.1.4>`_ or newer.
 On a fresh checkout, ``make`` installs the seed from the `latest full release
 <https://github.com/iso2t/Cloth/releases>`_. Run ``make seed`` to
 install or update just the seed. Subsequent builds reuse it offline.
