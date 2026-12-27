@@ -11,7 +11,7 @@ A trailing ``--src`` without a path produces ``C0002``.
 
 ``cloth --help`` lists the supported options and their arguments.
 ``cloth --version`` prints the compiler name and version, for example
-``Cloth Compiler v0.1.2``.
+``Cloth Compiler v0.1.5``.
 Both commands write to standard output and return 0 without requiring
 a source file.
 
