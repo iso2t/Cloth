@@ -61,6 +61,13 @@ Both lexer modes stop after scanning the source.
 Unix shells expose the low eight bits of these codes, 1 and 2
 respectively.
 
+Use ``-L`` to check operator boundaries. The lexer prints ``**=``,
+``&&=``, ``||=`` and ``?:=`` as single tokens. A space before the
+equals sign splits each into two tokens. In ``found||=search()|ready|;``
+the table shows ``OR_EQUAL`` followed by the call and two separate
+``PIPE`` tokens around the guard. See the `operator token example
+<../../Compiler/Tests/Frontend/Lexer/assignment-operators.co>`_.
+
 Program kind
 ------------
 

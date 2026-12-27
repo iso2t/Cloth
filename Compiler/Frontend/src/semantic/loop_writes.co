@@ -101,7 +101,7 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
         }
     }
     if (n.kind == |(.Assignment, .Update)) {
-        usize count := if (n.kind == NodeKind.Update) 1 else n.childCount - 1;
+        usize count := n.targetCount();
         for (def i <- 0..count) {
             def target := b.child(id, i);
             // A mutable pointer can be redirected between iterations.

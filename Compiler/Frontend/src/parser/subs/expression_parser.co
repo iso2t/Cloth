@@ -10,11 +10,11 @@ using parser.subs.statement_parser: parseBlock, parseIf, parseStatement;
 using parser.subs.type_parser: callArgumentsAhead, filePrefix, namedCheck, namedReceiver, parseArguments, parseType, primitive;
 using std::strings;
 using token.numeric_literals: floatingLiteralText, integerLiteralValue;
-using token.token: Keyword, Operator, Token, TokenType, isComparison, isEquality, isRangeOperator, updateOperation;
+using token.token: Keyword, Operator, Token, TokenType, isComparison, isConditionalAssignment, isEquality, isRangeOperator, updateOperation;
 using token.type_spellings: ARRAY_SUFFIX;
 
 pub fn<bool> assignment(string op) =
-    op == |(Operator.OAssign, Operator.OFinalAssign) || updateOperation(op) != "";
+    op == |(Operator.OAssign, Operator.OFinalAssign) || isConditionalAssignment(op) || updateOperation(op) != "";
 
 pub fn<int> precedence(string op) = op... {
     when Operator.OElvis.spelling = 0;

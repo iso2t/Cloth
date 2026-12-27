@@ -14,7 +14,7 @@ using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
 using semantic.types: ResolvedType, numericWidthBound, plain, resolveType, sameType, typeNamed, valueType;
 using std::strings;
 using parser.subs.expression_parser: assignment, precedence;
-using token.token: Keyword, Operator, TokenSpan, isComparison, isStep;
+using token.token: Keyword, Operator, TokenSpan, isComparison, isConditionalAssignment, isStep;
 using token.type_spellings: AUTO_WIDTH, EQUALITY_BOUND, SNAPSHOT_PREFIX;
 
 fn<bool> clothFunction(SymbolTable table, usize id) {
@@ -62,6 +62,7 @@ fn<DeclarationInfo> operatorSignature(SymbolTable table, usize id, DeclarationIn
     bool update := op == Operator.OIndexWrite || (assignment(op)
         && op != &(Operator.OAssign, Operator.OFinalAssign));
     string problem = "";
+    if (isConditionalAssignment(op)) problem = "is a built-in conditional assignment and cannot be overloaded";
     for (def parameter <- info.parameters) |parameter.optional| problem = "requires explicit operands";
     if (problem == "") {
         if (provider || selector != "") {

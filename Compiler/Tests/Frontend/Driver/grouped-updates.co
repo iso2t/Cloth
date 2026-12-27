@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --kind executable --stdlib %stdlib --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --kind executable --stdlib %stdlib --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: binding constraint violated" 1 "%t.exe" invalid
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: range counter update made no progress" 1 "%t.exe" stalled
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: binding constraint violated" 1 "%t.exe" captured
+
+fn<int, int> pair(int& calls) { calls++; return 2, 3; }
+fn<int> value(int& calls) { calls++; return 1; }
+fn<int> finish(int& first, int& second) {
+    first, second += 1, if (true) { return 42; } else 0;
+    return 0;
+}
+
+pub fn<int> main(string[] args) {
+    int start := if (args::size != 0 && args[0] == "stalled") 1 else 2;
+    int sum = 0;
+    for (int i <- start..=16; i **= 2) sum += i;
+    if (sum != 22) return 12;
+    if (args::size != 0 && args[0] == "captured") {
+        int guarded |0..=2| = 1;
+        int delta |0..=3| = 2;
+        // The second operand changes the source after its value was saved.
+        guarded, sum += delta, if (true) { delta = 0; 1; } else 1;
+        return 13;
+    }
+    int x, y = 10, 20;
+    int calls = 0;
+    x, y += pair(calls);
+    if (x != 12 || y != 23 || calls != 1) return 1;
+    x, y += y, x;
+    if (x != 35 || y != 35) return 2;
+    x, y += value(calls) |false|;
+    x, y += value(calls);
+    x, y++;
+    if (x != 37 || y != 37 || calls != 2) return 3;
+    x, _, y -= 1, value(calls), 1;
+    if (calls != 3 || x != 36 || y != 36) return 4;
+
+    x, y = 2, 3;
+    x, y **= 2;
+    if (x != 4 || y != 9) return 5;
+    x **= 1 + 1;
+    x, y /= 2, 3;
+    x, y %= 5;
+    if (x != 3 || y != 3) return 6;
+    if (finish(x, y) != 42 || x != 3 || y != 3) return 7;
+
+    int<8> narrow, int<16> wide = 2;
+    narrow, wide += 3;
+    usize shift = 1;
+    narrow, wide <<= shift;
+    narrow, wide|=1|true|;
+    narrow, wide &= 15;
+    narrow, wide ^= 3, 7;
+    narrow, wide >>= 1, shift;
+    if (narrow != 4 || wide != 6) return 8;
+
+    int count, float progress, string msg = 0, 0.5, "hi";
+    count, progress, msg += 2, 0.25, "!";
+    if (count != 2 || progress != 0.75 || msg != "hi!") return 9;
+    int? w, h = 10, 2;
+    w, h++ |w != null, h != null|;
+    if (w != 11 || h != 3) return 10;
+
+    int limit |0..=5| = 4;
+    int amount := if (args::size == 0) 1 else 2;
+    x, limit += amount;
+    if (x != 4 || limit != 5) return 11;
+    return 42;
+}

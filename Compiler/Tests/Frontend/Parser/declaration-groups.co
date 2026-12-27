@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// RUN: %expect_exit --empty-stderr 0xD00002 %cloth -L --src "%s" > "%t.tokens"
+// RUN: %filecheck "%s" --check-prefix=TOKEN --input-file "%t.tokens"
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn groups() {
+    int x, ?y, def name, flag, float scale := 1, null, "Cloth", true, 1.5;
+    a, b**=2, 3 |enabled|;
+    items[next()], field.x++;
+    x, _ += pair();
+}
+
+// TOKEN: "**=" MUL_MUL_EQUAL 8:9-8:12
+// CHECK: BindingDeclaration: :=
+// CHECK-NEXT: BindingTarget: x
+// CHECK-NEXT: TypeReference: int
+// CHECK-NEXT: BindingTarget: y [7:12-7:14]
+// CHECK-NEXT: Modifier: ? [7:12-7:13]
+// CHECK-NEXT: BindingTarget: name
+// CHECK-NEXT: Modifier: def
+// CHECK-NEXT: BindingTarget: flag
+// CHECK-NEXT: BindingTarget: scale
+// CHECK-NEXT: TypeReference: float
+// CHECK-NEXT: ResultList
+// CHECK: AssignmentGuard
+// CHECK-NEXT: NameExpression: enabled
+// CHECK-NEXT: Assignment: **=
+// CHECK-NEXT: NameExpression: a
+// CHECK-NEXT: NameExpression: b
+// CHECK-NEXT: ResultList
+// CHECK-NEXT: IntegerLiteral: 2
+// CHECK-NEXT: IntegerLiteral: 3
+// CHECK-NEXT: Update: ++
+// CHECK-NEXT: IndexExpression
+// CHECK-NEXT: NameExpression: items
+// CHECK-NEXT: CallExpression: next
+// CHECK-NEXT: MemberExpression: x
+// CHECK-NEXT: NameExpression: field
+// CHECK-NEXT: Assignment: +=
+// CHECK-NEXT: NameExpression: x
+// CHECK-NEXT: Discard
+// CHECK-NEXT: CallExpression: pair

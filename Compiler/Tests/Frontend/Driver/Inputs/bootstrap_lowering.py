@@ -49,6 +49,7 @@ def main():
             "bootstrap-results", "bootstrap-states", "bootstrap-strings", "managed-array-cells",
         )
     }
+    object_fixtures["grouped-bindings"] = (fixtures.parent / "grouped-bindings.co").read_text(encoding="utf-8")
     for name, text in object_fixtures.items():
         compare(text, obj=name)
 

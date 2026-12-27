@@ -22,6 +22,13 @@ diagnostics even when lookup uses a normalized name. When adding syntax,
 exercise it with a `parser fixture <../../Compiler/Tests/Frontend/Parser/precedence.co>`_
 and check its behavior in the appropriate semantic and driver tests.
 
+Group related bindings such as ``int width, height = 640, 480;``.
+Start a separate declaration when the names serve unrelated purposes.
+Leave a space after each comma and on each side of an assignment
+operator. Keep the characters of an operator together, as in
+``width, height ?:= 640, 480;``. See `grouped updates
+<../language/statements/Bindings.rst#grouped-updates>`_.
+
 C interoperability
 ------------------
 

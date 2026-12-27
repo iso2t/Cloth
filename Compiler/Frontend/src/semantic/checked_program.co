@@ -125,6 +125,14 @@ pub typedef<struct> IndexedAccess {
     pub usize context, pub NodeId site, pub usize getter, pub usize setter, pub usize validator;
 }
 
+// A grouped update can select a different operator and operand conversion
+// for every position, even when they all share one producer.
+pub typedef<struct> UpdateTarget {
+    pub NodeId site, pub ResolvedType storage, pub ResolvedType operand,
+    pub usize method, pub usize projection, pub bool skipped;
+}
+typedef<struct> UpdateGroup { pub usize context, pub NodeId site, pub UpdateTarget[] targets; }
+
 typedef<struct> Projection { pub usize context, pub NodeId operand, pub usize body; }
 
 pub typedef<struct> Fact {
@@ -175,6 +183,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     def<ElementEquality[]> comparisons = [];
     def<Projection[]> projections = [];
     pub def<IndexedAccess[]> indices = [];
+    def<UpdateGroup[]> updates = [];
     def<ResolvedType[]> constructed = [];
     def<StateContracts[]> contracts = [];
     def<GuardLink[]> guardLinks = [];
@@ -1020,6 +1029,13 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt<IndexedAccess?> indexed(usize context, NodeId site) {
         for (def item <- indices) |item.context == context, item.site.index == site.index| return item;
         return null;
+    }
+
+    pub mt recordUpdates(usize context, NodeId site, UpdateTarget[] targets) =
+        updates.append({context, site, targets});
+    pub mt<UpdateTarget[]> updateTargets(usize context, NodeId site) {
+        for (def group <- updates) |group.context == context, group.site.index == site.index| return group.targets;
+        return [];
     }
 
     // A projected operand can itself be a function call. Keep its own

@@ -381,6 +381,11 @@ can supply the same loop bounds. The loop evaluates its source once before
 iteration. See the `stored range step examples
 <../../../Compiler/Tests/Frontend/Driver/stored-range-steps.co>`_.
 
+A step updates only the loop counter. Put `grouped updates
+<Bindings.rst#grouped-updates>`_ in the body. For example,
+``for (int n <- 2..=16; n **= 2)`` visits 2, 4 and 16. Starting at 1
+would leave the counter unchanged and trigger the progress check.
+
 The step runs after the body, on ``continue``, or when a loop guard fails.
 It uses the current counter value.
 An empty range skips the step, as does a ``break`` or ``return`` from the body.

@@ -24,11 +24,12 @@ For class instances, see `Local owners <../objects/Ownership.rst#local-owners>`_
 for the difference between receiving a new instance and copying an alias.
 
 A mutable numeric local also accepts ``+=``, ``-=``, ``*=``, ``/=``,
-``%=``, and standalone ``++`` or ``--``. Integers also accept ``&=``,
+``%=``, ``**=``, and standalone ``++`` or ``--``. Integers also accept ``&=``,
 ``|=``, ``^=``, ``<<=``, and ``>>=`` for
 `bitwise operations <../expressions/Operators.rst#integer-arithmetic>`_.
-To start a nullable integer
-at ``null``, write ``int? count = null;``. A ``for`` loop also accepts
+To start a nullable integer at ``null``, write ``int? count = null;``.
+Use `conditional assignment <#conditional-assignment>`_ to supply a
+default with ``count ?:= 0;``. A ``for`` loop also accepts
 a type or ``def`` before its binding name. See `Control flow
 <ControlFlow.rst>`_.
 
@@ -42,8 +43,8 @@ the assignment. Effects of checks that ran remain.
 
 A write to a field also has to preserve any `struct or class guard
 <../types/Declarations.rst#struct-and-class-guards>`_. The assignment guard
-runs before the write. The type guard checks the result after the whole
-assignment succeeds.
+runs before the write. The type guard checks the stored value after
+each uninterrupted group of direct writes.
 
 .. code-block:: text
 
@@ -410,22 +411,192 @@ example <../../../Compiler/Tests/Frontend/Driver/Inputs/binding-constraint-state
 Receiving several results
 -------------------------
 
-A function's results are ordered. Give each result a typed name, or
-use ``def`` to infer the types.
+A declaration can receive one value for every name, one expression per
+position, or the ordered results of one call. An explicit type applies
+to the following names until another type or ``def`` appears. The
+complete type carries over, including signedness, numeric width, type
+arguments, array dimensions and nullability. The declaration operator
+applies to the whole group.
 
 .. code-block:: text
 
    fn<int, int> limits() = 1, 4;
 
    fn<int> span() {
-       int low, int high = limits();
+       int low, high := limits();
        return high - low;
    }
 
-In an assignment, ``_, high = limits();`` discards the first result and
-stores the second in ``high``. A single value can initialize several
-names. In ``int low, high = 0;``, both bindings receive zero. See
-`Calls and results <../expressions/Calls.rst#return-values-and-bindings>`_.
+   fn example() {
+       int x, y = 0;
+       int width, height, float scale = 1920, 1080, 1.0;
+       int first, ?second, third = 1, null, 3;
+       def name, enabled, int retries, limit := "Cloth", true, 0, 3;
+       _, y = limits();
+   }
+
+Both ``x`` and ``y`` start at zero. A shared initializer runs once. With
+separate expressions, Cloth evaluates them from left to right before
+introducing any of the new names. Each expression in a list must produce
+one value. Use a multiple-result call on its own. A discard ``_`` consumes
+a result without changing the type for the next name. Count every
+position, including discards, when matching the number of results.
+
+The prefix ``?`` makes just ``second`` nullable. In ``int? a, b = null;``
+both names are nullable. In ``int[] data, ?backup = [1], null;``,
+``backup`` has type ``int[]?``. Applying ``?`` to a name that already
+inherits a nullable type leaves that type unchanged.
+
+After ``def``, each name takes its type from its own result. Here
+``name`` is a string and ``enabled`` is a boolean. An eager local can
+infer a known nullable value type. For example, if ``find()`` returns
+``string?``, ``def label = find();`` gives ``label`` type ``string?``.
+Use an explicit type for a bare ``null``. Even ``def a, ?b = 1, null;``
+leaves the payload type of ``b`` unknown.
+
+Each destination gives a shared numeric literal its own width. In
+``int<8> small, def normal = 1;``, ``normal`` has type ``int``. A typed
+expression keeps its type and must be assignable to each destination.
+See the `declaration examples
+<../../../Compiler/Tests/Frontend/Driver/declaration-groups.co>`_.
+
+Multiple assignment
+-------------------
+
+With several destinations, ``=`` evaluates and saves all results first.
+Cloth then selects and writes each destination from left to right.
+Destinations can include fields, array cells, custom index setters,
+pointer dereferences and calls returning writable references.
+
+.. code-block:: text
+
+   pub fn<int> main() {
+       int i = 0;
+       int[] values = [10, 20];
+       i, values[i] = 1, 42;
+       values[0], values[1] = values[1], values[0];
+       return values[0];
+   }
+
+The first store changes ``i`` to 1, so the second writes 42 into
+``values[1]``. The swap reads both elements before changing either
+one. The program returns 42. A single assignment such as
+``values[i] = next();`` selects its destination before calling ``next``.
+See the `multiple assignment examples
+<../../../Compiler/Tests/Frontend/Driver/parallel-destinations.co>`_.
+
+Grouped updates
+---------------
+
+Use one compound operator for all destinations. A single operand applies
+to every target. A list or a multiple-result call supplies one operand
+per position. Each target selects its own built-in operation or overload.
+
+* Arithmetic updates accept ``+=``, ``-=``, ``*=``, ``/=``, ``%=`` and ``**=``.
+  In ``x **= 2 ** 3;`` the exponent is eight. The operation follows the
+  same arithmetic and conversion rules as ``**``.
+* Bitwise updates accept ``&=``, ``|=``, ``^=``, ``<<=`` and ``>>=``.
+  Shift counts can have a different integer width from the destination.
+* Postfix ``++`` and ``--`` take no operand. For ``&&=``, ``||=`` and ``?:=``,
+  see `Conditional assignment <#conditional-assignment>`_.
+
+Assignments and updates are statements. Write ``x, y++;`` to increment
+both. Use separate statements for different operators. A compound
+assignment needs at least one writable destination.
+
+.. code-block:: text
+
+   fn<int, int> velocity() = 2, 3;
+
+   fn<int> example() {
+       int x, y = 10, 20;
+       x, y += velocity();
+       x, y += y, x;
+       x, y++;
+       return x + y;
+   }
+
+The first update gives ``x`` and ``y`` the values 12 and 23. The second
+uses both original values, so each becomes 35. The postfix statement
+increments both and the function returns 72. In ``x, _ += 1, log();``,
+``log()`` must produce one result. It still runs. A postfix update accepts
+only writable targets.
+
+An `assignment guard <#assignment-guards>`_ applies to the whole group.
+When it passes, Cloth selects the destinations from left to right,
+reads their original values, then evaluates the operands in order.
+In ``items[first()], items[second()] *= factor();``, each call runs
+once. Cloth computes the replacements before writing them from left
+to right. An early return during operand evaluation skips all stores.
+For a single target the original value is saved too. If ``x`` starts
+at 40 and ``replace(x)`` sets it to 100 and returns 2, then
+``x += replace(x);`` leaves 42.
+
+Repeating a known destination, as in ``x, x++;``, is an error. If
+``items[i], items[j] += 1, 2;`` selects the same cell twice at runtime
+and its initial value is 10, the replacements are 11 and 12. The last
+store leaves 12. Dedicated mutating operators run in destination order,
+so a later operator can observe an earlier mutation through an alias.
+Each store retains its own constraint checks. A failed store leaves
+earlier writes in place. See `when Cloth checks an invariant
+<../types/Declarations.rst#when-cloth-checks-the-invariant>`_,
+the `grouped update examples
+<../../../Compiler/Tests/Frontend/Driver/grouped-updates.co>`_ and
+`indexed and overloaded destinations
+<../../../Compiler/Tests/Frontend/Driver/grouped-destinations.co>`_.
+
+Conditional assignment
+----------------------
+
+Each operator reads its destination to decide whether to evaluate the
+operand and write a replacement.
+
+* ``ok &&= check();`` calls ``check`` only when ``ok`` is true.
+* ``found ||= search();`` calls ``search`` only when ``found`` is false.
+* ``name ?:= defaultName();`` calls ``defaultName`` only when ``name``
+  is absent. A present ``false``, zero or empty string keeps its value.
+
+Both logical assignments require a non-nullable ``bool`` destination and
+operand. Fallback assignment requires nullable storage and accepts any
+replacement assignable to that storage. It tests the presence flag
+directly. All three operators are built in and cannot be overloaded.
+
+.. code-block:: text
+
+   fn<int> fallback(int& calls) {
+       calls++;
+       return 20;
+   }
+
+   pub fn<int> main() {
+       int? a, b = null;
+       int calls = 0;
+       a, b ?:= fallback(calls);
+       a, b ?:= fallback(calls);
+       return a + b + calls;
+   }
+
+The first assignment calls ``fallback`` once and gives both names 20.
+The second skips the call entirely. The program returns 41. A function
+returning several results follows the same rule. If any position needs
+a replacement, the call runs once and unused results receive their
+usual cleanup.
+
+With separate operands, ``a, b ?:= first(), second();`` decides which
+calls to make before running either one. Even if ``first`` changes
+``b``, the decision for ``second`` stands. A discard always skips its
+own operand. An indexed destination still calls its getter, and only a
+selected write calls its setter. A false trailing `assignment guard
+<#assignment-guards>`_ skips the entire group, including the getters.
+
+After ``count ?:= 0;`` a local ``count`` is present, so ``count++;`` is
+valid. A nullable replacement, a guard that can skip the write or an
+intervening change through an alias can leave a value absent. In those
+cases, check for ``null`` before using the payload. See the
+`conditional assignment examples
+<../../../Compiler/Tests/Frontend/Driver/conditional-updates.co>`_ and
+`indexed and borrowed destinations
+<../../../Compiler/Tests/Frontend/Driver/conditional-destinations.co>`_.
 
 Deferred bindings
 -----------------

@@ -19,6 +19,23 @@ code generation. The driver owns the entry file and its ``SourceUnit``.
 For an import, the loader moves both objects into ``SymbolTable.imports``
 after collecting declarations.
 
+To inspect `a declaration and its updates
+<../../../Compiler/Tests/Frontend/Driver/grouped-bindings.co>`_, run these
+commands from the repository root. The internal driver modes ``-P`` and
+``-S`` stop after parsing and symbol collection respectively.
+
+.. code-block:: sh
+
+   cloth -L --src Compiler/Tests/Frontend/Driver/grouped-bindings.co
+   cloth -P --src Compiler/Tests/Frontend/Driver/grouped-bindings.co
+   cloth -S --src Compiler/Tests/Frontend/Driver/grouped-bindings.co
+
+The `token table <../Flags.rst#lexer-modes>`_ shows one token for
+``?:=``. In the tree, the ``BindingTarget`` for ``bonus`` carries a
+``?`` modifier. The next target, ``enabled``, starts a ``def`` group.
+The symbols include both results of ``velocity``. Run the compiler
+without an inspection flag to check local types and writable storage.
+
 The parser records module paths for both header imports and
 `fully qualified names <../../language/source/Namespaces.rst#fully-qualified-names>`_
 on the source unit. Rewinding a speculative parse also discards its paths.
@@ -193,6 +210,47 @@ on either path consumes the source binding for later uses. See the
 `assignment parser fixture
 <../../../Compiler/Tests/Frontend/Parser/assignment-guards.co>`_ and
 `assignment guard cases <../../../Compiler/Tests/Frontend/Semantic/assignment-guard-cases.test>`_.
+
+For an eager ``BindingDeclaration``, the `statement checker
+<../../../Compiler/Frontend/src/semantic/statements.co>`_ expands inherited
+types into one hint per position. An empty hint requests independent
+inference. Declarations and assignments share the result count check.
+An ``Assignment`` stores its targets before the source, while every child
+of an ``Update`` is a target. The `update checker
+<../../../Compiler/Frontend/src/semantic/updates.co>`_ records the storage
+type, operand type, operator body and operand projection per target and
+specialization. This keeps operator selection separate from any call
+used to obtain a destination or produce several results.
+
+Use ``Node.targetCount()`` to locate the source of an assignment.
+One source child can represent a scalar broadcast, a ``ResultList``
+or a call with multiple results. Only a result list has a separate
+syntax node for each operand. Preserve the type annotation's source
+span when expanding a group so an inherited type error can identify
+both the annotation and the failing initializer.
+
+For plain multiple assignment, inspect declarations for contextual
+types before checking the producer. Resolve each writable place in
+store order, so an earlier store can establish presence for a later
+index. An indexed setter uses its corresponding result type during
+overload selection.
+
+For an update of a constrained local, save its known value before
+checking the operands. A later operand can change a local read by an
+earlier one. Use a constant proof only when it describes the value at
+the point of evaluation. Otherwise leave the range check to the store.
+See the `update cases
+<../../../Compiler/Tests/Frontend/Semantic/grouped-updates-cases.test>`_.
+
+The `conditional assignment checker
+<../../../Compiler/Frontend/src/semantic/conditional_updates.co>`_ uses
+the declared storage type even when a read would see the payload.
+Check each optional operand against its skipped path. Track the original
+nullable slots through intervening writes and merge borrow targets.
+The `lifetime pass <../../../Compiler/Frontend/src/semantic/move_lifetime.co>`_
+visits a shared operand once and merges each possible move with the
+skipped path. See the `conditional assignment cases
+<../../../Compiler/Tests/Frontend/Semantic/conditional-updates-cases.test>`_.
 
 The `callable parser <../../../Compiler/Frontend/src/parser/subs/function_parser.co>`_
 places a ``CallableGuard`` after the parameters, with one child per

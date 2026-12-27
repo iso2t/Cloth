@@ -51,6 +51,8 @@ pub typedef<struct> Node |firstToken <= pastToken| {
     pub mt<usize> firstTest() = if (kind == NodeKind.MatchExpression) 1 else 0;
     pub mt<bool> isArm(usize i) = i >= firstTest() && (i + 1 == childCount || (i - firstTest()) % 2 == 1);
     pub mt<bool> isJump() = kind == |(.ReturnStatement, .BreakStatement, .ContinueStatement, .JumpGuard);
+    pub mt<usize> targetCount() |kind == |(.Assignment, .Update)| =
+        if (kind == NodeKind.Update) childCount else childCount - 1;
 }
 
 pub final typedef<class> SourceUnit |tokens::size != 0| {

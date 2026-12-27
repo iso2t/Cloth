@@ -7,20 +7,22 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.body_checker: Body, BorrowBinding, Local, Origin, ReadProof, Scope;
 using semantic.calls: memberType;
-using semantic.checked_program: ExpressionInfo, LocalReference, empty, value;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.index_operators: setterHint;
 using semantic.loop_writes: literalTest, loopPresence;
 using semantic.match_patterns: checkCoverage;
-using semantic.expressions: expression, scalar, subscript;
-using semantic.constants: converted, evaluateConstant, nonFiniteOperand, numericOperation, operandSpan;
+using semantic.expressions: broadcastType, expression, scalar, subscript;
+using semantic.constants: converted, evaluateConstant, nonFiniteOperand, operandSpan;
 using semantic.constant_floats: finite;
-using semantic.constant_values: ConstantScalar, ConstantValue, compare, rangeMatch, scalarValue, textValue;
-using semantic.operator_selection: binaryTarget, hasReceiver, peerHint, project, selectedBinary;
-using semantic.operators: binary, checkIntegerOperation, integerOperand, rangeSource;
-using semantic.storage_borrows: applyBorrows, finishArm, origin, recordOrigins, requireReference, bindAddress, checkAddressWrite, checkAddressReturn;
+using semantic.constant_values: ConstantValue, compare, rangeMatch;
+using semantic.operators: binary, rangeSource;
+using semantic.storage_borrows: applyBorrows, finishArm, origin, recordOrigins, requireReference, storage,
+                               bindAddress, checkAddressWrite, checkAddressReturn;
 using semantic.states: StateFacts, checkGuardedStateOperation, commonStates;
 using semantic.symbol_table: SymbolKind;
-using semantic.types: ResolvedType, genericBound, genericName, plain, sameType, typeNamed, valueType;
-using token.token: Keyword, Operator, TokenSpan, isRangeOperator, isShift, updateOperation;
+using semantic.types: ResolvedType, genericBound, lookup, plain, sameType, typeNamed, valueType;
+using semantic.updates: checkUpdates;
+using token.token: Keyword, Operator, TokenSpan, isRangeOperator;
 using token.type_spellings: ARRAY_SUFFIX, SNAPSHOT_PREFIX;
 
 pub fn checkReturn(Body b, NodeId id) {
@@ -177,46 +179,78 @@ fn checkConstraint(Body b, NodeId target, NodeId guard, ResolvedType type) {
 
 // A constrained value is a flow fact, never a general-purpose constant.
 // Only a write to the declaration itself can discharge its range check.
-fn constraintWrite(Body b, NodeId declaration, NodeId target, NodeId site, ResolvedType type, ConstantValue? value) {
-    return |value == null || b.failed()|;
+fn<bool> acceptsWrite(Body b, NodeId declaration, NodeId target, ResolvedType type, ConstantValue? value) {
+    return true |value == null || b.failed()|;
     ConstantValue? bounds := b.program.constraint(b.body, declaration);
-    return |bounds == null|;
+    return true |bounds == null|;
     def number := converted(b.program, value, type);
-    if (rangeMatch(b.program.floats, bounds, number, b.program.rangeOf(type), type)) {
-        b.narrowed.append({b.storageKey(declaration), plain(""), false, "", number.lower, null});
-        b.program.proveStore(b.body, target);
-        return;
-    }
+    return false |!rangeMatch(b.program.floats, bounds, number, b.program.rangeOf(type), type)|;
+    b.narrowed.append({b.storageKey(declaration), plain(""), false, "", number.lower, null});
+    b.program.proveStore(b.body, target);
+    return true;
+}
+
+fn outsideConstraint(Body b, NodeId declaration, NodeId site) {
     NodeId? guard := b.program.constraintSite(b.body, declaration);
     if (guard != null) b.table.fail(DiagnosticCode.BindingConstraintViolation,
         #"Value is outside the constraint on '{b.node(declaration).value}'", b.node(site).span,
         "this value is outside the interval", b.node(guard).span, "constraint declared here");
 }
 
-fn<ConstantValue?> constraintOperand(Body b, NodeId source) {
-    return null |b.program.ownership.consumed(b.body, source) != null|;
-    return evaluateConstant(b.program, b.body, source, false, false, b);
+pub fn constraintWrite(Body b, NodeId declaration, NodeId target, NodeId site, ResolvedType type, ConstantValue? value) {
+    if (!acceptsWrite(b, declaration, target, type, value)) outsideConstraint(b, declaration, site);
 }
 
-// Arithmetic on an unknown value still kills the prior proof. In
-// particular, a writable reference can name a constrained local.
-fn numericUpdate(Body b, NodeId id, ResolvedType type) {
-    return |b.failed() || b.constrained::size == 0 || !type.numeric()|;
-    def target := b.unit.ungroup(b.child(id, 0));
-    LocalReference? local := b.program.local(b.body, target);
-    ConstantValue? candidate = null;
-    if (local != null && b.program.constraint(b.body, local.declaration) != null) {
-        ConstantScalar? prior := b.constrainedValue(b.storageKey(local.declaration));
-        if (prior != null) {
-            def n := b.node(id);
-            bool step := n.kind == NodeKind.Update;
-            string op := updateOperation(n.value);
-            ConstantValue? right := if (step) textValue("1") else constraintOperand(b, b.unit.ungroup(b.child(id, 1)));
-            if (right != null) candidate = numericOperation(b.program, b.body, id, type, op, scalarValue(prior), right, false);
-        }
+fn<ConstantValue?> constraintOperand(Body b, NodeId source, bool current ?: true) {
+    return null |b.program.ownership.consumed(b.body, source) != null|;
+    return evaluateConstant(b.program, b.body, source, false, false, if (current) b else null);
+}
+
+// Save the proofs with the results, before the first destination can
+// change them. A later operand may have overwritten a local read by an
+// earlier one, so only the final operand can use the current flow facts.
+pub fn<ConstantValue?[]> constraintResults(Body b, NodeId rhs, final ResolvedType[] types) {
+    ConstantValue?[] values = [];
+    return values |b.constrained::size == 0|;
+    bool list := b.node(rhs).kind == NodeKind.ResultList;
+    return values |!list, types::size != 1|;
+    for (def i <- 0..types::size) {
+        def site := if (list) b.child(rhs, i) else rhs;
+        values.append(if (types[i].numeric()) constraintOperand(b, b.unit.ungroup(site), i + 1 == types::size) else null);
     }
-    b.assigned(target, type, type);
-    if (local != null) constraintWrite(b, local.declaration, target, id, type, candidate);
+    return values;
+}
+
+// A single producer can be shared, but a positional list must match
+// exactly. Keep empty hints for inferred positions and untyped discards.
+pub fn<ExpressionInfo> assignmentValues(Body b, NodeId id, NodeId source, final ResolvedType[] hints) {
+    usize count := hints::size;
+    ResolvedType? hint = null;
+    for (def i <- 0..count) {
+        continue |b.part(id, i).kind == NodeKind.Discard, hints[i].name == ""|;
+        hint = hints[i] |hints[i].name != ""|;
+        break;
+    }
+    // A shared null must not acquire the first destination's payload type.
+    if (count > 1 && b.node(b.unit.ungroup(source)).kind == NodeKind.NullLiteral) hint = null;
+    def result := expression(b, source, hint, hints);
+    return result |b.failed() || !result.fallsThrough|;
+    def where := b.node(source).span;
+    usize received := result.results::size;
+    bool group := count > 1 || b.part(id, 0).kind == NodeKind.Discard;
+    if (result.receiver) b.table.fail(DiagnosticCode.TypeReceiverValue, "Expected a value expression", where);
+    else if (received == 0)
+        b.table.fail(DiagnosticCode.VoidValue, if (group) "Assignment requires a value" else "Expected one value", where);
+    else if (received != &(count, 1)) {
+        if (group) b.table.fail(DiagnosticCode.ReceptionArity, "Target count does not match result count", where);
+        else b.table.fail(DiagnosticCode.MultipleResultsInScalar, "Expected one value", where);
+    }
+    return result;
+}
+
+fn<ResolvedType> nullableBinding(ResolvedType type) {
+    return type |type.nullable() || type.name == ""|;
+    return {type.name + Operator.OQuestion.spelling, type.symbol};
 }
 
 fn bind(Body b, NodeId id) {
@@ -228,19 +262,38 @@ fn bind(Body b, NodeId id) {
     NodeId? voidType = null;
     NodeId? borrowed = null;
     ResolvedType[] declared = [];
+    NodeId[] annotations = [];
+    NodeId current = b.child(id, 0);
+    ResolvedType shared = plain("");
+    bool deferred := source.kind == NodeKind.DeferredBlock;
     for (def i <- 0..count) {
         NodeId child := b.child(id, i);
         NodeId? annotation := b.unit.first(child, NodeKind.TypeReference);
-        continue |annotation == null|;
-        ResolvedType t := b.resolve(annotation);
-        voidType = annotation |t.name == Keyword.KVoid, voidType == null|;
-        borrowed = annotation |t.borrowed(), borrowed == null|;
-        declared.append(valueType(t));
+        bool infer := b.unit.modifier(child, Keyword.KDef);
+        bool optional := b.unit.modifier(child, Operator.OQuestion);
+        if (deferred && (optional || infer || (i != 0 && annotation != null && declared::size == 0))) {
+            b.table.fail(DiagnosticCode.ReceptionAnnotations, "A deferred binding requires explicit result types", b.node(child).span);
+            return;
+        }
+        bool discard := b.node(child).kind == NodeKind.Discard;
+        ResolvedType type = shared;
+        if (annotation != null) {
+            ResolvedType t := b.resolve(annotation);
+            voidType = annotation |t.name == Keyword.KVoid, voidType == null|;
+            borrowed = annotation |t.borrowed(), borrowed == null|;
+            type = valueType(t);
+            current = annotation |!discard || i == 0|;
+        } else if (infer || discard) type = plain("");
+        // Deferred blocks declare a return signature, not a list of hints.
+        continue |deferred, annotation == null|;
+        shared = type |!discard || i == 0|;
+        annotations.append(current);
+        declared.append(if (optional) nullableBinding(type) else type);
     }
     return |b.failed()|;
     if (guarded) {
         def guard := b.child(id, 1);
-        if (declared::size == 0 || borrowed != null) {
+        if (declared::size == 0 || declared[0].name == "" || borrowed != null) {
             b.table.fail(DiagnosticCode.InvalidBindingConstraint,
                          "A declaration guard requires an explicitly typed numeric local", b.node(guard).span);
             return;
@@ -263,11 +316,11 @@ fn bind(Body b, NodeId id) {
         b.table.fail(DiagnosticCode.VoidType, "A binding requires a value type", b.node(voidType).span);
         return;
     }
-    if (declared::size > 1 && declared::size != count) {
-        b.table.fail(DiagnosticCode.ReceptionAnnotations, "Specify one type per result or one shared type for a scalar", source.span);
-        return;
-    }
-    if (source.kind == NodeKind.DeferredBlock) {
+    if (deferred) {
+        if (declared::size > 1 && declared::size != count) {
+            b.table.fail(DiagnosticCode.ReceptionAnnotations, "Specify one type per result or one shared type for a scalar", source.span);
+            return;
+        }
         for (def type <- declared) |type.borrowed()| {
             b.table.fail(DiagnosticCode.PointerLifetime, "A local address requires an eager initializer", n.span);
             return;
@@ -275,57 +328,55 @@ fn bind(Body b, NodeId id) {
         bindDeferred(b, id, count, initializer, declared);
         return;
     }
-    ResolvedType? hint = null;
-    hint = declared[0] |declared::size == 1|;
-    ExpressionInfo info := expression(b, initializer, hint, declared);
-        return |b.failed()|;
+    def info := assignmentValues(b, id, initializer, declared);
+    return |b.failed()|;
     if (!info.fallsThrough) {
         // Unreachable statements still resolve the names introduced here.
         for (def i <- 0..count) {
             NodeId target := b.child(id, i);
             continue |b.node(target).kind == NodeKind.Discard|;
-            usize index := if (declared::size == 1) 0 else i;
-            ResolvedType type := if (declared::size == 0) plain("never") else declared[index];
+            ResolvedType type := if (declared[i].name == "") plain("never") else declared[i];
             b.bind(target, type, n.value == Operator.OFinalAssign);
         }
         b.stopped = true;
         return;
     }
     usize received := info.results::size;
-    if (info.receiver) b.table.fail(DiagnosticCode.TypeReceiverValue, "Expected a value expression", source.span);
-    if (received == 0 || (count == 1 && received > 1)) {
-        DiagnosticCode code := if (received == 0) DiagnosticCode.VoidValue else DiagnosticCode.MultipleResultsInScalar;
-        b.table.fail(code, if (count == 1) "Expected one value" else "Assignment requires a value", source.span);
-        return;
-    }
-    if (received > 1 && count != received) {
-        b.table.fail(DiagnosticCode.ReceptionArity, "Target count does not match result count", source.span);
-        return;
-    }
-    if (declared::size > 0 && declared::size != received) {
-        b.table.fail(DiagnosticCode.ReceptionAnnotations,
-            "Use one shared annotation for a scalar or one annotation per result", source.span);
-        return;
-    }
     for (def i <- 0..count) {
         NodeId target := b.child(id, i);
         usize index := if (received == 1) 0 else i;
+        def site := if (source.kind == NodeKind.ResultList) b.child(initializer, index) else initializer;
+        ResolvedType t = info.results[index];
+        continue |b.node(target).kind == NodeKind.Discard, declared[i].name == ""|;
+        if (received == 1 && i != 0) t = broadcastType(b, initializer, t, declared[i]);
+        return |b.failed()|;
         if (b.node(target).kind == NodeKind.Discard) {
-            if (declared::size > 0) b.require(declared[index], info.results[index], source.span);
+            b.require(declared[i], t, b.node(site).span);
             continue;
         }
-        ResolvedType t = info.results[index];
         usize? length = null;
-        length = b.arrayLength(initializer, t) |t.array()|;
-        if (declared::size > 0) {
-            b.require(declared[index], t, source.span);
-            t = declared[index];
+        length = b.arrayLength(site, t) |t.array()|;
+        if (declared[i].name != "") {
+            if (!b.accepts(declared[i], t) && b.unit.first(target, NodeKind.TypeReference) == null) {
+                b.table.fail(DiagnosticCode.TypeMismatch, #"Binding '{b.node(target).value}' requires {declared[i].name}, found {t.name}",
+                             b.node(site).span, "incompatible initializer", b.node(annotations[i]).span, "type inherited from here");
+                return;
+            }
+            b.require(declared[i], t, b.node(site).span);
+            t = declared[i];
             if (guarded) {
                 def sourceId := b.unit.ungroup(initializer);
                 constraintWrite(b, target, target, sourceId, t, constraintOperand(b, sourceId));
             }
-        } else b.checkInferred(t,
-            if (source.kind == NodeKind.ResultList) b.part(initializer, index).span else source.span);
+        } else {
+            b.checkInferred(t, b.node(site).span, true);
+            if (b.unit.modifier(target, Operator.OQuestion)) {
+                if (t.borrowed()) b.table.fail(DiagnosticCode.InvalidStorageReference,
+                    "Use an explicit type for nullable borrowed storage", b.node(target).span);
+                t = nullableBinding(t);
+            }
+        }
+        return |b.failed()|;
         NodeId? annotation := b.unit.first(target, NodeKind.TypeReference);
         bool reference := annotation != null && b.node(annotation).value.endsWith(Operator.OAmpersand.spelling);
         if (reference) {
@@ -341,18 +392,20 @@ fn bind(Body b, NodeId id) {
             b.program.noteAddress(b.body, target, b.inDefault());
             b.locals[b.locals::size - 1].alias = alias;
         }
-        if (received == 1 && n.value == Operator.OFinalAssign && t.name == Keyword.KString)
-            b.program.recordText(b.body, target, initializer);
-        if (received == 1 && !reference && n.value == Operator.OFinalAssign && t.name == Keyword.KBoolean)
-            b.program.recordCondition(b.body, target, initializer);
+        bool individual := received == 1 || source.kind == NodeKind.ResultList;
+        if (individual && n.value == Operator.OFinalAssign && t.name == Keyword.KString)
+            b.program.recordText(b.body, target, site);
+        if (individual && !reference && n.value == Operator.OFinalAssign && t.name == Keyword.KBoolean)
+            b.program.recordCondition(b.body, target, site);
         if (t.nullable() && b.path(target) == target.index::str) b.assigned(target, t, info.results[index]);
         if (pointee != "") b.recordPointer(b.path(target), pointee);
-        if (received == 1 && (t.symbol != 0 || t.array() || t.name == Keyword.KTypeinfo))
-            b.assignLocal(b.locals::size, initializer, length);
+        if (individual && (t.symbol != 0 || t.array() || t.name == Keyword.KTypeinfo))
+            b.assignLocal(b.locals::size, site, length);
     }
 }
 
-pub fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null) {
+pub fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null,
+                              ResolvedType? replacement ?: null) {
     Node n := b.node(id);
     return plain("") |n.kind == NodeKind.Discard|;
     if (b.defaultRoot(id)) b.defaultError(n.span, "Parameter defaults can only read the receiver and earlier parameters");
@@ -380,7 +433,7 @@ pub fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null)
     if ((n.kind == NodeKind.IndexExpression && rhs == null) || n.kind == NodeKind.MemberExpression) b.requireMutable(id);
     NodeId? saved := b.writeDestination;
     b.writeDestination = id;
-    ExpressionInfo target := if (n.kind == NodeKind.IndexExpression) subscript(b, id, op, rhs) else expression(b, id);
+    ExpressionInfo target := if (n.kind == NodeKind.IndexExpression) subscript(b, id, op, rhs, replacement) else expression(b, id);
     b.writeDestination = saved;
     if (n.kind == NodeKind.IndexExpression && !b.failed()) b.program.record(b.body, id, target);
     if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul &&
@@ -432,169 +485,154 @@ pub fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null)
         b.table.fail(DiagnosticCode.ReadOnlyProvider, #"Compiler data accessor '{n.value}' is read-only",
                      b.unit.nameSpan(id), "here", null, "",
                      "Copy the result into a mutable binding before changing that independent value.");
+    // A call can supply storage through a reference result or a class
+    // handle. An ordinary value result has no slot for a write.
+    if (!b.failed() && !b.stopped && b.node(root).kind == |(.CallExpression, .ScopedCallExpression, .MemberCallExpression)
+        && b.program.indexed(b.body, id) == null) {
+        def valid, mutable := storage(b, id, false);
+        if (!valid || !mutable) b.table.fail(DiagnosticCode.InvalidStorageReference,
+            "An assignment target must refer to writable storage", n.span);
+    }
     return b.declaredType(id, target.first());
+}
+
+// Parallel assignment selects each place after all results are captured.
+// Look only at declarations for contextual typing. An index, call or
+// nullable receiver must see any writes made by the preceding stores.
+fn<ResolvedType> destinationHint(Body b, NodeId site) {
+    def id := b.unit.ungroup(site);
+    def n := b.node(id);
+    if (n.kind == NodeKind.NameExpression) {
+        usize slot := b.local(n.value);
+        return b.locals[slot - 1].type |slot != 0|;
+        return b.program.receiver(b.body) |n.value == Keyword.KSelf|;
+        for (def field <- lookup(b.table, b.context, n.value)) |b.table.get(field).kind == SymbolKind.Field|
+            return valueType(b.program.specializeType(b.body, b.program.signature(field).value));
+    }
+    if (n.kind == NodeKind.CallExpression) {
+        def group := lookup(b.table, b.context, n.value);
+        if (group::size == 1 && b.table.get(group[0]).kind == SymbolKind.Function && !b.program.generic(group[0])) {
+            def results := b.program.signature(group[0]).results;
+            if (results::size == 1 && results[0].reference()) return valueType(results[0]);
+        }
+    }
+    if (n.kind == |(.MemberExpression, .IndexExpression, .UnaryExpression)) {
+        def base := destinationHint(b, b.child(id, 0)).payload();
+        if (n.kind == NodeKind.IndexExpression) {
+            return base.element() |base.array()|;
+            return setterHint(b, base) ?: plain("");
+        }
+        if (n.kind == NodeKind.UnaryExpression && base.pointer()) return base.pointed();
+        for (def field <- b.members(base.symbol, n.value)) |b.table.get(field).kind == SymbolKind.Field|
+            return memberType(b, b.program.signature(field).value, base, b.table.get(field).owner);
+    }
+    return plain("");
 }
 
 fn assign(Body b, NodeId id) {
     Node n := b.node(id);
-    // Parentheses do not change the permissions or identity of a place.
-    // Only a single destination can be an expression.
-    def first := b.unit.ungroup(b.child(id, 0));
-    if (n.kind == NodeKind.Update) {
-        def stored := writable(b, first, n.value);
-        return |b.failed() || b.stopped|;
-        def type := if (b.present(first)) stored.payload() else stored;
-        if (hasReceiver(type)) {
-            for (def candidate <- b.members(type.symbol, n.value))
-                |b.table.get(candidate).kind == SymbolKind.Operator,
-                 b.program.signature(candidate).parameters::size == 0| {
-                if (b.access(candidate, id))
-                    b.program.recordCall(b.body, id, candidate, [], b.program.specialize(b.body, id, candidate, type, []));
-                b.unknownEffect();
-                return;
-            }
-        }
-        if (!type.numeric() && !genericName(b.table, b.context, type.name)) {
-            string message := if (b.part(id, 0).kind == NodeKind.NameExpression) "Update needs a numeric binding or a matching operator"
-                              else "Update needs a numeric target";
-            b.table.fail(DiagnosticCode.UnaryOperand, message, b.unit.token(b.part(id, 0).pastToken).span);
-        }
-        numericUpdate(b, id, stored);
+    if (n.value != Operator.OAssign) {
+        checkUpdates(b, id);
         return;
     }
+    def first := b.unit.ungroup(b.child(id, 0));
     ResolvedType[] targets = [];
     NodeId rhs := b.child(id, n.childCount - 1);
-    bool indexedWrite := n.value == Operator.OAssign && n.childCount == 2
-        && b.node(first).kind == NodeKind.IndexExpression;
-    targets.append(writable(b, first, n.value, if (indexedWrite) rhs else null));
-    for (def i <- 1..n.childCount - 1) targets.append(writable(b, b.child(id, i), n.value));
+    bool indexedWrite := n.childCount == 2 && b.node(first).kind == NodeKind.IndexExpression;
+    bool parallel := n.targetCount() > 1;
+    if (parallel) {
+        for (def i <- 0..n.targetCount()) targets.append(destinationHint(b, b.child(id, i)));
+    } else targets.append(writable(b, first, n.value, if (indexedWrite) rhs else null));
     return |b.failed() || b.stopped|;
     // A custom setter has already checked its value as the second argument.
     if (indexedWrite && b.program.indexed(b.body, first) != null) {
         b.requireMutable(first);
         return;
     }
-    ResolvedType? hint = null;
-    for (def target <- targets) |target.name != ""| {
-        hint = target;
-        break;
-    }
-    string operatorName := updateOperation(n.value);
-    hint = null |isShift(operatorName)|;
-    if (n.value != Operator.OAssign && targets::size == 1 && hasReceiver(targets[0])) {
-        hint = peerHint(b, targets[0], n.value);
-        hint = peerHint(b, targets[0], operatorName) |hint == null|;
-    }
     // The address of an indirect store is selected before its right side
     // can redirect the pointer. Keep a known destination across that write.
     string destination = "";
-    if (n.value == Operator.OAssign && b.node(first).kind == NodeKind.UnaryExpression)
+    if (!parallel && b.node(first).kind == NodeKind.UnaryExpression)
         destination = b.pointerValue(b.child(first, 0));
     Origin[] slots = [];
     if (targets::size == 1 && targets[0].payload().pointer()) slots = origin(b, first, true);
-    usize before := b.sharedWrites;
-    ExpressionInfo result := expression(b, rhs, hint, targets);
+    usize before = b.sharedWrites;
+    def result := assignmentValues(b, id, rhs, targets);
     return |b.failed()|;
     if (!result.fallsThrough) {
+        // Even unreachable writes must name writable storage.
+        if (parallel) for (def i <- 0..targets::size) {
+            b.stopped = false;
+            writable(b, b.unit.ungroup(b.child(id, i)), n.value);
+            break |b.failed()|;
+        }
         b.stopped = true;
         return;
     }
+    ConstantValue?[] candidates := constraintResults(b, rhs, result.results);
+    NodeId? violation = null;
+    NodeId operand = rhs;
     bool receiving := targets::size > 1 || b.part(id, 0).kind == NodeKind.Discard;
-    if (b.table.hasInvariants && !receiving && n.value == Operator.OAssign) b.program.noteFieldWrite(b.body, id);
-    if (result.results::size == 0) {
-        b.table.fail(DiagnosticCode.VoidValue, if (receiving) "Assignment requires a value" else "Expected one value", b.node(rhs).span);
-        return;
-    }
-    if (result.results::size != &(targets::size, 1)) {
-        if (receiving) b.table.fail(DiagnosticCode.ReceptionArity, "Target count does not match result count", b.node(rhs).span);
-        else b.table.fail(DiagnosticCode.MultipleResultsInScalar, "Expected one value", b.node(rhs).span);
-        return;
-    }
-    TokenSpan op = if (receiving) b.node(rhs).span else if (n.value == Operator.OAssign) b.part(id, 0).span
-                    else b.unit.token(b.part(id, targets::size - 1).pastToken).span;
-    op.end = b.unit.token(b.part(id, 0).pastToken + 1).span.end |!receiving, n.value == Operator.OShiftRightEqual|;
+    if (b.table.hasInvariants && !receiving) b.program.noteFieldWrite(b.body, id);
+    TokenSpan op = if (receiving) b.node(rhs).span else b.part(id, 0).span;
     Origin[] broadcast = [];
     if (result.results::size == 1 && result.first().payload().pointer()) broadcast = origin(b, rhs, false);
     for (def i <- 0..targets::size) {
         usize source := if (result.results::size == 1) 0 else i;
-        continue |targets[i].name == ""|;
-        def target := if (i == 0) first else b.child(id, i);
-        ResolvedType t := targets[i];
+        def target := b.unit.ungroup(b.child(id, i));
+        continue |b.node(target).kind == NodeKind.Discard|;
+        def site := if (b.node(rhs).kind == NodeKind.ResultList) b.child(rhs, source) else rhs;
         ResolvedType actual = result.results[source];
-        if (n.value == Operator.OAssign) {
-            if (indexedWrite) {
-                if (!b.accepts(t, actual)) {
-                    b.table.fail(DiagnosticCode.InvalidArray, #"Array element requires '{t.name}', got '{actual.name}'",
-                                 b.node(rhs).span, "here");
-                    return;
+        ResolvedType t = targets[i];
+        if (parallel) {
+            if (result.results::size == 1 && t.name != "") actual = broadcastType(b, rhs, actual, t);
+            t = writable(b, target, n.value, replacement = actual);
+            return |b.failed() || b.stopped|;
+            before = b.sharedWrites;
+            if (b.program.indexed(b.body, target) != null) continue;
+            if (targets[i].name == "") actual = broadcastType(b, site, actual, t);
+            op = b.node(site).span;
+        }
+        if (b.node(target).kind == NodeKind.IndexExpression) {
+            if (!b.accepts(t, actual)) {
+                b.table.fail(DiagnosticCode.InvalidArray, #"Array element requires '{t.name}', got '{actual.name}'",
+                             b.node(site).span, "here");
+                return;
+            }
+            if (t.array()) b.checkRow(b.child(target, 0), site, actual);
+            b.requireMutable(target);
+        } else b.require(t, actual, op);
+        if (!b.failed() && t.payload().pointer()) {
+            // Multiple assignment first captures every result, then
+            // selects each destination in order.
+            if (receiving) slots = origin(b, target, true);
+            def values := if (result.results::size == 1) broadcast else origin(b, rhs, false, source);
+            checkAddressWrite(b, slots, site, values);
+        }
+        string pointee := if (t.payload().pointer() && result.results::size == 1) b.pointerValue(rhs) else "";
+        // Overwriting a value can run any owned child's destructor.
+        if (b.program.containsObjects(b.body, t)) b.unknownEffect();
+        b.assigned(target, t, actual, before != b.sharedWrites, destination);
+        if (pointee != "") {
+            if (b.node(target).kind == NodeKind.UnaryExpression) b.recordPointer(destination, pointee);
+            else b.recordPointer(b.path(target), pointee);
+        }
+        Node name := b.part(id, i);
+        if (name.kind == NodeKind.NameExpression) {
+            usize slot := b.local(name.value);
+            if (slot != 0) {
+                // Keep type and mutability errors ahead of a failed
+                // range check, even if they occur at a later position.
+                if (candidates::size != 0 && t.numeric() && sameType(actual, result.results[source])
+                    && violation == null && !acceptsWrite(b, b.locals[slot - 1].declaration, target, t, candidates[source])) {
+                    violation = b.locals[slot - 1].declaration;
+                    operand = b.unit.ungroup(site);
                 }
-                if (t.array()) b.checkRow(b.child(target, 0), rhs, actual);
-                b.requireMutable(target);
-            } else b.require(t, actual, op);
-            if (!b.failed() && t.payload().pointer()) {
-                // Multiple assignment first captures every result, then
-                // selects each destination in order.
-                if (receiving) slots = origin(b, target, true);
-                def values := if (result.results::size == 1) broadcast else origin(b, rhs, false, source);
-                def site := if (b.node(rhs).kind == NodeKind.ResultList) b.child(rhs, source) else rhs;
-                checkAddressWrite(b, slots, site, values);
+                b.assignLocal(slot, site, b.arrayLength(site, actual));
             }
-            string pointee := if (t.payload().pointer() && result.results::size == 1) b.pointerValue(rhs) else "";
-            ConstantValue? candidate = null;
-            if (b.constrained::size != 0 && t.numeric() && result.results::size == 1 && b.part(id, i).kind == NodeKind.NameExpression)
-                candidate = constraintOperand(b, b.unit.ungroup(rhs));
-            // Overwriting a value can run any owned child's destructor.
-            if (b.program.containsObjects(b.body, t)) b.unknownEffect();
-            b.assigned(target, t, actual, before != b.sharedWrites, destination);
-            if (pointee != "") {
-                if (b.node(target).kind == NodeKind.UnaryExpression) b.recordPointer(destination, pointee);
-                else b.recordPointer(b.path(target), pointee);
-            }
-            Node name := b.part(id, i);
-            if (name.kind == NodeKind.NameExpression) {
-                usize slot := b.local(name.value);
-                if (slot != 0) {
-                    if (candidate != null)
-                        constraintWrite(b, b.locals[slot - 1].declaration, b.child(id, i), b.unit.ungroup(rhs), t, candidate);
-                    b.assignLocal(slot, rhs, b.arrayLength(rhs, actual));
-                }
-            }
-        } else {
-            ResolvedType left = t;
-            left = t.payload() |b.present(target)|;
-            if (hasReceiver(left) || hasReceiver(actual)) {
-                usize update := binaryTarget(b, id, n.value, left, actual);
-                if (update != 0) {
-                    b.program.recordCall(b.body, id, update, [0], b.program.specialize(b.body, id, update, left, []));
-                    b.unknownEffect();
-                    continue;
-                }
-                ExpressionInfo? custom := selectedBinary(b, id, operatorName, left, actual);
-                if (custom != null) {
-                    b.require(left, custom.first(), op);
-                    continue;
-                }
-                actual = project(b, rhs, operatorName, actual, left);
-            }
-            if (left.name == Keyword.KString && actual.name == Keyword.KString && operatorName == Operator.OPlus)
-                continue;
-            checkIntegerOperation(b, operatorName, left, actual, b.child(id, i), rhs, op);
-            // Shift counts retain their own width and signedness.
-            bool shift := isShift(operatorName) && integerOperand(b, left) && integerOperand(b, actual);
-            if ((left.floating() && actual.numeric()) || shift) {
-                numericUpdate(b, id, t);
-                continue;
-            }
-            if (left.integer() && actual.integer() && !sameType(left, actual)) {
-                b.table.fail(DiagnosticCode.MixedIntegers, "Integer operand types must match", op);
-                continue;
-            }
-            if (!left.numeric() && !genericName(b.table, b.context, left.name))
-                b.table.fail(DiagnosticCode.BinaryOperands, #"Operator '{operatorName}' requires numeric operands", op);
-            else b.require(left, actual, op);
-            numericUpdate(b, id, t);
         }
     }
+    if (violation != null && !b.failed()) outsideConstraint(b, violation, operand);
 }
 
 fn condition(Body b, NodeId id, NodeKind owner) {
@@ -629,7 +667,7 @@ fn<NodeId> branchTail(Body b, NodeId arm) {
 
 // A field initialized on the missing edge is present on both exits.
 // Keep the positions of older facts so enclosing scope marks stay valid.
-fn<ReadProof[]> commonPresence(ReadProof[]? prior, final ReadProof[] facts) {
+pub fn<ReadProof[]> commonPresence(ReadProof[]? prior, final ReadProof[] facts) {
     return facts |prior == null|;
     ReadProof[] result = prior;
     for (def i <- 0..result::size) |result[i].key != ""| {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: Keyword, Operator, identifierKey, updateOperation;
+using Frontend: Keyword, Operator, identifierKey, isConditionalAssignment, updateOperation;
 
 pub fn<int> main() {
     for (def word <- Keyword::values) {
@@ -22,5 +22,9 @@ pub fn<int> main() {
     if (updateOperation(Operator.OShiftRightEqual.spelling) != Operator.OShiftRight) return 10;
     if (updateOperation(Operator.OEqual.spelling) != "") return 11;
     if (identifierKey("Café") != "Café" || identifierKey("K") != "K") return 12;
+    if (updateOperation("**=") != Operator.OMulMul || isConditionalAssignment("**=")) return 13;
+    for (def op <- ["&&=", "||=", "?:="]) {
+        if (!isConditionalAssignment(op) || updateOperation(op) != "") return 14;
+    }
     return 0;
 }

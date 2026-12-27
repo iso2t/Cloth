@@ -354,12 +354,19 @@ values after the original array is cleared. See the `struct cell example
 <../../../Compiler/Tests/Frontend/Driver/Inputs/growable-struct-cells.co>`_.
 
 A struct method on a mutable cell, such as ``counters[i].add(2)``,
-updates the stored struct. The same applies to an overloaded operator
-and to a guarded call on a present nullable cell. The receiver index is
-evaluated once. If an index, argument, or method invalidates a borrowed
+updates the stored struct. The same applies to a guarded call on a
+present nullable cell. The receiver index is evaluated once.
+If an index, argument, or method invalidates a borrowed
 buffer, the next access through that receiver reports
 ``Cloth runtime error: access to an invalidated array element``. See the
 `struct receiver example <../../../Compiler/Tests/Frontend/Driver/growable-struct-receivers.co>`_.
+
+For a direct update such as ``counters[i], counters[j] += amount();``,
+Cloth saves the indices and checks them against the current buffer
+when writing back. A dedicated ``operator +=`` borrows the selected
+struct at that point. Invalidating its buffer during the operator
+still invalidates the borrow. See the `grouped destination examples
+<../../../Compiler/Tests/Frontend/Driver/grouped-destinations.co>`_.
 
 Assigning one growable array to another copies its elements. Appending
 or changing a cell in either array leaves the other copy intact. A

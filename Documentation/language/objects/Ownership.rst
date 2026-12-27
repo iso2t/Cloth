@@ -49,6 +49,22 @@ An ``if`` or ``while`` condition releases its temporaries after
 the test, before entering the body. See the `temporary lifetime tests
 <../../../Compiler/Tests/Frontend/Driver/class-temporaries.test>`_.
 
+Grouped assignments
+-------------------
+
+In ``Item a, b = Item::new(1);`` both names refer to one instance.
+Only one binding owns it. Write ``Item a, b = Item::new(1), Item::new(2);``
+for two independent owners. A single ``std::move(item)`` can likewise
+supply a shared handle. A second move from the same binding is an error.
+Arrays and structs still copy their values, including any class handles.
+
+In ``a, b ?:= pair();`` the call runs once if either slot is absent.
+An unused result releases its own temporaries, including owned objects
+inside a struct. If a later operand returns early, Cloth cleans up
+earlier temporaries without storing any of the pending replacements.
+See the `grouped ownership example
+<../../../Compiler/Tests/Frontend/Driver/grouped-ownership.co>`_.
+
 Local owners
 ------------
 

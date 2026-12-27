@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, NodeKind, ResolvedType;
+using Frontend: NodeId, NodeKind, Operator, ResolvedType;
 using lowered_module: BlockRef;
 using lowering.aggregate_ownership: MemberAction, finishMembers, members, visitor;
 using lowering.array_storage: assignArray, snapshot;
 using lowering.buffer_ownership: assignStruct;
 using lowering.control_flow: conditional;
-using lowering.expressions: expression;
+using lowering.expressions: expression, floatLiteral;
 using lowering.function: FunctionLowering;
 using lowering.object_value: handleOf;
+using lowering.software_float: floatSign;
 using value_types: StoragePlace, ValueRef;
 
 // A struct returned as one result is still one value. Only the checked
@@ -29,6 +30,25 @@ pub fn<ValueRef> selectResult(FunctionLowering f, ValueRef value, usize count, u
 
 pub fn<NodeId> resultSource(FunctionLowering f, NodeId id, usize index) =
     if (f.unit.node(id).kind == NodeKind.ResultList) f.unit.child(id, index) else id;
+
+// Round a shared float literal directly to each requested precision. A
+// conversion from the first destination's rounded value could lose bits.
+pub fn<ValueRef> distributedValue(FunctionLowering f, NodeId site, ValueRef value, ResolvedType source, ResolvedType type) {
+    def dest := type.payload();
+    if (source.floating() && dest.floating() && source.name != dest.name) {
+        def root := f.unit.ungroup(site);
+        def node := f.unit.node(root);
+        bool signed := node.kind == NodeKind.UnaryExpression && node.value == |(Operator.OMinus, Operator.OPlus);
+        def item := if (signed) f.unit.child(root, 0) else root;
+        if (f.unit.node(item).kind == NodeKind.FloatLiteral) {
+            ValueRef literal = floatLiteral(f, item, dest);
+            if (signed && node.value == Operator.OMinus)
+                literal = if (dest.softwareFloat()) floatSign(f, dest, literal, false) else f.module.unary(node.value, literal);
+            return f.convertValue(site, literal, dest, type);
+        }
+    }
+    return f.convertValue(site, value, source, type);
+}
 
 pub fn<ValueRef> resultList(FunctionLowering f, NodeId id) {
     ValueRef[] values = [];

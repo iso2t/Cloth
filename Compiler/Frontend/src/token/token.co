@@ -94,6 +94,7 @@ pub typedef<enum> Operator(pub string spelling, pub string label, pub bool token
         OMinusEqual("-=", "MINUS_EQUAL"),
         OMul("*", "MULTIPLY"),
         OMulMul("**", "MUL_MUL"),
+        OMulMulEqual("**=", "MUL_MUL_EQUAL"),
         OMulEqual("*=", "MUL_EQUAL"),
         ODiv("/", "DIVIDE"),
         ODivEqual("/=", "DIV_EQUAL"),
@@ -106,8 +107,10 @@ pub typedef<enum> Operator(pub string spelling, pub string label, pub bool token
         ONotEqual("!=", "NOT_EQUAL"),
         ONot("!", "NOT"),
         OAnd("&&", "AND"),
+        OAndEqual("&&=", "AND_EQUAL"),
         OAmpersand("&", "AMPERSAND"),
         OOr("||", "OR"),
+        OOrEqual("||=", "OR_EQUAL"),
         OPipe("|", "PIPE"),
         OCaret("^", "CARET"),
         OShiftLeft("<<", "SHIFT_LEFT"),
@@ -126,6 +129,7 @@ pub typedef<enum> Operator(pub string spelling, pub string label, pub bool token
         OQuestion("?", "QUESTION"),
         OSafeDot("?.", "SAFE_DOT"),
         OElvis("?:", "ELVIS"),
+        OElvisEqual("?:=", "ELVIS_EQUAL"),
         ORange("..", "RANGE"),
         ORangeInclusive("..=", "RANGE_INCLUSIVE"),
         OEllipsis("...", "ELLIPSIS"),
@@ -169,6 +173,8 @@ pub fn<bool> isBitwise(string op) =
 pub fn<bool> isLogical(string op) = op == |(Operator.OAnd, Operator.OOr);
 pub fn<bool> isRangeOperator(string op) = op == |(Operator.ORange, Operator.ORangeInclusive);
 pub fn<bool> isStep(string op) = op == |(Operator.OPlusPlus, Operator.OMinusMinus);
+pub fn<bool> isConditionalAssignment(string op) =
+    op == |(Operator.OAndEqual, Operator.OOrEqual, Operator.OElvisEqual);
 
 // An update can have its own overload. Its fallback operation does not
 // depend on the length of the update or on a shared assignment suffix.
@@ -176,6 +182,7 @@ pub fn<string> updateOperation(string op) = op... {
     when |(Operator.OPlusEqual.spelling, Operator.OPlusPlus.spelling) = Operator.OPlus.spelling;
     when |(Operator.OMinusEqual.spelling, Operator.OMinusMinus.spelling) = Operator.OMinus.spelling;
     when Operator.OMulEqual.spelling = Operator.OMul.spelling;
+    when Operator.OMulMulEqual.spelling = Operator.OMulMul.spelling;
     when Operator.ODivEqual.spelling = Operator.ODiv.spelling;
     when Operator.OModEqual.spelling = Operator.OMod.spelling;
     when Operator.OAmpersandEqual.spelling = Operator.OAmpersand.spelling;

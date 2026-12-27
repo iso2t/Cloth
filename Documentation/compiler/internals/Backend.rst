@@ -770,7 +770,7 @@ storage used by an in-flight guard. The `current thread rule
 operations outside the supported surface until those mechanisms exist.
 
 Lifetime and bounds check elision
---------------------------------
+---------------------------------
 
 Lowering can extract a constant fixed-array cell directly only after
 emitting its bounds guard. A dynamic array index is compared at its full
@@ -868,6 +868,46 @@ including index validation, value evaluation and binding checks. The
 false branch skips all of that work. The `assignment guard tests
 <../../../Compiler/Tests/Frontend/Driver/assignment-guards.co>`_ trace
 an overloaded indexed update and both values of a swap.
+
+For a `grouped update <../../../Compiler/Backend/src/lowering/grouped_updates.co>`_,
+capture each destination before loading the original values. Preserve
+array coordinates and borrow descriptors across operand evaluation.
+Lower a shared producer once and select each result before computing
+replacements. During writeback, refresh growable array addresses and
+validate overloaded indices again. Check the enclosing invariants after
+each uninterrupted sequence of direct stores and before invoking a
+setter or mutating operator. The `grouped destination tests
+<../../../Compiler/Tests/Frontend/Driver/grouped-destinations.co>`_ cover
+index effects, a replaced array buffer and two fields of a guarded struct.
+
+For a dedicated struct operator on an array cell, the captured
+coordinates identify the receiver. As ``refresh`` walks the current
+buffers, ``ReceiverBorrow`` links each generation to its parent.
+Pass the resulting borrow to the operator so its body still detects
+invalidation. An explicit reference keeps its original generation.
+See `struct receivers <../../../Compiler/Backend/src/lowering/struct_receiver.co>`_
+and `rectangular rows <../../../Compiler/Backend/src/lowering/rectangular.co>`_.
+
+For `conditional updates
+<../../../Compiler/Backend/src/lowering/conditional_updates.co>`_, save the
+truth or presence test for every destination before lowering any operand.
+Branch on the union of the tests for a shared producer. Branch separately
+for each pairwise operand, conversion and store. A skipped setter keeps
+the pending invariant checks for surrounding direct writes. The
+`ownership tests <../../../Compiler/Tests/Frontend/Driver/conditional-ownership.co>`_
+exercise unused class results and independent array snapshots.
+
+When several results contain class handles and at least one is an
+aggregate, keep the temporary owners reserved by result position.
+On the edge that performs a store, select only that position's owners.
+Cleanup releases any unselected results. The `grouped ownership test
+<../../../Compiler/Tests/Frontend/Driver/grouped-ownership.co>`_ checks
+destructor order for an unused result and an early return.
+
+Plain multiple assignment saves the results first. During writeback
+`receive <../../../Compiler/Backend/src/lowering/statements.co>`_ selects
+one destination at a time, including the receiver and key of a custom
+index setter. This lets later indices observe earlier stores.
 
 For ``CallableGuard`` and ``TypeGuard``, `checkContract
 <../../../Compiler/Backend/src/lowering/function.co>`_ lowers each child

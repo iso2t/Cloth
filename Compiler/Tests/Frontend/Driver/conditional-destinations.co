@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --kind executable --stdlib %stdlib --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --kind executable --stdlib %stdlib --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<class> Cell {
+    pub def<int> trace = 0;
+    pub def<int?> value = null;
+    operator []?(int i) -> bool = i == 0;
+    pub operator [](int i) -> int? { trace = trace * 10 + 4; return value; }
+    pub operator []=(int i, int? next) { trace = trace * 10 + 6; value = next; }
+}
+
+fn<int> mark(Cell cell, int digit, int result) {
+    cell.trace = cell.trace * 10 + digit;
+    return result;
+}
+
+fn<int?&> slot(int?& val, int& calls) { calls++; return val; }
+
+typedef<struct> Pair |left == right| { pub int? left, pub int? right; }
+
+typedef<class> Buffer(pub def<int?[]> items) {
+    pub mt<int> replace() { items = [100, 200, 300]; return 2; }
+}
+
+fn<int> alias(int?[] a, int i, int j) {
+    a[i], a[j] ?:= 7, 41;
+    return a[0] ?: 0;
+}
+
+pub fn<int> main() {
+    def buffer := Buffer::new([null, 5]);
+    buffer.items[0], buffer.items[1] ?:= buffer.replace();
+    if (buffer.items[0] != 2 || buffer.items[1] != 200 || buffer.items[2] != 300) return 7;
+    if (alias([null], 0, 0) != 41 || alias([1], 0, 0) != 1) return 8;
+    Cell cell := Cell::new;
+    int?[] values = [null, 5];
+    cell[mark(cell, 1, 0)], values[mark(cell, 2, 1)] ?:= mark(cell, 5, 42) |false|;
+    if (cell.trace != 0) return 1;
+    cell[mark(cell, 1, 0)], values[mark(cell, 2, 1)] ?:= mark(cell, 5, 42);
+    if (cell.trace != 12456 || cell.value != 42 || values[1] != 5) return 2;
+    cell.trace = 0;
+    cell[mark(cell, 1, 0)], values[mark(cell, 2, 1)] ?:= mark(cell, 5, 99);
+    if (cell.trace != 124 || cell.value != 42 || values[1] != 5) return 3;
+
+    // Updating either field alone would break the invariant. A skipped
+    // setter between the stores must leave the pending check in place.
+    Pair pair = {null, null};
+    cell.trace = 0;
+    pair.left, cell[0], pair.right ?:= 7;
+    if (pair.left != 7 || pair.right != 7 || cell.trace != 4) return 5;
+
+    int[]?[] rows = [null, null];
+    rows[0], rows[1] ?:= [1, 2], [3, 4];
+    if (rows[0][0] != 1 || rows[1][1] != 4) return 6;
+
+    int? x, y = null;
+    int calls = 0;
+    slot(x, calls), slot(y, calls) ?:= 10, 31;
+    if (x != 10 || y != 31 || calls != 2) return 4;
+    int a = 42;
+    int*? p = null;
+    p ?:= &a;
+    return *p;
+}

@@ -143,10 +143,13 @@ When Cloth checks the invariant
   construction, field initialization, default state setup and any
   delegating constructor body. A constructor can repair an intermediate
   value. Destruction does not check the dying object's guard.
-* A field write, compound assignment, increment, decrement or array
-  mutation checks the affected value immediately. A multiple assignment
-  finishes all its stores before checking each owner once. Methods follow
-  the same rules as direct writes. Reads and copies need no new check.
+* A single field write or array mutation checks the affected value
+  immediately. Multiple assignment and `grouped updates
+  <../statements/Bindings.rst#grouped-updates>`_ check each affected
+  owner once after an uninterrupted sequence of direct stores. Before a
+  setter, mutating operator or destructor runs, Cloth finishes pending
+  checks. A skipped setter leaves the group intact. Methods follow the
+  same rules. Reads and copies need no new check.
 * A write through a reference or pointer still checks the original
   owner. For a nested value, Cloth checks the innermost affected struct
   first and works outwards. An invalid inner value fails first.

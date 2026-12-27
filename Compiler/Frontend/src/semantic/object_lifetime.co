@@ -320,7 +320,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         return handles |n.childCount == 0|;
         if (k == |(.Assignment, .Update)) {
             // A later operand can delete the object that owns a place.
-            usize count := if (k == NodeKind.Update) 1 else n.childCount - 1;
+            usize count := n.targetCount();
             for (def i <- 0..count) checkWrite(handles, unit.child(id, i), n.value != Operator.OAssign);
             return assign(handles, id) |n.value == Operator.OAssign|;
             return handles;

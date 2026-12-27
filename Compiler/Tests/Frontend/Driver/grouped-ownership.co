@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --kind executable --stdlib %stdlib --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --kind executable --stdlib %stdlib --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stderr --stdout-line 2 --stdout-line 100 --stdout-line 7 --stdout-line 6 --stdout-line 3 \
+// RUN:     --stdout-line 1 --stdout-line 4 --stdout-line 200 --stdout-line 21 42 "%t.exe"
+
+using std::console;
+using std::memory;
+
+typedef<class> Item(pub int n) { pub ~Item { std::println(n); } }
+typedef<struct> Box { pub Item child; }
+
+fn<Box, Box> pair() = {Item::new(1)}, {Item::new(2)};
+
+fn<int> leave(Item?& a, Item?& b) {
+    a, b ?:= Item::new(4), if (true) { return 42; } else Item::new(5);
+    return 0;
+}
+
+fn<int> discard() {
+    Box? a, b = null, {Item::new(3)};
+    // Only the unused second child should be destroyed before marker 100.
+    a, b ?:= pair();
+    if (a.child.n != 1 || b.child.n != 3) return 1;
+    std::println(100);
+    Box? c, d = null;
+    c, d ?:= {Item::new(6)}, {Item::new(7)};
+    if (c.child.n + d.child.n != 13) return 2;
+    return 42;
+}
+
+pub fn<int> main() {
+    if (discard() != 42) return 1;
+    Item? a, b = null;
+    // Early return releases 4 before marker 200 and leaves both slots empty.
+    if (leave(a, b) != 42 || a != null || b != null) return 2;
+    std::println(200);
+    // A broadcast move gives both slots a handle and runs one destructor.
+    def original := Item::new(21);
+    a, b ?:= std::move(original);
+    return a.n + b.n;
+}

@@ -1,0 +1,174 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Type changes, discards and inference apply by position.
+EXPECT: OK
+fn f() { int x, _, y, def name, valid, float scale, alpha := 1, true, 2, "x", true, 1.0, 0.5; }
+
+EXPECT: OK
+typedef<struct> Box<T> { pub T value; }
+fn f() {
+    Box<int> a, b = {1}, {2};
+    int[2] x, y = [1, 2], [2, 3];
+    unsigned int<16> w, h = 1, 2;
+    a.value, b.value += x[0], y[0];
+    w, h *= 2;
+}
+
+EXPECT: OK
+fn f() { int x, string _, y = 1, "discard", 2; int<64> wide, _ = 4294967296; }
+
+EXPECT: OK
+fn f(int? value) { def a, ?b, int? c, ?d = value, 2, null, null; a = null; b = null; }
+
+EXPECT: OK
+fn<int, int> pair() = 1, 2;
+fn f(bool flag) { int a, b = if (flag) pair() else { 3, 4; }; a, b += pair(); }
+
+EXPECT: C3003
+fn f() { int x, ?y, z = 1, null, null; }
+
+EXPECT: C3003
+fn f() { def a, ?b, c = 1, 2, 3; c = null; }
+
+EXPECT: C3061
+fn f() { def a, ?b = 1, null; }
+
+EXPECT: C3061
+fn f() { def a, b = 1, null; }
+
+EXPECT: C3003
+fn f(bool flag) { int<8> x, int<16> y = if (flag) 1 else 2; }
+
+EXPECT: C3020
+fn f() { int x, y = 1, x; }
+
+EXPECT: C3004
+fn f() { int<16> a, int<8> b = 128; }
+
+EXPECT: C3146
+fn f() { int a, b = 0; int& x, y = a, b; }
+
+EXPECT: C3058
+fn f() { int a, def b = { return 1, 2; }; }
+
+EXPECT: C3058
+fn f() { def a, int b = { return 1; }; }
+
+EXPECT: C3143
+fn f() { def a |1..3| = { return 1; }; }
+
+EXPECT: C3057
+fn f() { int a, b, c = 1, 2; }
+
+# Finite result lists do not flatten multi-result calls.
+EXPECT: C3055
+fn<int, int> pair() = 1, 2;
+fn f() { int a, b, c = 0; a, b, c += pair(), 3; }
+
+EXPECT: C3057
+fn f() { int a, b = 0; a, b += 1, 2, 3; }
+
+EXPECT: C3002
+fn f() { int a = 0; int b := 0; a, b++; }
+
+EXPECT: C3022
+fn f() { _, _ += 1, 2; }
+
+EXPECT: C3022
+fn f() { int a = 0; a, _++; }
+
+EXPECT: C3001
+fn f() { int a = 0; a, a += 1, 2; }
+
+EXPECT: C3001
+typedef<struct> Point { pub int x; }
+fn f(Point p) { p.x, p.x--; }
+
+EXPECT: C3001
+fn f() { int[] values = [42]; values[0], values[0]++; }
+
+EXPECT: C3001
+fn f(int[] values) { values[0], (values[1 - 1])--; }
+
+# A private dedicated operator cannot silently fall back to a public binary one.
+EXPECT: C3089
+typedef<struct> P { operator +=(int n) {} pub operator +(int n) -> P = self; }
+fn f(int i, P p) { i, p += 1; }
+
+EXPECT: C3094
+typedef<struct> P {
+    pub operator +(P other) -> P = self;
+    pub operator +(P other, self) -> P = other;
+}
+fn f(int i, P p) { i, p += 1, p; }
+
+EXPECT: C3003
+fn f() { int a, b = 0; a, b += 1, "test" |false|; }
+
+EXPECT: C3004
+fn f() { int<16> a, int<8> b = 0; a, b += 128; }
+
+EXPECT: C3008
+fn f(int<16> amount) { int<16> a, int<8> b = 0; a, b += amount; }
+
+EXPECT: C3050
+fn f() { int a, b = 1; a, b /= 1, 0; }
+
+EXPECT: C3018
+fn f() { int a, b = 1; a, b **= 1, -2; }
+
+EXPECT: C3149
+fn f() { int a, b = 0; a, b <<= 1, 32; }
+
+EXPECT: C3144
+fn f() { int a = 0; int b |0..=2| = 2; a, b += 1, 1; }
+
+EXPECT: C3144
+fn f() { int a = 0; int b |0..=2| = 2; a, b++; }
+
+EXPECT: C3144
+fn f(int a) { int b |0..=2| = 2; a, b = 1, 3; }
+
+# A later operand cannot replace the original value used for the proof.
+EXPECT: C3144
+fn f(int b) { int a |0..=2| = 2; a, b += 1, if (true) { a = 0; 1; } else 1; }
+
+EXPECT: OK
+fn f(int b) { int a |0..=2| = 1; a, b += 1, if (true) { a = 2; 1; } else 1; }
+
+EXPECT: C3002
+fn f(int b) { int a := 1; a, b = if (true) { return; } else { return; }; }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item(pub int n) {}
+fn f(Item a, Item b) { def v := Item::new(1); a, b = std::move(v), std::move(v); }
+
+# Statement-only operators and single-counter range steps.
+EXPECT: C2003
+fn f(int a, int b) { a += b += 1; }
+
+EXPECT: C2006
+fn f(int a, int b) { a, b +=, -= 1, 2; }
+
+EXPECT: C2003
+fn f(int a) { def result = a++; }
+
+EXPECT: C2003
+fn f(int a) { consume(a++); }
+
+EXPECT: C2002
+fn f(int a, int b) { a, b := 1, 2; }
+
+EXPECT: C2000
+fn f(int b) { for (int i <- 0..4; i, b++) {} }
+
+EXPECT: C2000
+fn f(int b) { for (int i <- 0..4; i, b += 1) {} }
+
+EXPECT: C2000
+fn f() { for (int i <- 0..4; i ||= true) {} }
+
+EXPECT: C2013
+fn f() { int a, b = 0; a++, b++; }

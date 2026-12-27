@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --kind executable --stdlib %stdlib --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --kind executable --stdlib %stdlib --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<class> Sink {
+    pub def<int> value = 0;
+    operator []?(int i) -> bool = i >= 0;
+    pub operator []=(int i, int v) { value = v + i; }
+}
+
+typedef<struct> Bounds |lo <= hi| { pub int lo, pub int hi; }
+
+fn<int> trace(int& calls, int digit, int result) {
+    calls = calls * 10 + digit;
+    return result;
+}
+
+fn<int&> slot(int& x) = x;
+
+pub fn<int> main() {
+    int i = 0;
+    int[] a = [10, 20];
+    i, a[i] = 1, 42;
+    if (a[0] != 10 || a[1] != 42) return 1;
+    a[0], a[1] = a[1], a[0];
+    if (a[0] != 42 || a[1] != 10) return 2;
+
+    Bounds b = {1, 2};
+    b.lo, b.hi = 4, 5;
+    if (b.lo != 4 || b.hi != 5) return 3;
+    b, b.hi = {1, 2}, b.hi;
+    if (b.lo != 1 || b.hi != 5) return 9;
+
+    def sink := Sink::new;
+    slot(i), sink[i] = 2, 40;
+    if (i != 2 || sink.value != 42) return 4;
+    // An earlier store can also establish presence for a later index.
+    int? j = null;
+    j, a[j] = 0, 17;
+    if (a[0] != 17) return 5;
+    int calls = 0;
+    a[trace(calls, 3, 1)], sink[trace(calls, 4, 0)] = trace(calls, 1, 8), trace(calls, 2, 9);
+    if (calls != 1234 || a[1] != 8 || sink.value != 9) return 6;
+
+    // All results, including rows, are captured before the first store.
+    int[][] matrix = [[1, 2], [3, 4]];
+    matrix[0], matrix[1] = matrix[1], matrix[0];
+    if (matrix[0][0] != 3 || matrix[1][1] != 2) return 7;
+    int* p := &i;
+    *p, b.hi, a[1] = 14;
+    if (i != 14 || b.hi != 14 || a[1] != 14) return 8;
+    return i + b.hi + a[1];
+}

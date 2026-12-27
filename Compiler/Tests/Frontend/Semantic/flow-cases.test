@@ -156,10 +156,10 @@ EXPECT: C3032
 fn<int> f(int? v) { def n = v ?: 0; return v; }
 
 # Infers Bindings Only When Their Types Have Known Nullability
-EXPECT: C3061
+EXPECT: OK
 fn f(int? item) { def copy = item; }
 
-EXPECT: C3061
+EXPECT: OK
 fn f(int? item) { def first, second = item; }
 
 EXPECT: C3061

@@ -175,6 +175,8 @@
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.classes.exe" borrowed field
 # RUN: %cc "%t.lower/bootstrap-operators.o" %runtime -lm -o "%t.bootstrap-operators.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.bootstrap-operators.exe"
+# RUN: %cc "%t.lower/grouped-bindings.o" %runtime -lm -o "%t.grouped-bindings.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.grouped-bindings.exe"
 # RUN: %cc "%t.lower/bootstrap-states.o" %runtime -lm -o "%t.payload.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.payload.exe"
 # RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/Inputs/bootstrap-console.co" --emit-object "%t.console.o"

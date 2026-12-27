@@ -17,6 +17,37 @@ pub typedef<struct> StructPlace {
     pub ValueRef address, pub ValueRef owner, pub ValueRef permission;
 }
 
+// A direct element update selects coordinates before evaluating the
+// operands. Start the receiver borrow only when the operator runs, using
+// the current buffers at those coordinates and the captured root owner.
+pub final typedef<class> ReceiverBorrow {
+    pub def<ValueRef> owner = {0, 0};
+    pub def<ValueRef> permission = {0, 0};
+
+    pub mt start(FunctionLowering f, NodeId site) {
+        NodeId root = fieldRoot(f, site);
+        while (f.unit.node(root).kind == NodeKind.IndexExpression) root = fieldRoot(f, f.unit.child(root, 0));
+        if (f.receiverRoot(root)) {
+            owner = f.handle;
+            permission = f.permission;
+        } else {
+            ObjectAccess? access := f.fieldAccess(root);
+            if (access != null) {
+                owner = access.handle;
+                permission = f.module.constant(f.module.integer(8), if (access.direct) 1 else 0);
+            }
+        }
+    }
+
+    pub mt extend(FunctionLowering f, ValueRef data) {
+        def m := f.module;
+        def parent := if (owner.handle != 0) owner else m.constant(m.integer(64), 0);
+        def access := if (permission.handle != 0) permission else m.constant(m.integer(8), 0);
+        owner = m.borrowArray(parent, access, data);
+        permission = m.constant(m.integer(8), 3); // ClothBorrowArrayReceiver
+    }
+}
+
 pub fn<ValueRef> pack(FunctionLowering f, ValueRef slot, StructPlace? place ?: null, NodeId? source ?: null, bool method ?: true) {
     return {0, 0} |!f.active()|;
     def m := f.module;
@@ -58,13 +89,14 @@ fn<StructPlace?> arrayReceiver(FunctionLowering f, NodeId id, NodeId root) {
     return null |source == null || !f.active()|;
     def m := f.module;
     ValueRef slot = source.address;
-    ValueRef owner = source.owner;
-    ValueRef permission = source.permission;
+    def borrow := ReceiverBorrow::new;
+    borrow.owner = source.owner;
+    borrow.permission = source.permission;
     ResolvedType type = f.typeOf(base);
     bool dynamic := type.dynamicArray();
     if (dynamic) {
         type = type.openArray();
-        if (owner.handle != 0 && !f.checkObjectAccess(base, true)) m.checkBorrow(owner, permission);
+        if (borrow.owner.handle != 0 && !f.checkObjectAccess(base, true)) m.checkBorrow(borrow.owner, borrow.permission);
     }
     usize i = indices::size;
     while (i != 0) {
@@ -78,27 +110,24 @@ fn<StructPlace?> arrayReceiver(FunctionLowering f, NodeId id, NodeId root) {
         if (dynamic) {
             def element := f.owner.slotType(f.context, root, type.element());
             def cells := elements(f, m.load(slot), element);
-            def parent := if (owner.handle != 0) owner else m.constant(m.integer(64), 0);
-            def access := if (permission.handle != 0) permission else m.constant(m.integer(8), 0);
-            owner = m.borrowArray(parent, access, cells.data);
-            permission = m.constant(m.integer(8), 3); // ClothBorrowArrayReceiver
+            borrow.extend(f, cells.data);
             def coordinate := expression(f, index);
             return null |!f.active()|;
-            m.checkBorrow(owner, permission);
+            m.checkBorrow(borrow.owner, borrow.permission);
             def offset := checkedIndex(f, index, coordinate, cells.length, f.owner.program.sizeBits);
             slot = m.cell(element, cells.data, offset, true);
         } else {
             def offset := fixedOffset(f, index, type.length() ?: 0);
             return null |!f.active()|;
-            if (owner.handle != 0) m.checkBorrow(owner, permission);
+            if (borrow.owner.handle != 0) m.checkBorrow(borrow.owner, borrow.permission);
             slot = m.cell(f.owner.slotType(f.context, root, type), slot, offset);
         }
         type = type.element();
     }
     def cell := f.view(root, slot, true);
-    return {cell, owner, permission} |id.index == root.index|;
+    return {cell, borrow.owner, borrow.permission} |id.index == root.index|;
     def field := project(f, root, id, cell, true);
-    return {f.view(id, field, true), owner, permission};
+    return {f.view(id, field, true), borrow.owner, borrow.permission};
 }
 
 pub fn<StructPlace?> structPlace(FunctionLowering f, NodeId id) {

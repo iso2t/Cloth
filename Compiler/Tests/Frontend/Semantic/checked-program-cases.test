@@ -632,8 +632,8 @@ fn<int> private() {
     }
 }
 
-EXPECT: C3058
+EXPECT: OK
 fn run() { int a, int b = 1; }
 
-EXPECT: C3058
+EXPECT: OK
 fn run() { int a,b = 1, 2; }

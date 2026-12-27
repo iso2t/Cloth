@@ -36,6 +36,14 @@ def check_sources(compiler, bootstrap, root, stdlib):
 
     compare("fn f() { 1 is void; }", "C3029")
     compare("fn f() { null is int; }", "C3061")
+    compare("fn<int,int> pair() = 1, 2; fn f(){int a, b = pair(); a, b += pair();}")
+    compare("fn f(int? a, int? b) { a, b ?:= 1, 2; a, b++; }")
+    compare('fn f() { int a, b, c = 1, 2, "hello"; }', "C3003")
+    compare("fn f(int[] a) { a[0], a[1 - 1]++; }", "C3001")
+    compare("fn f(bool x, bool y) { x,y&&=true; x||=y|true|; }")
+    compare("fn f(int i, int[] a) { i, a[i] = 1, 42; }")
+    compare("fn f(int x) { x ?:= 1; }", "C3063")
+    compare("fn f(int? n){def x = n;}")
     compare('using std::system; fn f(int a, int b) {} fn g() { f(std::exit(0), "later"); }',
             "C3024", library=stdlib)
     compare("using std::system; fn f(int& n) {} fn g() { f(std::exit(0)); }", "C3146", library=stdlib)
@@ -545,9 +553,8 @@ fn test(OwningList<Object> list, OwningList<Object> other, Object owner, bool fl
         ("C3055", "typedef<struct> S {pub int n; pub mt<int,int> pair() = n, n;} fn f(S? s){s?.pair();}"),
         ("C3056", "fn f(bool b){def x, y = if (b) {1, 2;} else {1;};}"),
         ("C3057", "fn f(){int a, b = 0; a, b = 1, 2, 3;}"),
-        ("C3058", "fn<int,int> pair() = 1, 2; fn f(){int a, b = pair();}"),
+        ("C3058", "fn f(){int a, b, int c = {return 1, 2;};}"),
         ("C3061", "fn f(){def x, y = 42, null;}"),
-        ("C3061", "fn f(int? n){def x = n;}"),
         ("C3062", "typedef<struct> S {pub int x;} fn<int> f(S? x) = x.x;"),
         ("C3062", 'fn f(){string? s = "x"; int a, bool b = {s = null; return 1, true;}; '
                   'a; s = "restored"; b; s::size;}'),
