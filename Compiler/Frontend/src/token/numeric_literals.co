@@ -111,10 +111,9 @@ pub fn<string> decimalDigits(unsigned int<64>[] words) {
 // The lexer has already checked separators, suffixes and exponent digits.
 pub fn<string> floatingLiteralText(string spelling) {
     string result = "";
-    bool point = false;
-    bool exponent = false;
+    bool point, exponent = false;
     for (char ch <- spelling.toChars()) |ch != &(Operator.OUnderscore, 'f', 'F')| {
-        point = true |ch == '.'|;
+        point ||= ch == '.';
         if (ch == |('e', 'E')) {
             if (!point) result += ".0";
             else if (result.endsWith(".")) result += "0";

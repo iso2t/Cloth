@@ -101,8 +101,7 @@ pub fn<bool> explainSelection(SymbolTable table, usize scope, string name, Token
     return false |scope == 0 || table.get(scope).kind != SymbolKind.Namespace|;
     def u := table.unit(scope);
     ImportView? candidate = null;
-    NodeId? selection = null;
-    NodeId? renamed = null;
+    NodeId? selection, renamed = null;
     for (def view <- table.importViews) |view.destination == scope| {
         NodeId? first := u.first(view.header, NodeKind.ImportSelection);
         continue |first == null || u.node(first).value == Operator.OMul|;

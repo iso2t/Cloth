@@ -57,9 +57,7 @@ fn printRow(Row row, string spaces, usize lexemeWidth, usize typeWidth) {
 
 pub fn printLexer(Lexer lexer) {
     Row header := {"LEXEME", "TYPE", "SPAN"};
-    usize lexemeWidth = header.lexeme::size;
-    usize typeWidth = header.type::size;
-    usize spanWidth = header.span::size;
+    usize lexemeWidth, typeWidth, spanWidth = header.lexeme::size, header.type::size, header.span::size;
     Row[] rows = [];
     usize count := lexer.tokenCount();
     rows.reserve(count);

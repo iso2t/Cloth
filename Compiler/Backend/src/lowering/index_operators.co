@@ -99,8 +99,7 @@ pub typedef<struct> IndexPlace {
 pub fn<IndexPlace?> captureIndex(FunctionLowering f, IndexedAccess access) {
     def program := f.owner.program;
     def site := access.site;
-    def base := f.unit.child(site, 0);
-    def key := f.unit.child(site, 1);
+    def base, key := f.unit.child(site, 0), f.unit.child(site, 1);
     def type := f.typeOf(base);
     bool direct := directSelf(f, base);
     def receiver := if (program.isStruct(type)) memberReceiver(f, base) else expression(f, base);

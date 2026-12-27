@@ -96,11 +96,8 @@ fn<string> inlineBody(CheckedProgram program, CBinding b, string adapter, bool e
 fn<string> namedBody(CheckedProgram program, CBinding b, string adapter, bool emit) {
     def unit := program.table.unit(b.symbol);
     def line := directive(unit, unit.token(unit.node(b.body).pastToken - 2).span.start.line);
-    string types = "";
-    string params = "";
-    string args = "";
-    string scalars = "";
-    string empty = "";
+    string types, params, args = "";
+    string scalars, empty = "";
     for (def i <- 0..b.parameters::size) {
         string arg = #"__cloth_arg_{i}";
         arg += "_" |arg == b.name || arg + "_size" == b.name|;
@@ -114,13 +111,12 @@ fn<string> namedBody(CheckedProgram program, CBinding b, string adapter, bool em
         } else {
             types += sep + type;
             params += sep + type + " " + arg;
-            args += sep + arg;
-            empty += sep + arg;
+            args, empty += sep + arg;
             scalars += ", " |scalars != ""|;
             scalars += type + " " + arg;
         }
     }
-    if (types == "") { types = "void"; params = "void"; }
+    types, params = "void" |types == ""|;
     // An old-style C declaration can match two different arities.
     string matches := "__builtin_types_compatible_p(__typeof__(&" + b.name + "), " + b.result.spelling + " (*)(";
     string other := if (b.parameters::size == 0) "int" else "void";

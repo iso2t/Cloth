@@ -15,8 +15,7 @@ using value_types: ValueRef;
 fn<ValueRef> sharedOperand(FunctionLowering f, NodeId source, ValueRef any) {
     def m := f.module;
     def prior := m.current();
-    def run := m.block("update.producer");
-    def end := m.block("update.results");
+    def run, end := m.block("update.producer"), m.block("update.results");
     m.branch(any, run, end);
     m.position(run);
     def value := expression(f, source);
@@ -38,8 +37,7 @@ fn<ValueRef> replacement(FunctionLowering f, UpdateTarget target, ValueRef test,
                           ValueRef shared, usize position, bool separate) {
     def m := f.module;
     def prior := m.current();
-    def run := m.block("update.operand");
-    def end := m.block("update.ready");
+    def run, end := m.block("update.operand"), m.block("update.ready");
     m.branch(test, run, end);
     m.position(run);
     ValueRef input = shared;

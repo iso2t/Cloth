@@ -189,8 +189,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         bool cleanup = false;
         while (locals::size > scope.size) {
             def item := locals.removeAt(locals::size - 1);
-            cleanup = true |!cleanup, !item.parameter, item.alias == "", item.deferred == null,
-                            program.containsObjects(body, item.type)|;
+            cleanup ||= !item.parameter && item.alias == "" && item.deferred == null
+                && program.containsObjects(body, item.type);
         }
         base = scope.start;
         // Destruction can invalidate an outer alias or run user code.
@@ -711,8 +711,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         }
         return |n.kind != NodeKind.BinaryExpression|;
         if (isLogical(n.value)) {
-            def left := child(id, 0);
-            def right := child(id, 1);
+            def left, right := child(id, 0), child(id, 1);
             bool both := n.value == Operator.OAnd;
             if (truth && !both) {
                 NodeId? read := presentPattern(id);

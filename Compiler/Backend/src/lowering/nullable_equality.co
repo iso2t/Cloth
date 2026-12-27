@@ -65,8 +65,7 @@ pub fn<ValueRef> compareOptional(FunctionLowering f, NodeId site, ResolvedType t
     def b := if (rightTagged) present(f, right) else yes;
     def y := if (rightTagged) m.extract(right, 1) else right;
     def absent := m.compare(if (negate) Operator.ONotEqual else Operator.OEqual, a, b, false);
-    def both := m.block("equality.present");
-    def end := m.block("equality.end");
+    def both, end := m.block("equality.present"), m.block("equality.end");
     m.branch(m.binary(Operator.OAmpersand, a, b, false), both, end);
     m.position(both);
     def result := comparePresent(f, site, type, x, y, negate, method, storage, directLeft, directRight, leftView);
@@ -104,13 +103,12 @@ fn<ValueRef, ValueRef?> liftedOperand(FunctionLowering f, NodeId id, bool receiv
 }
 
 pub fn<ValueRef> liftedEquality(FunctionLowering f, NodeId id, CallTarget selected, bool negate) {
-    def left := f.unit.child(id, 0);
-    def right := f.unit.child(id, 1);
+    def left, right := f.unit.child(id, 0), f.unit.child(id, 1);
     bool reverse := f.owner.program.table.rightReceiver(selected.target);
-    ValueRef x, ValueRef? first = liftedOperand(f, left, !reverse);
+    ValueRef x, ?first = liftedOperand(f, left, !reverse);
     return {0, 0} |!f.active()|;
     def captured := snapshot(f, left, f.typeOf(left), x);
-    ValueRef y, ValueRef? second = liftedOperand(f, right, reverse);
+    ValueRef y, ?second = liftedOperand(f, right, reverse);
     return {0, 0} |!f.active()|;
     def receiver := if (reverse) right else left;
     def test := compareOptional(f, id, f.typeOf(receiver).payload(), captured, y, negate, f.typeOf(left).nullable(),
@@ -150,16 +148,14 @@ pub fn<ValueRef> compareNullable(FunctionLowering f, NodeId site, ResolvedType t
     } else if (f.owner.program.isStruct(payload)) {
         return compareOptional(f, site, payload, left, right, negate, leftTagged, rightTagged);
     } else {
-        def y := m.extract(right, 1);
-        def x := m.extract(left, 1);
+        def y, x := m.extract(right, 1), m.extract(left, 1);
         if (payload.name == Keyword.KBoolean) {
             def zero := m.constant(m.integer(8), 0);
             same = m.compare(Operator.OEqual, m.compare(Operator.ONotEqual, x, zero, false),
                              m.compare(Operator.ONotEqual, y, zero, false), false);
         } else same = compareScalar(f, payload, Operator.OEqual, x, y);
     }
-    def a := present(f, left);
-    def b := present(f, right);
+    def a, b := present(f, left), present(f, right);
     def both := m.binary(Operator.OAmpersand, a, b, false);
     def result := m.select(both, same, m.compare(Operator.OEqual, a, b, false));
     return if (negate) m.unary(Operator.OTilde, result) else result;
@@ -167,8 +163,7 @@ pub fn<ValueRef> compareNullable(FunctionLowering f, NodeId site, ResolvedType t
 
 pub fn<ValueRef> nullableEquality(FunctionLowering f, NodeId id, NodeId a, NodeId b, bool negate) {
     def m := f.module;
-    def left := f.typeOf(a);
-    def right := f.typeOf(b);
+    def left, right := f.typeOf(a), f.typeOf(b);
     def byte := m.integer(8);
     ValueRef x = expression(f, a);
     return {0, 0} |!f.active()|;
@@ -195,8 +190,7 @@ pub fn<ValueRef> nullableEquality(FunctionLowering f, NodeId id, NodeId a, NodeI
         def test := compareNullable(f, id, type, x, y, negate, left.nullable(), right.nullable());
         return m.integerCast(test, byte, false);
     }
-    def first := f.convert(a, x, type);
-    def second := f.convert(b, y, type);
+    def first, second := f.convert(a, x, type), f.convert(b, y, type);
     return {0, 0} |!f.active()|;
     return m.integerCast(compareNullable(f, id, type, first, second, negate), byte, false);
 }

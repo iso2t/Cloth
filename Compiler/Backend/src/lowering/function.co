@@ -339,11 +339,10 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
 
     pub mt<ValueRef> protectMembers(NodeId site, final ResolvedType[] types, final ValueRef[] values, usize start) {
-        bool returned = false;
-        bool aggregate = false;
+        bool returned, aggregate = false;
         for (def type <- types) |containsObjects(type)| {
             returned = true;
-            aggregate = true |!owner.program.isObject(type.payload())|;
+            aggregate ||= !owner.program.isObject(type.payload());
         }
         return {0, 0} |!returned|;
         for (def i <- start..owners::size) |owners[i].visit.handle != 0 || owners[i].instance != null| aggregate = true;
@@ -426,8 +425,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             def slot := temporaryObjectOwner(site);
             def visit := module.initial(module.pointer());
             if (type.nullable()) {
-                def present := module.block("literal.present");
-                def end := module.block("literal.end");
+                def present, end := module.block("literal.present"), module.block("literal.end");
                 module.branch(module.extract(value, 0), present, end);
                 module.position(present);
                 members(self, slot, visit, MemberAction.Locate, position);
@@ -1104,15 +1102,13 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
 
     pub mt enforceRange(ResolvedType type, ValueRef value, ValueRef range) {
         def m := module;
-        def start := m.extract(range, 0);
-        def end := m.extract(range, 1);
+        def start, end := m.extract(range, 0), m.extract(range, 1);
         def inclusive := m.compare(Operator.ONotEqual, m.extract(range, 2), m.constant(m.integer(8), 0), false);
         def lower := compareScalar(self, type, Operator.OLessEqual, start, value);
         def upper := withinEnd(self, value, end, inclusive, type);
         def fits := m.binary(Operator.OAmpersand, lower, upper, false);
         return |m.constantValueOf(fits), !m.isZero(fits)|;
-        def invalid := m.block("invalid");
-        def valid := m.block("valid");
+        def invalid, valid := m.block("invalid"), m.block("valid");
         m.branch(m.unary(Operator.OTilde, fits), invalid, valid);
         m.position(invalid);
         m.runtime("error", m.scalar(Scalar.Void), [m.constraintLabel()]);
@@ -1128,8 +1124,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
                 return;
             }
             def m := module;
-            def check := m.block("constraint.check");
-            def store := m.block("constraint.store");
+            def check, store := m.block("constraint.check"), m.block("constraint.store");
             m.branch(m.compare(Operator.ONotEqual, cell.bounds, m.initial(m.pointer()), false), check, store);
             m.position(check);
             def range := m.loadBuffer(m.range(owner.valueType(context, target, type)), cell.bounds);
@@ -1226,8 +1221,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             cleanup(before, entry);
             return |!active()|;
             continue |module.constantValueOf(valid), !module.isZero(valid)|;
-            def pass := module.block("guard.pass");
-            def violation := module.block("guard.fail");
+            def pass, violation := module.block("guard.pass"), module.block("guard.fail");
             module.branch(valid, pass, violation);
             module.position(violation);
             def label := if (list.childCount == 1) kind else #"{kind} {i + 1} of {list.childCount}";

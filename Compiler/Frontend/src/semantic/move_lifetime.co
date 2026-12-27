@@ -152,8 +152,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         bool post := n.kind == NodeKind.DoWhileStatement;
         def test := unit.child(id, if (post || counted) 1 else 0);
         def block := unit.child(id, if (post) 0 else n.childCount - 1);
-        def outerBreaks := breaks;
-        def outerContinues := continues;
+        def outerBreaks, outerContinues := breaks, continues;
         if (counted) visit(test);
         def entry := path;
         usize? size = null;

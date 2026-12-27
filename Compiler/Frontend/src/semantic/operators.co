@@ -25,8 +25,7 @@ using token.type_spellings: AUTO_WIDTH, INT_BOUND, UNSIGNED_INT_BOUND;
 fn<bool> tooLarge(string digits, string limit, bool inclusive) {
     if (digits::size != limit::size) return digits::size > limit::size;
     for (def i <- 0..digits::size) {
-        int a := digits.charAt(i).toInt();
-        int b := limit.charAt(i).toInt();
+        int a, b := digits.charAt(i).toInt(), limit.charAt(i).toInt();
         if (a != b) return a > b;
     }
     return !inclusive;
@@ -223,8 +222,7 @@ pub fn<ExpressionInfo> cast(Body b, NodeId id) {
         b.table.fail(DiagnosticCode.NullablePayloadAccess, "A nullable value needs a null check before casting", b.node(id).span);
         return empty();
     }
-    def from := source.payload();
-    def to := target.payload();
+    def from, to := source.payload(), target.payload();
     bool tag := from.symbol != 0 && !from.array() && b.table.syntax(from.symbol).kind == NodeKind.EnumDeclaration
         && (sameType(from, to) || to.name == Keyword.KInteger);
     return value(target) |tag || b.accepts(target, source) || (numeric(b, from) && numeric(b, to))|;
@@ -482,8 +480,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     // Compound range steps are checked as the binary expression that
     // produces the next counter. Keep the step node as the call site.
     string op := if (n.kind == NodeKind.Assignment) updateOperation(n.value) else n.value;
-    NodeId first := b.child(id, 0);
-    NodeId second := b.child(id, 1);
+    NodeId first, second := b.child(id, 0), b.child(id, 1);
     bool compare := isComparison(op);
     ResolvedType? leftHint = hint;
     bool membership := op == |(Keyword.KIs, Operator.OColon);
@@ -651,7 +648,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
             return result;
         }
         ResolvedType? expected = peerHint(b, left, op);
-        expected = left.payload() |expected == null, left.nullable()|;
+        expected ?:= left.payload() |left.nullable()|;
         def incoming := b.narrowed;
         def pointers := b.borrows;
         if (left.payload().pointer()) recordOrigins(b, id, 0, origin(b, first, false));
@@ -779,8 +776,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         ResolvedType a := left.payload();
         ResolvedType other := right.payload();
         if (a.array() && other.array()) {
-            ResolvedType x = a;
-            ResolvedType y = other;
+            ResolvedType x, y = a, other;
             while (x.nullable() == y.nullable() && x.payload().array() && y.payload().array()) {
                 x = x.payload().element();
                 y = y.payload().element();

@@ -57,8 +57,7 @@ pub fn initializeState(FunctionLowering f, ResolvedType host) {
     def m := f.module;
     for (def selection <- f.owner.program.states(host)) |selection.initial| {
         def begin := m.runtime("object_begin_initial", m.integer(8), [f.objectSelf, typeTag(f.owner, host)]);
-        def activate := m.block("state.initial");
-        def done := m.block("state.ready");
+        def activate, done := m.block("state.initial"), m.block("state.ready");
         m.branch(m.compare(Operator.ONotEqual, begin, m.constant(m.integer(8), 0), false), activate, done);
         m.position(activate);
         usize helper := f.owner.program.stateBody(selection.symbol, selection.owner);

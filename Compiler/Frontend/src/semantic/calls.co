@@ -172,24 +172,20 @@ fn<ResolvedType[]> infer(Body b, ResolvedType pattern, ResolvedType actual, Decl
     string base := baseName(pattern.name);
     ResolvedType[] result = types;
     for (def i <- 0..info.generics::size) |info.generics[i] == base, result[i].name == |("", Operator.OUnderscore)| {
-        ResolvedType t = actual;
-        ResolvedType p = pattern;
+        ResolvedType t, p = actual, pattern;
         while (p.nullable() || p.array()) {
             if (p.nullable()) {
-                t = t.payload();
-                p = p.payload();
+                t, p = t.payload(), p.payload();
             } else {
                 return types |!t.array()|;
-                t = t.element();
-                p = p.element();
+                t, p = t.element(), p.element();
             }
         }
         result[i] = valueType(t);
         return result;
     }
     return types |base != baseName(actual.name)|;
-    string[] formals := argumentsOf(pattern.name);
-    string[] values := argumentsOf(actual.name);
+    string[] formals, values := argumentsOf(pattern.name), argumentsOf(actual.name);
     if (formals::size == values::size) {
         for (def i <- 0..formals::size)
             result = infer(b, plain(formals[i]), typeNamed(b.table, b.context, values[i]), info, result);
@@ -913,11 +909,10 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         }
     }
     Argument[] args = [];
-    bool mayBorrow = false;
-    bool mayReference = false;
+    bool mayBorrow, mayReference = false;
     for (def candidate <- choices) {
         def signature := b.program.signature(candidate);
-        mayBorrow = true |signature.borrowedResult()|;
+        mayBorrow ||= signature.borrowedResult();
         for (def parameter <- signature.parameters) |parameter.type.reference()| { mayReference = true; break; }
         break |mayBorrow, mayReference|;
     }
@@ -1043,7 +1038,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         // every argument. Check later operands on their own path.
         b.stopped = false;
         ResolvedType actual := if (list) formatList(b, child) else scalar(b, child, expected, site);
-        stopped = true |b.stopped|;
+        stopped ||= b.stopped;
         if (contextual && expected != null && !b.accepts(expected, actual)) b.rejectNumericArgument();
         b.numericArgument = previous;
         return empty() |b.failed()|;
@@ -1062,8 +1057,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     usize best = 0;
     Match chosen = {-1, [], [], null};
     int rank = 0;
-    bool tied = false;
-    bool different = false;
+    bool tied, different = false;
     usize? pointer = null;
     bool arity = false;
     for (def target <- choices) {
@@ -1072,15 +1066,14 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         // If every placement rejects a pointer, the last surviving
         // candidate identifies the argument that exhausted the group.
         pointer = candidate.mapping[0] |candidate.score == -5, (pointer == null || candidate.mapping[0] > pointer)|;
-        arity = true |candidate.score == -2|;
+        arity ||= candidate.score == -2;
         continue |candidate.score < 0|;
         int priority := placementRank(b, target, candidate);
         if (best == 0 || priority < rank || (priority == rank && candidate.score < chosen.score)) {
             best = target;
             rank = priority;
             chosen = candidate;
-            tied = false;
-            different = false;
+            tied, different = false;
         } else if (priority == rank && candidate.score == chosen.score) {
             different = true |!sameParameters(b, receiver, inferredClass, best, chosen, target, candidate)|;
             usize current := b.program.signature(best).parameters::size;

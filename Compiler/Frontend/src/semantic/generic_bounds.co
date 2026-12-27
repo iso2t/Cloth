@@ -57,8 +57,7 @@ fn checkViews(CheckedProgram program, usize owner, NodeId parameter, ResolvedTyp
             seen = true;
             if (views[i].name != view.name && table.syntax(view.symbol).kind == NodeKind.InterfaceDeclaration) {
                 bool earlier := origins[i].start.offset < origins[next].start.offset;
-                usize first := if (earlier) i else next;
-                usize last := if (earlier) next else i;
+                usize first, last := if (earlier) { i, next; } else { next, i; };
                 table.fail(DiagnosticCode.ConflictingInterfaceApplication,
                            #"Conflicting interface applications for '{unit.node(parameter).value}'",
                            origins[last], "requires " + views[last].spelling(), origins[first], "requires " + views[first].spelling());
@@ -153,8 +152,7 @@ fn checkParameter(CheckedProgram program, usize owner, NodeId parameter, usize p
     }
     ResolvedType[] nominal = [];
     TokenSpan[] sites = [];
-    NodeId? equality = null;
-    NodeId? fallback = null;
+    NodeId? equality, fallback = null;
     for (def i <- 0..item.childCount) {
         return |table.failed|;
         def part := unit.child(parameter, i);

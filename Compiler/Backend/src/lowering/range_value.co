@@ -17,9 +17,7 @@ pub typedef<struct> RangeValue {
 pub fn<RangeValue> unpackBounds(FunctionLowering f, ValueRef value) {
     return {{0, 0}, {0, 0}, {0, 0}} |!f.active()|;
     def m := f.module;
-    def start := m.extract(value, 0);
-    def finish := m.extract(value, 1);
-    def flag := m.extract(value, 2);
+    def start, finish, flag := m.extract(value, 0), m.extract(value, 1), m.extract(value, 2);
     def inclusive := m.compare(Operator.ONotEqual, flag, m.constant(m.integer(8), 0), false);
     return {start, finish, inclusive};
 }
@@ -41,8 +39,7 @@ pub fn<RangeValue> boundsOf(FunctionLowering f, NodeId id, ResolvedType type) {
     if (n.kind != NodeKind.BinaryExpression || !isRangeOperator(n.value))
         return unpack(f, expression(f, id), type);
     def m := f.module;
-    NodeId a := f.unit.child(id, 0);
-    NodeId b := f.unit.child(id, 1);
+    NodeId a, b := f.unit.child(id, 0), f.unit.child(id, 1);
     ValueRef start = f.convert(a, expression(f, a), type);
     return {{0, 0}, {0, 0}, {0, 0}} |!f.active()|;
     ValueRef finish = f.convert(b, expression(f, b), type);
@@ -109,10 +106,8 @@ pub fn<ValueRef> equalRanges(FunctionLowering f, ValueRef a, ValueRef b, Resolve
     equal(f, unpack(f, a, type), unpack(f, b, type), type);
 
 pub fn<ValueRef> rangeComparison(FunctionLowering f, NodeId id, string op) {
-    NodeId a := f.unit.child(id, 0);
-    NodeId b := f.unit.child(id, 1);
-    bool first := f.owner.program.isRange(f.typeOf(a));
-    bool second := f.owner.program.isRange(f.typeOf(b));
+    NodeId a, b := f.unit.child(id, 0), f.unit.child(id, 1);
+    bool first, second := f.owner.program.isRange(f.typeOf(a)), f.owner.program.isRange(f.typeOf(b));
     def type := if (first) f.typeOf(a).endpoint() else f.typeOf(b).endpoint();
     if ((!isEquality(op) && op != Operator.OColon) || !type.numeric()
         || (first && second && f.typeOf(a).name != f.typeOf(b).name)) {

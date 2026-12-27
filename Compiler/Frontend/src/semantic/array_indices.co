@@ -103,8 +103,7 @@ fn<usize> extentSymbol(CheckedProgram program, usize context, string name, NodeI
 pub fn<ResolvedType> resolveExtents(CheckedProgram program, usize context, ResolvedType type, NodeId? site ?: null, Body? body ?: null) {
     return type |!type.hasArrayShape()|;
     def table := program.table;
-    ResolvedType result = type;
-    ResolvedType row = type;
+    ResolvedType result, row = type;
     while (row.hasArrayShape() && !table.failed) {
         def array := row.payload();
         string count := array.extent();

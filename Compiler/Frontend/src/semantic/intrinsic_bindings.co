@@ -100,7 +100,7 @@ fn<bool> standardNamespace(SymbolTable table, usize scope) {
 
 fn registerFamily(SymbolTable table, usize id, string key, TokenSpan span) {
     def symbol := table.get(id);
-    string name, string path = key... {
+    string name, path = key... {
         when "primitive.integer" = "Integer", "std/numeric.co";
         when "primitive.float" = "Float", "std/numeric.co";
         when "primitive.char" = "Char", "std/primitive.co";
@@ -266,8 +266,7 @@ fn<string> typeList(final string[] names) {
 pub fn checkIntrinsicSignature(SymbolTable table, IntrinsicBinding binding, DeclarationInfo info) {
     def symbol := table.get(binding.id);
     def key := binding.key;
-    def inputs := binding.spec.parameters;
-    def outputs := binding.spec.results;
+    def inputs, outputs := binding.spec.parameters, binding.spec.results;
     usize errors = 0;
     if (binding.spec.module == "memory" || key == "collections.forward") {
         bool visible := key != "collections.forward";

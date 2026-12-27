@@ -68,8 +68,7 @@ fn bindDeferred(Body b, NodeId id, usize count, NodeId blockId, ResolvedType[] d
     def saved := b.results;
     def locals := b.locals;
     def presence := b.narrowed;
-    def jumps := b.jumps;
-    def loops := b.loops;
+    def jumps, loops := b.jumps, b.loops;
     TokenSpan? outer := b.deferredBinding;
     def writes := b.writes;
     bool capturing := b.captureBorrows;
@@ -259,8 +258,7 @@ fn bind(Body b, NodeId id) {
     Node source := b.node(initializer);
     bool guarded := n.childCount == 3 && b.part(id, 1).kind == NodeKind.BindingGuard;
     usize count := if (guarded) 1 else n.childCount - 1;
-    NodeId? voidType = null;
-    NodeId? borrowed = null;
+    NodeId? voidType, borrowed = null;
     ResolvedType[] declared = [];
     NodeId[] annotations = [];
     NodeId current = b.child(id, 0);
@@ -269,8 +267,7 @@ fn bind(Body b, NodeId id) {
     for (def i <- 0..count) {
         NodeId child := b.child(id, i);
         NodeId? annotation := b.unit.first(child, NodeKind.TypeReference);
-        bool infer := b.unit.modifier(child, Keyword.KDef);
-        bool optional := b.unit.modifier(child, Operator.OQuestion);
+        bool infer, optional := b.unit.modifier(child, Keyword.KDef), b.unit.modifier(child, Operator.OQuestion);
         if (deferred && (optional || infer || (i != 0 && annotation != null && declared::size == 0))) {
             b.table.fail(DiagnosticCode.ReceptionAnnotations, "A deferred binding requires explicit result types", b.node(child).span);
             return;
@@ -279,8 +276,8 @@ fn bind(Body b, NodeId id) {
         ResolvedType type = shared;
         if (annotation != null) {
             ResolvedType t := b.resolve(annotation);
-            voidType = annotation |t.name == Keyword.KVoid, voidType == null|;
-            borrowed = annotation |t.borrowed(), borrowed == null|;
+            voidType ?:= annotation |t.name == Keyword.KVoid|;
+            borrowed ?:= annotation |t.borrowed()|;
             type = valueType(t);
             current = annotation |!discard || i == 0|;
         } else if (infer || discard) type = plain("");
@@ -870,8 +867,7 @@ fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint
                              #"Conditional branches produce {result.results::size} and {current.results::size} results", b.node(branchTail(b, arm)).span);
             else {
                 for (def j <- 0..result.results::size) {
-                    ResolvedType left := result.results[j];
-                    ResolvedType right := current.results[j];
+                    ResolvedType left, right := result.results[j], current.results[j];
                     continue |sameType(left, right)|;
                     ResolvedType? target = hint;
                     target = expected[j] |j < expected::size, expected[j].name != ""|;
@@ -1162,7 +1158,7 @@ pub fn<ExpressionInfo> block(Body b, NodeId id, bool required, ResolvedType? hin
             if (!b.failed()) b.program.record(b.body, child, tail);
         } else tail = statement(b, child);
         b.jumps = savedJumps |!falls|;
-        falls = false |!tail.fallsThrough|;
+        falls &&= tail.fallsThrough;
     }
     if (!outer) {
         b.leave(saved);

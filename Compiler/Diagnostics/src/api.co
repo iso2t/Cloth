@@ -322,8 +322,7 @@ pub fn report(string code, string message, string path, final unsigned int<8>[] 
         offsets.append(thirdEnd);
     }
     def text, adjusted = displaySource(source, offsets);
-    unsigned int<8>[] otherText = [];
-    unsigned int<8>[] thirdText = [];
+    unsigned int<8>[] otherText, thirdText = [], [];
     bool shared := third != "" && otherPath != "" && otherPath == thirdPath;
     if (otherPath != "") {
         // Normalize both declarations together when they share an imported file.
@@ -335,8 +334,7 @@ pub fn report(string code, string message, string path, final unsigned int<8>[] 
     if (third != "" && thirdPath != "" && !shared) {
         usize[] external = [];
         thirdText, external = displaySource(thirdSource, [thirdStart, thirdEnd]);
-        adjusted[4] = external[0];
-        adjusted[5] = external[1];
+        adjusted[4], adjusted[5] = external[0], external[1];
     }
     usize count := adjusted::size / 2;
     def labels := NativeBuffer::new;

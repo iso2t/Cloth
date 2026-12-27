@@ -79,8 +79,7 @@ pub fn<ValueRef> handleOf(FunctionLowering f, ValueRef value, bool nullable) {
 pub fn<ValueRef> equalObjects(FunctionLowering f, ValueRef x, ValueRef y, bool leftNullable, bool rightNullable,
                               bool check, bool leftSelf ?: false, bool rightSelf ?: false) {
     def m := f.module;
-    def right := handleOf(f, y, rightNullable);
-    def left := handleOf(f, x, leftNullable);
+    def right, left := handleOf(f, y, rightNullable), handleOf(f, x, leftNullable);
     if (check) {
         BlockRef done = {0, 0};
         if (leftNullable || rightNullable) {
@@ -152,8 +151,7 @@ fn<ValueRef> exchangeAggregate(FunctionLowering f, MemberMove move, ResolvedType
         && (place.witness.handle != 0 || f.unit.node(id).kind == NodeKind.IndexExpression);
     def value := readSlot(f, id, stored, place.operand, embedded);
     if (type.nullable()) {
-        def empty := m.block("move.empty");
-        def present := m.block("move.present");
+        def empty, present := m.block("move.empty"), m.block("move.present");
         m.branch(m.extract(value, 0), present, empty);
         m.position(empty);
         m.runtime("error", m.scalar(Scalar.Void), [m.errorLabel("cannot move from an empty field or array element")]);
@@ -236,8 +234,7 @@ pub fn updateFieldOwner(FunctionLowering f, NodeId id, ResolvedType type, ValueR
     def descriptor := f.borrowDescriptor(id);
     return |descriptor.handle == 0|;
     def borrow := unpackBorrow(f, descriptor, false);
-    def field := m.block("borrow.object.field");
-    def end := m.block("borrow.stored");
+    def field, end := m.block("borrow.object.field"), m.block("borrow.stored");
     m.runtime("object_store_borrow", m.scalar(Scalar.Void), [borrow.owner, borrow.permission, handleOf(f, value, type.nullable())]);
     // ClothBorrowObjectField and ClothBorrowSelfField carry the field bit.
     def flag := m.constant(m.integer(8), 4);

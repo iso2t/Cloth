@@ -95,8 +95,7 @@ pub typedef<struct> ListFacts {
     // A join keeps the acquisition label only when both paths agree.
     pub mt mergeOwner(usize item, Ownership? left, Ownership? right) {
         return |left == null || right == null|;
-        NodeId? a := left.acquired;
-        NodeId? b := right.acquired;
+        NodeId? a, b := left.acquired, right.acquired;
         NodeId? site = null;
         site = a |a != null, b != null, a.index == b.index|;
         owners.append({item, if (left.list == right.list) left.list else 0, site});

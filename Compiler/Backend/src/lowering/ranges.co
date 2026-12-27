@@ -143,8 +143,7 @@ pub fn rangeLoop(FunctionLowering f, NodeId id) {
     def storage := f.owner.valueType(f.context, target, type);
     def range := boundsOf(f, source, type);
     return |!f.active()|;
-    def start := range.start;
-    def finish := range.finish;
+    def start, finish := range.start, range.finish;
     Bounds bounds = {start, finish, finish, range.inclusive, explicitStep};
     if (explicitStep) {
         // Either direction is allowed. Only the written endpoint is excluded.

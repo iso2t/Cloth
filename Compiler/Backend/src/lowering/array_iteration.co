@@ -142,8 +142,7 @@ fn<bool> equalityMayCall(FunctionLowering f, ResolvedType type) {
 
 fn<ValueRef> equalBuffers(FunctionLowering f, NodeId a, NodeId b) {
     def m := f.module;
-    def left := f.typeOf(a).payload();
-    def right := f.typeOf(b).payload();
+    def left, right := f.typeOf(a).payload(), f.typeOf(b).payload();
     bool optional := f.typeOf(a).nullable() || f.typeOf(b).nullable();
     if (left.openArray().name != right.openArray().name) {
         f.fail(a, "Expected arrays with comparable elements");
@@ -169,10 +168,8 @@ fn<ValueRef> sameDimensions(FunctionLowering f, ResolvedType row, Buffer x, Buff
     ValueRef same = m.compare(Operator.OEqual, x.length, y.length, false);
     return same |!row.hasArrayShape()|;
     for (def i <- 2..(extentEnd(row) + 1)) {
-        def a := m.extract(x.descriptor, i);
-        def b := m.extract(y.descriptor, i);
-        def first := m.extract(a, 1);
-        def second := m.extract(b, 1);
+        def a, b := m.extract(x.descriptor, i), m.extract(y.descriptor, i);
+        def first, second := m.extract(a, 1), m.extract(b, 1);
         ValueRef compatible = m.compare(Operator.OEqual, first, second, false);
         if (inferLeft) compatible = m.binary(Operator.OPipe, compatible, m.unary(Operator.OTilde, first), false);
         if (inferRight) compatible = m.binary(Operator.OPipe, compatible, m.unary(Operator.OTilde, second), false);
@@ -237,8 +234,7 @@ pub fn<ValueRef> compareBuffers(FunctionLowering f, NodeId site, ResolvedType el
     }
     return skipped |!cells|;
     def entry := m.current();
-    def body := m.block("array.equal.element");
-    def end := m.block("array.equal.end");
+    def body, end := m.block("array.equal.element"), m.block("array.equal.end");
     if (enter.handle != 0) m.branch(enter, body, end);
     else m.jump(body);
     m.position(body);

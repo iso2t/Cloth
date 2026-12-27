@@ -134,10 +134,8 @@ fn<ConstantValue?> binary(CheckedProgram program, usize body, NodeId id, Resolve
                           bool required, Body? flow, bool testing, final ConstantArgument[] inputs) {
     def unit := program.table.unit(program.symbolFor(body));
     string op := unit.node(id).value;
-    def a := unit.child(id, 0);
-    def b := unit.child(id, 1);
-    def left := program.expression(body, a).first();
-    def right := program.expression(body, b).first();
+    def a, b := unit.child(id, 0), unit.child(id, 1);
+    def left, right := program.expression(body, a).first(), program.expression(body, b).first();
     if (inputs::size != 0 && isEquality(op)
         && (unit.node(a).kind == NodeKind.NullLiteral || unit.node(b).kind == NodeKind.NullLiteral)) {
         def operand := if (unit.node(a).kind == NodeKind.NullLiteral) b else a;
@@ -187,8 +185,7 @@ pub fn<ConstantValue?> numericOperation(CheckedProgram program, usize body, Node
                                         string op, ConstantValue x, ConstantValue y, bool required) {
     if (type.floating()) {
         usize width := type.width(0);
-        def left := asFloat(program.floats, x.lower, width);
-        def right := asFloat(program.floats, y.lower, width);
+        def left, right := asFloat(program.floats, x.lower, width), asFloat(program.floats, y.lower, width);
         return realValue(program.floats.operation(op, left, right, width));
     }
     return null |!type.integer()|;

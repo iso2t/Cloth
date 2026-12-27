@@ -44,9 +44,8 @@ pub final typedef<class> Lexer(SourceFile source) {
 
     mt<char> advance() {
         char ch := peek();
-        index++;
         usize width := byteWidth(ch);
-        current.offset += width;
+        index, current.offset += 1, width;
         if (ch == '\n' || (ch == '\r' && peek() != '\n')) {
             current.line++;
             current.column = 1;
