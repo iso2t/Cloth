@@ -70,12 +70,6 @@ fn<T> calculate<T: float<_>>(string op, T x, T y) = op... {
     when _ = x % y;
 };
 
-fn<float<64>> nativeOperation(string op, float<64> x, float<64> y, usize width) {
-    if (width == 64) return calculate(op, x, y);
-    float result := calculate(op, x -> float, y -> float);
-    return roundNative(result -> float<64>, width);
-}
-
 // Truncate before testing representability, including for integers wider
 // than the host. Each remainder is exactly representable in binary64.
 fn<string?> truncateNative(float<64> x) {
@@ -90,8 +84,9 @@ fn<string?> truncateNative(float<64> x) {
     return (if (x < 0.0) "-" else "") + decimalDigits(words);
 }
 
-// Binary16, binary32 and binary64 keep the existing native evaluation
-// path. Custom values carry the exact bits in the host's integer order.
+// Native values use width zero and a binary64 arithmetic value. Keep
+// original bytes when widening can change a NaN payload. Custom values
+// always carry their exact bytes in the host's integer order.
 pub typedef<struct> FloatValue {
     pub float<64> value, pub usize width, pub unsigned int<8>[] bits;
 }
@@ -100,6 +95,29 @@ fn allocationFailure() = interop<C> { clothRtError("unable to allocate a floatin
 
 fn<unsigned int<8>> byteAt(usize data, usize i) = interop<C> { return ((const unsigned char *)data)[i]; };
 fn<bool> littleEndian() = interop<C> { const uint32_t one = 1; return *(const unsigned char *)&one; };
+
+fn saveSingle(usize data, float x) = interop<C> { memcpy((void *)data, &x, sizeof x); };
+fn saveDouble(usize data, float<64> x) = interop<C> { memcpy((void *)data, &x, sizeof x); };
+
+// Both scratch results and saved encodings use host byte order. Integer
+// constant operations always start with the least significant 32-bit limb.
+fn<unsigned int<64>[]> loadWords(usize width, usize data, final unsigned int<8>[] saved ?: []) {
+    unsigned int<64>[] words = [];
+    words.reserve((width + 31) / 32);
+    usize count := (width + 7) / 8;
+    bool little := littleEndian();
+    for (def i <- 0..count) {
+        if (i % 4 == 0) words.append(0);
+        usize index := if (little) i else count - 1 - i;
+        def byte := if (data == 0) saved[index] else byteAt(data, index);
+        words[i / 4] |= (byte -> unsigned int<64>) << (8 * (i % 4));
+    }
+    if (width % 8 != 0) {
+        unsigned int<64> one := 1;
+        words[words::size - 1] &= (one << (width % 32)) - 1;
+    }
+    return words;
+}
 
 // Saved constants keep independent bytes across the next reservation.
 fn<FloatValue> copyBits(usize data, usize width) {
@@ -133,10 +151,19 @@ fn<float<64>> widen(usize data, usize width) = interop<C> {
     return value;
 };
 
+fn<FloatValue> nativeResult(usize data, usize width) {
+    // Widening reads an independent buffer. Preserve the original
+    // encoding only for NaNs, whose payload can change in the conversion.
+    float<64> value := widen(data, width);
+    return {value, 0, if (value != value) copyBits(data, width).bits else []};
+}
+
 pub fn<FloatValue> negated(FloatValue x) {
-    if (x.width == 0) return {-x.value, 0, []};
+    if (x.width == 0) x.value = -x.value;
+    return x |x.bits::size == 0|;
     usize high := if (littleEndian()) x.bits::size - 1 else 0;
-    x.bits[high] ^= 1 << ((x.width - 1) % 8);
+    usize sign := if (x.width == 0) 7 else (x.width - 1) % 8;
+    x.bits[high] ^= 1 << sign;
     return x;
 }
 
@@ -226,36 +253,48 @@ pub final typedef<class> FloatConstants {
 
     pub mt<FloatValue> rounded(FloatValue x, usize width) {
         bool native := width == |(0, 16, 32, 64);
+        return x |x.width == 0, width != 0, x.bits::size * 8 == width|;
         if (x.width == 0 && native) return {roundNative(x.value, width), 0, []};
         return x |x.width == width|;
         width = 64 |width == 0|;
         usize data := buffer(width);
         castBits(data, width, x.bits, x.width, x.value);
         // Narrow to the destination before widening for the native representation.
-        if (native) return {widen(data, width), 0, []};
+        if (native) return nativeResult(data, width);
         return copyBits(data, width);
     }
 
     pub mt<FloatValue> operation(string op, FloatValue x, FloatValue y, usize width) {
-        if (x.width == 0) return {nativeOperation(op, x.value, y.value, width), 0, []};
+        if (x.width == 0) {
+            if (width == 64) return {calculate(op, x.value, y.value), 0, []};
+            float result := calculate(op, x.value -> float, y.value -> float);
+            if (width == 32 && result != result) {
+                usize raw := buffer(width);
+                saveSingle(raw, result);
+                return nativeResult(raw, width);
+            }
+            return {roundNative(result -> float<64>, width), 0, []};
+        }
         usize data := buffer(width);
         computeBits(data, width, x.bits, y.bits, if (op == Operator.OMulMul) 0 else op.charAt(0).toInt());
         return copyBits(data, width);
+    }
+
+    pub mt<unsigned int<64>[]> words(FloatValue x, usize width) {
+        if (x.bits::size != 0) return loadWords(width, 0, x.bits);
+        usize data := buffer(width);
+        // The value is already rounded. Reuse the binary16 encoder on
+        // hosts without a native half type, including for subnormals.
+        if (width == 64) saveDouble(data, x.value);
+        else if (width == 32) saveSingle(data, x.value -> float);
+        else castBits(data, width, [], 0, x.value);
+        return loadWords(width, data);
     }
 
     pub mt<string?> truncated(FloatValue x, usize width, bool sign) {
         if (x.width == 0) return truncateNative(x.value);
         usize data := buffer(width);
         return null |!truncateBits(data, width, sign, x.bits, x.width)|;
-        unsigned int<64>[] words = [];
-        words.reserve((width + 31) / 32);
-        usize count := (width + 7) / 8;
-        bool little := littleEndian();
-        for (def i <- 0..count) {
-            if (i % 4 == 0) words.append(0);
-            usize index := if (little) i else count - 1 - i;
-            words[i / 4] |= (byteAt(data, index) -> unsigned int<64>) << (8 * (i % 4));
-        }
-        return number(words, width, sign);
+        return number(loadWords(width, data), width, sign);
     }
 }

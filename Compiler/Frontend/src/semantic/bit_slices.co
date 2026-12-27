@@ -9,9 +9,15 @@ using semantic.checked_program: ExpressionInfo, empty, value;
 using semantic.constant_integers: compareIntegers;
 using semantic.constants: evaluateConstant, operandSpan;
 using semantic.expressions: scalar;
-using semantic.types: MAX_NUMERIC_BITS, ResolvedType, unsignedIntegerType;
+using semantic.types: MAX_NUMERIC_BITS, ResolvedType, numericWidthBound, unsignedIntegerType;
 using std::strings;
 using token.token: Keyword, Operator, isRangeOperator;
+
+pub fn<bool> bitSliceOperand(Body b, ResolvedType type) {
+    return true |type.numeric()|;
+    return false |type.symbol != 0 || type.array()|;
+    return numericWidthBound(b.program.parameterBound(b.context, type.name));
+}
 
 fn<usize?> bitIndex(Body b, NodeId id, ResolvedType base, usize limit) {
     def type := scalar(b, id);
@@ -36,12 +42,12 @@ fn<usize?> bitIndex(Body b, NodeId id, ResolvedType base, usize limit) {
 pub fn<ExpressionInfo> checkBitSlice(Body b, NodeId id, ResolvedType base) {
     def source, selector := b.child(id, 0), b.unit.ungroup(b.child(id, 1));
     if (base.nullable()) {
-        b.table.fail(DiagnosticCode.InvalidIndex, "Check that the integer is present before reading its bits",
+        b.table.fail(DiagnosticCode.InvalidIndex, "Check that the value is present before reading its bits",
                      b.node(source).span);
         return empty();
     }
     if (base.name == |(Keyword.KIsize, Keyword.KUsize)) {
-        b.table.fail(DiagnosticCode.InvalidIndex, "Bit slicing requires a fixed-width integer", b.node(source).span);
+        b.table.fail(DiagnosticCode.InvalidIndex, "Bit slicing requires a fixed-width number", b.node(source).span);
         return empty();
     }
     if (b.selectsDestination(id)) {
@@ -57,7 +63,7 @@ pub fn<ExpressionInfo> checkBitSlice(Body b, NodeId id, ResolvedType base) {
         return empty();
     }
     def highSite := if (range) b.child(selector, 0) else selector;
-    // An integer-bound generic is checked again at each concrete width.
+    // A numeric generic is checked again at each concrete width.
     usize width := base.width(b.program.sizeBits);
     usize limit := if (width == 0) MAX_NUMERIC_BITS -> usize else width;
     usize? high := bitIndex(b, highSite, base, limit);

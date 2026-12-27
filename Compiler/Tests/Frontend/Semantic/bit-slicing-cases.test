@@ -107,8 +107,32 @@ fn f(usize x) { def y := x[0]; }
 EXPECT: C3039
 fn f(isize x) { def y := x[0]; }
 
+EXPECT: OK bare
+fn<unsigned int<1>> sign(float x) = x[31];
+fn<unsigned int<4>> all(float<2> x) = x[3..0];
+fn<unsigned int<14>> raw(float<14> x) = x[13..0];
+
 EXPECT: C3039
-fn f(float x) { def y := x[31]; }
+fn f(float<16> x) { def y := x[16]; }
+
+EXPECT: C3039
+fn f(float<2> x) { def y := x[4]; }
+
+EXPECT: C3039
+fn f(float<14> x) { def y := x[12..13]; }
+
+EXPECT: C3039
+fn f(float<64> x, int i) { def y := x[63..i]; }
+
+EXPECT: C3039
+fn f(float? x) { def y := x[31]; }
+
+EXPECT: C3039
+fn f(float x) { x[31] = 0; }
+
+EXPECT: C3039
+fn<unsigned int<1>> bit<T: float<_>>(T x) = x[4];
+fn f() { bit<float<14>>(1.0); bit<float<2>>(1.0); }
 
 EXPECT: C3039
 fn f(int[] data) { def y := data[7..4]; }
@@ -138,3 +162,38 @@ fn f(int x) { x[7..4]++; }
 
 EXPECT: C3039
 fn f(int x) { x[7..4], x[3..0] = 1, 2; }
+
+# A folded slice can be a bound or a constraint candidate. A mutable
+# receiver stays ineligible as the source of a compile-time index.
+EXPECT: OK bare
+const int<5> N = -2;
+const unsigned int<4> HIGH = N[4..1];
+const float<16> F = 1.0;
+const unsigned int<5> BIASED = F[14..10];
+fn<unsigned int<1>> sign(int<16> x) = x[HIGH..BIASED];
+
+EXPECT: OK
+const unsigned int<1> GOOD = if (true) 1 else (1 / 0)[0];
+fn<unsigned int<1>> variable(int x) = (1 / x)[0];
+
+EXPECT: C3039
+fn f(int x, int i) { def y := x[i[2..0]]; }
+
+EXPECT: C3039
+const int<5> N = -2;
+fn f(int<31> x) { def y := x[N[4..0] + 1]; }
+
+EXPECT: C3150
+fn<float> run() = 1.0;
+const unsigned int<1> BAD = run()[31];
+
+EXPECT: C3050
+const unsigned int<1> BAD = (1 / (2 - 2))[0];
+
+EXPECT: C3149
+const unsigned int<8> COUNT = (1.0)[30..23];
+fn<int> f(int x) = x << COUNT;
+
+EXPECT: C3144
+const int<5> N = -2;
+fn f() { unsigned int<4> field |0..=10| = N[4..1]; }

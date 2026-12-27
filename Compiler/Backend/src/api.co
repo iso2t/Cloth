@@ -20,7 +20,8 @@ using llvm.target_machine: nativeTriple, createMachine, disposeMachine, writeMod
 using llvm.analysis: verify;
 using llvm.objects: globalConstant, classStorage, layoutConstant, classTag, classViews, declareDispatch, stateRow, finishDispatch;
 using llvm.text: textConstant, changeReference, recordInterfaces, scopeTextIndexing;
-using llvm.scalar: scalarBinary, numericCast, realConstant, unary, shift, guard, overflowOp, checkDivisor, checkFiniteRange, roundTargetFloat;
+using llvm.scalar: scalarBinary, numericCast, floatFromBits, realConstant, unary, shift, guard, overflowOp,
+                   checkDivisor, checkFiniteRange, roundTargetFloat;
 using std::strings;
 
 interop<C> {
@@ -480,6 +481,8 @@ pub fn<usize> constReal(usize type, string text) = realConstant(type, std::encod
 
 pub fn<usize> buildNumericCast(usize builder, usize value, usize type, bool sign) =
     numericCast(builder, value, type, sign);
+
+pub fn<usize> buildFloatFromBits(usize builder, usize value, usize type) = floatFromBits(builder, value, type);
 
 pub fn<bool> buildRangeCheck(usize builder, usize first, usize last) = checkFiniteRange(builder, first, last);
 

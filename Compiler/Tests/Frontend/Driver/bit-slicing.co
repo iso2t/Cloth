@@ -35,6 +35,17 @@ fn<unsigned int<4>> low(unsigned int x) = x[3..0];
 
 const usize HIGH = 7;
 const isize LOW = 3;
+const unsigned int HEADER = 0x1A2B3C4D;
+const unsigned int<8> FLAGS = HEADER[27..20];
+const int<5> NEGATIVE = -2;
+const unsigned int<5> RAW = NEGATIVE[4..0];
+const unsigned int<4> HIGH_FOUR = NEGATIVE[4..1];
+const unsigned int<65> WIDE = 0x1A123456789ABCDEF;
+const unsigned int<36> FIELD = WIDE[64..29];
+const unsigned int<4> CHAIN = WIDE[64..29][35..32];
+const int<65536> MINIMUM = int<65536>::min;
+const unsigned int<1> HIGHEST = MINIMUM[65535];
+
 fn<unsigned int<4>> nibble<T: unsigned int<_>>(T x) = x[HIGH..LOW + 1];
 fn<unsigned int<1>> bottom<T: int<_>>(T x) = x[0..0];
 fn<unsigned int<5>> crossing(unsigned int<65> x) = x[64..60];
@@ -76,6 +87,8 @@ pub fn<int> main() {
     if (classify(0xA1) != 42 || classify(0xA0) != 1 || classify(null) != 0) return 8;
     if (early(false) != 2 || early(true) != 1) return 9;
     if (low(0xF9) != 9 || x[4]::type::width != 1 || part::type::width != 4) return 10;
+    if (FLAGS != 0xA2 || flags(HEADER) != FLAGS || RAW != 30 || HIGH_FOUR != 15) return 11;
+    if (FIELD != 0xD091A2B3C || CHAIN != 13 || HIGHEST != 1) return 12;
     Window view = {37};
     return view[2..7];
 }

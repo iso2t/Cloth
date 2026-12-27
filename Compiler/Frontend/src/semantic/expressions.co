@@ -4,7 +4,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
-using semantic.bit_slices: checkBitSlice;
+using semantic.bit_slices: bitSliceOperand, checkBitSlice;
 using semantic.body_checker: Body, CallSite, DeferredWrite, Local;
 using semantic.bodies: checkConstant;
 using semantic.constant_floats: finite;
@@ -15,7 +15,7 @@ using semantic.index_operators: indexed;
 using semantic.inheritance: classMethods;
 using semantic.members: member;
 using std::strings;
-using semantic.operators: binary, cast, integer, integerOperand, localHint, numericPeer, subjectHint, unary;
+using semantic.operators: binary, cast, integer, localHint, numericPeer, subjectHint, unary;
 using semantic.statements: conditional;
 using semantic.match_patterns: checkPattern;
 using semantic.states: stateHost, stateTarget, transition;
@@ -80,7 +80,7 @@ pub fn<ExpressionInfo> subscript(Body b, NodeId id, string op, NodeId? rhs ?: nu
     Node n := b.node(id);
     ResolvedType base = scalar(b, b.child(id, 0));
     return empty(false) |base.name == "never"|;
-    return checkBitSlice(b, id, base) |integerOperand(b, base.payload())|;
+    return checkBitSlice(b, id, base) |bitSliceOperand(b, base.payload())|;
     if (!base.array() && base.symbol == 0) {
         string bound := genericBound(b.table, b.context, base.name);
         base = typeNamed(b.table, b.context, bound) |bound.endsWith(Operator.OBracketClose.spelling)|;

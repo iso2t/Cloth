@@ -298,8 +298,8 @@ error, and ends the program with status 1.
      - ``C3149``
      - ``Cloth runtime error: shift count out of range``
 
-Reading integer bits
---------------------
+Reading integer and floating-point bits
+---------------------------------------
 
 Use ``x[hi..lo]`` to read both endpoint bits and every bit between
 them. Bit zero is the least significant bit. For example,
@@ -309,11 +309,26 @@ them. Bit zero is the least significant bit. For example,
 
    fn<unsigned int<8>> flags(unsigned int<32> header) = header[27..20];
 
-For an ``int<N>`` or ``unsigned int<N>``, the result has type
-``unsigned int<K>``, where ``K = hi - lo + 1``. Plain ``int`` and
-``unsigned int`` have 32 bits. Signed values expose their two's-complement
-bits. Reading ``x[i]`` is equivalent to ``x[i..i]`` and produces an
-``unsigned int<1>`` with value 0 or 1.
+For an ``int<N>``, ``unsigned int<N>`` or ``float<N>``, the result has type
+``unsigned int<K>``, where ``K = hi - lo + 1``. Plain ``int``, ``unsigned int``
+and ``float`` have 32 bits. Reading ``x[i]`` is equivalent to ``x[i..i]``
+and produces an ``unsigned int<1>`` with value 0 or 1.
+
+Signed integers expose their two's-complement bits. A floating-point
+slice reads the stored encoding, including the sign of zero and the
+payload of a NaN. For example, ``SINGLE_BITS`` below is ``0xC048F5C3``.
+The numeric conversion ``SINGLE -> int`` gives -3.
+
+.. code-block:: text
+
+   const float SINGLE = -3.14;
+   const unsigned int SINGLE_BITS = SINGLE[31..0];
+   const unsigned int<8> EXPONENT = SINGLE[30..23];
+
+The compiler evaluates slices of constants at compile time. For a
+floating-point value, use the `effective width <../types/Types.rst#floating-point-widths>`_
+as ``N``. For example, ``float<2>`` has four bits and its sign is bit 3.
+Padding in storage is outside the slice.
 
 The indices must be integer constants satisfying ``0 <= lo <= hi < N``.
 They may have type ``isize`` or ``usize``, but the value being sliced must
@@ -321,10 +336,11 @@ have a fixed width. In a generic function, the indices must be known when
 the declaration is checked. The compiler checks the bounds again at each
 concrete width.
 
-Inside an integer subscript, ``..`` selects bits directly. Writing
+Inside a numeric subscript, ``..`` selects bits directly. Writing
 ``..=`` or passing a stored range is an error. The compiler evaluates
 ``x`` once. A slice is a read-only value. See the
-`runnable bit slice examples <../../../Compiler/Tests/Frontend/Driver/bit-slicing.co>`_.
+`integer bit slices <../../../Compiler/Tests/Frontend/Driver/bit-slicing.co>`_
+and `floating-point bit slices <../../../Compiler/Tests/Frontend/Driver/bit-slicing-floats.co>`_.
 
 Numeric conversions
 -------------------

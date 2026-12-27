@@ -15,9 +15,13 @@ interop<C> {
         return LLVMGetGlobalParent(LLVMGetBasicBlockParent(block));
     }
 
-    static bool floating(LLVMTypeRef t) {
+    static unsigned floatWidth(LLVMTypeRef t) {
         LLVMTypeKind k = LLVMGetTypeKind(t);
-        return k == LLVMFloatTypeKind || k == LLVMDoubleTypeKind || k == LLVMHalfTypeKind;
+        return k == LLVMHalfTypeKind ? 16 : k == LLVMFloatTypeKind ? 32 : k == LLVMDoubleTypeKind ? 64 : 0;
+    }
+
+    static bool floating(LLVMTypeRef t) {
+        return floatWidth(t) != 0;
     }
 
     static LLVMValueRef boolean(LLVMBuilderRef b, LLVMValueRef test) {
@@ -50,8 +54,7 @@ interop<C> {
 
     static LLVMValueRef nonFinite(LLVMBuilderRef b, LLVMValueRef value) {
         LLVMTypeRef t = LLVMTypeOf(value);
-        unsigned width = LLVMGetTypeKind(t) == LLVMHalfTypeKind ? 16 : LLVMGetTypeKind(t) == LLVMFloatTypeKind ? 32 : 64;
-        LLVMTypeRef bits = LLVMIntTypeInContext(LLVMGetTypeContext(t), width);
+        LLVMTypeRef bits = LLVMIntTypeInContext(LLVMGetTypeContext(t), floatWidth(t));
         LLVMValueRef mask = LLVMConstBitCast(LLVMConstReal(t, INFINITY), bits);
         LLVMValueRef raw = LLVMBuildBitCast(b, value, bits, "");
         return LLVMBuildICmp(b, LLVMIntEQ, LLVMBuildAnd(b, raw, mask, ""), mask, "");
@@ -474,14 +477,23 @@ pub fn<usize> shift(usize builder, usize value, usize count, bool right, bool si
     return (uintptr_t)(sign ? LLVMBuildAShr(b, x, y, "") : LLVMBuildLShr(b, x, y, ""));
 };
 
+pub fn<usize> floatFromBits(usize builder, usize value, usize type) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef x = (LLVMValueRef)value;
+    LLVMTypeRef source = LLVMTypeOf(x), target = (LLVMTypeRef)type;
+    if (LLVMGetTypeKind(source) != LLVMIntegerTypeKind || LLVMGetIntTypeWidth(source) != floatWidth(target)) return 0;
+    if (LLVMIsConstant(x)) return (uintptr_t)LLVMConstBitCast(x, target);
+    if (!ownerModule(b)) return 0;
+    return (uintptr_t)LLVMBuildBitCast(b, x, target, "");
+};
+
 pub fn<usize> unary(usize builder, final unsigned int<8>[] op, usize value) = interop<C> {
     LLVMBuilderRef b = (LLVMBuilderRef)builder;
     LLVMValueRef x = (LLVMValueRef)value;
     LLVMTypeRef t = LLVMTypeOf(x);
     if (!ownerModule(b)) return 0;
     if (op.size == 4 && floating(t) && !memcmp(op.data, "bits", 4)) {
-        unsigned width = LLVMGetTypeKind(t) == LLVMHalfTypeKind ? 16 : LLVMGetTypeKind(t) == LLVMFloatTypeKind ? 32 : 64;
-        return (uintptr_t)LLVMBuildBitCast(b, x, LLVMIntTypeInContext(LLVMGetTypeContext(t), width), "");
+        return (uintptr_t)LLVMBuildBitCast(b, x, LLVMIntTypeInContext(LLVMGetTypeContext(t), floatWidth(t)), "");
     }
     if (op.size == 4 && floating(t) && !memcmp(op.data, "fabs", 4))
         return (uintptr_t)callIntrinsic(b, "llvm.fabs", &t, 1, &x, 1);

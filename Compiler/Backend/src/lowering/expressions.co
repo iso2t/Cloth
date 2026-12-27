@@ -160,8 +160,12 @@ fn<ValueRef> unary(FunctionLowering f, NodeId id, string op) {
 
 fn<ValueRef> readBits(FunctionLowering f, BitSlice slice) {
     def bits = expression(f, slice.base);
-    return bits |!f.active() || slice.width == slice.sourceWidth|;
+    return bits |!f.active()|;
     def m := f.module;
+    def type := f.typeOf(slice.base);
+    // Software floats already use the exact-width integer representation.
+    bits = m.unary("bits", bits) |type.floating(), !type.softwareFloat()|;
+    return bits |slice.width == slice.sourceWidth|;
     if (slice.low != 0) {
         def count := m.constant(m.integer(), slice.low -> int<64>);
         bits = m.shift(bits, count, true, false, false);

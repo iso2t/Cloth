@@ -5,7 +5,8 @@ using api: openModule, closeModule, verifyIr, emitModule, integerType, wordBuffe
            buildBinary, buildScalar, buildIntegerCast, buildBoolean, buildReturn, appendBlock,
            positionBlock, deleteBlock, buildCondition, buildJump, buildPhi,
            insertionBlock, buildUnreachable, startPhi, addIncoming,
-           constReal, foldedReal, floatPattern, buildNumericCast, buildUnary, buildShift, buildPredicate, buildSelect,
+           constReal, foldedReal, floatPattern, buildFloatFromBits, buildNumericCast, buildUnary,
+           buildShift, buildPredicate, buildSelect,
            buildOverflow, extractOverflow, buildGuard, buildDivisorCheck, buildRangeCheck, buildRoundedFloat, constantZero,
            rangeType, arrayType, descriptorType, initialValue, constantValue, constantIndex, buildInsert, buildExtract,
            buildFieldAddress, buildElementAddress, readPointer, writePointer, buildArrayGuard, buildArrayCall,
@@ -385,13 +386,22 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
 
     pub mt<ValueRef> realValue(TypeRef type, FloatValue value) {
         return {0, 0} |!valid() || !type.belongsTo(h.context)|;
-        usize result := if (value.width == 0) foldedReal(type.handle, value.value) else floatPattern(type.handle, value.bits, scratch.handle());
-        return checkedValue(result, "Expected a floating-point constant");
+        if (value.width == 0 && value.bits::size == 0)
+            return checkedValue(foldedReal(type.handle, value.value), "Expected a floating-point constant");
+        def storage := if (value.width == 0) integer(value.bits::size * 8) else type;
+        return {0, 0} |!valid()|;
+        def bits := checkedValue(floatPattern(storage.handle, value.bits, scratch.handle()), "Expected a floating-point constant");
+        return if (value.width == 0) floatFromBits(bits, type) else bits;
     }
 
     pub mt<ValueRef> real(TypeRef type, string text) =
         checkedValue(if (valid() && type.belongsTo(h.context)) constReal(type.handle, text) else 0,
                      "Expected a floating-point literal");
+
+    pub mt<ValueRef> floatFromBits(ValueRef value, TypeRef type) =
+        checkedValue(if (valid() && value.belongsTo(h.context) && type.belongsTo(h.context))
+                     buildFloatFromBits(h.builder, value.handle, type.handle) else 0,
+                     "Expected matching integer and floating-point widths");
 
     pub mt<ValueRef> numericCast(ValueRef value, TypeRef type, bool sign) =
         checkedValue(if (valid() && value.belongsTo(h.context) && type.belongsTo(h.context))
