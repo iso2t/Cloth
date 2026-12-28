@@ -12,7 +12,7 @@ using token.numeric_literals: integerLiteralValue, integerWords;
 using token.type_spellings: ARRAY_SUFFIX, AUTO_WIDTH, EQUALITY_BOUND, FLOAT_BOUND, INT_BOUND, RANGE_PREFIX,
                             UNSIGNED_INT, UNSIGNED_INT_BOUND, UNSIGNED_PREFIX, arraySuffix;
 
-const int    MAX_NUMERIC_BITS = 65536;
+pub const int MAX_NUMERIC_BITS = 65536;
 const string CONST_PREFIX     = Keyword.KConst.spelling + " ";
 const string CONST_POINTER    = Keyword.KConst.spelling + Operator.OMul.spelling;
 const string INT_PREFIX       = Keyword.KInteger.spelling + Operator.OLess.spelling;
@@ -194,6 +194,9 @@ pub typedef<struct> ResolvedType {
 
 pub fn<ResolvedType> plain(string name) = {name, 0};
 pub fn<ResolvedType> plain(Keyword word) = {word.spelling, 0};
+
+pub fn<ResolvedType> unsignedIntegerType(usize width) =
+    plain(if (width == 32) UNSIGNED_INT else UINT_PREFIX + width::str + Operator.OGreater.spelling);
 
 // Library family names are independent of the keywords used in source.
 // Numeric self parameters keep their family until the receiver supplies a width.

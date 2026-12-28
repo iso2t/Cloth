@@ -103,10 +103,21 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
     if (n.kind == |(.Assignment, .Update)) {
         usize count := n.targetCount();
         for (def i <- 0..count) {
-            def target := b.child(id, i);
+            NodeId target = b.unit.ungroup(b.child(id, i));
+            // This walk precedes type checking, so no BitSlice fact exists
+            // yet. A later iteration can see a different containing number
+            // even when it writes exactly the same field of bits.
+            if (b.node(target).kind == NodeKind.IndexExpression) {
+                def base := b.unit.ungroup(b.child(target, 0));
+                if (b.node(base).kind == NodeKind.NameExpression) {
+                    usize slot := outerLocal(b, base, hidden);
+                    if (slot == 0 || b.locals[slot - 1].type.numeric()) target = base;
+                } else if (b.node(base).kind == NodeKind.UnaryExpression && b.node(base).value == Operator.OMul)
+                    target = base;
+            }
             // A mutable pointer can be redirected between iterations.
             // Only a fixed pointer can limit the write to one known slot.
-            NodeId root = b.unit.ungroup(target);
+            NodeId root = target;
             usize depth = 0;
             while (b.node(root).kind == NodeKind.UnaryExpression && b.node(root).value == Operator.OMul) {
                 root = b.unit.ungroup(b.child(root, 0));

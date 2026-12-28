@@ -95,4 +95,4 @@
 # RUN: %filecheck "%/s" --check-prefix=NO-PATH --input-file "%t.err"
 # NO-PATH: --emit-object requires a file path
 # RUN: diff "%t.saved" "%t/answer.o"
-# RUN: %python "%S/Inputs/fail_object_write.py" %cloth "%t/entry.co" "%t/answer.o"
+# RUN: %python "%S/Inputs/fail_object_write.py" %cloth_path "%t/entry.co" "%t/answer.o" %target_args

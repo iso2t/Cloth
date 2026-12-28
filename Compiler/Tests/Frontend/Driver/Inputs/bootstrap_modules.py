@@ -13,13 +13,13 @@ def run(*args, env=None):
 
 
 def main():
-    compiler, bootstrap, directory, stdlib = sys.argv[1:]
+    compiler, bootstrap, directory, stdlib, *target_args = sys.argv[1:]
     root = Path(directory)
     root.mkdir(exist_ok=True)
     fixtures = Path(__file__).parent
     native = fixtures / "native-library"
     c = fixtures / "c-interop"
-    targets = {None: subprocess.check_output([compiler, "--print-target"], text=True).strip()}
+    targets = {None: subprocess.check_output([compiler, "--print-target", *target_args], text=True).strip()}
     for bits in ("32", "64"):
         target = run(compiler, "--print-target", "--target-bits", bits)
         if target.returncode == 0:
@@ -37,6 +37,8 @@ def main():
         if bits:
             label += "-" + bits
             options.extend(["--target-bits", bits])
+        else:
+            options.extend(target_args)
         for kind, suffix in (("llvm-ir", "ll"), ("object", "o")):
             outputs = []
             for tag, driver in (("native", [compiler]), ("boot", [bootstrap, "--target", triple])):

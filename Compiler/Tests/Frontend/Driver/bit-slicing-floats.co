@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit llvm-ir -o "%t.ll"
+// RUN: %llvm_as "%t.ll" -o "%t.bc"
+// RUN: %filecheck "%s" --check-prefixes=CHECK,BITS%native_bits --input-file "%t.ll" --implicit-check-not=cloth_rt_shift_count_out_of_range --implicit-check-not=cloth_rt_float_
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+const float<16> HALF = -3.14;
+const float SINGLE = -3.14;
+const float<64> DOUBLE = -3.14;
+const unsigned int<16> HALF_BITS = HALF[15..0];
+const unsigned int SINGLE_BITS = SINGLE[31..0];
+const unsigned int<64> DOUBLE_BITS = DOUBLE[63..0];
+const unsigned int<8> EXPONENT = SINGLE[30..23];
+const float<16> SMALL = 5.9604644775390625e-8;
+const unsigned int<16> SMALL_BITS = SMALL[15..0];
+const float INF = 1.0 / 0.0;
+const float NAN = 0.0 / 0.0;
+const unsigned int NAN_BITS = NAN[31..0];
+const unsigned int NEGATED_NAN = (-NAN)[31..0];
+const bool UNORDERED = NAN[30..23] == 0xFF && NAN[22..0] != 0;
+const float<64> NEGATIVE_ZERO = -0.0;
+const unsigned int<64> ZERO64 = NEGATIVE_ZERO[63..0];
+
+const float<2> ZERO = -0.0;
+const unsigned int<4> ZERO_BITS = ZERO[3..0];
+const unsigned int<1> ZERO_SIGN = ZERO[3];
+const float<4> TINY_INF = 1.0 / 0.0;
+const float<4> TINY_NAN = 0.0 / 0.0;
+const float<14> CUSTOM = -1.5;
+const unsigned int<14> CUSTOM_BITS = CUSTOM[13..0];
+const unsigned int<1> CUSTOM_SIGN = CUSTOM[13];
+const unsigned int<5> CUSTOM_EXPONENT = CUSTOM[12..8];
+const unsigned int<8> CUSTOM_FRACTION = CUSTOM[7..0];
+const float<14> TINY = 2.384185791015625e-7;
+const unsigned int<8> FRACTION = TINY[7..0];
+const float<14> CUSTOM_NAN = 0.0 / 0.0;
+const float<16> CONVERTED_NAN = CUSTOM_NAN -> float<16>;
+const unsigned int<16> CONVERTED_BITS = CONVERTED_NAN[15..0];
+const float<873> WIDE = -1.0;
+const unsigned int<8> PREFIX = WIDE[872..865];
+const float<65536> MAX_WIDTH = -1.0;
+const unsigned int<8> TOP = MAX_WIDTH[65535..65528];
+
+fn<unsigned int<16>> halfBits(float<16> x) = x[15..0];
+// CHECK-LABEL: define internal i16 @cloth.halfBits(half
+// BITS64: bitcast half {{.*}} to i16
+// BITS32: {{load i16, ptr|bitcast half .* to i16}}
+// CHECK-NEXT: ret i16
+
+fn<unsigned int> raw(float x) = x[31..0];
+// CHECK-LABEL: define internal i32 @cloth.raw(float
+// BITS64: bitcast float {{.*}} to i32
+// BITS32: {{load i32, ptr|bitcast float .* to i32}}
+// CHECK-NEXT: ret i32
+
+fn<unsigned int<64>> doubleBits(float<64> x) = x[63..0];
+// CHECK-LABEL: define internal i64 @cloth.doubleBits(double
+// BITS64: bitcast double {{.*}} to i64
+// BITS32: {{load i64, ptr|bitcast double .* to i64}}
+// CHECK-NEXT: ret i64
+
+fn<unsigned int<8>> exponent(float x) = x[30..23];
+// CHECK-LABEL: define internal i8 @cloth.exponent(float
+// BITS64: bitcast float {{.*}} to i32
+// BITS32: {{load i32, ptr|bitcast float .* to i32}}
+// CHECK-NEXT: lshr i32 {{.*}}, 23
+// CHECK-NEXT: trunc i32 {{.*}} to i8
+// CHECK-NEXT: ret i8
+
+fn<unsigned int<5>> customExponent(float<14> x) = x[12..8];
+// CHECK-LABEL: define internal i5 @cloth.customExponent(i14
+// CHECK-NOT: bitcast
+// CHECK: lshr i14 {{.*}}, 8
+// CHECK-NEXT: trunc i14 {{.*}} to i5
+// CHECK-NEXT: ret i5
+
+fn<bool> customFields(float<14> x) = x[13] == 1 && x[7..0] == 0x80;
+
+fn<float> convert(unsigned int x) = x -> float;
+// CHECK-LABEL: define internal float @cloth.convert(i32
+// CHECK: uitofp i32 {{.*}} to float
+
+fn<bool> isNan(float value) = value[30..23]... {
+    when 0xFF |value[22..0] != 0| = true;
+    when _ = false;
+};
+fn<unsigned int<4>> low<T: float<_>>(T x) = x[3..0];
+fn<unsigned int<8>> prefix(float<873> x) = x[872..865];
+fn<unsigned int<8>> top(float<65536> x) = x[65535..65528];
+fn<unsigned int<1>> sign(float? x) {
+    return 0 |x == null|;
+    return x[31];
+}
+
+fn<bool> fourBitEncodings() {
+    float<4>[8] positive := [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, TINY_INF, TINY_NAN];
+    for (def i <- 0..8) {
+        def expected := i -> unsigned int<4>;
+        if (low<float<4>>(positive[i]) != expected || low<float<4>>(-positive[i]) != (expected | 8)) return false;
+    }
+    return true;
+}
+
+pub fn<int> main() {
+    if (HALF_BITS != 0xC248 || halfBits(HALF) != HALF_BITS) return 1;
+    if (SINGLE_BITS != 0xC048F5C3 || raw(SINGLE) != SINGLE_BITS) return 2;
+    if (DOUBLE_BITS != 0xC0091EB851EB851F || doubleBits(DOUBLE) != DOUBLE_BITS) return 3;
+    if (EXPONENT != 128 || exponent(SINGLE) != EXPONENT) return 4;
+    if (SMALL_BITS != 1 || halfBits(SMALL) != SMALL_BITS) return 5;
+    if (raw(0.0) != 0 || raw(-0.0) != 0x80000000 || sign(-0.0) != 1 || sign(null) != 0) return 6;
+    if (!UNORDERED || !isNan(NAN) || raw(NAN) != NAN_BITS || isNan(INF) || isNan(-INF) || isNan(SINGLE)) return 7;
+    if (raw(INF) != 0x7F800000 || raw(-INF) != 0xFF800000) return 8;
+    if (ZERO_SIGN != 1 || ZERO_BITS != 8 || low<float<2>>(ZERO) != 8 || low<float>(SINGLE) != 3) return 9;
+    if (CUSTOM_BITS != 0x2F80 || CUSTOM_SIGN != 1 || CUSTOM_EXPONENT != 15 || CUSTOM_FRACTION != 0x80 ||
+        customExponent(CUSTOM) != 15 || !customFields(CUSTOM)) return 10;
+    if (PREFIX != 0xBF || prefix(WIDE) != PREFIX || TOP != 0xBF || top(MAX_WIDTH) != TOP) return 11;
+    if (convert(0x3F800000) != 1065353216.0 || raw(convert(1)) != 0x3F800000) return 12;
+    if (NEGATED_NAN != (NAN_BITS ^ 0x80000000) || raw(-NAN) != NEGATED_NAN) return 13;
+    if (ZERO64 != 0x8000000000000000 || doubleBits(NEGATIVE_ZERO) != ZERO64) return 14;
+    if (FRACTION != 1 || low<float<14>>(TINY) != 1) return 15;
+    if (CONVERTED_BITS != 0x7E00 || halfBits(CONVERTED_NAN) != CONVERTED_BITS) return 16;
+    if (!fourBitEncodings()) return 17;
+    return 42;
+}

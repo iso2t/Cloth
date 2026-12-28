@@ -36,9 +36,10 @@ def cases(fixture):
         yield start, *match.groups(), "\n".join(lines[start:index])
 
 
-def run(compiler, stdlib, path):
+def run(compiler, stdlib, path, target_args=()):
+    command = [compiler, *target_args, "--stdlib", stdlib, "--src", path]
     try:
-        return subprocess.run([compiler, "--stdlib", stdlib, "--src", path], capture_output=True, timeout=10)
+        return subprocess.run(command, capture_output=True, timeout=10)
     except subprocess.TimeoutExpired:
         return None
 
@@ -85,9 +86,11 @@ def main():
     parser.add_argument("compiler", type=Path)
     parser.add_argument("stdlib", type=Path)
     parser.add_argument("fixtures", nargs="*", type=Path)
+    parser.add_argument("--target-bits", choices=("32", "64"))
     parser.add_argument("--include-pending", action="store_true")
     parser.add_argument("--reference", type=Path, help="compare exit status and both output streams with this compiler")
     args = parser.parse_args()
+    target_args = ["--target-bits", args.target_bits] if args.target_bits else []
     checked = failed = pending = correct_status = matched = identical = 0
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -101,7 +104,7 @@ def main():
                 checked += 1
                 library = root if bare else args.stdlib
                 path.write_bytes(source.encode())
-                result = run(args.compiler, library, path)
+                result = run(args.compiler, library, path, target_args)
                 status_matches, error = check(result, path, expected)
                 correct_status += status_matches
                 matched += error is None
@@ -110,7 +113,7 @@ def main():
                 diff = None
                 if args.reference:
                     # Use the same input path since the renderer prints it.
-                    diff = difference(run(args.reference, library, path), result)
+                    diff = difference(run(args.reference, library, path, target_args), result)
                     identical += diff is None
                     if diff:
                         print(f"{fixture.name}:{line}: reference mismatch\n{diff}")

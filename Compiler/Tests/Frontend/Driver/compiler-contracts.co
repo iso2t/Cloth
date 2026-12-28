@@ -37,8 +37,8 @@ using file.compiler_path: CompilerPaths;
 using file.output_file: checkOutput, publishFile;
 using file.source_file: Extension, SourceFile, directoryNames, readSource, sameFile, sourceExists;
 using lexer.lexer: Lexer;
-using semantic.constant_floats: FloatConstants, FloatValue;
-using semantic.constant_integers: limit;
+using semantic.constant_floats: FloatConstants, FloatValue, negated;
+using semantic.constant_integers: extractBits, insertBits, limit;
 using std::strings;
 using token.token: Operator, Position, TokenType;
 using util.unicode_identifier: Identifiers;
@@ -77,6 +77,26 @@ fn<FloatValue?> savedFloat() {
     def small := floats.rounded(y, 16);
     if (small.value != 1.0 || floats.truncated(x, 9, true) != "41") return null;
     return sum;
+}
+
+fn<bool> bitPatterns(FloatConstants floats) {
+    // Both offsets cross a limb boundary at different positions.
+    unsigned int<64>[] dest := [0x3210FEDC, 0xBA987654];
+    unsigned int<64>[] source := [0x9ABCDEF0, 0x12345678];
+    def merged := insertBits(dest, 26, source, 5, 35);
+    if (merged[0] != 0xDE10FEDC || merged[1] != 0xAF13579B) return false;
+    if (extractBits(merged, 26, 35) != extractBits(source, 5, 35)) return false;
+
+    // Dirty padding must be invisible even for a negative four-bit value.
+    for (unsigned int<8> i <- 0..16) {
+        FloatValue x := {0.0, 4, [i | 0xF0]};
+        if (floats.words(x, 4)[0] != (i -> unsigned int<64>)) return false;
+    }
+    // The original signaling NaN has identical bytes in either order.
+    // Reading its widened arithmetic value would lose the payload.
+    FloatValue nan := {0.0 / 0.0, 0, [0x7C, 0x7C]};
+    if (floats.words(negated(nan), 16)[0] != 0xFC7C) return false;
+    return floats.words(floats.rounded(nan, 16), 16)[0] == 0x7C7C;
 }
 
 // Keep a key across growth of both buffers, a shorter write and cleanup.
@@ -173,6 +193,7 @@ pub fn<int> main(string[] args) {
     FloatValue? sum := savedFloat();
     def floats := FloatConstants::new;
     if (sum == null || floats.truncated(sum, 8, true) != "42") return 7;
+    if (!bitPatterns(floats)) return 11;
     if (savedIdentifier() != "Café") return 8;
     return 0;
 }

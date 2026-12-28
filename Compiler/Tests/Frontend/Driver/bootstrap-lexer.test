@@ -37,9 +37,9 @@
 # RUN: %{boot} --kind library --module-name Backend --src "%{back}" \
 # RUN:   %{deps} --c-include "%{root}/Support/include" %llvm_includes --emit-object "%t.self.backend.o"
 # RUN: %python -c "from pathlib import Path; assert all(Path(r'%t.' + name).read_bytes() == Path(r'%t.self.' + name).read_bytes() for name in ('support.o', 'diag.o', 'front.o', 'backend.o'))"
-# RUN: %python "%S/Inputs/bootstrap_driver.py" %cloth "%t.exe" %stdlib
-# RUN: %python "%S/Inputs/bootstrap_borrows.py" %cloth "%t.exe" %stdlib %cc %runtime
-# RUN: %python "%S/Inputs/bootstrap_modules.py" %cloth "%t.exe" "%t.modules" %stdlib
+# RUN: %python "%S/Inputs/bootstrap_driver.py" %cloth_path "%t.exe" %stdlib %native_bits %if cross-target %{ %cross_bits %}
+# RUN: %python "%S/Inputs/bootstrap_borrows.py" %cloth_path "%t.exe" %stdlib %native_bits %cc %runtime
+# RUN: %python "%S/Inputs/bootstrap_modules.py" %cloth_path "%t.exe" "%t.modules" %stdlib %target_args
 # RUN: %cc "%t.modules/namespace-api.boot.o" "%t.modules/namespace-client.native.o" %runtime -lm -o "%t.namespace-provider.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 36 "%t.namespace-provider.exe"
 # RUN: %cc "%t.modules/namespace-api.native.o" "%t.modules/namespace-client.boot.o" %runtime -lm -o "%t.namespace-client.exe"
@@ -75,7 +75,7 @@
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.range-client.exe"
 # RUN: %cc "%t.modules/c-bytes.boot.o" %runtime -lm -o "%t.bytes-c.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.bytes-c.exe"
-# RUN: %python "%S/Inputs/bootstrap_lowering.py" %cloth "%t.exe" "%t.lower" %stdlib
+# RUN: %python "%S/Inputs/bootstrap_lowering.py" %cloth_path "%t.exe" "%t.lower" %stdlib %target_args
 # RUN: %cc "%t.lower/exiting-argument.o" %runtime -o "%t.exiting-argument.exe"
 # RUN: %expect_exit --stdout-line 1 --empty-stderr 0 "%t.exiting-argument.exe"
 # RUN: %cc "%t.lower/nested-exit.o" %runtime -o "%t.nested-exit.exe"
@@ -235,6 +235,6 @@
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array length does not match fixed extent" 1 "%t.length.exe"
 # RUN: %cc "%t.lower/endpoint.o" %runtime -lm -o "%t.endpoint.exe"
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: floating range endpoints must be finite" 1 "%t.endpoint.exe"
-# RUN: %python "%S/Inputs/bootstrap_lexer.py" %cloth "%t.exe" "%t" "%{root}/Frontend/src"
-# RUN: %python "%S/Inputs/bootstrap_parser.py" %cloth "%t.exe" "%t" "%{root}"
-# RUN: %python "%S/Inputs/bootstrap_semantic.py" %cloth "%t.exe" "%t" "%{root}" %stdlib
+# RUN: %python "%S/Inputs/bootstrap_lexer.py" %cloth_path "%t.exe" "%t" "%{root}/Frontend/src" %target_args
+# RUN: %python "%S/Inputs/bootstrap_parser.py" %cloth_path "%t.exe" "%t" "%{root}" %target_args
+# RUN: %python "%S/Inputs/bootstrap_semantic.py" %cloth_path "%t.exe" "%t" "%{root}" %stdlib %target_args

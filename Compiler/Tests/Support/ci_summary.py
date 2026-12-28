@@ -25,6 +25,8 @@ def main(directory):
     ]
     errors = []
     reports = [("LLVM lit", "lit.json")]
+    if (directory / "bit-slicing-32.json").exists():
+        reports.append(("32-bit x86 bit slices and helpers", "bit-slicing-32.json"))
     if (directory / "ubsan-lit.json").exists():
         reports.append(("Runtime UBSan", "ubsan-lit.json"))
     if (directory / "asan-lit.json").exists():

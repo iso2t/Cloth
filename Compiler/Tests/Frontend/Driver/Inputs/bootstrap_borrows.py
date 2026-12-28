@@ -147,15 +147,16 @@ def run(*args):
     return proc.returncode, proc.stdout, proc.stderr
 
 
-def check(root, compiler, bootstrap, stdlib, cc, *runtime):
+def check(root, compiler, bootstrap, stdlib, native_bits, cc, *runtime):
     drivers = (compiler, bootstrap)
+    target_args = ["--target-bits", native_bits]
     source = root / "reject.co"
     output = root / "prior.o"
     output.write_bytes(b"prior")
     for code, text in REJECT:
         source.write_text(text, encoding="utf-8")
         for driver in drivers:
-            rc, out, err = run(driver, "--src", source, "--module-name", "Invalid", "--emit-object", output)
+            rc, out, err = run(driver, *target_args, "--src", source, "--module-name", "Invalid", "--emit-object", output)
             assert rc == 1 and not out and f"[{code}]".encode() in err, (driver, text, err)
             assert output.read_bytes() == b"prior"
 
@@ -176,11 +177,12 @@ def check(root, compiler, bootstrap, stdlib, cc, *runtime):
             else:
                 assert outcome[0] == 1 and b"Cloth runtime error:" in outcome[2], (objects, mode, outcome)
 
-    host = subprocess.check_output([compiler, "--print-target"])
-    for width in ([], ["--target-bits", "32"], ["--target-bits", "64"]):
+    for bits in (native_bits, "64" if native_bits == "32" else "32"):
+        width = ["--target-bits", bits]
         rc, target, _ = run(compiler, "--print-target", *width)
-        if width and (rc or target == host):
+        if rc and bits != native_bits:
             continue
+        assert rc == 0, (bits, target)
 
         def build(name, library=False, dependency=None):
             if name in ("Contracts", "caller"):
@@ -210,7 +212,7 @@ def check(root, compiler, bootstrap, stdlib, cc, *runtime):
         # build() checks byte equality. Link each identical pair only once.
         for name in PROGRAMS:
             _, boot = build(name)
-            if not width:
+            if bits == native_bits:
                 exercise(name, boot)
 
         # Link the bootstrap client against the native provider.
@@ -218,7 +220,7 @@ def check(root, compiler, bootstrap, stdlib, cc, *runtime):
             native_lib, _ = build(library, library=True)
             for name in clients:
                 _, boot = build(name, dependency=library)
-                if not width:
+                if bits == native_bits:
                     exercise(name, boot, native_lib)
 
 

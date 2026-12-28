@@ -4,10 +4,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-compiler, directory = sys.argv[1:]
+compiler, directory, *target_args = sys.argv[1:]
 for name, ending in (("lf", b"\n"), ("crlf", b"\r\n"), ("cr", b"\r")):
     source = Path(directory) / f"{name}.co"
-    command = [compiler, "--kind", "executable", "--src", str(source)]
+    command = [compiler, *target_args, "--kind", "executable", "--src", str(source)]
     source.write_bytes(b"// heading" + ending + b"pub fn<int> main() = 42;" + ending)
     subprocess.run(command, check=True)
 

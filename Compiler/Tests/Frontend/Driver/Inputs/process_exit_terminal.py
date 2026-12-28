@@ -24,10 +24,10 @@ def style(report):
 
 
 def main():
-    program, compiler, invalid_source = sys.argv[1:]
+    program, compiler, invalid_source, *target_args = sys.argv[1:]
     for terminal, term, no_color in [(True, "xterm", ""), (True, "xterm", "1"), (True, "dumb", ""), (False, "xterm", "")]:
         env = dict(os.environ, LC_ALL="C.UTF-8", TERM=term, NO_COLOR=no_color)
-        compiler_report = diagnostic([compiler, "--src", invalid_source], 1, env, terminal)
+        compiler_report = diagnostic([compiler, *target_args, "--src", invalid_source], 1, env, terminal)
         exit_report = diagnostic([program], 7, env, terminal)
         assert b"C2010" in compiler_report, compiler_report
         assert b"C5000" in exit_report, exit_report

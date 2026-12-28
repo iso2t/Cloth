@@ -5,9 +5,10 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.bit_slices: bitSliceOperand, checkBitSlice, sliceCandidate;
 using semantic.body_checker: Body, BorrowBinding, Local, Origin, ReadProof, Scope;
 using semantic.calls: memberType;
-using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.checked_program: BitSlice, ExpressionInfo, LocalReference, empty, value;
 using semantic.index_operators: setterHint;
 using semantic.loop_writes: literalTest, loopPresence;
 using semantic.match_patterns: checkCoverage;
@@ -189,11 +190,12 @@ fn<bool> acceptsWrite(Body b, NodeId declaration, NodeId target, ResolvedType ty
     return true;
 }
 
-fn outsideConstraint(Body b, NodeId declaration, NodeId site) {
+fn outsideConstraint(Body b, NodeId declaration, NodeId site, bool merged ?: false) {
     NodeId? guard := b.program.constraintSite(b.body, declaration);
     if (guard != null) b.table.fail(DiagnosticCode.BindingConstraintViolation,
         #"Value is outside the constraint on '{b.node(declaration).value}'", b.node(site).span,
-        "this value is outside the interval", b.node(guard).span, "constraint declared here");
+        if (merged) "replacing these bits puts the whole value outside the interval" else "this value is outside the interval",
+        b.node(guard).span, "constraint declared here");
 }
 
 pub fn constraintWrite(Body b, NodeId declaration, NodeId target, NodeId site, ResolvedType type, ConstantValue? value) {
@@ -433,6 +435,29 @@ pub fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null,
     ExpressionInfo target := if (n.kind == NodeKind.IndexExpression) subscript(b, id, op, rhs, replacement) else expression(b, id);
     b.writeDestination = saved;
     if (n.kind == NodeKind.IndexExpression && !b.failed()) b.program.record(b.body, id, target);
+    BitSlice? slice := b.program.bitSlice(b.body, id);
+    if (slice != null && !b.failed()) {
+        if (op != Operator.OAssign) {
+            b.table.fail(DiagnosticCode.InvalidIndex, "A bit slice only supports plain assignment", n.span);
+            return plain("");
+        }
+        // The read has already selected the base. Validate its storage
+        // without visiting an index or a reference-returning call again.
+        def base := b.unit.ungroup(slice.base);
+        b.requireMutable(base);
+        checkedDestination(b, base, b.program.expression(b.body, base));
+        def valid, mutable := storage(b, base, false);
+        if (!valid) b.table.fail(DiagnosticCode.InvalidStorageReference,
+            "A bit slice assignment requires writable storage", b.node(base).span);
+        else if (!mutable) b.table.fail(DiagnosticCode.ImmutableBinding,
+            "Cannot modify bits of a read-only value", b.node(base).span);
+        return target.first();
+    }
+    return checkedDestination(b, id, target);
+}
+
+fn<ResolvedType> checkedDestination(Body b, NodeId id, ExpressionInfo target) {
+    def n := b.node(id);
     if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul &&
         b.program.expression(b.body, b.child(id, 0)).first().readOnlyPointer())
         b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot write through a pointer to read-only storage", n.span);
@@ -517,6 +542,7 @@ fn<ResolvedType> destinationHint(Body b, NodeId site) {
         def base := destinationHint(b, b.child(id, 0)).payload();
         if (n.kind == NodeKind.IndexExpression) {
             return base.element() |base.array()|;
+            if (base.name != "" && bitSliceOperand(b, base)) return checkBitSlice(b, id, base).first();
             return setterHint(b, base) ?: plain("");
         }
         if (n.kind == NodeKind.UnaryExpression && base.pointer()) return base.pointed();
@@ -549,12 +575,18 @@ fn assign(Body b, NodeId id) {
     // The address of an indirect store is selected before its right side
     // can redirect the pointer. Keep a known destination across that write.
     string destination = "";
-    if (!parallel && b.node(first).kind == NodeKind.UnaryExpression)
-        destination = b.pointerValue(b.child(first, 0));
+    NodeId[] proofs = [];
+    if (!parallel) {
+        BitSlice? slice := b.program.bitSlice(b.body, first);
+        def place := if (slice == null) first else b.unit.ungroup(slice.base);
+        if (slice != null) proofs = b.receiverProofs(first, true);
+        if (b.node(place).kind == NodeKind.UnaryExpression) destination = b.pointerValue(b.child(place, 0));
+    }
     Origin[] slots = [];
     if (targets::size == 1 && targets[0].payload().pointer()) slots = origin(b, first, true);
     usize before = b.sharedWrites;
     def result := assignmentValues(b, id, rhs, targets);
+    if (result.fallsThrough && proofs::size != 0) b.requireReceiverProofs(proofs, bitStore = true);
     return |b.failed()|;
     if (!result.fallsThrough) {
         // Even unreachable writes must name writable storage.
@@ -568,6 +600,7 @@ fn assign(Body b, NodeId id) {
     }
     ConstantValue?[] candidates := constraintResults(b, rhs, result.results);
     NodeId? violation = null;
+    bool merged = false;
     NodeId operand = rhs;
     bool receiving := targets::size > 1 || b.part(id, 0).kind == NodeKind.Discard;
     if (b.table.hasInvariants && !receiving) b.program.noteFieldWrite(b.body, id);
@@ -589,6 +622,26 @@ fn assign(Body b, NodeId id) {
             if (b.program.indexed(b.body, target) != null) continue;
             if (targets[i].name == "") actual = broadcastType(b, site, actual, t);
             op = b.node(site).span;
+        }
+        BitSlice? slice := b.program.bitSlice(b.body, target);
+        if (slice != null) {
+            b.require(t, actual, b.node(site).span);
+            return |b.failed()|;
+            def base := b.unit.ungroup(slice.base);
+            def stored := b.program.expression(b.body, base, true).first();
+            LocalReference? local := b.program.local(b.body, base);
+            ConstantValue? candidate = null;
+            if (violation == null && local != null && candidates::size != 0 && b.program.constraint(b.body, local.declaration) != null)
+                candidate = sliceCandidate(b, slice, local.declaration, stored, candidates[source]);
+            if (parallel && b.node(base).kind == NodeKind.UnaryExpression) destination = b.pointerValue(b.child(base, 0));
+            b.assigned(base, stored, stored.payload(), before != b.sharedWrites, destination);
+            if (local != null && candidate != null && !acceptsWrite(b, local.declaration, base, stored, candidate)) {
+                violation = local.declaration;
+                operand = target;
+                merged = true;
+            }
+            destination = "";
+            continue;
         }
         if (b.node(target).kind == NodeKind.IndexExpression) {
             if (!b.accepts(t, actual)) {
@@ -629,7 +682,7 @@ fn assign(Body b, NodeId id) {
             }
         }
     }
-    if (violation != null && !b.failed()) outsideConstraint(b, violation, operand);
+    if (violation != null && !b.failed()) outsideConstraint(b, violation, operand, merged);
 }
 
 fn condition(Body b, NodeId id, NodeKind owner) {

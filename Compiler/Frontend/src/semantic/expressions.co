@@ -4,6 +4,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.bit_slices: bitSliceOperand, checkBitSlice;
 using semantic.body_checker: Body, CallSite, DeferredWrite, Local;
 using semantic.bodies: checkConstant;
 using semantic.constant_floats: finite;
@@ -77,20 +78,22 @@ pub fn<ResolvedType> scalar(Body b, NodeId id, ResolvedType? hint ?: null, CallS
 pub fn<ExpressionInfo> subscript(Body b, NodeId id, string op, NodeId? rhs ?: null,
                                   ResolvedType? replacement ?: null) {
     Node n := b.node(id);
-    ResolvedType array = scalar(b, b.child(id, 0));
-    if (!array.array() && array.symbol == 0) {
-        string bound := genericBound(b.table, b.context, array.name);
-        array = typeNamed(b.table, b.context, bound) |bound.endsWith(Operator.OBracketClose.spelling)|;
+    ResolvedType base = scalar(b, b.child(id, 0));
+    return empty(false) |base.name == "never"|;
+    return checkBitSlice(b, id, base) |bitSliceOperand(b, base.payload())|;
+    if (!base.array() && base.symbol == 0) {
+        string bound := genericBound(b.table, b.context, base.name);
+        base = typeNamed(b.table, b.context, bound) |bound.endsWith(Operator.OBracketClose.spelling)|;
     }
-    if (!array.array() && array.symbol != 0 && !array.nullable()) return indexed(b, id, array, op, rhs, replacement);
+    if (!base.array() && base.symbol != 0 && !base.nullable()) return indexed(b, id, base, op, rhs, replacement);
     NodeId[] proofs = [];
     proofs = b.receiverProofs(id, true) |b.selectsDestination(id)|;
     ResolvedType index := scalar(b, b.child(id, 1));
     b.requireReceiverProofs(proofs, true);
-    return empty(false) |index.name == "never" || array.name == "never"|;
-    if (!array.array() || !index.integer()) b.table.fail(DiagnosticCode.InvalidIndex,
+    return empty(false) |index.name == "never"|;
+    if (!base.array() || !index.integer()) b.table.fail(DiagnosticCode.InvalidIndex,
         "Indexing requires an array and an integer index", n.span);
-    return value(array.element());
+    return value(base.element());
 }
 
 // A callback needs one concrete signature. Keep the declaration as its

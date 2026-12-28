@@ -13,7 +13,7 @@ def run(program, *args):
     return result.returncode, result.stdout, result.stderr
 
 
-def check_sources(compiler, bootstrap, root, stdlib):
+def check_sources(compiler, bootstrap, root, stdlib, target_args):
     path = root / "main.co"
 
     def write(text):
@@ -21,7 +21,7 @@ def check_sources(compiler, bootstrap, root, stdlib):
 
     def compare(text, code=None, *, exact=True, library=None):
         write(text)
-        args = ("--src", path)
+        args = (*target_args, "--src", path)
         expected = run(compiler, "--stdlib", library, *args) if library else run(compiler, *args)
         actual = run(bootstrap, "--check", "--stdlib", library or root, *args)
         if not code:
@@ -89,7 +89,7 @@ Symbols: main
     assert run(bootstrap, "--symbols", "--src", path)[1].count(b"Function f(") == 2
     compare(duplicate, "C3019")
     compare("typedef<struct> é; typedef<struct> e\u0301;", "C3140")
-    assert run(bootstrap, "-S", path) == run(compiler, "--src", path)
+    assert run(bootstrap, "-S", path) == run(compiler, *target_args, "--src", path)
 
     for text in (
         "fn<int> f() = other(n=2); fn<int> other(int n ?: 1) = n;",
@@ -945,9 +945,9 @@ fn test(OwningList<Object> list, OwningList<Object> other, Object owner, bool fl
 
 
 def main():
-    compiler, bootstrap, directory, root, stdlib = sys.argv[1:]
+    compiler, bootstrap, directory, root, stdlib, *target_args = sys.argv[1:]
     with TemporaryDirectory(dir=directory) as scratch:
-        check_sources(compiler, bootstrap, Path(scratch), stdlib)
+        check_sources(compiler, bootstrap, Path(scratch), stdlib, target_args)
 
     frontend = Path(root) / "Frontend/src/main.co"
     modules = []

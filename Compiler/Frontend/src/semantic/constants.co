@@ -5,9 +5,9 @@ using ast.source_unit: NodeId, NodeKind, SourceUnit;
 using token.token: Keyword, Operator, TokenSpan, isEquality, isLogical, isOrdering, isRangeOperator, isShift;
 using semantic.bodies: checkEnumSource;
 using semantic.body_checker: Body;
-using semantic.checked_program: CheckedProgram, LocalReference;
+using semantic.checked_program: BitSlice, CheckedProgram, LocalReference;
 using semantic.constant_floats: finite, negated;
-using semantic.constant_integers: arithmetic, compareIntegers, limit, wrap;
+using semantic.constant_integers: arithmetic, compareIntegers, extractBits, limit, pattern, wrap;
 using semantic.constant_providers: enumCase, providerValue, representedType;
 using semantic.constant_values: ConstantScalar, ConstantValue, asFloat, booleanValue, compare, rangeMatch, realValue, scalarValue, textValue;
 using semantic.symbol_table: SymbolKind;
@@ -363,7 +363,16 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
             null;
         };
         when |(.IfExpression, .MatchExpression) = selectedArm(program, body, id, type, required, inputs);
-        when .IndexExpression = enumIndex(program, body, id, required);
+        when .IndexExpression = {
+            BitSlice? slice := program.bitSlice(body, id);
+            return enumIndex(program, body, id, required) |slice == null|;
+            return null |slice.sourceWidth == 0|;
+            ConstantValue? source := evaluateConstant(program, body, slice.base, required, false, flow, testing, inputs);
+            return null |source == null|;
+            def words := if (source.lower.text == "") program.floats.words(source.lower.real, slice.sourceWidth)
+                         else pattern(source.lower.text, slice.sourceWidth);
+            textValue(extractBits(words, slice.low, slice.width));
+        };
         when .CastExpression = conversion(program, body, id, type, required, flow, testing, inputs);
         when |(.StructLiteral, .BinaryExpression) |program.isRange(type)| =
             rangeValue(program, body, id, type, required, membership, inputs);

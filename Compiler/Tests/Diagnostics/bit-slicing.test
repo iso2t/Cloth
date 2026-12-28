@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# The tree keeps UTF-8 byte offsets. The report shows the corresponding
+# source column and highlights only the out-of-bounds endpoint.
+# RUN: echo 'fn f(int<12> 量) { def a := 量[11..12]; }' > "%t.co"
+# RUN: %cloth -P --src "%t.co" | %filecheck "%s" --check-prefix=TREE
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=BOUNDS --input-file "%t.err"
+# TREE: BinaryExpression: .. [1:34-1:40]
+# TREE-NEXT: IntegerLiteral: 11 [1:34-1:36]
+# TREE-NEXT: IntegerLiteral: 12 [1:38-1:40]
+# BOUNDS: [C3039] Error: Bit index must be between 0 and 11 for int<12>
+# BOUNDS: .co:1:34
+# BOUNDS: 量[11..12]
+
+# RUN: echo 'fn f(int<12> x) { def a := x[4..8]; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=ORDER --input-file "%t.err"
+# ORDER: [C3039] Error: The high bit must be at least the low bit
+# ORDER: .co:1:30
+# ORDER: x[4..8]
+# ORDER-DAG: high bit
+# ORDER-DAG: low bit
+
+# RUN: echo 'fn f(int x, int i) { def a := x[7..i]; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=RUNTIME --input-file "%t.err"
+# RUNTIME: [C3039] Error: A bit index must be a compile-time integer constant
+# RUNTIME: .co:1:36
+
+# RUN: echo 'fn f(int x) { def a := x[7..=0]; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=DELIMITER --input-file "%t.err"
+# DELIMITER: [C3039] Error: Use [hi..lo] to select both endpoint bits
+
+# RUN: echo 'fn f(int? x) { def a := x[3..0]; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=NULLABLE --input-file "%t.err"
+# NULLABLE: [C3039] Error: Check that the value is present before reading its bits
+# NULLABLE: .co:1:25
+
+# RUN: echo 'fn f(int x) { x[3..0] ^= 5; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=WRITE --input-file "%t.err"
+# WRITE: [C3039] Error: A bit slice only supports plain assignment
+
+# RUN: echo 'fn f(int x) { x[3..0] = 16; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=FIT --input-file "%t.err"
+# FIT: [C3004] Error: Integer literal is outside unsigned int<4>
+# FIT: .co:1:25
+
+# RUN: echo 'fn f() { int x |0..=100| = 50; x[7] = 1; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=LIMIT --input-file "%t.err"
+# LIMIT: [C3144] Error: Value is outside the constraint on 'x'
+# LIMIT: .co:1:32
+# LIMIT-DAG: replacing these bits puts the whole value outside the interval
+# LIMIT-DAG: constraint declared here
+
+# RUN: echo 'fn f(float<2> x) { def a := x[4]; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=EFFECTIVE --input-file "%t.err"
+# EFFECTIVE: [C3039] Error: Bit index must be between 0 and 3 for float<4>
+# EFFECTIVE: .co:1:31
+
+# RUN: echo 'fn<float> run() = 1.0; const unsigned int<1> BAD = run()[31];' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CONSTANT --input-file "%t.err"
+# CONSTANT: [C3150] Error: A constant initializer requires a compile-time value
+# CONSTANT: .co:1:52

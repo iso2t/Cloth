@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// Give the compiler an empty library and link without the Cloth runtime.
+// DEFINE: %{compile} = %cloth --kind executable --stdlib "%t.empty" --src "%s"
+// DEFINE: %{check} = %filecheck "%s" --implicit-check-not="declare " --implicit-check-not=insertvalue
+// RUN: mkdir -p "%t.empty"
+// RUN: %if cross-target %{ %{compile} --target-bits %cross_bits --emit-object "%t.cross.o" %}
+// RUN: %if cross-target %{ %{compile} --target-bits %cross_bits --emit llvm-ir -o "%t.cross.ll" %}
+// RUN: %if cross-target %{ %llvm_as "%t.cross.ll" -o "%t.cross.bc" %}
+// RUN: %if cross-target %{ %{check} --input-file "%t.cross.ll" %}
+// RUN: %{compile} --emit llvm-ir -o "%t.ll"
+// RUN: %llvm_as "%t.ll" -o "%t.bc"
+// RUN: %{check} --input-file "%t.ll"
+// RUN: %{compile} --emit-object "%t.o"
+// RUN: %cc "%t.o" -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+// Final parameters let us check every instruction from entry to return.
+fn<unsigned int<5>> high(final unsigned int<65> x) = x[64..60];
+// CHECK-LABEL: define internal i5 @cloth.high(i65
+// CHECK-NEXT: entry:
+// CHECK-NEXT: [[HIGH:%[0-9]+]] = lshr i65 {{.*}}, 60
+// CHECK-NEXT: [[FIVE:%[0-9]+]] = trunc i65 [[HIGH]] to i5
+// CHECK-NEXT: ret i5 [[FIVE]]
+
+fn<unsigned int<12>> whole(final int<12> x) = x[11..0];
+// CHECK-LABEL: define internal i12 @cloth.whole(i12
+// CHECK-SAME: [[ARG:%[0-9]+]])
+// CHECK-NEXT: entry:
+// CHECK-NEXT: ret i12 [[ARG]]
+
+fn<unsigned int<1>> sign(final float<14> x) = x[13];
+// CHECK-LABEL: define internal i1 @cloth.sign(i14
+// CHECK-NEXT: entry:
+// CHECK-NEXT: [[TOP:%[0-9]+]] = lshr i14 {{.*}}, 13
+// CHECK-NEXT: [[BIT:%[0-9]+]] = trunc i14 [[TOP]] to i1
+// CHECK-NEXT: ret i1 [[BIT]]
+
+fn<unsigned int<8>> exponent(final float x) = x[30..23];
+// CHECK-LABEL: define internal i8 @cloth.exponent(float
+// CHECK-NEXT: entry:
+// CHECK-NEXT: [[RAW:%[0-9]+]] = bitcast float {{.*}} to i32
+// CHECK-NEXT: [[UPPER:%[0-9]+]] = lshr i32 [[RAW]], 23
+// CHECK-NEXT: [[EXP:%[0-9]+]] = trunc i32 [[UPPER]] to i8
+// CHECK-NEXT: ret i8 [[EXP]]
+
+fn<unsigned int<12>> replace(unsigned int<12> word, final unsigned int<5> field) {
+    word[8..4] = field;
+    return word;
+}
+// CHECK-LABEL: define internal i12 @cloth.replace(i12
+// CHECK-NEXT: entry:
+// CHECK-NEXT: [[SLOT:%[0-9]+]] = alloca i12,
+// CHECK-NEXT: store i12 {{.*}}, ptr [[SLOT]]
+// CHECK-NEXT: [[OLD:%[0-9]+]] = load i12, ptr [[SLOT]]
+// CHECK-NEXT: [[FIELD:%[0-9]+]] = zext i5 {{.*}} to i12
+// CHECK-NEXT: [[MOVED:%[0-9]+]] = shl i12 [[FIELD]], 4
+// CHECK-NEXT: [[KEPT:%[0-9]+]] = and i12 [[OLD]], -497
+// CHECK-NEXT: [[NEW:%[0-9]+]] = or i12 [[KEPT]], [[MOVED]]
+// CHECK-NEXT: store i12 [[NEW]], ptr [[SLOT]]
+// CHECK-NEXT: [[RESULT:%[0-9]+]] = load i12, ptr [[SLOT]]
+// CHECK-NEXT: ret i12 [[RESULT]]
+
+pub fn<int> main() {
+    if (high(0x1A000000000000000) != 0x1A || whole(-1) != 0xFFF) return 1;
+    if (sign(-1.5) != 1 || exponent(-3.14) != 128) return 2;
+    if (replace(0xABC, 0x15) != 0xB5C) return 3;
+    return 42;
+}

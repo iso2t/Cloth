@@ -123,7 +123,8 @@ fn<ExpressionInfo> moveMember(Body b, NodeId id, usize target, NodeId source, No
     def stored := b.program.expression(b.body, source, true);
     def type := stored.first();
     def field := stored.target;
-    bool element := b.node(source).kind == NodeKind.IndexExpression && b.program.indexed(b.body, source) == null;
+    bool element := b.node(source).kind == NodeKind.IndexExpression && b.program.indexed(b.body, source) == null
+                    && b.program.bitSlice(b.body, source) == null;
     def addressable, mutable := storage(b, source, false);
     bool object := b.program.isObject(type.payload());
     if (!addressable || !mutable || (!object && !b.program.isAggregate(type))

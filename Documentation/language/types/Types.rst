@@ -30,10 +30,16 @@ Numeric types
 ranges from 0 through 4095. Use ``int<12>::min`` or ``int<12>::max``
 to name a limit directly.
 
+Use the bit width to select bits. For example, ``int<12>::size`` is two
+bytes, but ``int<12>::type::width`` is 12. The highest bit you can read
+or write is bit 11. The other four bits of storage are padding.
+
 ``isize`` and ``usize`` are the signed and unsigned integers whose width
 matches the target pointer. A ``usize`` is 32 bits on a 32-bit target
-and 64 bits on a 64-bit target. For target selection and the space an
-integer occupies, see `Target width <../../compiler/Flags.rst#target-width>`_
+and 64 bits on a 64-bit target. You can use constants of either type
+as bit indices. You cannot slice a value of either type.
+For target selection and storage size, see
+`Target width <../../compiler/Flags.rst#target-width>`_
 and `Integer storage layout <../../compiler/storage/Integers.rst>`_.
 
 Floating-point widths
@@ -98,6 +104,24 @@ to the next whole bit. Above 128, each doubling adds four exponent
 bits, with the same interpolation between doublings. For example,
 ``float<873>`` has 26 exponent bits and 846 stored fraction bits.
 ``float<65536>`` has 51 exponent bits and 65,484 stored fraction bits.
+
+The sign occupies the highest bit of the effective width. The exponent
+comes next, followed by the fraction down to bit zero. For example,
+the sign of a ``float<2>`` is bit 3. These
+`bit slices <../expressions/Operators.rst#reading-integer-and-floating-point-bits>`_
+read all three fields of a ``float<14>``.
+
+.. code-block:: text
+
+   const float<14> CUSTOM = -1.5;
+   const unsigned int<1> CUSTOM_SIGN = CUSTOM[13];
+   const unsigned int<5> CUSTOM_EXPONENT = CUSTOM[12..8];
+   const unsigned int<8> CUSTOM_FRACTION = CUSTOM[7..0];
+
+The sign is 1, the biased exponent is 15 and the stored fraction is
+``0x80``. The full slice ``CUSTOM[13..0]`` gives ``0x2F80``. See the
+`floating-point encoding examples
+<../../../Compiler/Tests/Frontend/Driver/bit-slicing-floats.co>`_.
 
 Booleans and text
 -----------------

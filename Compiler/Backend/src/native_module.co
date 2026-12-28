@@ -238,7 +238,7 @@ pub fn<usize[]> exports(CheckedProgram program, usize file) {
 // are unsigned magnitudes, even for a negative signed result.
 fn<string> number(ConstantScalar value, ResolvedType type) {
     if (type.floating()) {
-        if (value.real.width == 0) return "_" + floatBits(value.real.value)::str;
+        if (value.real.width == 0 && value.real.bits::size == 0) return "_" + floatBits(value.real.value)::str;
         string pattern = "";
         for (def byte <- value.real.bits) pattern += "_" + byte::str;
         return pattern;

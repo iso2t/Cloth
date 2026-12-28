@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// This is testing a possible future syntax. Do not use this as
+// reference material unless implemented.
+
+using std::console;
+
+
+// ============================================================
+// Decoded data
+// ============================================================
+
+typedef<struct> Reading {
+    pub unsigned int<4> channel,
+    pub int<16> value;
+}
+
+
+// ============================================================
+// Decoder states
+// ============================================================
+
+typedef<state> Header {}
+
+typedef<state> Payload(unsigned int<4> channel, unsigned int<4> count) {
+    unsigned int<4> remaining = count;
+
+    pub mt<Reading> emit(int<16> value) |state.remaining > 0| {
+        state.remaining--;
+
+        return {state.channel, value};
+    }
+
+    pub mt<bool> complete() = state.remaining == 0;
+}
+
+
+// A partially received sample can only exist during a payload.
+
+typedef<state> HighByte(unsigned int<8> high) |self is Payload| {
+
+    pub mt<unsigned int<16>> combine(unsigned int<8> low) {
+        unsigned int<16> bits = 0;
+
+        bits[15..8], bits[7..0] = state.high, low;
+
+        self <- HighByte;
+
+        return bits;
+    }
+}
+
+
+// ============================================================
+// Streaming decoder
+// ============================================================
+
+:state(default Header | Payload):
+:state(HighByte):
+typedef<class> Decoder {
+    usize offset = 0;
+
+    pub mt<Reading?> push(unsigned int<8> byte) {
+        offset++;
+
+        // Decode the packet header.
+        if (self is Header) {
+            def count := byte[3..0];
+
+            self -> Payload(byte[7..4], count) |count > 0|;
+
+            return null;
+        }
+
+        // Save the first half of a sample.
+        if (!(self is HighByte)) {
+            self -> HighByte(byte);
+
+            return null;
+        }
+
+        // Assemble, interpret and emit the completed sample.
+        def reading := byte
+            |> self.combine(_)
+            |> _ -> int<16>
+            |> self.emit(_);
+
+        self -> Header |self.complete()|;
+
+        return reading;
+    }
+
+    pub mt<string?> finish() = self... {
+        when is Header = null;
+
+        when is Payload |self is HighByte| =
+            #"EOF at offset {offset}, expected a low byte";
+
+        when is Payload =
+            #"EOF at offset {offset}, expected another sample";
+    };
+}
+
+
+// ============================================================
+// Telemetry interpretation
+// ============================================================
+
+fn<string> describe(Reading r) = r.channel... {
+    when 1 = #"Temperature {r.value} °C";
+    when 2 = #"Supply {r.value} mV";
+    when 3 = #"Pressure {r.value} hPa";
+    when 4 = #"Motor speed {r.value} RPM";
+
+    when _ = #"Channel {r.channel} = {r.value}";
+};
+
+
+// ============================================================
+// Stream processing
+// ============================================================
+
+fn feed(Decoder decoder, final unsigned int<8>[] bytes) {
+    for (def byte <- bytes) {
+        byte
+            |> decoder.push(_)
+            |> _... reading {
+                when null = continue;
+                when _ = describe(reading);
+            }
+            |> std::println(_);
+    }
+}
+
+
+// ============================================================
+// Simulated incoming data
+// ============================================================
+
+pub fn main() {
+    def decoder := Decoder::new();
+
+    // A temperature packet split across three reads.
+    feed(decoder, [0x12, 0x00]);
+    feed(decoder, [0x17, 0xFF]);
+
+    // Finish the temperature packet and begin a voltage packet.
+    feed(decoder, [0xFB, 0x21, 0x0C]);
+
+    // Finish the voltage packet and begin a truncated packet.
+    feed(decoder, [0xE4, 0x11, 0x00]);
+
+    std::println(decoder.finish() ?: "Clean EOF");
+}

@@ -16,7 +16,7 @@
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --stdout-line 1 7 "%t.exe" 2>&1 | %{report} -DSITE=.co:1:94 -DSTATUS=7
-# RUN: %if linux || darwin %{ %python "%S/Inputs/process_exit_terminal.py" "%t.exe" %cloth "%S/../../Diagnostics/Inputs/repeated-import.co" %}
+# RUN: %if linux || darwin %{ %python "%S/Inputs/process_exit_terminal.py" "%t.exe" %cloth_path "%S/../../Diagnostics/Inputs/repeated-import.co" %target_args %}
 
 # RUN: echo "using std::console; using std::system; using namespace std; pub fn<int> main() { println(choose(false)); return choose(true); }" > "%t.co"
 # RUN: echo "fn<int> choose(bool stop) = if (stop) exit(7) else 42;" >> "%t.co"

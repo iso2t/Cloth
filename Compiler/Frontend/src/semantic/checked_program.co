@@ -124,6 +124,11 @@ pub typedef<struct> IndexedAccess {
     pub usize context, pub NodeId site, pub usize getter, pub usize setter, pub usize validator;
 }
 
+// Open numeric generics have sourceWidth zero until specialization.
+pub typedef<struct> BitSlice {
+    pub NodeId base, pub usize sourceWidth, pub usize low, pub usize width;
+}
+
 // A grouped update can select a different operator and operand conversion
 // for every position, even when they all share one producer.
 pub typedef<struct> UpdateTarget {
@@ -143,7 +148,7 @@ pub typedef<struct> Fact {
 // the empty site and a missing one-based index into each record array.
 typedef<struct> Site {
     pub usize context, pub NodeId node, pub usize next,
-    pub usize fact, pub usize call, pub usize binding, pub bool live;
+    pub usize fact, pub usize call, pub usize binding, pub usize slice, pub bool live;
 }
 
 pub typedef<struct> LoopFlow {
@@ -178,10 +183,11 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     def<usize> charged = 0;
     def<Fact[]> facts = [];
     def<usize[]> buckets = [0];
-    def<Site[]> sites = [{0, {0}, 0, 0, 0, 0, false}];
+    def<Site[]> sites = [{0, {0}, 0, 0, 0, 0, 0, false}];
     def<ElementEquality[]> comparisons = [];
     def<Projection[]> projections = [];
     pub def<IndexedAccess[]> indices = [];
+    def<BitSlice[]> slices = [];
     def<UpdateGroup[]> updates = [];
     def<ResolvedType[]> constructed = [];
     def<StateContracts[]> contracts = [];
@@ -993,7 +999,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             key = bucket(context, id);
         }
         usize index := sites::size;
-        sites.append({context, id, buckets[key], 0, 0, 0, false});
+        sites.append({context, id, buckets[key], 0, 0, 0, 0, false});
         buckets[key] = index;
         return index;
     }
@@ -1027,6 +1033,16 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt<IndexedAccess?> indexed(usize context, NodeId site) {
         for (def item <- indices) |item.context == context, item.site.index == site.index| return item;
         return null;
+    }
+
+    pub mt recordBitSlice(usize context, NodeId id, BitSlice slice) {
+        usize index := siteIndex(context, id, true);
+        slices.append(slice);
+        sites[index].slice = slices::size;
+    }
+    pub mt<BitSlice?> bitSlice(usize context, NodeId id) {
+        usize entry := sites[siteIndex(context, id)].slice;
+        return if (entry == 0) null else slices[entry - 1];
     }
 
     pub mt recordUpdates(usize context, NodeId site, UpdateTarget[] targets) =

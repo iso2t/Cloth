@@ -26,7 +26,7 @@ fn<unsigned int<64>[]> negate(unsigned int<64>[] words) {
     return words;
 }
 
-fn<unsigned int<64>[]> pattern(string digits, usize width) {
+pub fn<unsigned int<64>[]> pattern(string digits, usize width) {
     unsigned int<64>[] words = integerWords(digits.removePrefix("-")) ?: [0];
     usize count := (width + 31) / 32;
     while (words::size < count) words.append(0);
@@ -46,6 +46,27 @@ pub fn<string> number(unsigned int<64>[] words, usize width, bool sign)
 }
 
 pub fn<string> wrap(string digits, usize width, bool sign) = number(pattern(digits, width), width, sign);
+
+// Copy at most one limb from either side at a time. The two bit offsets
+// need not line up, and the last limb can contain unused high bits.
+pub fn<unsigned int<64>[]> insertBits(unsigned int<64>[] dest, usize start,
+                                     final unsigned int<64>[] source, usize low, usize width) {
+    while (width != 0) {
+        usize from, to := low % 32, start % 32;
+        usize count = 32 - (if (from > to) from else to);
+        count = width |count > width|;
+        unsigned int<64> mask := MASK >> (32 - count);
+        def bits := (source[low / 32] >> from) & mask;
+        dest[start / 32] = (dest[start / 32] & ~(mask << to)) | (bits << to);
+        start += count;
+        low += count;
+        width -= count;
+    }
+    return dest;
+}
+
+pub fn<string> extractBits(final unsigned int<64>[] source, usize low, usize width) =
+    number(insertBits(zeros(width), 0, source, low, width), width, false);
 
 pub fn<string> limit(usize width, bool sign, bool maximum) |width != 0| {
     def words = zeros(width);

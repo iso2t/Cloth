@@ -579,6 +579,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             if (valid() && i == pending::size) resolveMethods();
         }
         if (valid()) {
+            module.finishBitReads();
             for (def index <- dispatchOrder) finishObject(self, classes[index]);
             return false |!module.linkInterop(program, includes, sources, functions)|;
             module.finishTextIndexing();

@@ -106,6 +106,8 @@ Use ``%rt_archive`` to inspect the runtime archive with ``%llvm_readobj``.
 
 On x86-64 Ubuntu, install ``libc6-dev-i386`` so Clang can compile the C
 headers used by ``std::time`` during the 32-bit standard library check.
+To link 32-bit programs, install the multilib package for the selected
+compiler. The Ubuntu 24.04 job uses ``gcc-14-multilib``.
 
 Adding a fixture
 ----------------
@@ -126,10 +128,21 @@ empty.
 
    // RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --src "%/s"
 
+``%cloth`` expands to a command, which can include ``--target-bits``.
+The `semantic case runner <../../Compiler/Tests/Support/semantic_cases.py>`_
+accepts that option and forwards it to both compilers in a comparison.
+
+Use ``%cloth_path`` when copying the executable or passing its path as
+one argument to a helper. Pass ``%target_args`` separately when the
+helper needs the selected target. It expands to nothing for the default
+target. A helper that chooses its own widths can use ``%cloth_path``
+with its own target options. See the
+`relocated compiler <../../Compiler/Tests/Frontend/Driver/stdlib-path.test>`_.
+
 Keep native compile, link, and execution commands unconditional. If a
 program should also compile at the other pointer width, use one extra
-command. Lit sets ``cross-target`` and ``%cross_bits`` only when the selected
-compiler's ``--print-target`` reports a second target.
+command. In a host run, lit sets ``cross-target`` and ``%cross_bits`` when
+the selected compiler's ``--print-target`` reports a second target.
 
 .. code-block:: text
 
@@ -160,6 +173,20 @@ Cloth IR for ASan instrumentation and checks deterministic array operation
 sequences against a Python list model. It checks expected bounds, stale
 visitor and reentrant cleanup errors. Successful paths enable leak detection;
 expected failure paths disable it because the runtime exits before cleanup.
+
+The x86-64 Linux job also runs the bit-slicing fixtures, the relocated
+compiler and the semantic case runner with a 32-bit target. To repeat
+that step after building the host compiler, run the following command
+on a system that can run 32-bit x86 binaries.
+
+.. code-block:: console
+
+   LIT_OPTS='--filter=bit-slicing|stdlib-path[.]test|target-width[.]co' \
+     make -j2 RUNTIME_TARGET_BITS=32 lit-all
+
+Make builds the matching runtime and selects the same width for
+``%cloth``, ``%cc``, ``%clang``, ``%llvm_mc`` and ``%native_bits``. This run skips
+the extra ``cross-target`` commands already covered by the host suite.
 
 After building ``build/cloth``, run the sanitizer pass locally on Linux:
 
