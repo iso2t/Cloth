@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/compiler/internals/Backend.rst
+
 using std::strings;
 
 interop<C> {
+    #include <cloth/native_buffer.h>
     #include <llvm-c/Core.h>
     #include <stdint.h>
     _Static_assert(sizeof(size_t) == sizeof(uintptr_t), "LLVM handles must fit in usize");
 }
+
+pub fn<usize> hostPointerBits() = interop<C> { return 8 * sizeof(void *); };
 
 // The native library ABI can return a struct of scalars. openModule
 // transfers all four handles to LoweredModule or returns an empty set.
@@ -58,3 +63,17 @@ pub fn<string> takeMessage(usize handle) {
     }
     return std::decodeUtf8(text) ?: "Unknown LLVM error";
 }
+
+pub fn<usize> reserveReferences(usize handle, usize count) = interop<C> {
+    _Static_assert(sizeof(LLVMTypeRef) == sizeof(LLVMValueRef), "LLVM reference sizes must agree");
+    if (count > UINT32_MAX) return 0;
+    return (uintptr_t)reserveNative(handle, count, sizeof(LLVMValueRef));
+};
+
+pub fn setTypeReference(usize refs, usize index, usize type) = interop<C> {
+    ((LLVMTypeRef *)refs)[index] = (LLVMTypeRef)type;
+};
+
+pub fn setValueReference(usize refs, usize index, usize value) = interop<C> {
+    ((LLVMValueRef *)refs)[index] = (LLVMValueRef)value;
+};

@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+interop<C> {
+    #include "checks.h"
+}
+
+pub fn<usize> addFunction(usize module, final unsigned int<8>[] name, usize result, usize params,
+                          usize count, bool exported, bool hidden) = interop<C> {
+    LLVMModuleRef mod = (LLVMModuleRef)module;
+    const char *label = (const char *)name.data;
+    // LLVM can uniquify internal overloads. Exported names must match the ABI.
+    if (exported && LLVMGetNamedFunction(mod, label)) return 0;
+    LLVMTypeRef *types = (LLVMTypeRef *)params;
+    for (size_t i = 0; i < count; ++i)
+        if (LLVMGetTypeKind(types[i]) == LLVMVoidTypeKind) return 0;
+    LLVMTypeRef type = LLVMFunctionType((LLVMTypeRef)result, types, (unsigned)count, 0);
+    LLVMValueRef fn = LLVMAddFunction(mod, label, type);
+    LLVMSetLinkage(fn, exported ? LLVMExternalLinkage : LLVMInternalLinkage);
+    if (hidden) LLVMSetVisibility(fn, LLVMHiddenVisibility);
+    return (uintptr_t)fn;
+};
+
+pub fn<bool> startFunction(usize context, usize builder, usize function) = interop<C> {
+    LLVMValueRef fn = (LLVMValueRef)function;
+    if (LLVMCountBasicBlocks(fn)) return false;
+    LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext((LLVMContextRef)context, fn, "entry");
+    LLVMPositionBuilderAtEnd((LLVMBuilderRef)builder, entry);
+    return true;
+};
+
+pub fn<usize> parameter(usize builder, usize index) = interop<C> {
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || index >= LLVMCountParams(fn)) return 0;
+    return (uintptr_t)LLVMGetParam(fn, (unsigned)index);
+};
+
+pub fn<usize> call(usize builder, usize function, usize arguments, usize count) = interop<C> {
+    LLVMValueRef fn = (LLVMValueRef)function;
+    LLVMValueRef *args = (LLVMValueRef *)arguments;
+    if (!currentFunction((LLVMBuilderRef)builder) || count != LLVMCountParams(fn)) return 0;
+    for (unsigned i = 0; i < count; ++i)
+        if (LLVMTypeOf(args[i]) != LLVMTypeOf(LLVMGetParam(fn, i))) return 0;
+    return (uintptr_t)LLVMBuildCall2((LLVMBuilderRef)builder, LLVMGlobalGetValueType(fn), fn, args, (unsigned)count, "");
+};
+
+pub fn<usize> callIndirect(usize builder, usize result, usize function, usize arguments,
+                           usize parameters, usize count) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef fn = (LLVMValueRef)function;
+    LLVMValueRef *args = (LLVMValueRef *)arguments;
+    LLVMTypeRef *types = (LLVMTypeRef *)parameters;
+    if (!currentFunction(b) || (count && (!args || !types)) || count > UINT32_MAX ||
+        LLVMGetTypeKind(LLVMTypeOf(fn)) != LLVMPointerTypeKind) return 0;
+    for (size_t i = 0; i < count; ++i) types[i] = LLVMTypeOf(args[i]);
+    LLVMTypeRef signature = LLVMFunctionType((LLVMTypeRef)result, types, (unsigned)count, false);
+    return (uintptr_t)LLVMBuildCall2(b, signature, fn, args, (unsigned)count, "");
+};
+
+pub fn<bool> returnValue(usize builder, usize value) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef fn = currentFunction(b);
+    if (!fn) return false;
+    LLVMTypeRef type = LLVMGetReturnType(LLVMGlobalGetValueType(fn));
+    if (value) {
+        if (LLVMTypeOf((LLVMValueRef)value) != type || LLVMGetTypeKind(type) == LLVMVoidTypeKind) return false;
+        LLVMBuildRet(b, (LLVMValueRef)value);
+    } else {
+        if (LLVMGetTypeKind(type) != LLVMVoidTypeKind) return false;
+        LLVMBuildRetVoid(b);
+    }
+    return true;
+};

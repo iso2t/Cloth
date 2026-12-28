@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+interop<C> {
+    #include <cloth/native_buffer.h>
+    #include <llvm-c/Core.h>
+    #include <stdbool.h>
+    #include <stdint.h>
+    #include <string.h>
+}
+
+pub fn<usize> integerConstant(usize type, int<64> number) = interop<C> {
+    if (LLVMGetTypeKind((LLVMTypeRef)type) != LLVMIntegerTypeKind) return 0;
+    return (uintptr_t)LLVMConstInt((LLVMTypeRef)type, (uint64_t)number, 1);
+};
+
+pub fn<usize> decimalConstant(usize type, final unsigned int<8>[] digits) = interop<C> {
+    if (LLVMGetTypeKind((LLVMTypeRef)type) != LLVMIntegerTypeKind || !digits.size || digits.size > UINT32_MAX) return 0;
+    size_t start = digits.data[0] == '-' ? 1 : 0;
+    if (start == digits.size) return 0;
+    for (size_t i = start; i < digits.size; ++i)
+        if (digits.data[i] < '0' || digits.data[i] > '9') return 0;
+    return (uintptr_t)LLVMConstIntOfStringAndSize((LLVMTypeRef)type, (const char *)digits.data,
+                                                 (unsigned)digits.size, 10);
+};
+
+pub fn<unsigned int<64>> realBits(float<64> value) = interop<C> {
+    uint64_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    return bits;
+};
+
+// LLVM accepts least-significant words first even when the host byte
+// order differs from that of the selected target.
+pub fn<usize> patternConstant(usize type, final unsigned int<8>[] bits, usize scratch) = interop<C> {
+    LLVMTypeRef t = (LLVMTypeRef)type;
+    if (LLVMGetTypeKind(t) != LLVMIntegerTypeKind || bits.size != (LLVMGetIntTypeWidth(t) + 7) / 8) return 0;
+    const uint32_t one = 1;
+    unsigned count = (unsigned)((bits.size + 7) / 8);
+    uint64_t *words = reserveNative(scratch, count, sizeof(*words));
+    if (!words) return 0;
+    memset(words, 0, count * sizeof(*words));
+    for (size_t i = 0; i < bits.size; ++i) {
+        size_t index = *(const unsigned char *)&one ? i : bits.size - 1 - i;
+        words[i / 8] |= (uint64_t)bits.data[index] << (8 * (i % 8));
+    }
+    return (uintptr_t)LLVMConstIntOfArbitraryPrecision(t, count, words);
+};
+
+pub fn<usize> floatConstant(usize type, float<64> value) = interop<C> {
+    LLVMTypeKind kind = LLVMGetTypeKind((LLVMTypeRef)type);
+    if (kind != LLVMHalfTypeKind && kind != LLVMFloatTypeKind && kind != LLVMDoubleTypeKind) return 0;
+    return (uintptr_t)LLVMConstReal((LLVMTypeRef)type, value);
+};
+
+pub fn<usize> initial(usize type, bool zero) = interop<C> {
+    LLVMTypeRef t = (LLVMTypeRef)type;
+    if (!LLVMTypeIsSized(t)) return 0;
+    return (uintptr_t)(zero ? LLVMConstNull(t) : LLVMGetUndef(t));
+};
+
+// Build one constant aggregate, with zero placeholders for the cells
+// that will be filled by insertvalue instructions.
+pub fn<usize> arrayConstant(usize element, usize refs, usize count) = interop<C> {
+    LLVMTypeRef t = (LLVMTypeRef)element;
+    LLVMValueRef *cells = (LLVMValueRef *)refs;
+    if (!LLVMTypeIsSized(t) || (count && !cells) || count > UINT32_MAX) return 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (LLVMTypeOf(cells[i]) != t) return 0;
+        if (!LLVMIsConstant(cells[i])) cells[i] = LLVMConstNull(t);
+    }
+    return (uintptr_t)LLVMConstArray2(t, cells, count);
+};
+
+pub fn<bool> isConstant(usize value) = interop<C> { return LLVMIsConstant((LLVMValueRef)value); };
+
+pub fn<bool> isZero(usize value) = interop<C> { return LLVMIsNull((LLVMValueRef)value); };
+
+pub fn<usize> boundedIndex(usize value, usize length) = interop<C> {
+    LLVMValueRef offset = (LLVMValueRef)value;
+    if (!LLVMIsAConstantInt(offset) || LLVMGetIntTypeWidth(LLVMTypeOf(offset)) > 64) return length;
+    uint64_t index = LLVMConstIntGetZExtValue(offset);
+    return index < length ? (uintptr_t)index : length;
+};

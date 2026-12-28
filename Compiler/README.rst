@@ -1063,7 +1063,8 @@ declares both functions before building their bodies. It uses scalar
 parameters, local slots, integer constants, addition, calls and returns
 to build the equivalent of `a small Cloth program
 <Tests/Backend/Inputs/bootstrap_add.co>`_. It constructs the functions
-directly to exercise the LLVM bindings in isolation.
+directly to exercise the `LLVM bindings
+<../Documentation/compiler/internals/Backend.rst#llvm-bindings>`_ in isolation.
 
 Install the first seed
 ----------------------

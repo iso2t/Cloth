@@ -24,15 +24,33 @@ the previous bindings. An `early return
 <../../../Compiler/Backend/src/lowering/returns.co>`_ emits cleanup for
 that exit while keeping the stack intact for other branches.
 
+LLVM bindings
+-------------
+
+Lowering code calls the typed methods on `LoweredModule
+<../../../Compiler/Backend/src/lowered_module.co>`_. Its methods can also
+run in a separately compiled consumer. Keep the functions they call across
+the native library boundary in the `Backend entry file
+<../../../Compiler/Backend/src/api.co>`_. Only the provider compiles the
+C bodies in ``src/llvm/``.
+
+For example, ``LoweredModule.jump`` calls ``buildJump``, which delegates
+to `jump <../../../Compiler/Backend/src/llvm/control_flow.co>`_. The binding
+uses `currentFunction <../../../Compiler/Backend/src/llvm/checks.h>`_ to
+check that the insertion block can still take a terminator. It returns
+the block that emitted the branch so a later phi node can use the
+correct predecessor.
+
 LLVM reference buffers
 ----------------------
 
 Each `LoweredModule <../../../Compiler/Backend/src/lowered_module.co>`_
 owns two reusable `native buffers <../../../Compiler/Support/src/api.co>`_.
-The `backend <../../../Compiler/Backend/src/function_abi.co>`_ packs LLVM
-references into these buffers as arrays of host pointers, even when
-compiling for a different target width. LLVM owns the types and values
-those pointers refer to. The buffers own only the storage.
+The `function ABI <../../../Compiler/Backend/src/function_abi.co>`_ uses
+the `reference buffer bindings <../../../Compiler/Backend/src/llvm/core.co>`_
+to pack LLVM references as arrays of host pointers, even when compiling
+for a different target width. LLVM owns the types and values those
+pointers refer to. The buffers own only the storage.
 
 Check each reference against the module's context before filling the
 array. Pass the address to one synchronous LLVM operation and finish
@@ -493,8 +511,9 @@ checks copy independence, shape and bounds errors, and allocation balance.
 Indexing, removal and iteration use the element type selected during
 checking. A nullable cell carries its presence byte through these operations.
 An indexed read extracts the payload when the frontend has proved presence.
-Buffer operations use the allocation size and alignment of the LLVM
-storage type. See the `nullable cell tests
+The `array bindings <../../../Compiler/Backend/src/llvm/arrays.co>`_ use
+the allocation size and alignment of the LLVM storage type for buffer
+operations. See the `nullable cell tests
 <../../../Compiler/Tests/Frontend/Driver/growable-nullable-cells.test>`_.
 
 An indexed read captures a mutable array before an index expression can
@@ -900,11 +919,11 @@ snapshot because it cannot be rebound during index evaluation. The
 compares exact results and runtime diagnostics from the same generated IR
 compiled at LLVM O0 and O3.
 
-Runtime calls with byte-sized C parameters or results carry LLVM
-``zeroext`` attributes on the declaration and the call where the target C
-ABI requires them. This matters when an optimized C runtime reads the full
-argument register: an ``i8`` type alone does not promise the upper bits are
-zero. The `sanitizer test
+For byte-sized C parameters and results, the `runtime bindings
+<../../../Compiler/Backend/src/llvm/runtime.co>`_ add LLVM ``zeroext``
+attributes to both the declaration and the call where the target C ABI
+requires them. An optimized C runtime can read the full argument register
+and rely on those upper bits being zero. The `sanitizer test
 <../../../Compiler/Tests/Frontend/Driver/sanitizer-model.test>`_
 checks these attributes in generated IR and runs with ASan and UBSan.
 
@@ -1329,8 +1348,9 @@ The `linked exit tests <../../../Compiler/Tests/Frontend/Driver/process-exit.tes
 check observable argument effects, output bytes and process status.
 
 The `output module <../../../Compiler/Backend/src/lowered_module.co>`_ verifies the LLVM
-module before emission. For ``--emit llvm-ir`` it prints that module as text.
-For object and assembly output it invokes the target machine. The
+module before emission. For ``--emit llvm-ir`` the `output bindings
+<../../../Compiler/Backend/src/llvm/output.co>`_ print that module as text.
+For object and assembly output they invoke the target machine. The
 `driver <../../../Compiler/Frontend/src/driver.co>`_ checks that the requested
 destination cannot overwrite an input source. The `writer
 <../../../Compiler/Frontend/src/file/output_file.co>`_ borrows the bytes

@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+interop<C> {
+    #include "checks.h"
+}
+
+pub fn<bool> fitsStorage(usize module, usize type) = interop<C> {
+    LLVMModuleRef m = (LLVMModuleRef)module;
+    return m && type && addressableType(LLVMGetModuleDataLayout(m), (LLVMTypeRef)type);
+};
+
+// After validating each field, check LLVM's actual layout including
+// hidden shape fields and padding. A wrapped offset or final size can
+// otherwise make an oversized struct look small on a 64-bit target.
+pub fn<bool> fitsStruct(usize module, usize type, usize limit) = interop<C> {
+    LLVMTypeRef t = (LLVMTypeRef)type;
+    if (LLVMGetTypeKind(t) != LLVMStructTypeKind || !LLVMTypeIsSized(t)) return false;
+    LLVMTargetDataRef data = LLVMGetModuleDataLayout((LLVMModuleRef)module);
+    uint64_t end = 0;
+    for (unsigned i = 0, count = LLVMCountStructElementTypes(t); i < count; ++i) {
+        uint64_t offset = LLVMOffsetOfElement(data, t, i);
+        uint64_t size = LLVMABISizeOfType(data, LLVMStructGetTypeAtIndex(t, i));
+        if (offset < end || offset > limit || size > limit - offset) return false;
+        end = offset + size;
+    }
+    uint64_t size = LLVMABISizeOfType(data, t);
+    return end <= size && size <= limit;
+};
+
+pub fn<usize> fieldOffset(usize module, usize type, usize index) = interop<C> {
+    LLVMTypeRef t = (LLVMTypeRef)type;
+    if (LLVMGetTypeKind(t) != LLVMStructTypeKind || index >= LLVMCountStructElementTypes(t)) return 0;
+    return LLVMOffsetOfElement(LLVMGetModuleDataLayout((LLVMModuleRef)module), t, (unsigned)index);
+};

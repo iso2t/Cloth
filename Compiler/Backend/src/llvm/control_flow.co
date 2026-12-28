@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+interop<C> {
+    #include "checks.h"
+}
+
+pub fn<usize> newBlock(usize builder, final unsigned int<8>[] label) = interop<C> {
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || !label.size || label.data[label.size - 1]) return 0;
+    LLVMContextRef context = LLVMGetTypeContext(LLVMTypeOf(fn));
+    return (uintptr_t)LLVMAppendBasicBlockInContext(context, fn, (const char *)label.data);
+};
+
+pub fn position(usize builder, usize block) = interop<C> {
+    LLVMPositionBuilderAtEnd((LLVMBuilderRef)builder, (LLVMBasicBlockRef)block);
+};
+
+pub fn<usize> currentBlock(usize builder) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    return currentFunction(b) ? (uintptr_t)LLVMGetInsertBlock(b) : 0;
+};
+
+pub fn discardBlock(usize block) = interop<C> { LLVMDeleteBasicBlock((LLVMBasicBlockRef)block); };
+
+pub fn unreachable(usize builder) = interop<C> {
+    LLVMBuildUnreachable((LLVMBuilderRef)builder);
+};
+
+pub fn<bool> branch(usize builder, usize condition, usize yes, usize no) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef v = (LLVMValueRef)condition;
+    if (!currentFunction(b) || !v) return false;
+    LLVMTypeKind kind = LLVMGetTypeKind(LLVMTypeOf(v));
+    if (kind != LLVMIntegerTypeKind && kind != LLVMPointerTypeKind) return false;
+    bool predicate = kind == LLVMIntegerTypeKind && LLVMGetIntTypeWidth(LLVMTypeOf(v)) == 1;
+    LLVMValueRef test = predicate ? v : LLVMBuildIsNotNull(b, v, "");
+    LLVMBuildCondBr(b, test, (LLVMBasicBlockRef)yes, (LLVMBasicBlockRef)no);
+    return true;
+};
+
+// A nested branch can change the insertion point. Return the actual
+// predecessor of the merge block for the incoming value of the phi.
+pub fn<usize> jump(usize builder, usize destination) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    if (!currentFunction(b)) return 0;
+    LLVMBasicBlockRef from = LLVMGetInsertBlock(b);
+    LLVMBuildBr(b, (LLVMBasicBlockRef)destination);
+    return (uintptr_t)from;
+};
+
+pub fn<usize> selectValue(usize builder, usize test, usize yes, usize no) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef x = (LLVMValueRef)yes, y = (LLVMValueRef)no, condition = (LLVMValueRef)test;
+    if (!currentFunction(b) || LLVMTypeOf(x) != LLVMTypeOf(y)) return 0;
+    LLVMTypeRef type = LLVMTypeOf(condition);
+    if (LLVMGetTypeKind(type) != LLVMIntegerTypeKind || LLVMGetIntTypeWidth(type) != 1) return 0;
+    return (uintptr_t)LLVMBuildSelect(b, condition, x, y, "");
+};
+
+pub fn<usize> phi(usize builder, usize left, usize fromLeft, usize right, usize fromRight) = interop<C> {
+    LLVMValueRef values[] = {(LLVMValueRef)left, (LLVMValueRef)right};
+    LLVMBasicBlockRef blocks[] = {(LLVMBasicBlockRef)fromLeft, (LLVMBasicBlockRef)fromRight};
+    LLVMTypeRef type = LLVMTypeOf(values[0]);
+    if (!currentFunction((LLVMBuilderRef)builder) || type != LLVMTypeOf(values[1]) ||
+        LLVMGetTypeKind(type) == LLVMVoidTypeKind) return 0;
+    LLVMValueRef phi = LLVMBuildPhi((LLVMBuilderRef)builder, type, "");
+    LLVMAddIncoming(phi, values, blocks, 2);
+    return (uintptr_t)phi;
+};
+
+pub fn<usize> newPhi(usize builder, usize type) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    if (!currentFunction(b) || LLVMGetTypeKind((LLVMTypeRef)type) == LLVMVoidTypeKind) return 0;
+    return (uintptr_t)LLVMBuildPhi(b, (LLVMTypeRef)type, "");
+};
+
+pub fn<bool> incoming(usize phi, usize value, usize predecessor) = interop<C> {
+    LLVMValueRef node = (LLVMValueRef)phi, v = (LLVMValueRef)value;
+    LLVMBasicBlockRef block = (LLVMBasicBlockRef)predecessor;
+    if (!LLVMIsAPHINode(node) || LLVMTypeOf(node) != LLVMTypeOf(v)) return false;
+    LLVMAddIncoming(node, &v, &block, 1);
+    return true;
+};

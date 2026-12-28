@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+interop<C> {
+    #include "checks.h"
+
+    static LLVMTypeRef slotType(LLVMValueRef addr) {
+        if (LLVMIsAAllocaInst(addr)) return LLVMGetAllocatedType(addr);
+        if (!LLVMIsAGetElementPtrInst(addr)) return NULL;
+        LLVMTypeRef base = LLVMGetGEPSourceElementType(addr);
+        if (LLVMGetNumIndices(addr) == 1) return base;
+        if (LLVMGetNumIndices(addr) != 2) return NULL;
+        if (LLVMGetTypeKind(base) == LLVMArrayTypeKind) return LLVMGetElementType(base);
+        LLVMValueRef field = LLVMGetOperand(addr, 2);
+        return LLVMIsAConstantInt(field) ? componentType(base, LLVMConstIntGetZExtValue(field)) : NULL;
+    }
+}
+
+pub fn<usize> allocateSlot(usize builder, usize type, bool initialize, bool atEntry) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef fn = currentFunction(b);
+    if (!fn || LLVMGetTypeKind((LLVMTypeRef)type) == LLVMVoidTypeKind ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), (LLVMTypeRef)type)) return 0;
+    LLVMBasicBlockRef site = LLVMGetInsertBlock(b);
+    LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(fn);
+    LLVMValueRef first = LLVMGetFirstInstruction(entry);
+    if (atEntry && first) LLVMPositionBuilderBefore(b, first);
+    else if (atEntry) LLVMPositionBuilderAtEnd(b, entry);
+    LLVMValueRef slot = LLVMBuildAlloca(b, (LLVMTypeRef)type, "");
+    if (initialize) LLVMBuildStore(b, LLVMConstNull((LLVMTypeRef)type), slot);
+    LLVMPositionBuilderAtEnd(b, site);
+    return (uintptr_t)slot;
+};
+
+pub fn<bool> storeSlot(usize builder, usize value, usize slot) = interop<C> {
+    LLVMValueRef addr = (LLVMValueRef)slot;
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn) return false;
+    LLVMTypeRef type = slotType(addr);
+    if (type != LLVMTypeOf((LLVMValueRef)value) ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), type)) return false;
+    LLVMBuildStore((LLVMBuilderRef)builder, (LLVMValueRef)value, addr);
+    return true;
+};
+
+pub fn<usize> loadSlot(usize builder, usize slot) = interop<C> {
+    LLVMValueRef addr = (LLVMValueRef)slot;
+    LLVMTypeRef t = slotType(addr);
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || !t || !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), t)) return 0;
+    return (uintptr_t)LLVMBuildLoad2((LLVMBuilderRef)builder, t, addr, "");
+};
+
+pub fn<usize> pointerWord(usize builder, usize data) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef fn = currentFunction(b);
+    if (!fn || LLVMGetTypeKind(LLVMTypeOf((LLVMValueRef)data)) != LLVMPointerTypeKind) return 0;
+    LLVMModuleRef m = LLVMGetGlobalParent(fn);
+    LLVMTypeRef word = LLVMIntPtrTypeInContext(LLVMGetModuleContext(m), LLVMGetModuleDataLayout(m));
+    return (uintptr_t)LLVMBuildPtrToInt(b, (LLVMValueRef)data, word, "");
+};
+
+pub fn<usize> loadPointer(usize builder, usize type, usize address, bool unaligned) = interop<C> {
+    LLVMValueRef p = (LLVMValueRef)address;
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || LLVMGetTypeKind(LLVMTypeOf(p)) != LLVMPointerTypeKind ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), (LLVMTypeRef)type)) return 0;
+    LLVMValueRef value = LLVMBuildLoad2((LLVMBuilderRef)builder, (LLVMTypeRef)type, p, "");
+    if (unaligned) LLVMSetAlignment(value, 1);
+    return (uintptr_t)value;
+};
+
+pub fn<bool> storePointer(usize builder, usize type, usize address, usize value) = interop<C> {
+    LLVMValueRef p = (LLVMValueRef)address, v = (LLVMValueRef)value;
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || LLVMGetTypeKind(LLVMTypeOf(p)) != LLVMPointerTypeKind ||
+        LLVMTypeOf(v) != (LLVMTypeRef)type ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), (LLVMTypeRef)type)) return false;
+    LLVMBuildStore((LLVMBuilderRef)builder, v, p);
+    return true;
+};
+
+pub fn<usize> backingAddress(usize builder, usize type, usize base, usize refs, usize count) = interop<C> {
+    LLVMTypeRef t = (LLVMTypeRef)type;
+    LLVMValueRef p = (LLVMValueRef)base, *indices = (LLVMValueRef *)refs;
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || LLVMGetTypeKind(LLVMTypeOf(p)) != LLVMPointerTypeKind ||
+        !indices || count < 2 || count > UINT32_MAX ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), t)) return 0;
+    LLVMTypeRef element = t;
+    for (size_t i = 0; i < count; ++i) {
+        if (LLVMGetTypeKind(LLVMTypeOf(indices[i])) != LLVMIntegerTypeKind) return 0;
+        if (i == 0) continue;
+        if (LLVMGetTypeKind(element) != LLVMArrayTypeKind) return 0;
+        element = LLVMGetElementType(element);
+    }
+    return (uintptr_t)LLVMBuildGEP2((LLVMBuilderRef)builder, t, p, indices, (unsigned)count, "");
+};
