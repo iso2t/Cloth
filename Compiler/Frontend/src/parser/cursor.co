@@ -23,6 +23,8 @@ pub final typedef<class> Parser(pub SourceUnit unit, pub Identifiers identifiers
     pub def<bool> bindingReturn = false;
     pub def<bool> allowAutoWidth = false;
     pub def<usize> argumentDepth = 0;
+    pub def<bool> inPipeline = false;
+    pub def<usize?> pipelineInput = null;
 
     // After the first diagnostic, give all callers the EOF sentinel as they unwind.
     pub mt<Token> peek(usize offset ?: 0) {
@@ -63,14 +65,15 @@ pub final typedef<class> Parser(pub SourceUnit unit, pub Identifiers identifiers
 
     // Rejoin adjacent tokens only in operator context. A closing
     // type argument or guard consumes its own delimiter directly.
-    pub mt<string> peekOperator() {
-        if (at(Operator.OPipe) && at(Operator.OAssign, 1) && peek().touches(peek(1)))
+    pub mt<string> peekOperator(usize offset ?: 0) {
+        Token t := peek(offset);
+        if (t.op == Operator.OPipe && at(Operator.OAssign, offset + 1) && t.touches(peek(offset + 1)))
             return Operator.OPipeEqual.spelling;
-        if (at(Operator.OGreater) && peek().touches(peek(1))) {
-            return Operator.OShiftRight.spelling |at(Operator.OGreater, 1)|;
-            return Operator.OShiftRightEqual.spelling |at(Operator.OGreaterEqual, 1)|;
+        if (t.op == Operator.OGreater && t.touches(peek(offset + 1))) {
+            return Operator.OShiftRight.spelling |at(Operator.OGreater, offset + 1)|;
+            return Operator.OShiftRightEqual.spelling |at(Operator.OGreaterEqual, offset + 1)|;
         }
-        return peek().lexeme;
+        return t.lexeme;
     }
 
     pub mt consumeOperator(string op) {
@@ -121,6 +124,7 @@ pub final typedef<class> Parser(pub SourceUnit unit, pub Identifiers identifiers
 
     pub mt rewind(Mark start) {
         unit.rewind(start.base, start.token);
+        if (pipelineInput != null && pipelineInput >= start.token) pipelineInput = null;
         index = start.token;
         failed = false;
     }

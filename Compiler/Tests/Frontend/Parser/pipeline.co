@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn<int> chain() = a + b > c || ready
+    |> choose<bool, _>(true, value = _)
+    |> cache?.lookup(_)
+    ?: fallback;
+
+// CHECK-LABEL: FunctionDeclaration: chain
+// CHECK: ElvisExpression: ?: [5:19-8:16]
+// CHECK-NEXT: PipelineExpression: |> [5:19-7:24]
+// CHECK-NEXT: PipelineExpression: |> [5:19-6:40]
+// CHECK-NEXT: BinaryExpression: || [5:19-5:37]
+// CHECK-NEXT: BinaryExpression: >
+// CHECK-NEXT: BinaryExpression: +
+// CHECK: NameExpression: ready
+// CHECK-NEXT: CallExpression: choose [6:8-6:40]
+// CHECK-NEXT: TypeArgument: bool
+// CHECK-NEXT: TypeArgument: _ [6:21-6:22]
+// CHECK-NEXT: BooleanLiteral: true
+// CHECK-NEXT: NamedArgument: value
+// CHECK-NEXT: PipelineInput: _ [6:38-6:39]
+// CHECK-NEXT: GuardedAccessExpression
+// CHECK-NEXT: SafeMemberCallExpression: lookup
+// CHECK-NEXT: NameExpression: cache
+// CHECK-NEXT: PipelineInput: _ [7:22-7:23]
+// CHECK-NEXT: NameExpression: fallback
+
+fn<int> nested() = (input ?: backup)
+    |> combine(context(), _, options |> normalize(_))
+    |> _ -> int<16>;
+
+// CHECK-LABEL: FunctionDeclaration: nested
+// CHECK: PipelineExpression: |>
+// CHECK-NEXT: PipelineExpression: |>
+// CHECK-NEXT: GroupExpression
+// CHECK-NEXT: ElvisExpression: ?:
+// CHECK: CallExpression: combine
+// CHECK-NEXT: CallExpression: context
+// CHECK-NEXT: PipelineInput: _
+// CHECK-NEXT: PipelineExpression: |>
+// CHECK-NEXT: NameExpression: options
+// CHECK-NEXT: CallExpression: normalize
+// CHECK-NEXT: PipelineInput: _
+// CHECK-NEXT: CastExpression: ->
+// CHECK-NEXT: PipelineInput: _
+// CHECK-NEXT: TypeReference: int<16>
+
+fn dispatch() {
+    def item := x|>Box<int>::new(_);
+    item |> _.read(limit) |> _?.trim() |> std::println(_);
+    device |> _::Reading::read() |> device::Writing::write(_);
+    source |> acquire().process(_);
+}
+
+// CHECK-LABEL: FunctionDeclaration: dispatch
+// CHECK: BindingDeclaration: :=
+// CHECK: PipelineExpression: |>
+// CHECK-NEXT: NameExpression: x
+// CHECK-NEXT: NewExpression: ::new
+// CHECK-NEXT: TypeExpression: Box<int>
+// CHECK-NEXT: TypeArgument: int
+// CHECK-NEXT: PipelineInput: _
+// CHECK: MemberCallExpression: read
+// CHECK-NEXT: PipelineInput: _
+// CHECK-NEXT: NameExpression: limit
+// CHECK-NEXT: GuardedAccessExpression
+// CHECK-NEXT: SafeMemberCallExpression: trim
+// CHECK-NEXT: PipelineInput: _
+// CHECK-NEXT: ScopedCallExpression: println
+// CHECK-NEXT: NameExpression: std
+// CHECK-NEXT: PipelineInput: _
+// CHECK: ScopedCallExpression: read
+// CHECK-NEXT: ProviderExpression: Reading
+// CHECK-NEXT: PipelineInput: _
+// CHECK-NEXT: ScopedCallExpression: write
+// CHECK-NEXT: ProviderExpression: Writing
+// CHECK-NEXT: NameExpression: device
+// CHECK-NEXT: PipelineInput: _
+// CHECK: MemberCallExpression: process
+// CHECK-NEXT: CallExpression: acquire
+// CHECK-NEXT: PipelineInput: _
+
+fn<int> level(int sample, bool strict) =
+    sample |> _... n {
+        when < 0 = 0;
+        when _ |strict| = n |> clamp(_);
+        when _ = n;
+    } |> encode(_);
+
+// CHECK-LABEL: FunctionDeclaration: level
+// CHECK: PipelineExpression: |>
+// CHECK-NEXT: PipelineExpression: |>
+// CHECK-NEXT: NameExpression: sample
+// CHECK-NEXT: MatchExpression
+// CHECK-NEXT: MatchSubject: n
+// CHECK-NEXT: PipelineInput: _
+// CHECK-NEXT: MatchPattern: <
+// CHECK: ComparisonSubject: ...
+// CHECK: GroupExpression: |
+// CHECK-NEXT: NameExpression: strict
+// CHECK-NEXT: PipelineExpression: |>
+// CHECK-NEXT: NameExpression: n
+// CHECK-NEXT: CallExpression: clamp
+// CHECK-NEXT: PipelineInput: _
+// CHECK-NEXT: NameExpression: n
+// CHECK-NEXT: CallExpression: encode
+// CHECK-NEXT: PipelineInput: _
+
+fn<int, int> guarded() {
+    _, high = read() |> neighbors(_) |enabled|;
+    return (x |> increment(_)) + 1, x |> copy(_) |n == |(1, 2)|;
+    return 0, 0;
+}
+
+// CHECK-LABEL: FunctionDeclaration: guarded
+// CHECK: AssignmentGuard
+// CHECK-NEXT: NameExpression: enabled
+// CHECK-NEXT: Assignment: =
+// CHECK-NEXT: Discard: _
+// CHECK-NEXT: NameExpression: high
+// CHECK-NEXT: PipelineExpression: |>
+// CHECK-NEXT: CallExpression: read
+// CHECK-NEXT: CallExpression: neighbors
+// CHECK-NEXT: PipelineInput: _
+// CHECK-NEXT: JumpGuard
+// CHECK-NEXT: QuantifiedComparison: ==
+// CHECK: ReturnStatement
+// CHECK-NEXT: ResultList
+// CHECK-NEXT: BinaryExpression: +
+// CHECK-NEXT: GroupExpression
+// CHECK-NEXT: PipelineExpression: |>
+// CHECK: IntegerLiteral: 1
+// CHECK-NEXT: PipelineExpression: |>
+// CHECK-NEXT: NameExpression: x
+// CHECK-NEXT: CallExpression: copy
+// CHECK-NEXT: PipelineInput: _
+
+// The parser rejoins the assignment operators after the discard.
+fn discard() {
+    flags, _ |= read() |> split(_);
+    flags, _ >>= read() |> split(_);
+    int _, high := 10 |> neighbors(_);
+}
+
+// CHECK-LABEL: FunctionDeclaration: discard
+// CHECK: Assignment: |=
+// CHECK-NEXT: NameExpression: flags
+// CHECK-NEXT: Discard: _
+// CHECK-NEXT: PipelineExpression: |>
+// CHECK: Assignment: >>=
+// CHECK-NEXT: NameExpression: flags
+// CHECK-NEXT: Discard: _
+// CHECK-NEXT: PipelineExpression: |>
+// CHECK: BindingDeclaration: :=
+// CHECK-NEXT: Discard: _
+// CHECK-NEXT: TypeReference: int
+// CHECK-NEXT: BindingTarget: high
+// CHECK-NEXT: PipelineExpression: |>
+
+fn<int> unnamed() = x is low..high |> _... { when true = 1; when _ = 0; };
+
+// CHECK-LABEL: FunctionDeclaration: unnamed
+// CHECK: PipelineExpression: |>
+// CHECK-NEXT: BinaryExpression: is
+// CHECK-NEXT: NameExpression: x
+// CHECK-NEXT: BinaryExpression: ..
+// CHECK: MatchExpression
+// CHECK-NEXT: PipelineInput: _
+// CHECK-NEXT: MatchPattern

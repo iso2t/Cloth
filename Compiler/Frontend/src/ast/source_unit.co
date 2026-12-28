@@ -23,7 +23,8 @@ pub typedef<enum> NodeKind {
         ResultList, MemberCallExpression, ScopedCallExpression, SafeMemberCallExpression,
         CallExpression, NamedArgument, MemberExpression, SafeMemberExpression, ProviderExpression,
         IndexExpression, NewExpression, GuardedAccessExpression,
-        QuantifiedComparison, ComparisonSubject, InferredCase, MatchExpression, MatchSubject, MatchPattern;
+        QuantifiedComparison, ComparisonSubject, InferredCase, MatchExpression, MatchSubject, MatchPattern,
+        PipelineExpression, PipelineInput;
     }
 }
 

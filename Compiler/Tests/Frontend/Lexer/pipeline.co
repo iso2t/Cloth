@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %expect_exit --empty-stderr 0xD00002 %cloth -L --src "%s" > "%t.tokens"
+// RUN: %filecheck "%s" --input-file "%t.tokens"
+
+value|>transform(_)
+café |> encode(_)
+value | > transform(_)
+| || |= ||= |> > >=
+n == |(1, 2) |> test(_) |ready|;
+
+// CHECK: "value" Identifier
+// CHECK-NEXT: "|>" PIPELINE 6:6-6:8
+// CHECK-NEXT: "transform" Identifier 6:8-6:17
+// CHECK: "_" UNDERSCORE
+// CHECK: "|>" PIPELINE 7:7-7:9
+// CHECK: "|" PIPE 8:7-8:8
+// CHECK-NEXT: ">" GREATER 8:9-8:10
+// CHECK: "|" PIPE 9:1-9:2
+// CHECK-NEXT: "||" OR
+// CHECK-NEXT: "|=" PIPE_EQUAL
+// CHECK-NEXT: "||=" OR_EQUAL
+// CHECK-NEXT: "|>" PIPELINE
+// CHECK-NEXT: ">" GREATER
+// CHECK-NEXT: ">=" GREATER_EQUAL
+// CHECK: "==" EQUAL
+// CHECK-NEXT: "|" PIPE
+// CHECK-NEXT: "(" PAREN_OPEN
+// CHECK: "|>" PIPELINE
+// CHECK-NEXT: "test" Identifier
+// CHECK: "|" PIPE
+// CHECK-NEXT: "ready" Identifier
+// CHECK-NEXT: "|" PIPE

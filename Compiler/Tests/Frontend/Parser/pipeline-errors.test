@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{reject} = %expect_exit --empty-stdout 1 %cloth -P --src "%t.co" 2> "%t.err"
+# DEFINE: %{error} = %filecheck "%s" --input-file "%t.err"
+
+# RUN: echo 'fn<int> bad() = x |> f(_) |> g();' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=MISSING
+# MISSING: [C2016] Error: Expected a pipeline input placeholder in this stage
+# MISSING: .co:1:30
+# MISSING: Pipeline operator
+
+# Neither a type argument nor a nested stage supplies the outer input.
+# RUN: echo 'fn<int> bad() = x |> f<_>(y |> g(_));' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=OUTER
+# OUTER: [C2016] Error: Expected a pipeline input placeholder
+# OUTER: .co:1:22
+
+# RUN: echo 'fn<int> bad() = x |> f(_, _);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=TWICE
+# RUN: echo 'fn<int> bad() = x |> _.f(_);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=TWICE
+# RUN: echo 'fn<int> bad() = x |> _... { when _ = _; };' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=TWICE
+# TWICE: [C2016] Error: A pipeline stage can consume its input only once
+# TWICE: First placeholder
+
+# RUN: echo 'fn<int> bad() = x |> f(other(_));' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefixes=POSITION,NESTED
+# RUN: echo 'fn<int> bad() = x |> f(value = _ + 1);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=POSITION
+# RUN: echo 'fn<int> bad() = x |> _.field.read();' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=POSITION
+# RUN: echo 'fn<int> bad() = x |> f(_ |> g(_));' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=POSITION
+# POSITION: [C2016] Error: A pipeline placeholder must occupy a complete argument
+# NESTED: .co:1:30
+# POSITION: Pipeline operator
+
+# RUN: echo 'fn<int> bad() = x |> f(_) ?: g(_);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=OUTSIDE
+# RUN: echo 'fn bad() { _.read(); }' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=OUTSIDE
+# OUTSIDE: [C2016] Error: A pipeline placeholder requires an enclosing pipeline stage
+
+# RUN: echo 'fn<int> bad() = x | > f(_);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=SPLIT
+# SPLIT: [C2006] Error: Unexpected token '>'
+
+# A guard may follow the whole assignment. It cannot separate two stages.
+# RUN: echo 'fn f() { y = x |> process(_) |enabled| |> next(_); }' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=GUARD
+# GUARD: [C2006] Error: Unexpected token '|>'
+
+# RUN: echo 'fn<int> bad() = x |> ;' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=STAGE
+# RUN: echo 'fn<int> bad() = x |> transform;' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=STAGE
+# RUN: echo 'fn<int> bad() = x |> _;' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=STAGE
+# RUN: echo 'fn<int> bad() = x |> _ * 2;' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=STAGE
+# RUN: echo 'fn<int> bad() = x |> f(_) + 1;' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=STAGE
+# RUN: echo 'fn<int> bad() = x |> _.field;' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=STAGE
+# RUN: echo 'fn<int> bad() = x |> _[0];' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=STAGE
+# RUN: echo 'fn<int> bad() = x |> _ -> Active();' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=STAGE
+# STAGE: [C2015] Error: Expected a call, conversion or match after '|>'
+
+# Until checking is implemented, stop at the operator before lowering.
+# RUN: echo 'fn<int> good(int x) = x |> _ -> int;' > "%t.co"
+# RUN: %cloth -P --src "%t.co" | %filecheck "%s" --check-prefix=CAST
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %{error} --check-prefix=CHECKER
+# CAST: PipelineExpression: |> [1:23-1:36]
+# CAST-NEXT: NameExpression: x [1:23-1:24]
+# CAST-NEXT: CastExpression: -> [1:28-1:36]
+# CAST-NEXT: PipelineInput: _ [1:28-1:29]
+# CHECKER: [C2003] Error: Pipeline expressions are not yet supported by the checker
+# CHECKER: .co:1:25

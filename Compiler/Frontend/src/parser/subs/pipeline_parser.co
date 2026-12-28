@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using parser.cursor: Mark, Parser;
+using parser.subs.expression_parser: parseExpression;
+using token.token: Operator;
+
+// Only expression primaries reach here. Patterns, discards and inferred
+// type arguments consume their own underscores before expression parsing.
+pub fn parsePipelineInput(Parser p) {
+    def first := p.pipelineInput;
+    if (!p.inPipeline) {
+        p.fail(DiagnosticCode.InvalidPipelinePlaceholder,
+               "A pipeline placeholder requires an enclosing pipeline stage", p.peek().span);
+    } else if (first != null) {
+        p.fail(DiagnosticCode.InvalidPipelinePlaceholder,
+               "A pipeline stage can consume its input only once", p.peek().span,
+               "", p.unit.token(first).span, "First placeholder");
+    } else {
+        p.pipelineInput = p.mark().token;
+        p.leaf(NodeKind.PipelineInput);
+    }
+}
+
+// Look only at the outer call. In '_::Reading::read()', the state
+// qualifier wraps the receiver in a provider node.
+fn<bool> callInput(SourceUnit unit, NodeId call) {
+    def n := unit.node(call);
+    for (def i <- 0..n.childCount) {
+        NodeId part = unit.child(call, i);
+        def kind := unit.node(part).kind;
+        if (i == 0 && n.kind != NodeKind.CallExpression) {
+            continue |n.kind == NodeKind.NewExpression|;
+            if (n.kind == NodeKind.ScopedCallExpression && kind == NodeKind.ProviderExpression)
+                part = unit.child(part, 0);
+        } else if (kind == NodeKind.NamedArgument) part = unit.child(part, 0);
+        return true |unit.node(part).kind == NodeKind.PipelineInput|;
+    }
+    return false;
+}
+
+pub fn parsePipelineStage(Parser p, Mark start, int minimum, bool stopRange) {
+    def pipe := p.previous();
+    string expected := "Expected a call, conversion or match after '|>'";
+    if (p.eof() || p.peek().op == |(.OSemicolon, .OComma, .OParenClose, .OBracketClose, .OBraceClose, .OPipeline)) {
+        p.fail(DiagnosticCode.InvalidPipelineStage, expected, pipe.span);
+        return;
+    }
+
+    // A nested pipeline owns only its right operand. Its left operand was
+    // parsed in the enclosing scope and cannot borrow a placeholder here.
+    def outer, saved := p.inPipeline, p.pipelineInput;
+    p.inPipeline, p.pipelineInput = true, null;
+    parseExpression(p, minimum, false, stopRange);
+    def input := p.pipelineInput;
+    p.inPipeline, p.pipelineInput = outer, saved;
+    return |p.failed|;
+
+    NodeId operation = p.unit.lastId();
+    while (p.unit.node(operation).kind == NodeKind.GuardedAccessExpression)
+        operation = p.unit.child(operation, 0);
+    bool valid := p.unit.node(operation).kind... {
+        when |(.CallExpression, .MemberCallExpression, .SafeMemberCallExpression,
+               .ScopedCallExpression, .NewExpression) = callInput(p.unit, operation);
+        when .CastExpression = p.unit.childNode(operation, 0).kind == NodeKind.PipelineInput;
+        when .MatchExpression = p.unit.node(p.unit.matchOperand(operation)).kind == NodeKind.PipelineInput;
+        when _ = {
+            p.fail(DiagnosticCode.InvalidPipelineStage, expected, p.last().span,
+                   "", pipe.span, "Pipeline operator");
+            return;
+        };
+    };
+    if (input == null) {
+        p.fail(DiagnosticCode.InvalidPipelinePlaceholder, "Expected a pipeline input placeholder in this stage",
+               p.last().span, "", pipe.span, "Pipeline operator");
+    } else if (!valid) {
+        p.fail(DiagnosticCode.InvalidPipelinePlaceholder,
+               "A pipeline placeholder must occupy a complete argument, receiver, conversion operand or match subject",
+               p.unit.token(input).span, "", pipe.span, "Pipeline operator");
+    }
+    // Preserve source order. The operator is the token following child 0.
+    p.finish(start, NodeKind.PipelineExpression, pipe.lexeme);
+}

@@ -59,6 +59,10 @@ fn f() { int x |0..4| |0..3| = 1; }
 
 # Match predicates and runtime ranges cannot supply declaration bounds.
 EXPECT: C2006
+fn f() { int n | > 0| = 1; }
+
+# Adjacent '|>' is a pipeline operator where a binding needs '=' or ':='.
+EXPECT: C2000
 fn f() { int n |> 0| = 1; }
 
 EXPECT: C3143

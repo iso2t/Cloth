@@ -474,6 +474,11 @@ fn<ExpressionInfo> guardedAccess(Body b, NodeId id, ResolvedType? hint) {
 fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] expected) {
     Node n := b.node(id);
     return n.kind... {
+        when .PipelineExpression = {
+            b.table.fail(DiagnosticCode.UnsupportedOperator, "Pipeline expressions are not yet supported by the checker",
+                         b.unit.token(b.part(id, 0).pastToken).span);
+            empty();
+        };
         when .QuantifiedComparison = quantified(b, id);
         when .MatchPattern = checkPattern(b, id);
         when .ComparisonSubject = {
