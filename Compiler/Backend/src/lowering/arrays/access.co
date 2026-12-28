@@ -250,8 +250,9 @@ fn<ValueRef> mutateArray(FunctionLowering f, NodeId id, Destination? guarded, Va
         ValueRef address = rowAddress(f, row);
         def storedRow := f.declaredType(receiver).openArray();
         if (storedRow.nullable()) address = m.field(f.owner.slotType(f.context, receiver, storedRow), address, 1);
-        if (array.element().hasArrayShape()) m.rowsCall("reserve", [address, capacity], f.owner.rowLayout(f, id, array));
-        else {
+        if (array.element().hasArrayShape()) {
+            m.rowsCall("reserve", [address, capacity], f.owner.arrays.rowLayout(f, id, array));
+        } else {
             ValueRef old = {0, 0};
             if (f.containsObjects(array)) old = m.pointerWord(m.loadBuffer(m.pointer(), address));
             m.arrayCall("reserve", [address, capacity], f.owner.slotType(f.context, id, array.element()));
@@ -267,7 +268,7 @@ fn<ValueRef> mutateArray(FunctionLowering f, NodeId id, Destination? guarded, Va
     if (name == "clear" && managed) {
         def pending := pendingMembers(f);
         members(f, slot, visitor(f, id, array), MemberAction.Collect, pending);
-        if (type.hasArrayShape()) m.rowsCall("clear", [slot], f.owner.rowLayout(f, id, array));
+        if (type.hasArrayShape()) m.rowsCall("clear", [slot], f.owner.arrays.rowLayout(f, id, array));
         else dropCells(f, id, type, slot, "clear");
         updateWitness(f, stored, dest);
         finishMembers(f, pending);

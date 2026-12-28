@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Diagnostics: DiagnosticCode, error;
+using api: verifyIr, emitModule, generateBuffer, bufferData, bufferSize, releaseBuffer;
+using module.context: ModuleContext;
+
+pub typedef<enum> EmitKind { pub LlvmIr, pub Assembly, pub Object; }
+
+pub final typedef<class> OutputBuffer(usize handle, bool ir) |handle != 0| {
+    pub mt<usize> data() = bufferData(handle, ir);
+    pub mt<usize> size() = bufferSize(handle, ir);
+    pub ~OutputBuffer { releaseBuffer(handle, ir); }
+}
+
+pub fn<OutputBuffer?> emitBuffer(usize machine, usize module, bool ir, bool assembly) {
+    usize handle := generateBuffer(machine, module, ir, assembly);
+    if (handle == 0) {
+        error(DiagnosticCode.LlvmEmission.code,
+              if (ir) "LLVM could not print the module" else "LLVM code emission failed");
+        return null;
+    }
+    def buffer := OutputBuffer::new(handle, ir);
+    if (buffer.size() == 0) {
+        error(DiagnosticCode.LlvmEmission.code, "LLVM returned empty output");
+        return null;
+    }
+    return buffer;
+}
+
+pub fn<bool> verify(ModuleContext ctx) = ctx.valid() && verifyIr(ctx.handles.module);
+
+pub fn<OutputBuffer?> output(ModuleContext ctx, EmitKind kind) {
+    return null |!verify(ctx)|;
+    def h := ctx.handles;
+    return emitBuffer(h.machine, h.module, kind == EmitKind.LlvmIr, kind == EmitKind.Assembly);
+}
+
+pub fn<bool> emit(ModuleContext ctx, EmitKind kind, string path) {
+    return false |!ctx.valid()|;
+    def h := ctx.handles;
+    return emitModule(h.machine, h.module, path, kind == EmitKind.LlvmIr, kind == EmitKind.Assembly,
+                      ctx.scratch.handle());
+}

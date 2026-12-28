@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Diagnostics: DiagnosticCode, error;
+using Support: NativeBuffer;
+using api: openModule, closeModule;
+using function_abi: referenceStorage, typeRefs, valueRefs;
+using llvm.core: Handles;
+using value_types: TypeRef, ValueRef;
+
+// LLVM owns the individual type, value and function references. They
+// remain usable until the module closes or a lowering operation fails.
+pub final typedef<class> ModuleContext(pub string triple, pub usize sizeBits) {
+    pub def<Handles> handles = openModule(triple, sizeBits);
+    def<bool> failed = false;
+
+    // LLVM consumes the packed references during the call. Dispatch tables
+    // and indirect calls need two independent arrays at the same time.
+    pub def<NativeBuffer> scratch = NativeBuffer::new;
+    def<NativeBuffer> secondary = NativeBuffer::new;
+
+    pub ~ModuleContext {
+        closeModule(handles.context, handles.machine, handles.module, handles.builder);
+    }
+
+    pub mt<bool> valid() = handles.module != 0 && !failed;
+
+    pub mt fail(string message, DiagnosticCode code ?: DiagnosticCode.UnsupportedLowering) {
+        if (valid()) error(code.code, message);
+        failed = true;
+    }
+
+    pub mt<TypeRef> checkedType(usize handle, bool aggregate ?: false) {
+        if (handle == 0) fail(if (aggregate) "Unsupported aggregate type" else "Unsupported scalar type or width");
+        return {handles.context, handle};
+    }
+
+    pub mt<ValueRef> checkedValue(usize handle, string message) {
+        if (handle == 0) fail(message);
+        return {handles.context, handle};
+    }
+
+    pub mt<usize> packTypes(final TypeRef[] fields) = typeRefs(scratch, handles.context, fields);
+
+    pub mt<usize> packValues(final ValueRef[] values) = valueRefs(scratch, handles.context, values);
+
+    pub mt<usize> packRows(final ValueRef[] rows) = valueRefs(secondary, handles.context, rows);
+
+    pub mt<usize> argumentTypes(usize count) = referenceStorage(secondary, count);
+}

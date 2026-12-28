@@ -3,10 +3,8 @@
 // See Documentation/compiler/internals/Backend.rst
 
 interop<C> {
+    #include "checks.h"
     #include <cloth/native_buffer.h>
-    #include <llvm-c/Core.h>
-    #include <stdbool.h>
-    #include <stdint.h>
     #include <string.h>
 }
 
@@ -49,9 +47,13 @@ pub fn<usize> patternConstant(usize type, final unsigned int<8>[] bits, usize sc
 };
 
 pub fn<usize> floatConstant(usize type, float<64> value) = interop<C> {
-    LLVMTypeKind kind = LLVMGetTypeKind((LLVMTypeRef)type);
-    if (kind != LLVMHalfTypeKind && kind != LLVMFloatTypeKind && kind != LLVMDoubleTypeKind) return 0;
+    if (!isFloating((LLVMTypeRef)type)) return 0;
     return (uintptr_t)LLVMConstReal((LLVMTypeRef)type, value);
+};
+
+pub fn<usize> realConstant(usize type, final unsigned int<8>[] text) = interop<C> {
+    if (!isFloating((LLVMTypeRef)type) || !text.size || text.size > UINT32_MAX) return 0;
+    return (uintptr_t)LLVMConstRealOfStringAndSize((LLVMTypeRef)type, (const char *)text.data, (unsigned)text.size);
 };
 
 pub fn<usize> initial(usize type, bool zero) = interop<C> {

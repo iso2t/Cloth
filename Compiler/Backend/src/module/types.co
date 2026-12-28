@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using api: integerType, wordBufferType, floatType, pointerType, structType, rangeType, arrayType,
+           descriptorType, structFits, structOffset;
+using module.context: ModuleContext;
+using value_types: Scalar, TypeRef, scalarType;
+
+pub fn<TypeRef> integer(ModuleContext ctx, usize width) =
+    ctx.checkedType(if (ctx.valid()) integerType(ctx.handles.context, width) else 0);
+
+pub fn<TypeRef> wordBuffer(ModuleContext ctx, usize words) =
+    ctx.checkedType(if (ctx.valid()) wordBufferType(ctx.handles.context, words) else 0);
+
+pub fn<TypeRef> floating(ModuleContext ctx, usize width) =
+    ctx.checkedType(if (ctx.valid()) floatType(ctx.handles.context, width) else 0);
+
+pub fn<TypeRef> scalar(ModuleContext ctx, Scalar kind) =
+    ctx.checkedType(if (ctx.valid()) scalarType(ctx.handles.context, ctx.sizeBits, kind) else 0);
+
+pub fn<TypeRef> pointer(ModuleContext ctx) =
+    ctx.checkedType(if (ctx.valid()) pointerType(ctx.handles.context) else 0);
+
+// A literal null occupies an empty field until its destination
+// supplies the nullable payload type.
+pub fn<TypeRef> nullType(ModuleContext ctx) =
+    ctx.checkedType(if (ctx.valid()) structType(ctx.handles.context, 0, 0) else 0);
+
+pub fn<TypeRef> textType(ModuleContext ctx) =
+    structure(ctx, [pointer(ctx), scalar(ctx, Scalar.Size), pointer(ctx)]);
+
+pub fn<TypeRef> receiverType(ModuleContext ctx, bool guarded) =
+    if (guarded) structure(ctx, [pointer(ctx), integer(ctx, 64), integer(ctx, 8), pointer(ctx)])
+    else structure(ctx, [pointer(ctx), integer(ctx, 64), integer(ctx, 8)]);
+
+pub fn<TypeRef> structure(ModuleContext ctx, final TypeRef[] fields) {
+    // Empty Cloth structs still occupy a byte in storage.
+    if (fields::size == 0) return structure(ctx, [integer(ctx, 8)]);
+    usize refs := ctx.packTypes(fields);
+    usize result := if (ctx.valid()) structType(ctx.handles.context, refs, fields::size) else 0;
+    return ctx.checkedType(result, true);
+}
+
+pub fn<TypeRef> range(ModuleContext ctx, TypeRef endpoint) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && endpoint.belongsTo(h.context))
+        rangeType(endpoint.handle) else 0;
+    return ctx.checkedType(handle, true);
+}
+
+pub fn<TypeRef> array(ModuleContext ctx, TypeRef element, usize length) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && element.belongsTo(h.context))
+        arrayType(element.handle, length) else 0;
+    return ctx.checkedType(handle, true);
+}
+
+pub fn<TypeRef> descriptor(ModuleContext ctx) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid()) descriptorType(h.context, ctx.sizeBits) else 0;
+    return ctx.checkedType(handle, true);
+}
+
+pub fn<bool> fitsStruct(ModuleContext ctx, TypeRef type, usize limit) =
+    ctx.valid() && type.belongsTo(ctx.handles.context) && structFits(ctx.handles.module, type.handle, limit);
+
+pub fn<usize> fieldOffset(ModuleContext ctx, TypeRef type, usize index) =
+    if (ctx.valid() && type.belongsTo(ctx.handles.context)) structOffset(ctx.handles.module, type.handle, index) else 0;

@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Diagnostics: DiagnosticCode;
+using Frontend: CheckedProgram, NodeKind, ResolvedType, SymbolKind;
+using function_abi: FunctionRef;
+using native_module: exported, exportName;
+using program.entry: nativeEntry;
+using program.functions: FunctionKey;
+using program_lowering: ProgramLowering;
+using value_types: TypeRef;
+
+pub fn<bool> isObjectMethod(CheckedProgram program, usize id) {
+    def symbol := program.table.get(program.symbolFor(id));
+    if (symbol.kind == |(.State, .StateAttachment, .StateInitializer)
+        || program.stateMethod(program.symbolFor(id))) return true;
+    return symbol.kind == |(.Method, .Operator) && program.isObject(program.signature(symbol.owner).value);
+}
+
+pub fn<bool> isStructMethod(CheckedProgram program, usize id) {
+    def symbol := program.table.get(program.symbolFor(id));
+    return symbol.kind == |(.Method, .Operator)
+        && program.table.syntax(symbol.owner).kind == NodeKind.StructDeclaration;
+}
+
+fn<bool> primitiveMethod(CheckedProgram program, FunctionKey key) {
+    ResolvedType? primitive := key.primitive;
+    return false |primitive == null|;
+
+    def symbol := program.table.get(program.symbolFor(key.body));
+    return symbol.kind == |(.Method, .Operator)
+        && (program.table.syntax(symbol.owner).kind == NodeKind.EnumDeclaration
+            || (program.table.file(symbol.file).standard && symbol.owner == program.primitiveOwner(primitive)));
+}
+
+fn<string> functionName(ProgramLowering owner, FunctionKey key, bool native, bool external) {
+    def program := owner.program;
+    def symbol := program.table.get(program.symbolFor(key.body));
+    string name = if (native) "main" else "cloth." + symbol.name;
+    if (external) {
+        name = exportName(owner, key.body);
+        if (name == "") {
+            program.table.fail(DiagnosticCode.UnsupportedFunctionAbi,
+                "A native library export requires scalar, string, scalar borrow, or read-only byte buffer parameters "
+                "and scalar, string, borrowed scalar reference, pointer, or scalar-field struct results",
+                symbol.span, "unsupported native export signature");
+            return "";
+        }
+    }
+
+    usize? fallback := key.defaultParameter;
+    name += #".default.{fallback}" |fallback != null|;
+    name += ".slots" |key.bySlot|;
+    return name;
+}
+
+fn<TypeRef[]> parameterTypes(ProgramLowering owner, FunctionKey key, bool receiver, bool object) {
+    def program := owner.program;
+    def module := owner.module;
+    usize id := key.body;
+    def symbol := program.table.get(program.symbolFor(id));
+    def info := program.signature(id);
+    ResolvedType? primitive := key.primitive;
+    bool invariant := program.table.syntax(program.symbolFor(id)).kind == NodeKind.TypeGuard;
+    TypeRef[] parameters = [];
+
+    if (receiver) {
+        if (id == program.symbolFor(id) && program.signature(symbol.owner).generics::size != 0) {
+            owner.unsupported(id, symbol.declaration, "A method on a generic struct requires a specialized receiver");
+            return [];
+        }
+        owner.valueType(id, symbol.declaration, program.receiver(id));
+        return [] |!owner.valid()|;
+        parameters.append(if (invariant) module.pointer() else module.receiverType());
+    } else if (object && (symbol.kind != SymbolKind.Constructor || key.defaultParameter == null)) {
+        parameters.append(module.integer(64));
+    } else if (primitive != null) parameters.append(owner.valueType(id, symbol.declaration, primitive));
+
+    // Invariant callbacks receive the source location after the receiver.
+    if (invariant) parameters.append(module.pointer());
+
+    // A default helper takes only the parameters preceding the omitted argument.
+    usize count := key.defaultParameter ?: info.parameters::size;
+    for (def i <- 0..count) {
+        def p := info.parameters[i];
+        if (key.bySlot && program.isAggregate(p.boundType())) parameters.append(module.pointer());
+        else parameters.append(owner.valueType(id, p.node, p.boundType()));
+    }
+
+    return parameters;
+}
+
+pub fn<ResolvedType> primitiveResult(CheckedProgram program, usize id, ResolvedType? primitive) {
+    def result := program.signature(id).results[0];
+    return primitive |primitive != null, result.symbol == program.table.get(program.symbolFor(id)).owner|;
+    return result;
+}
+
+fn<TypeRef> returnType(ProgramLowering owner, FunctionKey key) {
+    def program := owner.program;
+    usize id := key.body;
+    def info := program.signature(id);
+    def site := program.table.get(program.symbolFor(id)).declaration;
+    usize? fallback := key.defaultParameter;
+    if (fallback != null) return owner.valueType(id, site, info.parameters[fallback].boundType());
+    if (key.primitive != null && info.results::size == 1)
+        return owner.valueType(id, site, primitiveResult(program, id, key.primitive));
+    return owner.resultsType(id, site, info.results);
+}
+
+pub fn<FunctionRef> declareFunction(ProgramLowering owner, FunctionKey key) {
+    return {0, 0} |!owner.valid()|;
+    FunctionRef? cached := owner.functions.lookup(key);
+    return cached |cached != null|;
+
+    def program := owner.program;
+    usize id := key.body;
+    def symbol := program.table.get(program.symbolFor(id));
+    bool receiver := isStructMethod(program, id);
+    bool object := isObjectMethod(program, id) || symbol.kind == |(.Constructor, .Destructor);
+    bool method := receiver || object || primitiveMethod(program, key);
+    if ((symbol.kind != SymbolKind.Function && !method) || program.signature(id).generics::size != 0) {
+        program.table.fail(DiagnosticCode.UnsupportedFunctionAbi,
+                           #"Unsupported function signature for '{symbol.name}'", symbol.span);
+        return {0, 0};
+    }
+
+    bool native := nativeEntry(program, id);
+    bool external := exported(program, id);
+    bool imported := external && symbol.file != 0;
+    def name := functionName(owner, key, native, external);
+    return {0, 0} |!owner.valid()|;
+
+    def parameters := parameterTypes(owner, key, receiver, object);
+    return {0, 0} |!owner.valid()|;
+    def result := returnType(owner, key);
+    return {0, 0} |!owner.valid()|;
+
+    def function := owner.module.declareFunction(name, result, parameters, native || external, imported);
+    owner.functions.record(key, function, imported);
+    return function;
+}

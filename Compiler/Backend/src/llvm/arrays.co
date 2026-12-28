@@ -3,7 +3,7 @@
 // See Documentation/compiler/internals/Backend.rst
 
 using llvm.runtime: callArrayRuntime;
-using llvm.scalar: guard;
+using llvm.scalar.guards: guard;
 using std::strings;
 
 interop<C> {

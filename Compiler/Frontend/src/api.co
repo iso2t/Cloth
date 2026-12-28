@@ -6,8 +6,8 @@ pub using ast.source_unit: NodeId, NodeKind, SourceUnit;
 pub using semantic.constants.floats: FloatValue, relationMask;
 pub using semantic.constants.values: ConstantScalar, ConstantValue;
 pub using semantic.declarations.c_interop: CBinding, CType;
-pub using semantic.checked_program: BitSlice, CheckedProgram, CallTarget, FormatCall, IndexedAccess, LocalReference,
-                                    LoopFlow, UpdateTarget;
+pub using semantic.checked_program: BitSlice, CheckedProgram, CallTarget, DeclarationInfo, FormatCall, IndexedAccess,
+                                    LocalReference, LoopFlow, UpdateTarget;
 pub using semantic.ownership.ownership: Consumption, MemberMove, directFunction;
 pub using semantic.operators.reference_equality: ReferenceEquality, classEqualityMayCall, moreSpecific,
                                                  referenceEquality;

@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, ResolvedType;
+using lowering.arrays.storage: snapshot;
+using lowering.function: FunctionLowering;
+using lowering.ownership.aggregates: MemberAction, Transfer, members, visitor;
+using lowering.ownership.scope: objectTemporary, ownArray, ownStruct;
+using lowering.ownership.transfers: valueSlot;
+using value_types: Scalar, StoragePlace, ValueRef;
+
+pub typedef<struct> OwnerArgument {
+    pub ValueRef owner, pub ValueRef handle, pub usize index, pub ValueRef visit;
+}
+
+// Until dispatch the caller still cleans up an interrupted call. Keep
+// a class argument out of reach of aliases in later aggregate inputs.
+pub fn<OwnerArgument> instanceArgument(FunctionLowering f, ValueRef slot, ValueRef handle, usize index, usize count) {
+    if (count > 1) objectTemporary(f, slot, false);
+
+    return {slot, handle, index, {0, 0}};
+}
+
+pub fn passArguments(FunctionLowering f, final OwnerArgument[] instances, usize count) {
+    for (def item <- instances) {
+        if (item.visit.handle != 0)
+            members(f, item.owner, item.visit, MemberAction.Pass,
+                    parent = f.module.constant(f.module.integer(64), item.index -> int<64> + 1));
+        else {
+            if (count > 1) objectTemporary(f, item.owner, true);
+            f.module.runtime("object_pass", f.module.scalar(Scalar.Void),
+                             [item.owner, item.handle, f.module.constant(f.module.integer(32), item.index -> int<64>)]);
+        }
+    }
+
+    f.effects++ |instances::size != 0|;
+}
+
+// With the ordinary value ABI, keep an addressable copy until dispatch.
+// An interrupted call can clean up, and an earlier alias cannot claim
+// a later argument's children.
+pub fn<ValueRef, OwnerArgument> aggregateArgument(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value,
+                                                 usize index, Transfer transfer) {
+    def slot := if (type.payload().dynamicArray()) ownArray(f, site, type, true) else ownStruct(f, site, type, true);
+    def result := if (transfer == Transfer.Copy) snapshot(f, site, type, value, true) else value;
+    f.module.store(result, slot);
+
+    def visit := visitor(f, site, type, StoragePlace.Value);
+    if (transfer != Transfer.KeepCells)
+        members(f, slot, visit, if (transfer == Transfer.Rebind) MemberAction.Claim else MemberAction.Install);
+
+    return result, {slot, {0, 0}, index, visit};
+}
+
+// Direct calls can reuse aggregate buffers. The caller keeps the slot
+// armed until dispatch in case a later argument exits early.
+pub fn<ValueRef> argumentSlot(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value,
+                              Transfer transfer ?: Transfer.Copy) {
+    def slot := valueSlot(f, site, type, value, true, transfer);
+    if (transfer == Transfer.Copy && f.containsObjects(type))
+        members(f, slot, visitor(f, site, type), MemberAction.Install);
+
+    return slot;
+}

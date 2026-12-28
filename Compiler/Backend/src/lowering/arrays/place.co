@@ -53,7 +53,7 @@ fn<SlotAddress> guardedField(FunctionLowering f, NodeId member, ValueRef parent)
     def storage := f.owner.slotType(f.context, source, type);
     def index := fieldIndex(f, member);
     ValueRef witness = {0, 0};
-    witness = m.field(storage, slot, f.owner.witness(type, index)) |tracksShape(f.declaredType(member))|;
+    witness = m.field(storage, slot, f.owner.types.witness(type, index)) |tracksShape(f.declaredType(member))|;
     return {m.field(storage, slot, index), witness};
 }
 

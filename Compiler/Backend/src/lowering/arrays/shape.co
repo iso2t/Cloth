@@ -45,8 +45,6 @@ pub fn<ValueRef> rowDimensions(LoweredModule m, final bool[] tagged) {
     return m.constantGlobal("cloth.row.dimensions", m.initialArray(byte, levels));
 }
 
-pub typedef<struct> FixedBounds { pub string name, pub ValueRef address; }
-
 // Embedded fixed descriptors share one immutable table of known extents.
 // The table includes the outer length. A nested descriptor points one
 // entry farther into the same table.
@@ -64,10 +62,7 @@ pub fn<ValueRef> fixedBounds(FunctionLowering f, ResolvedType type) {
         bounds.append(m.insert(bound, 1, m.constant(m.integer(1), 1)));
         row = array.element();
     }
-    for (def item <- f.owner.bounds) |item.name == name| return item.address;
-    def address := m.constantGlobal(name, m.initialArray(extent, bounds));
-    f.owner.bounds.append({name, address});
-    return address;
+    return f.owner.arrays.fixedBounds(m, name, extent, bounds);
 }
 
 pub fn<ValueRef?> childBounds(FunctionLowering f, ValueRef? parent, ResolvedType row) {

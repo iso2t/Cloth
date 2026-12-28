@@ -19,7 +19,7 @@ using value_types: ValueRef;
 pub fn<ValueRef> mutateRows(FunctionLowering f, NodeId id, ResolvedType array, ValueRef slot, Destination dest) {
     def m := f.module;
     def name := f.unit.node(id).value;
-    def layout := f.owner.rowLayout(f, id, array);
+    def layout := f.owner.arrays.rowLayout(f, id, array);
     def row := array.element().openArray();
     def storage := f.owner.valueType(f.context, id, row);
     return {0, 0} |!f.active()|;
@@ -133,7 +133,7 @@ pub fn writeRow(FunctionLowering f, NodeId target, RowWrite path, ValueRef value
     def coordinates := m.array(m.integer(f.owner.program.sizeBits), count);
     ValueRef indices = m.initial(coordinates, false);
     for (def i <- 0..count) indices = m.insert(indices, i, path.offsets[i]);
-    def layout := f.owner.rowLayout(f, target, f.typeOf(path.root));
+    def layout := f.owner.arrays.rowLayout(f, target, f.typeOf(path.root));
     def row := convertValue(f, target, value, type, type.openArray());
     ValueRef cell = {0, 0};
     Replacement? prior = null;

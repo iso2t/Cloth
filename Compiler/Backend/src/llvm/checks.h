@@ -48,6 +48,23 @@ static inline LLVMValueRef currentFunction (LLVMBuilderRef builder) {
 	return LLVMGetBasicBlockParent(block);
 }
 
+static inline unsigned floatWidth (LLVMTypeRef type) {
+	switch (LLVMGetTypeKind(type)) {
+		case LLVMHalfTypeKind:
+			return 16;
+		case LLVMFloatTypeKind:
+			return 32;
+		case LLVMDoubleTypeKind:
+			return 64;
+		default:
+			return 0;
+	}
+}
+
+static inline bool isFloating (LLVMTypeRef type) {
+	return floatWidth(type) != 0;
+}
+
 static inline LLVMTypeRef componentType (LLVMTypeRef t, size_t index) {
 	// Unlike LLVMArrayType2, insertvalue and extractvalue take an unsigned index.
 	if (index > UINT32_MAX) return NULL;

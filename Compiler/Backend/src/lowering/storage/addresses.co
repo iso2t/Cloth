@@ -25,7 +25,7 @@ pub fn<SlotAddress> selfSlot(FunctionLowering f, NodeId id) {
     def slot := f.module.field(storage, f.receiver, field.ordinal);
     def type := f.declaredType(id);
     ValueRef witness = {0, 0};
-    if (tracksShape(type)) witness = f.module.field(storage, f.receiver, f.owner.witness(parent, field.ordinal));
+    if (tracksShape(type)) witness = f.module.field(storage, f.receiver, f.owner.types.witness(parent, field.ordinal));
     return {fieldData(f, type, slot), witness};
 }
 

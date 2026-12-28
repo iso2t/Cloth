@@ -99,9 +99,9 @@ pub fn<ValueRef> ownArray(FunctionLowering f, NodeId site, ResolvedType type, bo
     def slot := f.module.allocate(storage, true);
     def element := type.payload().element();
 
-    if (element.hasArrayShape() || f.owner.cellLayout(f, site, element).handle != 0 || f.containsObjects(type)) {
+    if (element.hasArrayShape() || f.owner.arrays.cellLayout(f, site, element).handle != 0 || f.containsObjects(type)) {
         if (!transfer) {
-            def dispose := f.owner.bufferHelper(f, site, type, false);
+            def dispose := f.owner.ownership.bufferHelper(f, site, type, false);
             f.ownership.trackValue(slot, temporary, visitor(f, site, type), dispose);
         }
         return slot;
@@ -120,7 +120,7 @@ pub fn<ValueRef> ownStruct(FunctionLowering f, NodeId site, ResolvedType type, b
     return slot |transfer|;
 
     FunctionRef dispose = {0, 0};
-    if (f.owner.ownsBuffers(type)) dispose = f.owner.bufferHelper(f, site, type, false, place);
+    if (f.owner.ownsBuffers(type)) dispose = f.owner.ownership.bufferHelper(f, site, type, false, place);
 
     // A Number may hold a class. Its single owner uses the separate
     // object slot, while this slot retains only immutable boxes.

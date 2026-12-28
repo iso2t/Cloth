@@ -1,22 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, NodeKind, ResolvedType, StateSelection, SymbolKind;
+using Frontend: NodeId, NodeKind, ResolvedType, SymbolKind;
 using function_abi: FunctionRef;
 using lowering.ownership.aggregates: disposeMembers, visitor;
 using lowering.function: FunctionLowering;
+using program.classes: ClassLayout;
 using program_lowering: ProgramLowering;
 using value_types: Scalar, StoragePlace, TypeRef, ValueRef;
-
-pub typedef<struct> StateRow { pub StateSelection selection, pub ValueRef[] methods; }
-pub typedef<struct> StateTag { pub usize selection, pub ValueRef tag; }
-
-pub typedef<struct> ClassLayout {
-    pub ResolvedType type, pub TypeRef storage, pub usize base,
-    pub ResolvedType[] types, pub usize destructor,
-    pub ValueRef views, pub ValueRef dispatch, pub FunctionRef destroy, pub FunctionRef dispose,
-    pub ValueRef[] methods, pub StateRow[] rows;
-}
-pub typedef<struct> TypeTag { pub ResolvedType type, pub ValueRef tag; }
 
 // Only a direct class or interface field carries a cleanup slot. The
 // first member stays at offset zero so a borrow still addresses the value.
@@ -34,10 +24,9 @@ pub fn<ValueRef> fieldOwner(FunctionLowering f, NodeId site, ResolvedType type, 
 fn<usize> layout(FunctionLowering f, NodeId site, ResolvedType type) {
     def owner := f.owner;
     def program := owner.program;
-    for (def i <- 0..owner.classes::size) {
-        def prior := owner.classes[i].type;
-        if (type.symbol == prior.symbol && type.name == prior.name) return i + 1;
-    }
+    usize existing := owner.classes.find(type);
+    return existing |existing != 0|;
+
     TypeRef[] slots = [];
     usize base = 0;
     ResolvedType? parent := program.classBase(type);
@@ -48,7 +37,7 @@ fn<usize> layout(FunctionLowering f, NodeId site, ResolvedType type) {
         }
         base = layout(f, site, parent);
         return 0 |!f.valid()|;
-        slots.append(owner.classes[base - 1].storage);
+        slots.append(owner.classes.at(base).storage);
     }
     def types := program.structFields(f.context, type);
     usize destructor = 0;
@@ -63,17 +52,10 @@ fn<usize> layout(FunctionLowering f, NodeId site, ResolvedType type) {
         return 0 |!f.valid()|;
     }
     def storage := f.module.objectStorage(type.spelling(), slots);
-    owner.classes.append({type, storage, base, types, destructor, {0, 0}, {0, 0}, {0, 0}, {0, 0}, [], []});
-    return owner.classes::size;
+    return owner.classes.add(type, storage, base, types, destructor);
 }
 
-pub fn<ValueRef> typeTag(ProgramLowering owner, ResolvedType type) {
-    for (def item <- owner.tags) |item.type.symbol == type.symbol, item.type.name == type.name|
-        return item.tag;
-    def tag := owner.module.objectTag(type.spelling());
-    owner.tags.append({type, tag});
-    return tag;
-}
+pub fn<ValueRef> typeTag(ProgramLowering owner, ResolvedType type) = owner.classes.typeTag(owner.module, type);
 
 fn<ValueRef[]> interfaces(ProgramLowering owner, ResolvedType type, ValueRef[] tags) {
     for (def parent <- owner.program.parentsOf(type))
@@ -99,19 +81,19 @@ fn describe(FunctionLowering f, NodeId site, usize index) {
     ValueRef[] tags = [];
     usize current = index;
     while (current != 0) {
-        def storage := owner.classes[current - 1];
+        def storage := owner.classes.at(current);
         tags.append(typeTag(owner, storage.type));
         current = storage.base;
     }
     tags.append(typeTag(owner, {"Object", 0}));
     current = index;
     while (current != 0) {
-        def storage := owner.classes[current - 1];
+        def storage := owner.classes.at(current);
         tags = interfaces(owner, storage.type, tags);
         current = storage.base;
     }
     tags.append(m.initial(m.pointer()));
-    owner.classes[index - 1].views = m.objectViews(tags);
+    owner.classes.setViews(index, m.objectViews(tags));
 
     def saved := m.current();
     FunctionRef destroy = {0, 0};
@@ -119,7 +101,7 @@ fn describe(FunctionLowering f, NodeId site, usize index) {
     def nothing := m.scalar(Scalar.Void);
     current = index;
     while (current != 0 && f.valid()) {
-        def storage := owner.classes[current - 1];
+        def storage := owner.classes.at(current);
         current = storage.base;
         if (storage.destructor != 0) {
             if (destroy.handle == 0) {
@@ -134,7 +116,7 @@ fn describe(FunctionLowering f, NodeId site, usize index) {
     current = index;
     ValueRef data = {0, 0};
     while (current != 0 && f.valid()) {
-        def storage := owner.classes[current - 1];
+        def storage := owner.classes.at(current);
         current = storage.base;
         usize i = storage.types::size;
         while (i != 0) {
@@ -156,7 +138,7 @@ fn describe(FunctionLowering f, NodeId site, usize index) {
     if (destroy.handle != 0) m.ret();
     current = index;
     while (current != 0 && f.valid()) {
-        def storage := owner.classes[current - 1];
+        def storage := owner.classes.at(current);
         current = storage.base;
         for (def i <- 0..storage.types::size) {
             def type := storage.types[i];
@@ -166,26 +148,17 @@ fn describe(FunctionLowering f, NodeId site, usize index) {
                 m.begin(dispose);
             }
             def slot := fieldAddress(f, storage, m.parameter(0), i);
-            m.invoke(owner.bufferHelper(f, site, type, false, StoragePlace.Slot), [slot]);
+            m.invoke(owner.ownership.bufferHelper(f, site, type, false, StoragePlace.Slot), [slot]);
         }
     }
     if (dispose.handle != 0) m.ret();
     m.position(saved);
-    owner.classes[index - 1].destroy = destroy;
-    owner.classes[index - 1].dispose = dispose;
-    owner.classes[index - 1].dispatch = m.objectDispatch();
-    for (def selection <- owner.program.states(owner.classes[index - 1].type))
-        owner.classes[index - 1].rows.append({selection, []});
-    owner.dispatchOrder.append(index - 1);
+    owner.classes.complete(owner, index, destroy, dispose);
+    owner.dispatch.registerClass(index);
 }
 
-pub fn<ValueRef> stateTag(ProgramLowering owner, usize target) {
-    usize selection := owner.program.stateIdentity(target);
-    for (def item <- owner.stateTags) |item.selection == selection| return item.tag;
-    def tag := owner.module.newStateTag();
-    owner.stateTags.append({selection, tag});
-    return tag;
-}
+pub fn<ValueRef> stateTag(ProgramLowering owner, usize target) =
+    owner.classes.stateTag(owner.module, owner.program.stateIdentity(target));
 
 pub fn finishObject(ProgramLowering owner, ClassLayout storage) {
     ValueRef[] rows = [];
@@ -202,9 +175,9 @@ pub fn<ValueRef> createObject(FunctionLowering f, NodeId site) {
     def m := f.module;
     usize index := layout(f, site, f.typeOf(site));
     return {0, 0} |!f.active()|;
-    if (f.owner.classes[index - 1].dispatch.handle == 0) describe(f, site, index);
+    if (!f.owner.classes.described(index)) describe(f, site, index);
     return {0, 0} |!f.active()|;
-    def storage := f.owner.classes[index - 1];
+    def storage := f.owner.classes.at(index);
     def handle := m.runtime("object_create", m.integer(64),
         [m.objectLayout(storage.storage, false), m.objectLayout(storage.storage, true), storage.views,
          m.functionPointer(storage.destroy), m.functionPointer(storage.dispose)]);
@@ -222,7 +195,7 @@ pub fn<ValueRef> objectField(FunctionLowering f, NodeId site, usize field, Value
     usize index = layout(f, site, receiver);
     return {0, 0} |!f.active()|;
     while (index != 0) {
-        def storage := f.owner.classes[index - 1];
+        def storage := f.owner.classes.at(index);
         if (storage.type.symbol == symbol.owner)
             return fieldAddress(f, storage, objectData(f, handle, direct), symbol.ordinal);
         index = storage.base;

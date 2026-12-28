@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, ResolvedType;
+using function_abi: FunctionRef;
+using lowering.function: FunctionLowering;
+using lowering.ownership.aggregates: emitMembers;
+using lowering.ownership.buffers: emitBufferHelper;
+using value_types: StoragePlace;
+
+typedef<struct> BufferOperation {
+    pub ResolvedType type, pub bool copy, pub StoragePlace place, pub FunctionRef function;
+}
+
+typedef<struct> MemberWalk { pub ResolvedType type, pub StoragePlace place, pub FunctionRef function; }
+
+// Reuse generated functions across every body in the same module.
+pub final typedef<class> OwnershipHelpers {
+    def<BufferOperation[]> bufferOperations = [];
+    def<MemberWalk[]> memberWalks = [];
+
+    pub mt<FunctionRef> members(FunctionLowering f, NodeId site, ResolvedType type, StoragePlace place) {
+        for (def item <- memberWalks) |item.place == place,
+                                       item.type.name == type.name, item.type.symbol == type.symbol|
+            return item.function;
+
+        def function := emitMembers(f, site, type, place);
+        memberWalks.append({type, place, function});
+        return function;
+    }
+
+    pub mt<FunctionRef> bufferHelper(FunctionLowering f, NodeId site, ResolvedType type, bool copy,
+                                     StoragePlace place ?: StoragePlace.Value) {
+        // Reuse the value disposer whenever the stored layout is identical.
+        StoragePlace layout = place;
+        if (place != StoragePlace.Value) {
+            def storage := f.owner.storageType(f.context, site, type, place);
+            if (storage.handle == f.owner.valueType(f.context, site, type).handle) layout = StoragePlace.Value;
+        }
+
+        for (def op <- bufferOperations) |op.copy == copy, op.place == layout,
+                                          op.type.symbol == type.symbol, op.type.name == type.name|
+            return op.function;
+
+        def function := emitBufferHelper(f, site, type, copy, layout);
+        bufferOperations.append({type, copy, layout, function});
+        return function;
+    }
+}

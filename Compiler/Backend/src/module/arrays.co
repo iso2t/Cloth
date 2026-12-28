@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using api: buildArrayGuard, buildArrayCall, buildCellLayout, buildCellBacking, buildCellsCall,
+           buildRowLayout, buildRowsCall;
+using function_abi: FunctionRef;
+using module.context: ModuleContext;
+using value_types: TypeRef, ValueRef;
+
+pub fn checkArray(ModuleContext ctx, ValueRef condition, bool length) {
+    def h := ctx.handles;
+    if (!ctx.valid() || !condition.belongsTo(h.context) || !buildArrayGuard(h.builder, condition.handle, length))
+        ctx.fail("Invalid array check");
+}
+
+pub fn arrayCall(ModuleContext ctx, string operation, final ValueRef[] args, TypeRef? element) {
+    return |!ctx.valid()|;
+    def h := ctx.handles;
+    usize refs := ctx.packValues(args);
+    if (refs == 0 || (element != null && !element.belongsTo(h.context)) ||
+        !buildArrayCall(h.builder, operation, refs, args::size, if (element == null) 0 else element.handle))
+        ctx.fail("Invalid array runtime call");
+}
+
+pub fn<ValueRef> cellLayout(ModuleContext ctx, TypeRef type, FunctionRef first, FunctionRef second, bool values) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && type.belongsTo(h.context) && first.belongsTo(h.context)
+                       && second.belongsTo(h.context))
+        buildCellLayout(h.module, type.handle, first.handle, second.handle, values) else 0;
+    return ctx.checkedValue(handle, "Invalid cell layout");
+}
+
+pub fn<ValueRef> cellBacking(ModuleContext ctx, ValueRef owner, TypeRef buffer) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && owner.belongsTo(h.context) && buffer.belongsTo(h.context))
+        buildCellBacking(h.builder, owner.handle, buffer.handle) else 0;
+    return ctx.checkedValue(handle, "Invalid array cell backing");
+}
+
+pub fn cellsCall(ModuleContext ctx, string operation, final ValueRef[] args) {
+    return |!ctx.valid()|;
+    usize refs := ctx.packValues(args);
+    if (refs == 0 || !buildCellsCall(ctx.handles.builder, operation, refs, args::size))
+        ctx.fail("Invalid cell runtime call");
+}
+
+pub fn<ValueRef> rowLayout(ModuleContext ctx, usize rank, TypeRef leaf, ValueRef operations,
+                           ValueRef dimensions) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && leaf.belongsTo(h.context)
+                       && (operations.handle == 0 || operations.belongsTo(h.context))
+                       && (dimensions.handle == 0 || dimensions.belongsTo(h.context)))
+        buildRowLayout(h.module, rank, leaf.handle, operations.handle, dimensions.handle) else 0;
+    return ctx.checkedValue(handle, "Invalid row layout");
+}
+
+pub fn rowsCall(ModuleContext ctx, string operation, ValueRef[] args, ValueRef layout) {
+    return |!ctx.valid()|;
+    args.append(layout);
+    usize refs := ctx.packValues(args);
+    if (refs == 0 || !buildRowsCall(ctx.handles.builder, operation, refs, args::size))
+        ctx.fail("Invalid row runtime call");
+}

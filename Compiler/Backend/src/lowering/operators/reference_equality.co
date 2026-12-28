@@ -69,7 +69,8 @@ pub fn<FunctionRef> comparisonBody(ProgramLowering owner, ResolvedType type, str
 
 fn<ValueRef> dispatch(FunctionLowering f, ResolvedType view, ValueRef left, ValueRef right, bool negate, bool directLeft) {
     def m := f.module;
-    usize slot := f.owner.methodSlot(view, 0, 0, if (negate) Operator.ONotEqual.spelling else Operator.OEqual.spelling);
+    def comparison := if (negate) Operator.ONotEqual.spelling else Operator.OEqual.spelling;
+    usize slot := f.owner.dispatch.methodSlot(view, 0, 0, comparison);
     def byte := m.integer(8);
     def direct := m.constant(byte, if (directLeft) 1 else 0);
     def method := m.runtime("object_method", m.pointer(), [left, word(f, slot), direct]);

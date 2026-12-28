@@ -15,7 +15,7 @@ typedef<enum> CellCleanup { pub None, pub Dispose, pub Transfer; }
 fn visitFixedCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, ValueRef source,
                    StoragePlace place, CellCleanup cleanup) {
     usize count := type.length() ?: 0;
-    return |count == 0 || f.owner.flatCell(f.context, site, type.element())|;
+    return |count == 0 || f.owner.arrays.flatCell(f, site, type.element())|;
     def m := f.module;
     def cellPlace := if (place == StoragePlace.Value) place else StoragePlace.Slot;
     def cells := f.owner.storageType(f.context, site, type, cellPlace);
@@ -68,7 +68,7 @@ fn visit(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, Valu
     }
     if (type.dynamicArray()) {
         if (type.element().hasArrayShape()) {
-            def layout := f.owner.rowLayout(f, site, type);
+            def layout := f.owner.arrays.rowLayout(f, site, type);
             if (source.handle == 0) m.rowsCall("release", [dest], layout);
             else {
                 m.storeBuffer(storage, dest, m.initial(storage));
@@ -97,7 +97,7 @@ fn visit(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, Valu
     for (def i <- 0..fields::size) {
         def field := fields[i];
         if (cleanup != CellCleanup.None) {
-            continue |f.owner.flatCell(f.context, site, field)|;
+            continue |f.owner.arrays.flatCell(f, site, field)|;
         } else if (!field.payload().dynamicArray() && !f.owner.ownsBuffers(field)) continue;
         ValueRef from = {0, 0};
         from = m.field(storage, source, i) |source.handle != 0|;
@@ -137,7 +137,7 @@ pub fn<ValueRef> cloneBuffers(FunctionLowering f, NodeId site, ResolvedType type
     def storage := f.owner.valueType(f.context, site, type);
     def target, source := m.allocate(storage), m.allocate(storage);
     m.store(value, source);
-    m.invoke(f.owner.bufferHelper(f, site, type, true), [target, source]);
+    m.invoke(f.owner.ownership.bufferHelper(f, site, type, true), [target, source]);
     return m.load(target);
 }
 
@@ -147,7 +147,7 @@ pub fn<ValueRef> cloneBuffers(FunctionLowering f, NodeId site, ResolvedType type
 pub fn<ValueRef> replaceBuffers(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, ValueRef value,
                                 StoragePlace place, bool take ?: false) {
     def result := if (take) value else cloneBuffers(f, site, type, value);
-    f.module.invoke(f.owner.bufferHelper(f, site, type, false, place), [dest]);
+    f.module.invoke(f.owner.ownership.bufferHelper(f, site, type, false, place), [dest]);
     return result;
 }
 

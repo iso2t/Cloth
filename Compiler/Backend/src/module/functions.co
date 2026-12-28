@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Diagnostics: DiagnosticCode;
+using api: beginFunction, getParam, buildIndirect, buildReturn, finishIndexing;
+using function_abi: FunctionRef, declare, call;
+using module.constants: initial;
+using module.context: ModuleContext;
+using module.types: pointer;
+using value_types: TypeRef, ValueRef;
+
+pub final typedef<class> ModuleFunctions {
+    // Text indexing starts at exported definitions. An imported function
+    // can use the same runtime, but has no body in this module.
+    def<ValueRef[]> entries = [];
+    def<bool> imports = false;
+
+    pub mt<FunctionRef> declareFunction(ModuleContext ctx, string name, TypeRef result,
+                                        final TypeRef[] parameters, bool exported, bool imported) {
+        def h := ctx.handles;
+        usize handle := if (ctx.valid()) declare(h, ctx.scratch, name, result, parameters, exported) else 0;
+        if (ctx.valid() && handle == 0)
+            ctx.fail(#"Cannot declare function '{name}' with this signature", DiagnosticCode.UnsupportedFunctionAbi);
+
+        if (imported) imports = true;
+        else if (exported && ctx.valid()) entries.append({h.context, handle});
+        return {h.context, handle};
+    }
+
+    pub mt begin(ModuleContext ctx, FunctionRef function) {
+        def h := ctx.handles;
+        if (!ctx.valid() || !function.belongsTo(h.context) || !beginFunction(h.context, h.builder, function.handle))
+            ctx.fail("Expected an undefined function in this module");
+    }
+
+    pub mt<ValueRef> parameter(ModuleContext ctx, usize index) {
+        def h := ctx.handles;
+        usize handle := if (ctx.valid()) getParam(h.builder, index) else 0;
+        return ctx.checkedValue(handle, "Invalid parameter index");
+    }
+
+    pub mt<ValueRef> functionPointer(ModuleContext ctx, FunctionRef function) {
+        if (function.handle == 0) return initial(ctx, pointer(ctx));
+        usize handle := if (function.belongsTo(ctx.handles.context)) function.handle else 0;
+        return ctx.checkedValue(handle, "Invalid callback");
+    }
+
+    pub mt<ValueRef> invoke(ModuleContext ctx, FunctionRef function, final ValueRef[] arguments) {
+        def h := ctx.handles;
+        usize handle := if (ctx.valid()) call(h, ctx.scratch, function, arguments) else 0;
+        return ctx.checkedValue(handle, "Invalid function call");
+    }
+
+    pub mt<ValueRef> invokeIndirect(ModuleContext ctx, TypeRef result, ValueRef function,
+                                    final ValueRef[] args) {
+        def h := ctx.handles;
+        usize refs := ctx.packValues(args);
+        usize handle := if (ctx.valid() && result.belongsTo(h.context) && function.belongsTo(h.context))
+            buildIndirect(h.builder, result.handle, function.handle, refs,
+                          ctx.argumentTypes(args::size), args::size) else 0;
+        return ctx.checkedValue(handle, "Invalid indirect call");
+    }
+
+    pub mt ret(ModuleContext ctx, ValueRef value) {
+        def h := ctx.handles;
+        if (!ctx.valid() || !value.belongsTo(h.context) || !buildReturn(h.builder, value.handle))
+            ctx.fail("Return value does not match the current function");
+    }
+
+    pub mt ret(ModuleContext ctx) {
+        if (!ctx.valid() || !buildReturn(ctx.handles.builder, 0)) ctx.fail("Expected a function returning void");
+    }
+
+    pub mt finishTextIndexing(ModuleContext ctx) {
+        return |!ctx.valid() || entries::size == 0|;
+
+        def h := ctx.handles;
+        usize refs := ctx.packValues(entries);
+        if (refs == 0) ctx.fail("Invalid native entry point");
+        else finishIndexing(h.module, h.builder, refs, entries::size, imports);
+    }
+}

@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+interop<C> {
+    #include "guards.h"
+    #include "x87.h"
+
+    static void foldFloatLoad(LLVMBuilderRef b, LLVMValueRef bits) {
+        if (!LLVMIsABitCastInst(bits)) return;
+        LLVMValueRef source = LLVMGetOperand(bits, 0);
+
+        // A previous slice of the same binding may already have converted the load.
+        if (LLVMIsABitCastInst(source) && LLVMTypeOf(LLVMGetOperand(source, 0)) == LLVMTypeOf(bits)) {
+            LLVMReplaceAllUsesWith(bits, LLVMGetOperand(source, 0));
+            LLVMInstructionEraseFromParent(bits);
+            if (!LLVMGetFirstUse(source)) LLVMInstructionEraseFromParent(source);
+            return;
+        }
+
+        bool field = LLVMIsAExtractValueInst(source) && LLVMGetNumIndices(source) == 1;
+        LLVMValueRef load = field ? LLVMGetOperand(source, 0) : source;
+        if (!LLVMIsALoadInst(load) || LLVMGetVolatile(load)) return;
+        if (LLVMGetOrdering(load) != LLVMAtomicOrderingNotAtomic) return;
+        if (field && LLVMGetTypeKind(LLVMTypeOf(load)) != LLVMStructTypeKind) return;
+
+        LLVMPositionBuilderBefore(b, load);
+        LLVMValueRef address = LLVMGetOperand(load, 0);
+        // A narrowed nullable reads its payload after the presence byte.
+        if (field) address = LLVMBuildStructGEP2(b, LLVMTypeOf(load), address, LLVMGetIndices(source)[0], "");
+        LLVMValueRef raw = LLVMBuildLoad2(b, LLVMTypeOf(bits), address, "");
+        LLVMSetAlignment(raw, field ? 1 : LLVMGetAlignment(load));
+
+        LLVMReplaceAllUsesWith(bits, raw);
+        LLVMInstructionEraseFromParent(bits);
+        if (LLVMGetFirstUse(source))
+            LLVMReplaceAllUsesWith(source, LLVMBuildBitCast(b, raw, LLVMTypeOf(source), ""));
+        LLVMInstructionEraseFromParent(source);
+        if (field && !LLVMGetFirstUse(load)) LLVMInstructionEraseFromParent(load);
+    }
+}
+
+pub fn<usize> shift(usize builder, usize value, usize count, bool right, bool sign, bool signedCount) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef x = (LLVMValueRef)value, y = (LLVMValueRef)count;
+    LLVMTypeRef type = LLVMTypeOf(x), amount = LLVMTypeOf(y);
+    if (!ownerModule(b)) return 0;
+    if (LLVMGetTypeKind(type) != LLVMIntegerTypeKind || LLVMGetTypeKind(amount) != LLVMIntegerTypeKind) return 0;
+
+    // Check before narrowing the count. A negative signed count must
+    // remain larger than the limit in the unsigned comparison.
+    unsigned width = LLVMGetIntTypeWidth(type), bits = signedCount;
+    for (unsigned n = width; n; n >>= 1) ++bits;
+    if (bits < LLVMGetIntTypeWidth(amount)) bits = LLVMGetIntTypeWidth(amount);
+    LLVMTypeRef check = LLVMIntTypeInContext(LLVMGetTypeContext(type), bits);
+    y = LLVMBuildIntCast2(b, y, check, signedCount, "");
+    failIf(b, LLVMBuildICmp(b, LLVMIntUGE, y, LLVMConstInt(check, width, 0), ""), "cloth_rt_shift_count_out_of_range");
+
+    y = LLVMBuildIntCast2(b, y, type, 0, "");
+    if (!right) return (uintptr_t)LLVMBuildShl(b, x, y, "");
+    return (uintptr_t)(sign ? LLVMBuildAShr(b, x, y, "") : LLVMBuildLShr(b, x, y, ""));
+};
+
+pub fn<usize> floatFromBits(usize builder, usize value, usize type) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef x = (LLVMValueRef)value;
+    LLVMTypeRef source = LLVMTypeOf(x), target = (LLVMTypeRef)type;
+    if (LLVMGetTypeKind(source) != LLVMIntegerTypeKind || LLVMGetIntTypeWidth(source) != floatWidth(target)) return 0;
+    if (LLVMIsConstant(x)) return (uintptr_t)LLVMConstBitCast(x, target);
+    if (!ownerModule(b)) return 0;
+    return (uintptr_t)LLVMBuildBitCast(b, x, target, "");
+};
+
+// An x87 load can quiet a signaling NaN before a bitcast observes it.
+// Load the integer at the original position. An immutable binding may
+// keep that snapshot for several slices across intervening writes.
+pub fn foldFloatLoads(usize module, usize builder, usize refs, usize count) = interop<C> {
+    if (!x87Target((LLVMModuleRef)module)) return;
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef *reads = (LLVMValueRef *)refs;
+    for (size_t i = 0; i < count; ++i) foldFloatLoad(b, reads[i]);
+    LLVMClearInsertionPosition(b);
+};

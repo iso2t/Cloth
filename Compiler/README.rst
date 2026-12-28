@@ -250,9 +250,10 @@ previous output intact.
 
 The `program lowering pass <Backend/src/program_lowering.co>`_ starts
 with the checked entry point or the library's exported functions.
-It declares each reachable function once
-and queues its body. Primitive methods get a separate body for each
-receiver type. The `call lowering pass <Backend/src/lowering/calls.co>`_
+The `function table <Backend/src/program/functions.co>`_ keeps one LLVM
+declaration for each reachable specialization and queues local bodies
+for lowering. Primitive methods get a separate body for each receiver
+type. The `call lowering pass <Backend/src/lowering/calls.co>`_
 evaluates written arguments in source order, then passes them in
 parameter order to the selected specialization. Omitted arguments use
 helpers that receive the earlier parameters. For ``T::new()``, the
@@ -295,10 +296,11 @@ The `ownership checker <Frontend/src/semantic/ownership/ownership.co>`_
 tracks moves and checks direct calls to functions that consume a class
 parameter. The `lifetime checker <Frontend/src/semantic/ownership/move_lifetime.co>`_
 reports ``C3161`` when a path reaching a use already moved the binding.
-The `call lowerer <Backend/src/lowering/calls.co>`_ keeps pending owners
-alive until dispatch. If a later argument exits early, the caller
-releases them. Exact aggregate moves into internal functions can pass a
-stack slot and reuse the original buffers.
+The `argument lowerer <Backend/src/lowering/calls/arguments.co>`_ keeps pending
+owners alive until `dispatch <Backend/src/lowering/calls/dispatch.co>`_.
+If a later argument exits early, the caller releases them. Exact aggregate
+moves into internal functions can pass a stack slot and reuse the original
+buffers.
 
 The `borrow checker <Frontend/src/semantic/ownership/storage_borrows.co>`_ tracks
 which storage a pointer or reference denotes. For example, ``int& r = n;``
@@ -1052,9 +1054,11 @@ Create a `LoweredModule <Backend/src/lowered_module.co>`_ with the
 triple from ``cloth --print-target`` and the pointer width used for
 checking. Check ``valid()`` before lowering. The module checks LLVM's data
 layout and verifies the IR before emitting LLVM IR, assembly or an object
-file. Keep all type, function and value references within their originating
-module's lifetime. When the owner leaves scope, Cloth releases the module,
-context, target machine, builder and
+file. The `output buffer <Backend/src/module/output.co>`_ owns its bytes
+and can outlive the module. Keep all type, function and value references
+within their originating module's lifetime. When the owner leaves scope,
+its `module context <Backend/src/module/context.co>`_ releases the LLVM
+module, context, target machine, builder and
 `scratch buffers <../Documentation/compiler/internals/Backend.rst#llvm-reference-buffers>`_.
 An early return after failed initialization needs no extra cleanup.
 

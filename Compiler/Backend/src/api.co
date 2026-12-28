@@ -19,7 +19,7 @@ using llvm.aggregates: extract, insert, overflowField, fieldAddress, elementAddr
 using llvm.analysis: verify;
 using llvm.arrays: checkArray, arrayCall, cellLayout, cellBacking, cellsCall, rowLayout, rowsCall;
 using llvm.c_binding: complete;
-using llvm.constants: integerConstant, decimalConstant, realBits, patternConstant, floatConstant, initial,
+using llvm.constants: integerConstant, decimalConstant, realBits, patternConstant, floatConstant, realConstant, initial,
                       arrayConstant, isConstant, isZero, boundedIndex;
 using llvm.control_flow: newBlock, position, currentBlock, discardBlock, unreachable, branch, jump, selectValue, phi,
                          newPhi, incoming;
@@ -32,8 +32,10 @@ using llvm.objects: globalConstant, classStorage, layoutConstant, classTag, clas
                     finishDispatch;
 using llvm.output: generateOutput, outputData, outputSize, releaseOutput;
 using llvm.runtime: byteZeroExt, invokeRuntime, checkBorrow, borrowArray, objectBacking, errorLabel, exitLabel;
-using llvm.scalar: scalarBinary, numericCast, floatFromBits, foldFloatLoads, realConstant, unary, shift, guard,
-                   overflowOp, checkDivisor, checkFiniteRange, roundTargetFloat;
+using llvm.scalar: scalarBinary, unary, overflowOp;
+using llvm.scalar.bits: shift, floatFromBits, foldFloatLoads;
+using llvm.scalar.casts: numericCast, roundTargetFloat;
+using llvm.scalar.guards: guard, checkDivisor, checkFiniteRange;
 using llvm.target: configureModule;
 using llvm.target_machine: nativeTriple, createMachine, disposeMachine, writeModule;
 using llvm.text: textConstant, changeReference, recordInterfaces, scopeTextIndexing;

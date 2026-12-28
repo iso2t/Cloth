@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: Operator;
+using api: buildIntegerCast, buildNumericCast, buildBoolean, finishFloatLoads, buildFloatFromBits,
+           buildBinary, buildScalar, buildUnary, buildShift, buildPredicate, buildSelect, buildDivisorCheck,
+           buildOverflow, extractOverflow, buildRoundedFloat, buildRangeCheck, buildGuard;
+using module.context: ModuleContext;
+using value_types: TypeRef, ValueRef;
+
+pub final typedef<class> FloatBitReads {
+    def<ValueRef[]> bitReads = [];
+
+    pub mt<ValueRef> read(ModuleContext ctx, ValueRef value) {
+        def bits := unary(ctx, "bits", value);
+        if (ctx.valid() && ctx.sizeBits == 32) bitReads.append(bits);
+        return bits;
+    }
+
+    // Only rewrite the loads after the last body has used its saved SSA
+    // values. The rewrite can replace a load shared by several expressions.
+    pub mt finish(ModuleContext ctx) {
+        return |!ctx.valid() || bitReads::size == 0|;
+        def h := ctx.handles;
+        usize refs := ctx.packValues(bitReads);
+        if (refs == 0) ctx.fail("Invalid floating-point bit read");
+        else finishFloatLoads(h.module, h.builder, refs, bitReads::size);
+        bitReads.clear();
+    }
+}
+
+pub fn<ValueRef> integerCast(ModuleContext ctx, ValueRef value, TypeRef type, bool sign) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && value.belongsTo(h.context) && type.belongsTo(h.context))
+        buildIntegerCast(h.builder, value.handle, type.handle, sign) else 0;
+    return ctx.checkedValue(handle, "Invalid integer conversion");
+}
+
+pub fn<ValueRef> numericCast(ModuleContext ctx, ValueRef value, TypeRef type, bool sign) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && value.belongsTo(h.context) && type.belongsTo(h.context))
+        buildNumericCast(h.builder, value.handle, type.handle, sign) else 0;
+    return ctx.checkedValue(handle, "Invalid floating-point conversion");
+}
+
+pub fn<ValueRef> boolean(ModuleContext ctx, ValueRef value) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && value.belongsTo(h.context))
+        buildBoolean(h.builder, value.handle) else 0;
+    return ctx.checkedValue(handle, "Expected an integer condition");
+}
+
+pub fn<ValueRef> floatFromBits(ModuleContext ctx, ValueRef value, TypeRef type) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && value.belongsTo(h.context) && type.belongsTo(h.context))
+        buildFloatFromBits(h.builder, value.handle, type.handle) else 0;
+    return ctx.checkedValue(handle, "Expected matching integer and floating-point widths");
+}
+
+pub fn<ValueRef> binary(ModuleContext ctx, string op, ValueRef left, ValueRef right, bool sign) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
+        buildBinary(h.builder, op, left.handle, right.handle, sign) else 0;
+    return ctx.checkedValue(handle, #"Invalid scalar operation '{op}'");
+}
+
+pub fn<ValueRef> binary(ModuleContext ctx, Operator op, ValueRef left, ValueRef right, bool sign) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
+        buildScalar(h.builder, op.label, left.handle, right.handle, sign, false) else 0;
+    return ctx.checkedValue(handle, #"Invalid scalar operation '{op.spelling}'");
+}
+
+pub fn<ValueRef> unary(ModuleContext ctx, Operator op, ValueRef value) = unary(ctx, op.spelling, value);
+
+pub fn<ValueRef> unary(ModuleContext ctx, string op, ValueRef value) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && value.belongsTo(h.context))
+        buildUnary(h.builder, op, value.handle) else 0;
+    return ctx.checkedValue(handle, #"Invalid unary operation '{op}'");
+}
+
+pub fn<ValueRef> shift(ModuleContext ctx, ValueRef value, ValueRef count, bool right, bool sign,
+                       bool signedCount) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && value.belongsTo(h.context) && count.belongsTo(h.context))
+        buildShift(h.builder, value.handle, count.handle, right, sign, signedCount) else 0;
+    return ctx.checkedValue(handle, "Invalid shift");
+}
+
+// Comparisons used directly by control flow keep LLVM's i1 result.
+pub fn<ValueRef> compare(ModuleContext ctx, Operator op, ValueRef left, ValueRef right, bool sign) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
+        buildScalar(h.builder, op.label, left.handle, right.handle, sign, true) else 0;
+    return ctx.checkedValue(handle, "Invalid comparison");
+}
+
+pub fn<ValueRef> compare(ModuleContext ctx, string op, ValueRef left, ValueRef right, bool sign) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
+        buildPredicate(h.builder, op, left.handle, right.handle, sign) else 0;
+    return ctx.checkedValue(handle, "Invalid comparison");
+}
+
+pub fn<ValueRef> select(ModuleContext ctx, ValueRef condition, ValueRef yes, ValueRef no) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && condition.belongsTo(h.context)
+                       && yes.belongsTo(h.context) && no.belongsTo(h.context))
+        buildSelect(h.builder, condition.handle, yes.handle, no.handle) else 0;
+    return ctx.checkedValue(handle, "Invalid selection");
+}
+
+pub fn<ValueRef> add(ModuleContext ctx, ValueRef left, ValueRef right) =
+    binary(ctx, Operator.OPlus, left, right, true);
+
+pub fn guardDivisor(ModuleContext ctx, ValueRef left, ValueRef right, bool sign) {
+    def h := ctx.handles;
+    if (!ctx.valid() || !left.belongsTo(h.context) || !right.belongsTo(h.context)
+        || !buildDivisorCheck(h.builder, left.handle, right.handle, sign))
+        ctx.fail("Invalid range division");
+}
+
+pub fn<ValueRef, ValueRef> checkedStep(ModuleContext ctx, string op, ValueRef left, ValueRef right, bool sign) {
+    def h := ctx.handles;
+    usize pair := if (ctx.valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
+        buildOverflow(h.builder, op, left.handle, right.handle, sign) else 0;
+
+    if (pair == 0) {
+        ctx.fail("Invalid range update");
+        return {0, 0}, {0, 0};
+    }
+
+    ValueRef next := ctx.checkedValue(extractOverflow(h.builder, pair, false), "Invalid range counter");
+    ValueRef fits := ctx.checkedValue(extractOverflow(h.builder, pair, true), "Invalid range overflow flag");
+    return next, fits;
+}
+
+pub fn<ValueRef> roundFloat(ModuleContext ctx, ValueRef value) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && value.belongsTo(h.context))
+        buildRoundedFloat(h.builder, value.handle) else 0;
+    return ctx.checkedValue(handle, "Invalid floating-point operand");
+}
+
+pub fn finiteRange(ModuleContext ctx, ValueRef first, ValueRef? last) {
+    def h := ctx.handles;
+    if (!ctx.valid() || !first.belongsTo(h.context) || (last != null && !last.belongsTo(h.context))
+        || !buildRangeCheck(h.builder, first.handle, if (last == null) 0 else last.handle))
+        ctx.fail("Invalid floating-point range");
+}
+
+pub fn guard(ModuleContext ctx, ValueRef condition, bool range) {
+    def h := ctx.handles;
+    if (!ctx.valid() || !condition.belongsTo(h.context) || !buildGuard(h.builder, condition.handle, range))
+        ctx.fail("Invalid runtime check");
+}

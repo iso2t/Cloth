@@ -43,7 +43,7 @@ pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id, ValueRef outer ?: 
         // An enum constant has no previous array shape. The field's
         // nullable tag supplies its current presence when it is copied.
         continue |f.constantPayload || !tracksShape(fields[i])|;
-        def index := f.owner.witness(type, i);
+        def index := f.owner.types.witness(type, i);
         def shape := if (fields[i].payload().dynamicArray())
             growableWitness(f, fields[i], field, f.module.initial(f.owner.valueType(f.context, item, fields[i])))
             else f.module.extract(field, 0);
@@ -89,7 +89,7 @@ pub fn<SlotAddress> projectSlot(FunctionLowering f, NodeId root, NodeId id, Valu
     def storage := f.storageType(base);
     def type := f.declaredType(id);
     ValueRef witness = {0, 0};
-    if (tracksShape(type)) witness = f.module.field(storage, parent, f.owner.witness(f.typeOf(base), index));
+    if (tracksShape(type)) witness = f.module.field(storage, parent, f.owner.types.witness(f.typeOf(base), index));
     return {fieldData(f, type, f.module.field(storage, parent, index)), witness};
 }
 

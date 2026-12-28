@@ -24,8 +24,8 @@ using lowering.nullable.equality: compareOptional;
 using lowering.numerics.number_box: equalNumbers;
 using lowering.arrays.rectangular: RowWrite, rowAddress, writeRow;
 using lowering.objects.states: initializeState;
-using lowering.statements: store;
 using lowering.storage.borrows: unpackBorrow;
+using lowering.storage.stores: store;
 using value_types: Scalar, StoragePlace, ValueRef;
 
 // The list is the authority for deleting a child it owns. The delete
@@ -168,7 +168,7 @@ fn<ValueRef> exchangeAggregate(FunctionLowering f, MemberMove move, ResolvedType
     }
     def payload := type.payload();
     def prior := convertValue(f, id, if (type.nullable()) m.extract(value, 1) else value, stored.payload(), payload);
-    bool detach := row == null && payload.dynamicArray() && f.owner.flatCell(f.context, id, payload.element());
+    bool detach := row == null && payload.dynamicArray() && f.owner.arrays.flatCell(f, id, payload.element());
     def result := if (detach) prior else snapshot(f, id, payload, prior, true);
     if (f.containsObjects(type)) {
         def visit := visitor(f, id, stored, if (embedded) StoragePlace.Embedded else StoragePlace.Slot);

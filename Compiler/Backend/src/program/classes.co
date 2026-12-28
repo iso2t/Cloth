@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: ResolvedType, StateSelection;
+using function_abi: FunctionRef;
+using lowered_module: LoweredModule;
+using program_lowering: ProgramLowering;
+using value_types: TypeRef, ValueRef;
+
+pub typedef<struct> StateRow { pub StateSelection selection, pub ValueRef[] methods; }
+
+pub typedef<struct> ClassLayout {
+    pub ResolvedType type, pub TypeRef storage, pub usize base,
+    pub ResolvedType[] types, pub usize destructor,
+    pub ValueRef views, pub ValueRef dispatch, pub FunctionRef destroy, pub FunctionRef dispose,
+    pub ValueRef[] methods, pub StateRow[] rows;
+}
+
+typedef<struct> StateTag { pub usize selection, pub ValueRef tag; }
+typedef<struct> TypeTag { pub ResolvedType type, pub ValueRef tag; }
+
+// Class indices are one-based. Zero means there is no stored base class.
+pub final typedef<class> ClassTable {
+    def<ClassLayout[]> layouts = [];
+    def<TypeTag[]> tags = [];
+    def<StateTag[]> stateTags = [];
+
+    pub mt<usize> find(ResolvedType type) {
+        for (def i <- 0..layouts::size) {
+            def prior := layouts[i].type;
+            if (type.symbol == prior.symbol && type.name == prior.name) return i + 1;
+        }
+        return 0;
+    }
+
+    pub mt<usize> add(ResolvedType type, TypeRef storage, usize base, ResolvedType[] fields, usize destructor) {
+        layouts.append({type, storage, base, fields, destructor, {0, 0}, {0, 0}, {0, 0}, {0, 0}, [], []});
+        return layouts::size;
+    }
+
+    pub mt<ClassLayout> at(usize index) = layouts[index - 1];
+
+    pub mt<ResolvedType> typeAt(usize index) = layouts[index - 1].type;
+
+    pub mt<bool> described(usize index) = layouts[index - 1].dispatch.handle != 0;
+
+    pub mt setViews(usize index, ValueRef views) {
+        layouts[index - 1].views = views;
+    }
+
+    pub mt complete(ProgramLowering owner, usize index, FunctionRef destroy, FunctionRef dispose) {
+        layouts[index - 1].destroy = destroy;
+        layouts[index - 1].dispose = dispose;
+        layouts[index - 1].dispatch = owner.module.objectDispatch();
+
+        for (def selection <- owner.program.states(typeAt(index)))
+            layouts[index - 1].rows.append({selection, []});
+    }
+
+    pub mt<ValueRef> typeTag(LoweredModule module, ResolvedType type) {
+        for (def item <- tags) |item.type.symbol == type.symbol, item.type.name == type.name| return item.tag;
+
+        def tag := module.objectTag(type.spelling());
+        tags.append({type, tag});
+        return tag;
+    }
+
+    pub mt<ValueRef> stateTag(LoweredModule module, usize selection) {
+        for (def item <- stateTags) |item.selection == selection| return item.tag;
+
+        def tag := module.newStateTag();
+        stateTags.append({selection, tag});
+        return tag;
+    }
+
+    pub mt<usize> methodCount(usize index) = layouts[index - 1].methods::size;
+
+    pub mt addMethod(usize index, ValueRef method) {
+        layouts[index - 1].methods.append(method);
+    }
+
+    pub mt<usize> rowCount(usize index) = layouts[index - 1].rows::size;
+
+    pub mt<StateSelection> selection(usize index, usize row) = layouts[index - 1].rows[row].selection;
+
+    pub mt addStateMethod(usize index, usize row, ValueRef method) {
+        layouts[index - 1].rows[row].methods.append(method);
+    }
+}

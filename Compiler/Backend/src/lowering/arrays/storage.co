@@ -49,7 +49,7 @@ pub fn assignArray(FunctionLowering f, NodeId site, ValueRef slot, ResolvedType 
         buffer = m.select(present, payload, m.initial(storage));
     }
     if (array.element().hasArrayShape()) {
-        def layout := f.owner.rowLayout(f, site, array);
+        def layout := f.owner.arrays.rowLayout(f, site, array);
         m.rowsCall("assign", [dest, m.spill(storage, buffer)], layout);
         return;
     }
@@ -84,7 +84,7 @@ fn transferRows(FunctionLowering f, NodeId id, ResolvedType type, ValueRef targe
                 ValueRef shape, ValueRef layout, bool toFixed) {
     ResolvedType leaf = type;
     while (leaf.hasArrayShape()) leaf = leaf.payload().element();
-    def values := f.owner.cellLayout(f, id, leaf, true);
+    def values := f.owner.arrays.cellLayout(f, id, leaf, true);
     if (values.handle != 0)
         f.module.rowsCall(if (toFixed) "to_values" else "from_values", [target, source, shape, values], layout);
     else f.module.rowsCall(if (toFixed) "to_flat" else "from_flat", [target, source, shape], layout);
@@ -98,7 +98,7 @@ fn<ValueRef> convertRows(FunctionLowering f, NodeId id, ValueRef value, Resolved
         return {0, 0};
     }
     def rows := f.owner.valueType(f.context, id, open);
-    def layout := f.owner.rowLayout(f, id, open);
+    def layout := f.owner.arrays.rowLayout(f, id, open);
     return {0, 0} |!f.active()|;
     ValueRef result = value;
     if (!source.dynamicArray()) {
@@ -192,7 +192,7 @@ pub fn<ValueRef> arrayValue(FunctionLowering f, NodeId id, ResolvedType type, No
     return {0, 0} |!f.active()|;
     def position := literalPositions(f, outer, type, count);
     if (type.dynamicArray() && element.hasArrayShape()) {
-        def layout := f.owner.rowLayout(f, id, type);
+        def layout := f.owner.arrays.rowLayout(f, id, type);
         def dest := ownArray(f, id, type, true);
         m.store(m.insert(fixedShape(f, type), 1, word(f, 0)), dest);
         if (count != 0) m.rowsCall("reserve", [dest, word(f, count)], layout);

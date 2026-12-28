@@ -1,561 +1,212 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using api: openModule, closeModule, verifyIr, emitModule, integerType, wordBufferType, floatType,
-           beginFunction, getParam, buildAlloca, buildStore, buildLoad, constInt, decimalInt,
-           buildBinary, buildScalar, buildIntegerCast, buildBoolean, buildReturn, appendBlock,
-           positionBlock, deleteBlock, buildCondition, buildJump, buildPhi,
-           insertionBlock, buildUnreachable, startPhi, addIncoming,
-           constReal, foldedReal, floatPattern, buildFloatFromBits, finishFloatLoads, buildNumericCast, buildUnary,
-           buildShift, buildPredicate, buildSelect,
-           buildOverflow, extractOverflow, buildGuard, buildDivisorCheck, buildRangeCheck, buildRoundedFloat, constantZero,
-           rangeType, arrayType, descriptorType, initialValue, constantValue, constantIndex, buildInsert, buildExtract,
-           buildFieldAddress, buildElementAddress, readPointer, writePointer, buildArrayGuard, buildArrayCall,
-           arrayInitializer, structType, pointerType, buildBorrowCheck, buildArrayBorrow, buildPointerWord, buildRowLayout, buildRowsCall,
-           buildCellLayout, buildCellBacking, buildCellsCall, buildObjectBacking, buildBackingAddress, buildRuntimeCall, exitString,
-           constText, buildReference, writeInterfaces, finishIndexing, errorMessage;
-using Diagnostics: DiagnosticCode, error;
+// See Documentation/compiler/internals/Backend.rst
+
+pub using module.control_flow: BlockRef;
+pub using module.memory: RecordIndex;
+pub using module.output: EmitKind, OutputBuffer, emitBuffer;
+
 using Frontend: CheckedProgram, FloatValue, Operator;
-using c_interop: compileInterop;
-using function_abi: FunctionRef, declare, call, referenceStorage, typeRefs, valueRefs;
-using Support: NativeBuffer;
-using llvm.core: Handles;
-using api: generateBuffer, bufferData, bufferSize, releaseBuffer, structFits, storageFits;
-using api: enumElement, constantTable, namedStorage, storageLayout, structOffset, typeTag, viewList, dispatchTable, stateTag, stateEntry, finishTable, buildIndirect;
-using std::strings;
-using value_types: Scalar, TypeRef, ValueRef, scalarType;
+using function_abi: FunctionRef;
+using module.context: ModuleContext;
+using module.functions: ModuleFunctions;
+using module.scalar: FloatBitReads;
+using value_types: Scalar, TypeRef, ValueRef;
 
-pub final typedef<class> OutputBuffer(usize handle, bool ir) |handle != 0| {
-    pub mt<usize> data() = bufferData(handle, ir);
-    pub mt<usize> size() = bufferSize(handle, ir);
-    pub ~OutputBuffer { releaseBuffer(handle, ir); }
-}
+using aggregates = module.aggregates: extract, insert, field, cell, enumCell;
+using arrays = module.arrays: checkArray, arrayCall, cellLayout, cellBacking, cellsCall, rowLayout, rowsCall;
+using constants = module.constants: constant, decimal, real, realValue, initial, initialArray, constantGlobal,
+                                    constantValueOf, knownIndex, isZero;
+using flow = module.control_flow: block, position, current, unreachable, discardBlock, branch, jump, phi, merge,
+                                  incoming;
+using memory = module.memory: allocate, store, load, spill, loadBuffer, storeBuffer, pointerWord, backingAddress,
+                              checkBorrow, recordSlot, borrowArray;
+using objects = module.objects: objectStorage, objectLayout, objectBacking, objectTag, objectViews, objectDispatch,
+                                newStateTag, stateRow, completeDispatch;
+using emission = module.output: verify, output, emit;
+using runtimeCalls = module.runtime: runtime, nativeCall, textLiteral, referenceText, errorLabel, constraintLabel,
+                                     exitLabel, linkInterop, recordInterfaces;
+using ops = module.scalar: integerCast, numericCast, boolean, floatFromBits, binary, unary, shift, compare, select,
+                           add, guardDivisor, checkedStep, roundFloat, finiteRange, guard;
+using types = module.types: integer, wordBuffer, floating, scalar, pointer, nullType, textType, receiverType,
+                            structure, range, array, descriptor, fitsStruct, fieldOffset;
 
-pub fn<OutputBuffer?> emitBuffer(usize machine, usize module, bool ir, bool assembly) {
-    usize handle := generateBuffer(machine, module, ir, assembly);
-    if (handle == 0) {
-        error(DiagnosticCode.LlvmEmission.code, if (ir) "LLVM could not print the module" else "LLVM code emission failed");
-        return null;
-    }
-    def buffer := OutputBuffer::new(handle, ir);
-    if (buffer.size() == 0) {
-        error(DiagnosticCode.LlvmEmission.code, "LLVM returned empty output");
-        return null;
-    }
-    return buffer;
-}
-
-pub typedef<enum> EmitKind { pub LlvmIr, pub Assembly, pub Object; }
-pub typedef<struct> RecordIndex { pub usize count, pub ValueRef index; }
-pub typedef<struct> BlockRef {
-    pub usize context, pub usize handle;
-    pub mt<bool> belongsTo(usize owner) = handle != 0 && context == owner;
-}
-
-// The module owns its context, machine, builder and every reference
-// returned here. Stop emitting after the first failed lowering operation.
+// All operations on a module share one LLVM context and failure state.
+// The output buffer can outlive the module that produced it.
 pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
-    def<Handles> h = openModule(triple, sizeBits);
-    def<bool> failed = false;
-    def<ValueRef[]> entries = [];
-    def<ValueRef[]> bitReads = [];
-    def<bool> imports = false;
-
-    // LLVM consumes the arrays during the call. Dispatch tables and
-    // indirect calls each need two distinct arrays at the same time.
-    def<NativeBuffer> scratch = NativeBuffer::new;
-    def<NativeBuffer> secondary = NativeBuffer::new;
-
-    pub ~LoweredModule { closeModule(h.context, h.machine, h.module, h.builder); }
-
-    pub mt<bool> valid() = h.module != 0 && !failed;
-    pub mt<bool> verify() = valid() && verifyIr(h.module);
-    pub mt<OutputBuffer?> output(EmitKind kind) {
-        return null |!verify()|;
-        return emitBuffer(h.machine, h.module, kind == EmitKind.LlvmIr, kind == EmitKind.Assembly);
-    }
-    pub mt<bool> emit(EmitKind kind, string path) = valid() &&
-        emitModule(h.machine, h.module, path, kind == EmitKind.LlvmIr, kind == EmitKind.Assembly, scratch.handle());
-
-    mt fail(string message) {
-        if (valid()) error(DiagnosticCode.UnsupportedLowering.code, message);
-        failed = true;
-    }
-
-    mt<TypeRef> checkedType(usize handle, bool aggregate ?: false) {
-        if (handle == 0) fail(if (aggregate) "Unsupported aggregate type" else "Unsupported scalar type or width");
-        return {h.context, handle};
-    }
-
-    pub mt<TypeRef> integer(usize width ?: 32) =
-        checkedType(if (valid()) integerType(h.context, width) else 0);
-    pub mt<TypeRef> wordBuffer(usize words) =
-        checkedType(if (valid()) wordBufferType(h.context, words) else 0);
-    pub mt<TypeRef> floating(usize width ?: 32) =
-        checkedType(if (valid()) floatType(h.context, width) else 0);
-    pub mt<TypeRef> scalar(Scalar kind) =
-        checkedType(if (valid()) scalarType(h.context, sizeBits, kind) else 0);
-
-    pub mt<FunctionRef> declareFunction(string name, TypeRef result, final TypeRef[] parameters, bool exported ?: false, bool imported ?: false) {
-        usize handle := if (valid()) declare(h, scratch, name, result, parameters, exported) else 0;
-        if (valid() && handle == 0) {
-            error(DiagnosticCode.UnsupportedFunctionAbi.code, #"Cannot declare function '{name}' with this signature");
-            failed = true;
-        }
-        if (imported) imports = true;
-        else if (exported && valid()) entries.append({h.context, handle});
-        return {h.context, handle};
-    }
-
-    pub mt begin(FunctionRef function) {
-        if (!valid() || !function.belongsTo(h.context) || !beginFunction(h.context, h.builder, function.handle))
-            fail("Expected an undefined function in this module");
-    }
-
-    mt<ValueRef> checkedValue(usize handle, string message) {
-        if (handle == 0) fail(message);
-        return {h.context, handle};
-    }
-
-    pub mt<ValueRef> parameter(usize index) =
-        checkedValue(if (valid()) getParam(h.builder, index) else 0, "Invalid parameter index");
-
-    pub mt<ValueRef> allocate(TypeRef type, bool initialize ?: false, bool atEntry ?: true) =
-        checkedValue(if (valid() && type.belongsTo(h.context)) buildAlloca(h.builder, type.handle, initialize, atEntry) else 0,
-                     "Cannot allocate a slot of this type");
-
-    pub mt store(ValueRef value, ValueRef slot) {
-        if (!valid() || !value.belongsTo(h.context) || !slot.belongsTo(h.context)
-            || !buildStore(h.builder, value.handle, slot.handle)) fail("Invalid store to a local slot");
-    }
-
-    pub mt<ValueRef> load(ValueRef slot) =
-        checkedValue(if (valid() && slot.belongsTo(h.context)) buildLoad(h.builder, slot.handle) else 0,
-                     "Expected a local slot");
-
-    pub mt<TypeRef> structure(final TypeRef[] fields) {
-        // Empty Cloth structs still occupy a byte in storage.
-        if (fields::size == 0) return structure([integer(8)]);
-        usize refs := typeRefs(scratch, h.context, fields);
-        usize result := if (valid()) structType(h.context, refs, fields::size) else 0;
-        return checkedType(result, true);
-    }
-
-    // A literal null occupies an empty field until its destination
-    // supplies the nullable payload type.
-    pub mt<TypeRef> nullType() = checkedType(if (valid()) structType(h.context, 0, 0) else 0);
-    pub mt<TypeRef> pointer() = checkedType(if (valid()) pointerType(h.context) else 0);
-    pub mt<TypeRef> textType() = structure([pointer(), scalar(Scalar.Size), pointer()]);
-    pub mt<ValueRef> textLiteral(string text) =
-        checkedValue(if (valid()) constText(h.module, text, scratch.handle()) else 0,
-                     "Cannot store string literal in the target address space");
-
-    pub mt referenceText(ValueRef owner, bool retain) {
-        if (!valid() || !owner.belongsTo(h.context) || !buildReference(h.builder, owner.handle, retain))
-            fail("Invalid text owner");
-    }
-
-    pub mt<bool> linkInterop(CheckedProgram program, final string[] includes, final string[] sources, final FunctionRef[] functions) =
-        valid() && compileInterop(program, triple, includes, sources, h, functions);
-
-    pub mt<string> target() = triple;
-
-    pub mt<bool> fitsStruct(TypeRef type, usize limit) =
-        valid() && type.belongsTo(h.context) && structFits(h.module, type.handle, limit);
-
-    pub mt<usize> fieldOffset(TypeRef type, usize index) =
-        if (valid() && type.belongsTo(h.context)) structOffset(h.module, type.handle, index) else 0;
-
-    pub mt recordInterfaces(string data) {
-        if (valid() && !writeInterfaces(h.module, data, scratch.handle())) fail("Cannot record native interfaces");
-    }
-
-    pub mt finishTextIndexing() {
-        return |!valid() || entries::size == 0|;
-        usize refs := valueRefs(scratch, h.context, entries);
-        if (refs == 0) fail("Invalid native entry point");
-        else finishIndexing(h.module, h.builder, refs, entries::size, imports);
-    }
-
-    pub mt<ValueRef> errorLabel(string message) =
-        checkedValue(if (valid()) errorMessage(h.builder, std::encodeUtf8(message + "\0")) else 0, "Cannot build runtime error");
-
-    pub mt<ValueRef> constraintLabel() = errorLabel("binding constraint violated");
-
-    pub mt<ValueRef> exitLabel(string text, bool path) =
-        checkedValue(if (valid()) exitString(h.builder, std::encodeUtf8(text + "\0"), path) else 0, "Invalid exit label");
-
-    pub mt<ValueRef> runtime(string name, TypeRef result, final ValueRef[] args) =
-        nativeCall("cloth_rt_" + name, result, args);
-
-    pub mt<ValueRef> nativeCall(string name, TypeRef result, final ValueRef[] args) {
-        usize refs := valueRefs(scratch, h.context, args);
-        usize handle := if (valid() && result.belongsTo(h.context))
-            buildRuntimeCall(h.builder, std::encodeUtf8(name + "\0"), result.handle, refs, args::size) else 0;
-        return checkedValue(handle, #"Invalid runtime call '{name}'");
-    }
-
-    pub mt<TypeRef> objectStorage(string name, final TypeRef[] fields) {
-        usize refs := typeRefs(scratch, h.context, fields);
-        usize result := if (valid()) namedStorage(h.context, name, refs, fields::size) else 0;
-        return checkedType(result, true);
-    }
-
-    pub mt<ValueRef> objectLayout(TypeRef storage, bool alignment, bool payload ?: false) =
-        checkedValue(if (valid() && storage.belongsTo(h.context) && storageFits(h.module, storage.handle))
-                     storageLayout(h.module, storage.handle, alignment, payload) else 0,
-                     "Invalid target object layout");
-
-    pub mt<ValueRef> objectTag(string name) =
-        checkedValue(if (valid()) typeTag(h.module, name) else 0, "Invalid class tag");
-
-    pub mt<ValueRef> objectViews(final ValueRef[] tags) {
-        usize refs := valueRefs(scratch, h.context, tags);
-        usize result := if (valid()) viewList(h.module, refs, tags::size) else 0;
-        return checkedValue(result, "Invalid object views");
-    }
-
-    pub mt<ValueRef> objectDispatch() =
-        checkedValue(if (valid()) dispatchTable(h.module) else 0, "Invalid class dispatch table");
-
-    pub mt<ValueRef> newStateTag() =
-        checkedValue(if (valid()) stateTag(h.module) else 0, "Invalid state tag");
-
-    pub mt<ValueRef> stateRow(ValueRef tag, final ValueRef[] methods) {
-        usize refs := valueRefs(scratch, h.context, methods);
-        usize result := if (valid() && tag.belongsTo(h.context))
-            stateEntry(h.module, tag.handle, refs, methods::size) else 0;
-        return checkedValue(result, "Invalid state methods");
-    }
-
-    pub mt completeDispatch(ValueRef table, final ValueRef[] methods, ValueRef[] rows, usize selected) {
-        rows.append(initial(structure([pointer(), pointer()])));
-        usize refs := valueRefs(scratch, h.context, methods);
-        usize values := valueRefs(secondary, h.context, rows);
-        if (!valid() || !table.belongsTo(h.context) || (methods::size != 0 && refs == 0)
-            || values == 0 || selected >= rows::size) fail("Invalid method table");
-        else finishTable(h.module, table.handle, refs, methods::size, values, rows::size, selected);
-    }
-
-    pub mt<ValueRef> invokeIndirect(TypeRef result, ValueRef function, final ValueRef[] args) {
-        usize refs := valueRefs(scratch, h.context, args);
-        usize handle := if (valid() && result.belongsTo(h.context) && function.belongsTo(h.context))
-            buildIndirect(h.builder, result.handle, function.handle, refs, referenceStorage(secondary, args::size), args::size) else 0;
-        return checkedValue(handle, "Invalid indirect call");
-    }
-
-    pub mt<ValueRef> functionPointer(FunctionRef function) {
-        if (function.handle == 0) return initial(pointer());
-        return checkedValue(if (function.belongsTo(h.context)) function.handle else 0, "Invalid callback");
-    }
-
+    def<ModuleContext> context = ModuleContext::new(triple, sizeBits);
+    def<ModuleFunctions> functions = ModuleFunctions::new;
+    def<FloatBitReads> bitReads = FloatBitReads::new;
     pub def<bool> guardedReceivers = false;
-    pub mt<TypeRef> receiverType(bool method ?: true) =
-        if (method && guardedReceivers) structure([pointer(), integer(64), integer(8), pointer()])
-        else structure([pointer(), integer(64), integer(8)]);
 
-    pub mt checkBorrow(ValueRef owner, ValueRef permission) {
-        if (!valid() || !owner.belongsTo(h.context) || !permission.belongsTo(h.context)
-            || !buildBorrowCheck(h.builder, owner.handle, permission.handle)) fail("Invalid struct borrow");
-    }
+    pub mt<bool> valid() = context.valid();
+    pub mt<string> target() = context.triple;
+    pub mt<bool> verify() = emission::verify(context);
+    pub mt<OutputBuffer?> output(EmitKind kind) = emission::output(context, kind);
+    pub mt<bool> emit(EmitKind kind, string path) = emission::emit(context, kind, path);
 
-    pub mt<ValueRef> pointerWord(ValueRef data) =
-        checkedValue(if (valid() && data.belongsTo(h.context)) buildPointerWord(h.builder, data.handle) else 0,
-                     "Expected a buffer address");
+    pub mt<TypeRef> integer(usize width ?: 32) = types::integer(context, width);
+    pub mt<TypeRef> wordBuffer(usize words) = types::wordBuffer(context, words);
+    pub mt<TypeRef> floating(usize width ?: 32) = types::floating(context, width);
+    pub mt<TypeRef> scalar(Scalar kind) = types::scalar(context, kind);
+    pub mt<TypeRef> pointer() = types::pointer(context);
+    pub mt<TypeRef> nullType() = types::nullType(context);
+    pub mt<TypeRef> textType() = types::textType(context);
+    pub mt<TypeRef> receiverType(bool method ?: true) = types::receiverType(context, method && guardedReceivers);
 
-    // A borrow and each of its parent and invariant links use the
-    // same index in their respective frame-local tables.
-    pub mt<ValueRef> recordSlot(TypeRef type, RecordIndex? choice) {
-        if (choice == null) return allocate(type);
-        def layout := array(type, choice.count);
-        return cell(layout, allocate(layout), choice.index);
-    }
+    pub mt<TypeRef> structure(final TypeRef[] fields) = types::structure(context, fields);
+    pub mt<TypeRef> range(TypeRef endpoint) = types::range(context, endpoint);
+    pub mt<TypeRef> array(TypeRef element, usize length) = types::array(context, element, length);
+    pub mt<TypeRef> descriptor() = types::descriptor(context);
+    pub mt<bool> fitsStruct(TypeRef type, usize limit) = types::fitsStruct(context, type, limit);
+    pub mt<usize> fieldOffset(TypeRef type, usize index) = types::fieldOffset(context, type, index);
 
-    pub mt<ValueRef> borrowArray(ValueRef owner, ValueRef permission, ValueRef data, RecordIndex? choice ?: null) {
-        // Match ClothArrayReceiverBorrow in Compiler/Runtime/include/cloth/array.h.
-        def record := recordSlot(structure([integer(64), integer(64), integer(sizeBits), pointer(), integer(8)]), choice);
-        bool ok := valid() && owner.belongsTo(h.context) && permission.belongsTo(h.context) && data.belongsTo(h.context);
-        return checkedValue(if (ok) buildArrayBorrow(h.builder, record.handle, owner.handle, permission.handle, data.handle)
-                            else 0, "Invalid array receiver borrow");
-    }
-
-    pub mt<TypeRef> range(TypeRef endpoint) =
-        checkedType(if (valid() && endpoint.belongsTo(h.context)) rangeType(endpoint.handle) else 0, true);
-    pub mt<TypeRef> array(TypeRef element, usize length) =
-        checkedType(if (valid() && element.belongsTo(h.context)) arrayType(element.handle, length) else 0, true);
-    pub mt<TypeRef> descriptor() = checkedType(if (valid()) descriptorType(h.context, sizeBits) else 0, true);
-
-    pub mt<ValueRef> initial(TypeRef type, bool zero ?: true) =
-        checkedValue(if (valid() && type.belongsTo(h.context)) initialValue(type.handle, zero) else 0, "Invalid initial value");
-    pub mt<bool> constantValueOf(ValueRef value) = valid() && value.belongsTo(h.context) && constantValue(value.handle);
-    pub mt<ValueRef> initialArray(TypeRef element, final ValueRef[] values) {
-        usize refs := valueRefs(scratch, h.context, values);
-        usize result := if (valid() && element.belongsTo(h.context)) arrayInitializer(element.handle, refs, values::size) else 0;
-        return checkedValue(result, "Invalid array initializer");
-    }
+    pub mt<ValueRef> constant(TypeRef type, int<64> number) = constants::constant(context, type, number);
+    pub mt<ValueRef> decimal(TypeRef type, string digits) = constants::decimal(context, type, digits);
+    pub mt<ValueRef> real(TypeRef type, string text) = constants::real(context, type, text);
+    pub mt<ValueRef> realValue(TypeRef type, FloatValue value) = constants::realValue(context, type, value);
+    pub mt<ValueRef> initial(TypeRef type, bool zero ?: true) = constants::initial(context, type, zero);
+    pub mt<ValueRef> initialArray(TypeRef element, final ValueRef[] values) =
+        constants::initialArray(context, element, values);
     pub mt<ValueRef> constantGlobal(string name, ValueRef initial, bool unnamed ?: true, bool internal ?: false) =
-        checkedValue(if (valid() && initial.belongsTo(h.context)) constantTable(h.module, name, initial.handle, unnamed, internal) else 0,
-                     "Invalid constant global");
-    pub mt<ValueRef> enumCell(ValueRef table, ValueRef index) =
-        checkedValue(if (valid() && table.belongsTo(h.context) && index.belongsTo(h.context))
-                     enumElement(h.builder, table.handle, index.handle) else 0, "Invalid enum field index");
-    pub mt<usize> knownIndex(ValueRef value, usize length) =
-        if (valid() && value.belongsTo(h.context)) constantIndex(value.handle, length) else length;
-    pub mt<ValueRef> extract(ValueRef aggregate, usize index) =
-        checkedValue(if (valid() && aggregate.belongsTo(h.context)) buildExtract(h.builder, aggregate.handle, index) else 0,
-                     "Invalid aggregate field");
-    pub mt<ValueRef> insert(ValueRef aggregate, usize index, ValueRef value) =
-        checkedValue(if (valid() && aggregate.belongsTo(h.context) && value.belongsTo(h.context))
-                     buildInsert(h.builder, aggregate.handle, index, value.handle) else 0, "Invalid aggregate insertion");
-    pub mt<ValueRef> field(TypeRef type, ValueRef base, usize index) =
-        checkedValue(if (valid() && type.belongsTo(h.context) && base.belongsTo(h.context))
-                     buildFieldAddress(h.builder, type.handle, base.handle, index) else 0, "Invalid field address");
-    pub mt<ValueRef> cell(TypeRef type, ValueRef base, ValueRef index, bool buffer ?: false) =
-        checkedValue(if (valid() && type.belongsTo(h.context) && base.belongsTo(h.context) && index.belongsTo(h.context))
-                     buildElementAddress(h.builder, type.handle, base.handle, index.handle, buffer) else 0, "Invalid array address");
-    pub mt<ValueRef> objectBacking(ValueRef handle, TypeRef storage, BlockRef entry) {
-        def bytes, alignment := objectLayout(storage, false), objectLayout(storage, true);
-        return checkedValue(if (valid() && handle.belongsTo(h.context) && (entry.handle == 0 || entry.belongsTo(h.context)))
-            buildObjectBacking(h.builder, handle.handle, bytes.handle, alignment.handle, entry.handle) else 0,
-            "Invalid class field backing");
-    }
+        constants::constantGlobal(context, name, initial, unnamed, internal);
 
-    pub mt<ValueRef> backingAddress(TypeRef block, ValueRef base, final ValueRef[] indices) {
-        usize refs := valueRefs(scratch, h.context, indices);
-        usize result := if (valid() && block.belongsTo(h.context) && base.belongsTo(h.context) && refs != 0)
-                        buildBackingAddress(h.builder, block.handle, base.handle, refs, indices::size) else 0;
-        return checkedValue(result, "Invalid array backing address");
-    }
-    pub mt<ValueRef> loadBuffer(TypeRef type, ValueRef base, bool unaligned ?: false) =
-        checkedValue(if (valid() && type.belongsTo(h.context) && base.belongsTo(h.context))
-                     readPointer(h.builder, type.handle, base.handle, unaligned) else 0, "Invalid array buffer");
-    pub mt storeBuffer(TypeRef type, ValueRef base, ValueRef value) {
-        if (!valid() || !type.belongsTo(h.context) || !base.belongsTo(h.context) || !value.belongsTo(h.context)
-            || !writePointer(h.builder, type.handle, base.handle, value.handle)) fail("Invalid buffer store");
-    }
-    pub mt checkArray(ValueRef condition, bool length ?: false) {
-        if (!valid() || !condition.belongsTo(h.context) || !buildArrayGuard(h.builder, condition.handle, length))
-            fail("Invalid array check");
-    }
-    pub mt arrayCall(string operation, final ValueRef[] args, TypeRef? element ?: null) {
-        return |!valid()|;
-        usize refs := valueRefs(scratch, h.context, args);
-        if (refs == 0 || (element != null && !element.belongsTo(h.context)) ||
-            !buildArrayCall(h.builder, operation, refs, args::size, if (element == null) 0 else element.handle))
-            fail("Invalid array runtime call");
-    }
+    pub mt<bool> constantValueOf(ValueRef value) = constants::constantValueOf(context, value);
+    pub mt<usize> knownIndex(ValueRef value, usize length) = constants::knownIndex(context, value, length);
+    pub mt<bool> isZero(ValueRef value) = constants::isZero(context, value);
 
-    pub mt<ValueRef> cellLayout(TypeRef type, FunctionRef first, FunctionRef second, bool values) =
-        checkedValue(if (valid() && type.belongsTo(h.context) && first.belongsTo(h.context) && second.belongsTo(h.context))
-                     buildCellLayout(h.module, type.handle, first.handle, second.handle, values) else 0, "Invalid cell layout");
-
-    pub mt<ValueRef> cellBacking(ValueRef owner, TypeRef buffer) =
-        checkedValue(if (valid() && owner.belongsTo(h.context) && buffer.belongsTo(h.context))
-                     buildCellBacking(h.builder, owner.handle, buffer.handle) else 0, "Invalid array cell backing");
-
-    pub mt cellsCall(string operation, final ValueRef[] args) {
-        return |!valid()|;
-        usize refs := valueRefs(scratch, h.context, args);
-        if (refs == 0 || !buildCellsCall(h.builder, operation, refs, args::size)) fail("Invalid cell runtime call");
-    }
-
-    pub mt<ValueRef> rowLayout(usize rank, TypeRef leaf, ValueRef operations, ValueRef dimensions) =
-        checkedValue(if (valid() && leaf.belongsTo(h.context) && (operations.handle == 0 || operations.belongsTo(h.context))
-                         && (dimensions.handle == 0 || dimensions.belongsTo(h.context)))
-                     buildRowLayout(h.module, rank, leaf.handle, operations.handle, dimensions.handle) else 0,
-                     "Invalid row layout");
-
-    pub mt rowsCall(string operation, ValueRef[] args, ValueRef layout) {
-        return |!valid()|;
-        args.append(layout);
-        usize refs := valueRefs(scratch, h.context, args);
-        if (refs == 0 || !buildRowsCall(h.builder, operation, refs, args::size)) fail("Invalid row runtime call");
-    }
-
-    pub mt<ValueRef> spill(TypeRef type, ValueRef value) {
-        def slot := allocate(type);
-        store(value, slot);
-        return slot;
-    }
-
-    pub mt<ValueRef> constant(TypeRef type, int<64> number) =
-        checkedValue(if (valid() && type.belongsTo(h.context)) constInt(type.handle, number) else 0,
-                     "Expected an integer type for a constant");
-
-    pub mt<ValueRef> decimal(TypeRef type, string digits) =
-        checkedValue(if (valid() && type.belongsTo(h.context)) decimalInt(type.handle, std::encodeUtf8(digits)) else 0,
-                     "Expected an integer literal");
-
-    pub mt<ValueRef> realValue(TypeRef type, FloatValue value) {
-        return {0, 0} |!valid() || !type.belongsTo(h.context)|;
-        if (value.width == 0 && value.bits::size == 0)
-            return checkedValue(foldedReal(type.handle, value.value), "Expected a floating-point constant");
-        def storage := if (value.width == 0) integer(value.bits::size * 8) else type;
-        return {0, 0} |!valid()|;
-        def bits := checkedValue(floatPattern(storage.handle, value.bits, scratch.handle()), "Expected a floating-point constant");
-        return if (value.width == 0) floatFromBits(bits, type) else bits;
-    }
-
-    pub mt<ValueRef> real(TypeRef type, string text) =
-        checkedValue(if (valid() && type.belongsTo(h.context)) constReal(type.handle, text) else 0,
-                     "Expected a floating-point literal");
-
-    pub mt<ValueRef> floatBits(ValueRef value) {
-        def bits := unary("bits", value);
-        if (valid() && sizeBits == 32) bitReads.append(bits);
-        return bits;
-    }
-
-    // Only rewrite the loads after the last body has used its saved SSA
-    // values. The rewrite can replace a load shared by several expressions.
-    pub mt finishBitReads() {
-        return |!valid() || bitReads::size == 0|;
-        usize refs := valueRefs(scratch, h.context, bitReads);
-        if (refs == 0) fail("Invalid floating-point bit read");
-        else finishFloatLoads(h.module, h.builder, refs, bitReads::size);
-        bitReads.clear();
-    }
-
-    pub mt<ValueRef> floatFromBits(ValueRef value, TypeRef type) =
-        checkedValue(if (valid() && value.belongsTo(h.context) && type.belongsTo(h.context))
-                     buildFloatFromBits(h.builder, value.handle, type.handle) else 0,
-                     "Expected matching integer and floating-point widths");
-
-    pub mt<ValueRef> numericCast(ValueRef value, TypeRef type, bool sign) =
-        checkedValue(if (valid() && value.belongsTo(h.context) && type.belongsTo(h.context))
-                     buildNumericCast(h.builder, value.handle, type.handle, sign) else 0, "Invalid floating-point conversion");
-
-    pub mt<ValueRef> integerCast(ValueRef value, TypeRef type, bool sign) =
-        checkedValue(if (valid() && value.belongsTo(h.context) && type.belongsTo(h.context))
-                     buildIntegerCast(h.builder, value.handle, type.handle, sign) else 0, "Invalid integer conversion");
-
-    pub mt<ValueRef> boolean(ValueRef value) =
-        checkedValue(if (valid() && value.belongsTo(h.context)) buildBoolean(h.builder, value.handle) else 0,
-                     "Expected an integer condition");
-
-    pub mt<ValueRef> binary(string op, ValueRef left, ValueRef right, bool sign) =
-        checkedValue(if (valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
-                     buildBinary(h.builder, op, left.handle, right.handle, sign) else 0, #"Invalid scalar operation '{op}'");
-
-    pub mt<ValueRef> binary(Operator op, ValueRef left, ValueRef right, bool sign) =
-        checkedValue(if (valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
-                     buildScalar(h.builder, op.label, left.handle, right.handle, sign, false) else 0,
-                     #"Invalid scalar operation '{op.spelling}'");
-
-    pub mt<ValueRef> unary(Operator op, ValueRef value) = unary(op.spelling, value);
-
-    pub mt<ValueRef> unary(string op, ValueRef value) =
-        checkedValue(if (valid() && value.belongsTo(h.context)) buildUnary(h.builder, op, value.handle) else 0,
-                     #"Invalid unary operation '{op}'");
-
-    pub mt<ValueRef> shift(ValueRef value, ValueRef count, bool right, bool sign, bool signedCount) =
-        checkedValue(if (valid() && value.belongsTo(h.context) && count.belongsTo(h.context))
-                     buildShift(h.builder, value.handle, count.handle, right, sign, signedCount) else 0, "Invalid shift");
-
-    // Comparisons used directly by control flow keep LLVM's i1 result.
-    pub mt<ValueRef> compare(Operator op, ValueRef left, ValueRef right, bool sign) =
-        checkedValue(if (valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
-                     buildScalar(h.builder, op.label, left.handle, right.handle, sign, true) else 0,
-                     "Invalid comparison");
-
-    pub mt<ValueRef> compare(string op, ValueRef left, ValueRef right, bool sign) =
-        checkedValue(if (valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
-                     buildPredicate(h.builder, op, left.handle, right.handle, sign) else 0, "Invalid comparison");
-
-    pub mt<ValueRef> select(ValueRef condition, ValueRef yes, ValueRef no) =
-        checkedValue(if (valid() && condition.belongsTo(h.context) && yes.belongsTo(h.context) && no.belongsTo(h.context))
-                     buildSelect(h.builder, condition.handle, yes.handle, no.handle) else 0, "Invalid selection");
-
-    pub mt guardDivisor(ValueRef left, ValueRef right, bool sign) {
-        if (!valid() || !left.belongsTo(h.context) || !right.belongsTo(h.context)
-            || !buildDivisorCheck(h.builder, left.handle, right.handle, sign)) fail("Invalid range division");
-    }
-
-    pub mt<ValueRef, ValueRef> checkedStep(string op, ValueRef left, ValueRef right, bool sign) {
-        usize pair := if (valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
-                       buildOverflow(h.builder, op, left.handle, right.handle, sign) else 0;
-        if (pair == 0) {
-            fail("Invalid range update");
-            return {0, 0}, {0, 0};
-        }
-        ValueRef next := checkedValue(extractOverflow(h.builder, pair, false), "Invalid range counter");
-        ValueRef fits := checkedValue(extractOverflow(h.builder, pair, true), "Invalid range overflow flag");
-        return next, fits;
-    }
-
-    pub mt<bool> isZero(ValueRef value) = valid() && value.belongsTo(h.context) && constantZero(value.handle);
-
-    pub mt<ValueRef> roundFloat(ValueRef value) =
-        checkedValue(if (valid() && value.belongsTo(h.context)) buildRoundedFloat(h.builder, value.handle) else 0,
-                     "Invalid floating-point operand");
-
-    pub mt finiteRange(ValueRef first, ValueRef? last ?: null) {
-        if (!valid() || !first.belongsTo(h.context) || (last != null && !last.belongsTo(h.context))
-            || !buildRangeCheck(h.builder, first.handle, if (last == null) 0 else last.handle))
-            fail("Invalid floating-point range");
-    }
-
-    pub mt guard(ValueRef condition, bool range) {
-        if (!valid() || !condition.belongsTo(h.context) || !buildGuard(h.builder, condition.handle, range))
-            fail("Invalid runtime check");
-    }
-
-    pub mt<ValueRef> add(ValueRef left, ValueRef right) = binary(Operator.OPlus, left, right, true);
-
-    pub mt<BlockRef> block(string name) {
-        usize block := if (valid()) appendBlock(h.builder, std::encodeUtf8(name + "\0")) else 0;
-        if (block == 0) fail("Cannot append a block outside a function");
-        return {h.context, block};
-    }
-
-    pub mt position(BlockRef block) {
-        if (valid() && block.belongsTo(h.context)) positionBlock(h.builder, block.handle);
-        else fail("Invalid insertion block");
-    }
-
-    pub mt<BlockRef> current() = {h.context, if (valid()) insertionBlock(h.builder) else 0};
-
-    pub mt unreachable() {
-        if (current().handle != 0) buildUnreachable(h.builder);
-    }
-
-    pub mt discardBlock(BlockRef block) {
-        if (valid() && block.belongsTo(h.context)) deleteBlock(block.handle);
-        else fail("Invalid unused block");
-    }
-
-    pub mt branch(ValueRef condition, BlockRef yes, BlockRef no) {
-        if (!valid() || !condition.belongsTo(h.context) || !yes.belongsTo(h.context) || !no.belongsTo(h.context)
-            || !buildCondition(h.builder, condition.handle, yes.handle, no.handle)) fail("Invalid conditional branch");
-    }
-
-    pub mt<BlockRef> jump(BlockRef destination) {
-        usize from := if (valid() && destination.belongsTo(h.context)) buildJump(h.builder, destination.handle) else 0;
-        if (from == 0) fail("Invalid branch to a merge block");
-        return {h.context, from};
-    }
-
-    pub mt<ValueRef> phi(ValueRef a, BlockRef left, ValueRef b, BlockRef right) =
-        checkedValue(if (valid() && a.belongsTo(h.context) && left.belongsTo(h.context)
-                         && b.belongsTo(h.context) && right.belongsTo(h.context))
-                     buildPhi(h.builder, a.handle, left.handle, b.handle, right.handle) else 0, "Invalid conditional result");
-
-    pub mt<ValueRef> merge(TypeRef type) =
-        checkedValue(if (valid() && type.belongsTo(h.context)) startPhi(h.builder, type.handle) else 0, "Invalid phi type");
-
-    pub mt incoming(ValueRef phi, ValueRef value, BlockRef predecessor) {
-        if (!valid() || !phi.belongsTo(h.context) || !value.belongsTo(h.context) || !predecessor.belongsTo(h.context)
-            || !addIncoming(phi.handle, value.handle, predecessor.handle)) fail("Invalid incoming value");
-    }
+    pub mt<FunctionRef> declareFunction(string name, TypeRef result, final TypeRef[] parameters,
+                                        bool exported ?: false, bool imported ?: false) =
+        functions.declareFunction(context, name, result, parameters, exported, imported);
+    pub mt begin(FunctionRef function) = functions.begin(context, function);
+    pub mt<ValueRef> parameter(usize index) = functions.parameter(context, index);
+    pub mt<ValueRef> functionPointer(FunctionRef function) = functions.functionPointer(context, function);
 
     pub mt<ValueRef> invoke(FunctionRef function, final ValueRef[] arguments) =
-        checkedValue(if (valid()) call(h, scratch, function, arguments) else 0, "Invalid function call");
+        functions.invoke(context, function, arguments);
+    pub mt<ValueRef> invokeIndirect(TypeRef result, ValueRef function, final ValueRef[] args) =
+        functions.invokeIndirect(context, result, function, args);
+    pub mt ret(ValueRef value) = functions.ret(context, value);
+    pub mt ret() = functions.ret(context);
+    pub mt finishTextIndexing() = functions.finishTextIndexing(context);
 
-    pub mt ret(ValueRef value) {
-        if (!valid() || !value.belongsTo(h.context) || !buildReturn(h.builder, value.handle))
-            fail("Return value does not match the current function");
-    }
+    pub mt<BlockRef> block(string name) = flow::block(context, name);
+    pub mt position(BlockRef block) = flow::position(context, block);
+    pub mt<BlockRef> current() = flow::current(context);
+    pub mt unreachable() = flow::unreachable(context);
+    pub mt discardBlock(BlockRef block) = flow::discardBlock(context, block);
 
-    pub mt ret() {
-        if (!valid() || !buildReturn(h.builder, 0)) fail("Expected a function returning void");
-    }
+    pub mt branch(ValueRef condition, BlockRef yes, BlockRef no) = flow::branch(context, condition, yes, no);
+    pub mt<BlockRef> jump(BlockRef destination) = flow::jump(context, destination);
+    pub mt<ValueRef> phi(ValueRef a, BlockRef left, ValueRef b, BlockRef right) =
+        flow::phi(context, a, left, b, right);
+    pub mt<ValueRef> merge(TypeRef type) = flow::merge(context, type);
+    pub mt incoming(ValueRef phi, ValueRef value, BlockRef predecessor) =
+        flow::incoming(context, phi, value, predecessor);
+
+    pub mt<ValueRef> integerCast(ValueRef value, TypeRef type, bool sign) =
+        ops::integerCast(context, value, type, sign);
+    pub mt<ValueRef> numericCast(ValueRef value, TypeRef type, bool sign) =
+        ops::numericCast(context, value, type, sign);
+    pub mt<ValueRef> boolean(ValueRef value) = ops::boolean(context, value);
+
+    pub mt<ValueRef> floatBits(ValueRef value) = bitReads.read(context, value);
+    pub mt<ValueRef> floatFromBits(ValueRef value, TypeRef type) = ops::floatFromBits(context, value, type);
+    pub mt finishBitReads() = bitReads.finish(context);
+
+    pub mt<ValueRef> binary(string op, ValueRef left, ValueRef right, bool sign) =
+        ops::binary(context, op, left, right, sign);
+    pub mt<ValueRef> binary(Operator op, ValueRef left, ValueRef right, bool sign) =
+        ops::binary(context, op, left, right, sign);
+    pub mt<ValueRef> unary(Operator op, ValueRef value) = ops::unary(context, op, value);
+    pub mt<ValueRef> unary(string op, ValueRef value) = ops::unary(context, op, value);
+    pub mt<ValueRef> shift(ValueRef value, ValueRef count, bool right, bool sign, bool signedCount) =
+        ops::shift(context, value, count, right, sign, signedCount);
+    pub mt<ValueRef> compare(Operator op, ValueRef left, ValueRef right, bool sign) =
+        ops::compare(context, op, left, right, sign);
+    pub mt<ValueRef> compare(string op, ValueRef left, ValueRef right, bool sign) =
+        ops::compare(context, op, left, right, sign);
+    pub mt<ValueRef> select(ValueRef condition, ValueRef yes, ValueRef no) =
+        ops::select(context, condition, yes, no);
+    pub mt<ValueRef> add(ValueRef left, ValueRef right) = ops::add(context, left, right);
+
+    pub mt guardDivisor(ValueRef left, ValueRef right, bool sign) = ops::guardDivisor(context, left, right, sign);
+    pub mt<ValueRef, ValueRef> checkedStep(string op, ValueRef left, ValueRef right, bool sign) =
+        ops::checkedStep(context, op, left, right, sign);
+    pub mt<ValueRef> roundFloat(ValueRef value) = ops::roundFloat(context, value);
+    pub mt finiteRange(ValueRef first, ValueRef? last ?: null) = ops::finiteRange(context, first, last);
+    pub mt guard(ValueRef condition, bool range) = ops::guard(context, condition, range);
+
+    pub mt<ValueRef> allocate(TypeRef type, bool initialize ?: false, bool atEntry ?: true) =
+        memory::allocate(context, type, initialize, atEntry);
+    pub mt store(ValueRef value, ValueRef slot) = memory::store(context, value, slot);
+    pub mt<ValueRef> load(ValueRef slot) = memory::load(context, slot);
+    pub mt<ValueRef> spill(TypeRef type, ValueRef value) = memory::spill(context, type, value);
+
+    pub mt<ValueRef> loadBuffer(TypeRef type, ValueRef base, bool unaligned ?: false) =
+        memory::loadBuffer(context, type, base, unaligned);
+    pub mt storeBuffer(TypeRef type, ValueRef base, ValueRef value) =
+        memory::storeBuffer(context, type, base, value);
+    pub mt<ValueRef> pointerWord(ValueRef data) = memory::pointerWord(context, data);
+    pub mt<ValueRef> backingAddress(TypeRef block, ValueRef base, final ValueRef[] indices) =
+        memory::backingAddress(context, block, base, indices);
+
+    pub mt checkBorrow(ValueRef owner, ValueRef permission) = memory::checkBorrow(context, owner, permission);
+    pub mt<ValueRef> recordSlot(TypeRef type, RecordIndex? choice) = memory::recordSlot(context, type, choice);
+    pub mt<ValueRef> borrowArray(ValueRef owner, ValueRef permission, ValueRef data,
+                                 RecordIndex? choice ?: null) =
+        memory::borrowArray(context, owner, permission, data, choice);
+
+    pub mt<ValueRef> extract(ValueRef aggregate, usize index) = aggregates::extract(context, aggregate, index);
+    pub mt<ValueRef> insert(ValueRef aggregate, usize index, ValueRef value) =
+        aggregates::insert(context, aggregate, index, value);
+    pub mt<ValueRef> field(TypeRef type, ValueRef base, usize index) =
+        aggregates::field(context, type, base, index);
+    pub mt<ValueRef> cell(TypeRef type, ValueRef base, ValueRef index, bool buffer ?: false) =
+        aggregates::cell(context, type, base, index, buffer);
+    pub mt<ValueRef> enumCell(ValueRef table, ValueRef index) = aggregates::enumCell(context, table, index);
+
+    pub mt checkArray(ValueRef condition, bool length ?: false) = arrays::checkArray(context, condition, length);
+    pub mt arrayCall(string operation, final ValueRef[] args, TypeRef? element ?: null) =
+        arrays::arrayCall(context, operation, args, element);
+    pub mt<ValueRef> cellLayout(TypeRef type, FunctionRef first, FunctionRef second, bool values) =
+        arrays::cellLayout(context, type, first, second, values);
+    pub mt<ValueRef> cellBacking(ValueRef owner, TypeRef buffer) = arrays::cellBacking(context, owner, buffer);
+    pub mt cellsCall(string operation, final ValueRef[] args) = arrays::cellsCall(context, operation, args);
+
+    pub mt<ValueRef> rowLayout(usize rank, TypeRef leaf, ValueRef operations, ValueRef dimensions) =
+        arrays::rowLayout(context, rank, leaf, operations, dimensions);
+    pub mt rowsCall(string operation, ValueRef[] args, ValueRef layout) =
+        arrays::rowsCall(context, operation, args, layout);
+
+    pub mt<TypeRef> objectStorage(string name, final TypeRef[] fields) =
+        objects::objectStorage(context, name, fields);
+    pub mt<ValueRef> objectLayout(TypeRef storage, bool alignment, bool payload ?: false) =
+        objects::objectLayout(context, storage, alignment, payload);
+    pub mt<ValueRef> objectBacking(ValueRef handle, TypeRef storage, BlockRef entry) =
+        objects::objectBacking(context, handle, storage, entry);
+    pub mt<ValueRef> objectTag(string name) = objects::objectTag(context, name);
+    pub mt<ValueRef> objectViews(final ValueRef[] tags) = objects::objectViews(context, tags);
+
+    pub mt<ValueRef> objectDispatch() = objects::objectDispatch(context);
+    pub mt<ValueRef> newStateTag() = objects::newStateTag(context);
+    pub mt<ValueRef> stateRow(ValueRef tag, final ValueRef[] methods) = objects::stateRow(context, tag, methods);
+    pub mt completeDispatch(ValueRef table, final ValueRef[] methods, ValueRef[] rows, usize selected) =
+        objects::completeDispatch(context, table, methods, rows, selected);
+
+    pub mt<ValueRef> runtime(string name, TypeRef result, final ValueRef[] args) =
+        runtimeCalls::runtime(context, name, result, args);
+    pub mt<ValueRef> nativeCall(string name, TypeRef result, final ValueRef[] args) =
+        runtimeCalls::nativeCall(context, name, result, args);
+    pub mt<ValueRef> textLiteral(string text) = runtimeCalls::textLiteral(context, text);
+    pub mt referenceText(ValueRef owner, bool retain) = runtimeCalls::referenceText(context, owner, retain);
+
+    pub mt<ValueRef> errorLabel(string message) = runtimeCalls::errorLabel(context, message);
+    pub mt<ValueRef> constraintLabel() = runtimeCalls::constraintLabel(context);
+    pub mt<ValueRef> exitLabel(string text, bool path) = runtimeCalls::exitLabel(context, text, path);
+
+    pub mt<bool> linkInterop(CheckedProgram program, final string[] includes, final string[] sources,
+                             final FunctionRef[] functions) =
+        runtimeCalls::linkInterop(context, program, includes, sources, functions);
+    pub mt recordInterfaces(string data) = runtimeCalls::recordInterfaces(context, data);
 }

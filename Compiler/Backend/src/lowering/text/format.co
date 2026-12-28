@@ -3,6 +3,7 @@
 using Frontend: FormatCall, Keyword, NodeId, NodeKind, Operator, ResolvedType, BYTE_ARRAY, SymbolKind;
 using lowering.storage.aggregates: allocateLocal, readSlot;
 using lowering.arrays.storage: snapshot, word;
+using lowering.conversions: lowerAs;
 using class_objects: objectData;
 using lowering.enum_value: enumName;
 using lowering.expressions: expression;
@@ -102,6 +103,32 @@ typedef<struct> PatternWriter {
     }
 }
 
+pub fn<ValueRef> formatCall(FunctionLowering f, FormatCall pack) {
+    def program := f.owner.program;
+    ResolvedType text := {Keyword.KString.spelling, 0};
+    ValueRef pattern = {0, 0};
+    ValueRef[] values = [];
+
+    for (def i <- 0..pack.operands::size) {
+        def operand := pack.operands[i];
+        return expression(f, operand) |!program.expression(f.context, operand).fallsThrough|;
+
+        def type := if (i == pack.pattern) text else if (pack.spread) f.typeOf(operand)
+                    else program.signature(pack.renderers[values::size]).parameters[2].type;
+        def input := lowerAs(f, operand, type);
+        return {0, 0} |!f.active()|;
+
+        // A later pattern expression can mutate an array supplied first.
+        def value := if (pack.spread && i > pack.pattern) input else snapshot(f, operand, type, input);
+        return {0, 0} |!f.active()|;
+
+        if (i == pack.pattern) pattern = value;
+        else values.append(value);
+    }
+
+    return renderFormat(f, pack, pattern, values);
+}
+
 pub fn<ValueRef> renderFormat(FunctionLowering f, FormatCall pack, ValueRef pattern, final ValueRef[] values) {
     if (pack.spread) {
         def array := pack.operands[1 - pack.pattern];
@@ -191,7 +218,7 @@ fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, Val
     def owner := if (type.symbol != 0) type.symbol else program.primitiveOwner(type);
     usize target := if (owner != 0) program.table.member(owner, "str", SymbolKind.Operator) else 0;
     if (type.name == "Object" && type.symbol == 0) {
-        usize slot := f.owner.methodSlot(type, 0, 0, "", true);
+        usize slot := f.owner.dispatch.methodSlot(type, 0, 0, "", true);
         def direct := m.constant(m.integer(8), if (directSelf(f, site)) 1 else 0);
         def method := m.runtime("object_method", m.pointer(), [value, word(f, slot), direct]);
         f.effects++;

@@ -18,7 +18,7 @@ pub fn initializeCell(FunctionLowering f, NodeId site, ResolvedType type, ValueR
 
 pub fn<ValueRef> takeCell(FunctionLowering f, NodeId site, ResolvedType type, ValueRef slot) {
     def value := readSlot(f, site, type, slot);
-    if (!f.owner.flatCell(f.context, site, type)) cleanupCell(f, site, type, slot, true);
+    if (!f.owner.arrays.flatCell(f, site, type)) cleanupCell(f, site, type, slot, true);
     return value;
 }
 
@@ -41,13 +41,13 @@ pub fn emitCellCallbacks(FunctionLowering f, NodeId site, ResolvedType type, Fun
 }
 
 pub fn assignCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef slot, ValueRef data, ValueRef length) {
-    def operations := f.owner.cellLayout(f, site, type);
+    def operations := f.owner.arrays.cellLayout(f, site, type);
     if (operations.handle != 0) f.module.cellsCall("assign", [slot, data, length, operations]);
     else f.module.arrayCall("assign", [slot, data, length], f.owner.slotType(f.context, site, type));
 }
 
 pub fn dropCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef slot, string operation) {
-    def operations := f.owner.cellLayout(f, site, type);
+    def operations := f.owner.arrays.cellLayout(f, site, type);
     if (operations.handle != 0) f.module.cellsCall(operation, [slot, operations]);
     else f.module.arrayCall(operation, [slot]);
 }

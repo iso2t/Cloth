@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: ConstantValue, LocalReference, NodeId, NodeKind, Operator, ResolvedType;
+using lowering.constants: constant;
+using lowering.conversions: convert;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.ownership.aggregates: Transfer;
+using lowering.ownership.transfers: assignObject, lowerOwned;
+using lowering.storage.bindings: bind;
+using lowering.storage.constraints: bindRange;
+using lowering.storage.references: bindReference;
+using value_types: ValueRef;
+
+pub fn declareConstrained(FunctionLowering f, NodeId id) {
+    def target := f.unit.child(id, 0);
+    def guard := f.unit.child(id, 1);
+    def source := f.unit.child(id, 2);
+    LocalReference? local := f.owner.program.local(f.context, target);
+    if (local == null) {
+        f.fail(target, "Expected a constrained binding");
+        return;
+    }
+
+    ConstantValue? bounds := f.owner.program.constraint(f.context, target);
+    if (bounds == null) {
+        f.fail(target, "Expected checked constraint bounds");
+        return;
+    }
+
+    def range := constant(f, f.unit.child(guard, 0), bounds);
+    def value := convert(f, source, expression(f, source), local.type);
+    if (f.active()) bindRange(f, target, local.type, value, range, f.unit.node(id).value == Operator.OFinalAssign);
+}
+
+pub fn bindResult(FunctionLowering f, NodeId target, NodeId source, ResolvedType type, ValueRef value,
+                  bool immutable, Transfer transfer ?: Transfer.Copy) {
+    assignObject(f, target, type, value, source, immutable);
+    if (f.active()) bind(f, target, type, value, immutable, transfer = transfer);
+}
+
+pub fn declareLocal(FunctionLowering f, NodeId id, NodeId target) {
+    def source := f.unit.child(id, 1);
+    bool immutable := f.unit.node(id).value == Operator.OFinalAssign;
+    LocalReference? local := f.owner.program.local(f.context, target);
+
+    // An initializer that always transfers control never binds a local.
+    if (local == null) {
+        expression(f, source);
+        if (f.active()) f.fail(target, "Expected a local binding");
+        return;
+    }
+
+    NodeId? annotation := f.unit.first(target, NodeKind.TypeReference);
+    if (annotation != null && f.unit.node(annotation).value.endsWith(Operator.OAmpersand.spelling)) {
+        bindReference(f, target, source, immutable);
+        return;
+    }
+
+    def value, transfer := lowerOwned(f, source, local.type);
+    bindResult(f, target, source, local.type, value, immutable, transfer);
+}

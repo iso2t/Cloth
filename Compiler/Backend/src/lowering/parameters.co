@@ -32,7 +32,7 @@ fn bindArgumentSlot(FunctionLowering f, NodeId id, ResolvedType type, ValueRef s
     TypeRef clear = {0, 0};
 
     if (type.payload().dynamicArray() || f.owner.ownsBuffers(type)) {
-        dispose = f.owner.bufferHelper(f, id, type, false, StoragePlace.Slot);
+        dispose = f.owner.ownership.bufferHelper(f, id, type, false, StoragePlace.Slot);
         clear = f.owner.slotType(f.context, id, type);
     } else if (!f.containsObjects(type)) return;
 

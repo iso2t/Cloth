@@ -111,7 +111,7 @@ pub fn<ValueRef> readSlot(FunctionLowering f, NodeId site, ResolvedType type, Va
         result = m.insert(result, i, readSlot(f, site, fields[i], field, true));
     }
     for (def i <- 0..fields::size) |tracksShape(fields[i])| {
-        def index := f.owner.witness(type, i);
+        def index := f.owner.types.witness(type, i);
         def slot := m.field(stored, address, index);
         def shape := if (fields[i].payload().dynamicArray()) m.load(slot) else m.loadBuffer(m.integer(8), slot);
         result = m.insert(result, index, shape);
@@ -161,7 +161,7 @@ fn storeValue(FunctionLowering f, NodeId site, ResolvedType type, ValueRef addre
         storeValue(f, site, fields[i], field, m.extract(value, i), initialize, dimensions, true, storage);
     }
     for (def i <- 0..fields::size) |tracksShape(fields[i])| {
-        def index := f.owner.witness(type, i);
+        def index := f.owner.types.witness(type, i);
         def slot := m.field(stored, address, index);
         def remembered := m.extract(value, index);
         if (fields[i].payload().dynamicArray()) m.store(remembered, slot);

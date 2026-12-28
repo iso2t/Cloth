@@ -2,12 +2,12 @@
 
 using Diagnostics: DiagnosticCode;
 using Frontend: NodeId, NodeKind, ResolvedType, SymbolKind;
-using program_lowering: EnumField;
 using lowering.arrays.shape: tracksShape;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using lowering.conversions: convert;
 using lowering.ownership.results: adoptValue;
+using program.globals: EnumField;
 using value_types: Scalar, ValueRef;
 
 // With no custom ::str, the case spelling also supplies the display name.
@@ -103,7 +103,9 @@ fn<usize?> backingBytes(FunctionLowering f, NodeId use, ResolvedType type, usize
 // Each field has one constant column, indexed by the unsigned case tag.
 // Case arguments and header defaults were checked in different bodies.
 fn<EnumField> column(FunctionLowering f, NodeId use, usize field) {
-    for (def cached <- f.owner.enumFields) |cached.symbol == field| return cached;
+    EnumField? cached := f.owner.globals.enumField(field);
+    return cached |cached != null|;
+
     def program := f.owner.program;
     def table := program.table;
     def member := table.get(field);
@@ -151,7 +153,7 @@ fn<EnumField> column(FunctionLowering f, NodeId use, usize field) {
     def element := if (initialized) f.module.pointer() else f.owner.valueType(field, header, type);
     def data := f.module.constantGlobal(name, f.module.initialArray(element, values));
     EnumField result := {field, data, initialized};
-    f.owner.enumFields.append(result);
+    f.owner.globals.addEnumField(result);
     return result;
 }
 

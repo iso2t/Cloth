@@ -4,8 +4,8 @@ using Frontend: CallTarget, IndexedAccess, Keyword, NodeId, NodeKind, Operator, 
 using class_objects: objectData;
 using lowering.storage.aggregates: allocateLocal, readSlot;
 using lowering.ownership.aggregates: Transfer;
+using lowering.ownership.arguments: OwnerArgument, aggregateArgument, instanceArgument, passArguments;
 using lowering.arrays.storage: snapshot;
-using lowering.calls: OwnerArgument, aggregateArgument, instanceArgument, passArguments;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using lowering.conversions: convert, convertValue;

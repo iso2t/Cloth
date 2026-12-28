@@ -108,7 +108,7 @@ pub fn<FunctionRef> emitMembers(FunctionLowering f, NodeId site, ResolvedType ty
 
 pub fn<ValueRef> visitor(FunctionLowering f, NodeId site, ResolvedType type, StoragePlace place ?: StoragePlace.Slot) {
     return {0, 0} |!f.active() || !f.containsObjects(type)|;
-    return f.module.functionPointer(f.owner.members(f, site, type, place));
+    return f.module.functionPointer(f.owner.ownership.members(f, site, type, place));
 }
 
 pub fn<ValueRef> pendingMembers(FunctionLowering f) = f.module.allocate(f.module.integer(64), true);
@@ -140,7 +140,7 @@ pub fn<ValueRef> aggregateDisposer(FunctionLowering f, NodeId site, ResolvedType
     def m := f.module;
     FunctionRef buffers = {0, 0};
     if (type.payload().dynamicArray() || f.owner.ownsBuffers(type))
-        buffers = f.owner.bufferHelper(f, site, type, false, place);
+        buffers = f.owner.ownership.bufferHelper(f, site, type, false, place);
     return m.functionPointer(buffers) |!f.containsObjects(type)|;
     def visit := visitor(f, site, type, place);
     def saved := m.current();

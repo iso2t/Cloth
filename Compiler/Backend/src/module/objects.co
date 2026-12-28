@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using api: namedStorage, storageFits, storageLayout, buildObjectBacking, typeTag, viewList, dispatchTable,
+           stateTag, stateEntry, finishTable;
+using module.constants: initial;
+using module.context: ModuleContext;
+using module.control_flow: BlockRef;
+using module.types: pointer, structure;
+using value_types: TypeRef, ValueRef;
+
+pub fn<TypeRef> objectStorage(ModuleContext ctx, string name, final TypeRef[] fields) {
+    usize refs := ctx.packTypes(fields);
+    usize result := if (ctx.valid()) namedStorage(ctx.handles.context, name, refs, fields::size) else 0;
+    return ctx.checkedType(result, true);
+}
+
+pub fn<ValueRef> objectLayout(ModuleContext ctx, TypeRef storage, bool alignment, bool payload) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && storage.belongsTo(h.context) && storageFits(h.module, storage.handle))
+        storageLayout(h.module, storage.handle, alignment, payload) else 0;
+    return ctx.checkedValue(handle, "Invalid target object layout");
+}
+
+pub fn<ValueRef> objectBacking(ModuleContext ctx, ValueRef handle, TypeRef storage, BlockRef entry) {
+    def h := ctx.handles;
+    def bytes, alignment := objectLayout(ctx, storage, false, false), objectLayout(ctx, storage, true, false);
+    usize address := if (ctx.valid() && handle.belongsTo(h.context)
+                         && (entry.handle == 0 || entry.belongsTo(h.context)))
+        buildObjectBacking(h.builder, handle.handle, bytes.handle, alignment.handle, entry.handle) else 0;
+    return ctx.checkedValue(address, "Invalid class field backing");
+}
+
+pub fn<ValueRef> objectTag(ModuleContext ctx, string name) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid()) typeTag(h.module, name) else 0;
+    return ctx.checkedValue(handle, "Invalid class tag");
+}
+
+pub fn<ValueRef> objectViews(ModuleContext ctx, final ValueRef[] tags) {
+    usize refs := ctx.packValues(tags);
+    usize result := if (ctx.valid()) viewList(ctx.handles.module, refs, tags::size) else 0;
+    return ctx.checkedValue(result, "Invalid object views");
+}
+
+pub fn<ValueRef> objectDispatch(ModuleContext ctx) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid()) dispatchTable(h.module) else 0;
+    return ctx.checkedValue(handle, "Invalid class dispatch table");
+}
+
+pub fn<ValueRef> newStateTag(ModuleContext ctx) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid()) stateTag(h.module) else 0;
+    return ctx.checkedValue(handle, "Invalid state tag");
+}
+
+pub fn<ValueRef> stateRow(ModuleContext ctx, ValueRef tag, final ValueRef[] methods) {
+    def h := ctx.handles;
+    usize refs := ctx.packValues(methods);
+    usize result := if (ctx.valid() && tag.belongsTo(h.context))
+        stateEntry(h.module, tag.handle, refs, methods::size) else 0;
+    return ctx.checkedValue(result, "Invalid state methods");
+}
+
+pub fn completeDispatch(ModuleContext ctx, ValueRef table, final ValueRef[] methods, ValueRef[] rows,
+                        usize selected) {
+    def h := ctx.handles;
+    rows.append(initial(ctx, structure(ctx, [pointer(ctx), pointer(ctx)])));
+    usize refs := ctx.packValues(methods);
+    usize values := ctx.packRows(rows);
+
+    if (!ctx.valid() || !table.belongsTo(h.context) || (methods::size != 0 && refs == 0)
+        || values == 0 || selected >= rows::size)
+        ctx.fail("Invalid method table");
+    else finishTable(h.module, table.handle, refs, methods::size, values, rows::size, selected);
+}

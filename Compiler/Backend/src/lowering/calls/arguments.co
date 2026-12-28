@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, NodeKind, ResolvedType;
+using lowering.arrays.storage: arrayValue, snapshot;
+using lowering.calls.plan: CallPlan, writtenArgument;
+using lowering.calls.receiver: CallReceiver;
+using lowering.conversions: convertValue, lowerAs;
+using lowering.function: FunctionLowering;
+using lowering.objects.value: handleOf;
+using lowering.ownership.aggregates: Transfer;
+using lowering.ownership.arguments: OwnerArgument, aggregateArgument, argumentSlot, instanceArgument, passArguments;
+using lowering.ownership.scope: temporaryObjectOwner;
+using lowering.ownership.transfers: delegateOwner, lowerOwned;
+using lowering.storage.references: holdPointer, referenceArgument, releasePointers;
+using value_types: ValueRef;
+
+// Parameter slots exclude the receiver. Owner indices must stay relative
+// to the parameters even when a constructor later prepends its handle.
+pub final typedef<class> CallArguments(pub usize count, usize offset, usize pending) {
+    pub def<ValueRef[]> values = [];
+    def<OwnerArgument[]> owners = [];
+
+    pub CallArguments(FunctionLowering f, CallPlan plan, CallReceiver receiver)
+        : (plan.signature.parameters::size, if (plan.hasReceiver()) 1 else 0, f.references.mark()) {
+        if (offset != 0) values.append(receiver.value);
+        for (def i <- 0..count) values.append({0, 0});
+    }
+
+    pub mt<bool> missing(usize slot) = values[slot + offset].handle == 0;
+
+    pub mt<ValueRef[]> prefix(usize slot) {
+        ValueRef[] earlier = [];
+        for (def i <- 0..slot + offset) earlier.append(values[i]);
+        return earlier;
+    }
+
+    pub mt store(FunctionLowering f, usize slot, ResolvedType type, ValueRef value) {
+        values[slot + offset] = value;
+        holdPointer(f, value, type);
+    }
+
+    pub mt instance(FunctionLowering f, usize slot, ValueRef owner, ValueRef handle) =
+        owners.append(instanceArgument(f, owner, handle, slot, count));
+
+    pub mt aggregate(FunctionLowering f, usize slot, NodeId site, ResolvedType type, ValueRef value,
+                     Transfer transfer) {
+        def copy, owner := aggregateArgument(f, site, type, value, slot, transfer);
+        owners.append(owner);
+        store(f, slot, type, copy);
+    }
+
+    pub mt pass(FunctionLowering f) = passArguments(f, owners, count);
+
+    pub mt release(FunctionLowering f) = releasePointers(f, pending);
+}
+
+fn forwardOwner(FunctionLowering f, CallArguments arguments, usize slot, NodeId arg, ResolvedType type,
+                ValueRef value, bool delegation, Transfer transfer) {
+    def program := f.owner.program;
+    ValueRef owner = {0, 0};
+    if (delegation && transfer == Transfer.Copy && f.containsObjects(type)) owner = delegateOwner(f, arg, type, value);
+
+    return |!program.isObject(type.payload())|;
+    if (program.ownership.instanceArgument(program, f.context, f.unit.ungroup(arg)))
+        owner = temporaryObjectOwner(f, arg);
+    if (owner.handle != 0) arguments.instance(f, slot, owner, handleOf(f, value, type.nullable()));
+}
+
+// Evaluate written arguments in source order and store them in parameter
+// order. A single array can bind a variadic parameter directly.
+pub fn lowerArguments(FunctionLowering f, CallPlan plan, CallArguments arguments) {
+    def target := plan.target;
+    def id := target.expression;
+    bool delegation := f.unit.node(id).kind == NodeKind.Initializer;
+    usize supplied := target.parameterForArgument::size;
+    NodeId[] items = [];
+
+    for (def i <- 0..supplied) {
+        usize slot := target.parameterForArgument[i];
+        def arg := writtenArgument(f, id, target.firstArgument + i);
+        def parameter := plan.signature.parameters[slot];
+        def type := parameter.boundType();
+
+        if (type.reference()) {
+            def address := referenceArgument(f, arg);
+            return |!f.active()|;
+            arguments.store(f, slot, type, address);
+            continue;
+        }
+
+        bool bySlot := plan.bySlot && f.owner.program.isAggregate(type);
+        bool receive := plan.receivesOwner(f, slot);
+        bool aggregate := receive && f.owner.program.isAggregate(type) && f.containsObjects(type);
+        ValueRef value = {0, 0};
+        Transfer transfer = Transfer.Copy;
+
+        if (target.collection == slot) {
+            items.append(arg);
+            continue |i + 1 < supplied, target.parameterForArgument[i + 1] == slot|;
+
+            def fixed := parameter.type.withOuterArray(items::size);
+            value = convertValue(f, id, arrayValue(f, id, fixed, items, target.formatParts), fixed, type);
+        } else if (bySlot || aggregate) value, transfer = lowerOwned(f, arg, type);
+        else value = lowerAs(f, arg, type);
+
+        return |!f.active()|;
+        if (receive) forwardOwner(f, arguments, slot, arg, type, value, delegation, transfer);
+
+        if (bySlot) arguments.store(f, slot, type, argumentSlot(f, arg, type, value, transfer));
+        else if (aggregate) arguments.aggregate(f, slot, arg, type, value, transfer);
+        else arguments.store(f, slot, type, snapshot(f, arg, type, value));
+    }
+}

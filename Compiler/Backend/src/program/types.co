@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: CheckedProgram, Keyword, NodeId, NodeKind, ResolvedType, SymbolKind;
+using function_abi: FunctionRef;
+using lowering.arrays.shape: descriptor, tracksShape;
+using program_lowering: ProgramLowering;
+using value_types: Scalar, StoragePlace, TypeRef;
+
+typedef<struct> StructTypes {
+    pub ResolvedType type, pub TypeRef value, pub TypeRef storage, pub bool ownsBuffers,
+    pub FunctionRef equality, pub usize[] witnesses;
+}
+
+pub final typedef<class> TypeLayouts {
+    def<StructTypes[]> structs = [];
+
+    // A generic declaration can contribute several distinct layouts.
+    mt<usize?> layout(ResolvedType type) {
+        for (def i <- 0..structs::size) |structs[i].type.symbol == type.symbol, structs[i].type.name == type.name|
+            return i;
+        return null;
+    }
+
+    // A conversion to Object can erase a Number's static interface while
+    // leaving the same boxed primitive in the handle.
+    pub mt<bool> canHoldBox(CheckedProgram program, ResolvedType type) =
+        type.name == "Object" || program.isNumber(type);
+
+    // Field layouts are complete before any of their values can be used.
+    pub mt<bool> ownsBuffers(CheckedProgram program, ResolvedType type) {
+        def payload := type.payload();
+        return payload.name... {
+            when Keyword.KString.spelling = true;
+            when _ |canHoldBox(program, payload)| = true;
+            when _ |payload.array()| = !payload.dynamicArray() && ownsBuffers(program, payload.element());
+            when _ |program.isStruct(payload), !program.isRange(payload)| = {
+                usize? i := layout(payload);
+                i != null && structs[i].ownsBuffers;
+            };
+            when _ = false;
+        };
+    }
+
+    pub mt<usize> witness(ResolvedType type, usize field) {
+        usize? i := layout(type);
+        return 0 |i == null || field >= structs[i].witnesses::size|;
+        return structs[i].witnesses[field];
+    }
+
+    // Publish a placeholder while visiting nested fields to catch cycles.
+    mt<TypeRef> structType(ProgramLowering owner, usize context, NodeId node, ResolvedType type, bool stored) {
+        usize index := layout(type)... found {
+            when null = structs::size;
+            when _ = {
+                if (structs[found].value.handle == 0)
+                    owner.unsupported(context, node, #"Recursive struct layout for '{type.name}'");
+                return if (stored) structs[found].storage else structs[found].value;
+            };
+        };
+
+        structs.append({type, {0, 0}, {0, 0}, false, {0, 0}, []});
+        TypeRef[] fields = [];
+        TypeRef[] slots = [];
+        def members := owner.program.structFields(context, type);
+        for (def field <- members) {
+            fields.append(valueType(owner, context, node, field));
+            return {0, 0} |!owner.valid()|;
+            slots.append(slotType(owner, context, node, field, true));
+            return {0, 0} |!owner.valid()|;
+            structs[index].ownsBuffers = true |field.payload().dynamicArray() || ownsBuffers(owner.program, field)|;
+        }
+
+        // Keep the declared field ordinals stable. A fixed extent is
+        // encoded in the type, so only the known bit travels by value.
+        for (def i <- 0..members::size) {
+            bool tracked := tracksShape(members[i]);
+            structs[index].witnesses.append(if (tracked) slots::size else 0);
+            continue |!tracked|;
+            fields.append(if (members[i].payload().dynamicArray()) slots[i] else owner.module.integer(8));
+            slots.append(slots[i]);
+        }
+
+        structs[index].value = owner.module.structure(fields);
+        structs[index].storage = owner.module.structure(slots);
+        return if (stored) structs[index].storage else structs[index].value;
+    }
+
+    // Fixed arrays are inline values, but an array field inside a
+    // stored struct is a descriptor pointing at its own backing cells.
+    pub mt<TypeRef> slotType(ProgramLowering owner, usize context, NodeId node, ResolvedType type,
+                             bool embedded ?: false) {
+        return {0, 0} |!owner.valid()|;
+
+        if (type.nullable()) {
+            def payload := slotType(owner, context, node, type.payload(), embedded);
+            return {0, 0} |!owner.valid()|;
+            return owner.module.structure([owner.module.integer(8), payload]);
+        }
+
+        if (type.array()) {
+            if (embedded || type.dynamicArray()) return descriptor(owner.module, type);
+            usize? count := type.length();
+            if (count != null) {
+                def cell := slotType(owner, context, node, type.element(), tracksShape(type.element()));
+                return {0, 0} |!owner.valid()|;
+                return owner.module.array(cell, count);
+            }
+        }
+
+        if (owner.program.isStruct(type) && !owner.program.isRange(type))
+            return structType(owner, context, node, type, true);
+        return valueType(owner, context, node, type);
+    }
+
+    pub mt<TypeRef> valueType(ProgramLowering owner, usize context, NodeId node, ResolvedType type) {
+        return {0, 0} |!owner.valid()|;
+
+        if (type.nullable()) {
+            def payload := type.payload();
+            def value := valueType(owner, context, node, payload);
+            return {0, 0} |!owner.valid()|;
+            return owner.module.structure([owner.module.integer(8), value]);
+        }
+
+        if (type.array()) {
+            def cell := if (type.dynamicArray()) type.element().openArray() else type.element();
+            def element := valueType(owner, context, node, cell);
+            return {0, 0} |!owner.valid()|;
+            if (type.dynamicArray()) return descriptor(owner.module, type);
+            usize? length := type.length();
+            if (length != null) return owner.module.array(element, length);
+        }
+
+        def module := owner.module;
+        def program := owner.program;
+        return type.name... {
+            when Keyword.KNull.spelling = module.nullType();
+            when Keyword.KTypeinfo.spelling = module.pointer();
+            when "function" |type.symbol != 0, program.table.get(type.symbol).kind == SymbolKind.Function| =
+                module.pointer();
+            when Keyword.KString.spelling = module.textType();
+            when Keyword.KBoolean.spelling = module.scalar(Scalar.Boolean);
+            when Keyword.KCharacter.spelling = module.scalar(Scalar.Character);
+            when |(Keyword.KIsize.spelling, Keyword.KUsize.spelling) = module.scalar(Scalar.Size);
+            when _ |type.pointer() || type.reference()| = module.pointer();
+            when _ |program.isObject(type)| = module.integer(64);
+            when _ |program.isRange(type), type.endpoint().numeric()| = {
+                def endpoint := valueType(owner, context, node, type.endpoint());
+                return {0, 0} |!owner.valid()|;
+                module.range(endpoint);
+            };
+            when _ |type.symbol != 0, !type.array(),
+                    program.table.syntax(type.symbol).kind == NodeKind.EnumDeclaration| =
+                module.scalar(Scalar.EnumTag);
+            when _ |program.isStruct(type)| = structType(owner, context, node, type, false);
+            when _ = numericType(owner, context, node, type);
+        };
+    }
+
+    mt<TypeRef> numericType(ProgramLowering owner, usize context, NodeId node, ResolvedType type) {
+        return type.width(owner.program.sizeBits)... width {
+            when 1..=65536 |type.integer() || type.softwareFloat()| = owner.module.integer(width);
+            when |(16, 32, 64) |type.floating()| = owner.module.floating(width);
+            when _ = {
+                owner.unsupported(context, node, #"Cannot lower type '{type.name}'");
+                {0, 0};
+            };
+        };
+    }
+
+    pub mt<TypeRef> storageType(ProgramLowering owner, usize context, NodeId site, ResolvedType type,
+                                StoragePlace place) {
+        if (place == StoragePlace.Value) return valueType(owner, context, site, type);
+        return slotType(owner, context, site, type, place == StoragePlace.Embedded);
+    }
+
+    // For several results the ABI uses an anonymous LLVM struct of
+    // local value types, in declaration order.
+    pub mt<TypeRef> resultsType(ProgramLowering owner, usize context, NodeId site, final ResolvedType[] types) {
+        if (types::size == 0) return owner.module.scalar(Scalar.Void);
+        if (types::size == 1) return valueType(owner, context, site, types[0]);
+
+        TypeRef[] fields = [];
+        for (def type <- types) fields.append(valueType(owner, context, site, type));
+        return owner.module.structure(fields);
+    }
+
+    // The compiler synthesizes an equality method for each
+    // comparable struct specialization. Queue it like an ordinary method.
+    pub mt<FunctionRef> equality(ProgramLowering owner, usize context, NodeId site, ResolvedType type) {
+        def value := valueType(owner, context, site, type);
+        return {0, 0} |!owner.valid()|;
+
+        return layout(type)... index {
+            when null = {
+                owner.unsupported(context, site, #"Cannot compare '{type.name}'");
+                {0, 0};
+            };
+            when _ |structs[index].equality.handle != 0| = structs[index].equality;
+            when _ = {
+                def m := owner.module;
+                def function := m.declareFunction("cloth.==", m.integer(8), [m.receiverType(), value]);
+                structs[index].equality = function;
+                owner.functions.queueEquality(type, function);
+                function;
+            };
+        };
+    }
+}

@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+interop<C> {
+    #include "guards.h"
+    #include <math.h>
+
+    static LLVMValueRef nonFinite(LLVMBuilderRef b, LLVMValueRef value) {
+        LLVMTypeRef t = LLVMTypeOf(value);
+        LLVMTypeRef bits = LLVMIntTypeInContext(LLVMGetTypeContext(t), floatWidth(t));
+        LLVMValueRef mask = LLVMConstBitCast(LLVMConstReal(t, INFINITY), bits);
+        LLVMValueRef raw = LLVMBuildBitCast(b, value, bits, "");
+        return LLVMBuildICmp(b, LLVMIntEQ, LLVMBuildAnd(b, raw, mask, ""), mask, "");
+    }
+}
+
+pub fn<bool> guard(usize builder, usize test, final unsigned int<8>[] name) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef condition = (LLVMValueRef)test;
+    if (!ownerModule(b) || !name.size || name.data[name.size - 1]) return false;
+    LLVMTypeRef type = LLVMTypeOf(condition);
+    if (LLVMGetTypeKind(type) != LLVMIntegerTypeKind || LLVMGetIntTypeWidth(type) != 1) return false;
+
+    failIf(b, condition, (const char *)name.data);
+    return true;
+};
+
+// Word-based range division needs the same checks as scalar div/rem.
+pub fn<bool> checkDivisor(usize builder, usize left, usize right, bool sign) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef x = (LLVMValueRef)left, y = (LLVMValueRef)right;
+    if (!ownerModule(b) || LLVMTypeOf(x) != LLVMTypeOf(y) || LLVMGetTypeKind(LLVMTypeOf(x)) != LLVMIntegerTypeKind)
+        return false;
+
+    guardDivisor(b, x, y, sign);
+    return true;
+};
+
+pub fn<bool> checkFiniteRange(usize builder, usize first, usize last) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef x = (LLVMValueRef)first, y = (LLVMValueRef)last;
+    if (!ownerModule(b) || !isFloating(LLVMTypeOf(x)) || (y && LLVMTypeOf(x) != LLVMTypeOf(y))) return false;
+
+    LLVMValueRef bad = nonFinite(b, x);
+    if (y) bad = LLVMBuildOr(b, bad, nonFinite(b, y), "");
+    failIf(b, bad, y ? "cloth_rt_non_finite_range_endpoint" : "cloth_rt_non_finite_range_step");
+    return true;
+};
