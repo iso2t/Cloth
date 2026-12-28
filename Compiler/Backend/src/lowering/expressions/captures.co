@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, NodeKind;
+using lowering.arrays.storage: snapshot;
+using lowering.control_flow: conditional;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.storage.references: holdPointer, releasePointers;
+using value_types: ValueRef;
+
+pub fn<ValueRef> pipeline(FunctionLowering f, NodeId id) {
+    def source, stage := f.unit.child(id, 0), f.unit.child(id, 1);
+    def operand := expression(f, source);
+    return {0, 0} |!f.active()|;
+
+    def outer := f.pipelineInput;
+    usize pending := f.references.mark();
+    def type := f.typeOf(source);
+    f.pipelineInput = snapshot(f, source, type, operand);
+    holdPointer(f, f.pipelineInput, type);
+
+    bool discarded := f.unit.node(stage).kind == NodeKind.MatchExpression
+        && f.owner.program.expression(f.context, stage).results::size == 0;
+    def result := if (discarded) conditional(f, stage, false) else expression(f, stage);
+
+    releasePointers(f, pending);
+    f.pipelineInput = outer;
+    return result;
+}
+
+pub fn<ValueRef> quantified(FunctionLowering f, NodeId id) {
+    def source := f.unit.child(id, 0);
+    def operand := expression(f, source);
+    return {0, 0} |!f.active()|;
+
+    // A later alternative can change the storage behind a borrowed
+    // descriptor. Keep the original value alive across all branches.
+    def outer := f.comparisonSubject;
+    f.comparisonSubject = snapshot(f, source, f.typeOf(source), operand);
+    def result := expression(f, f.unit.child(id, 1));
+    f.comparisonSubject = outer;
+    return result;
+}

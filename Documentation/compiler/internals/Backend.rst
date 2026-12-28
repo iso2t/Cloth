@@ -211,7 +211,7 @@ rejects heap allocations in the arithmetic helpers from the first call.
 Lowering bit slices
 ~~~~~~~~~~~~~~~~~~~
 
-`readBits <../../../Compiler/Backend/src/lowering/expressions.co>`_ uses
+`readBits <../../../Compiler/Backend/src/lowering/expressions/access.co>`_ uses
 the `checked slice <Frontend.rst#checking-bit-slices>`_ to evaluate the
 base once. If evaluation terminates, lowering stops there. Otherwise
 the value supplies an ``iN`` bit pattern. Integers and software floats
@@ -892,8 +892,8 @@ Inspect ``@cloth.order`` in the IR from the `pipeline driver test
 
 The two calls to ``next`` produce separate SSA values. The call to
 ``pair`` uses them in reverse order. The pipeline needs no runtime
-helper. In `expression lowering
-<../../../Compiler/Backend/src/lowering/expressions.co>`_, lower child 0
+helper. In `pipeline lowering
+<../../../Compiler/Backend/src/lowering/expressions/captures.co>`_, lower child 0
 of the `checked pipeline <Frontend.rst#checking-pipelines>`_ once. Stop
 if that expression transferred control. Save the enclosing
 ``FunctionLowering.pipelineInput``, install the captured value and lower
@@ -1006,6 +1006,20 @@ node an incoming value only from a block that actually reaches the join.
 See `expression dispatch <../../../Compiler/Backend/src/lowering/expressions.co>`_
 and `control-flow lowering <../../../Compiler/Backend/src/lowering/control_flow.co>`_.
 
+For a `cast or type check
+<../../../Compiler/Backend/src/lowering/expressions/unary.co>`_, a selected
+operator takes precedence over a state operation. A `provider
+<../../../Compiler/Backend/src/lowering/expressions/names.co>`_ such as
+``::type`` evaluates a value receiver for its effects even when the result
+depends only on the receiver's type. The `metadata tests
+<../../../Compiler/Tests/Frontend/Driver/type-metadata-constants.co>`_ count
+calls to ``sample`` in ``sample(calls)::type::extent``.
+
+For `built-in scalar operations
+<../../../Compiler/Backend/src/lowering/expressions/binary.co>`_, arithmetic
+converts the left operand before evaluating the right. Comparisons evaluate
+both operands before converting either one.
+
 For a match, save the subject once before entering the conditional
 branches. For a named subject, use the same immutable binding for
 explicit reads and implicit comparisons. A direct jump uses the
@@ -1089,6 +1103,14 @@ producer once. It uses `selectResult
 value and saves them all before the first write. During writeback it
 selects one destination at a time, including the receiver and key of a
 custom index setter. This lets later indices observe earlier stores.
+
+When one floating-point literal supplies several destinations of different
+precision, `distributedValue <../../../Compiler/Backend/src/lowering/results.co>`_
+uses `floatLiteral <../../../Compiler/Backend/src/lowering/expressions/literals.co>`_
+to round the original text directly at each precision. In the `grouped
+declaration test <../../../Compiler/Tests/Frontend/Driver/declaration-groups.co>`_,
+``1.00000001`` rounds to ``1.0`` for ``float<16>`` and stays above ``1.0`` for
+``float<64>``.
 
 For ``CallableGuard`` and ``TypeGuard``, `checkContract
 <../../../Compiler/Backend/src/lowering/contracts/contracts.co>`_ lowers each child

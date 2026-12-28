@@ -9,8 +9,12 @@ using program_lowering: ProgramLowering;
 using value_types: Scalar, StoragePlace, TypeRef;
 
 typedef<struct> StructTypes {
-    pub ResolvedType type, pub TypeRef value, pub TypeRef storage, pub bool ownsBuffers,
-    pub FunctionRef equality, pub usize[] witnesses;
+    pub ResolvedType type,
+    pub TypeRef value,
+    pub TypeRef storage,
+    pub bool ownsBuffers,
+    pub FunctionRef equality,
+    pub usize[] witnesses;
 }
 
 pub final typedef<class> TypeLayouts {

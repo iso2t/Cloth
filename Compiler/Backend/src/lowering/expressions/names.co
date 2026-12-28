@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: CallTarget, ConstantValue, Keyword, NodeId, NodeKind, SymbolKind;
+using lowering.arrays.storage: arraySize, word;
+using lowering.calls: call;
+using lowering.constants: constant;
+using lowering.enum_value: enumName, readEnumField;
+using lowering.expressions: expression, unsupported;
+using lowering.function: FunctionLowering;
+using lowering.numerics.scalars: numericLimit;
+using lowering.objects.access: classField;
+using lowering.objects.value: readObjectField;
+using lowering.storage.bindings: readBinding;
+using lowering.structs.value: readField;
+using lowering.text.format: formatExpression;
+using lowering.text.string_value: scalarCount;
+using lowering.type_metadata: metadata, query;
+using value_types: Scalar, ValueRef;
+
+// A provider on a value must preserve the effects of evaluating its base.
+// A type receiver has no runtime value.
+fn evaluateBase(FunctionLowering f, NodeId base) {
+    if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
+}
+
+fn<ValueRef> readName(FunctionLowering f, NodeId id, usize target) {
+    if (f.enumField(id)) return f.view(id, readEnumField(f, id, target));
+    if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.EnumCase)
+        return f.module.constant(f.module.scalar(Scalar.EnumTag), f.owner.program.table.get(target).ordinal -> int<64>);
+
+    def n := f.unit.node(id);
+    return n.kind... {
+        when .NameExpression = f.view(id, readBinding(f, id));
+        when .MemberExpression = f.view(id, if (classField(f, id)) readObjectField(f, id) else readField(f, id));
+        when .ProviderExpression |n.value == |("min", "max"), f.typeOf(id).numeric()| = {
+            evaluateBase(f, f.unit.child(id, 0));
+            return {0, 0} |!f.active()|;
+            numericLimit(f, id, n.value == "max");
+        };
+        when _ = unsupported(f, id);
+    };
+}
+
+fn<ValueRef> provider(FunctionLowering f, NodeId id, string name, usize target) {
+    if (f.owner.program.callTarget(f.context, id) != null) return call(f, id);
+
+    def base := f.unit.child(id, 0);
+    if (name == "str") return formatExpression(f, base);
+    if (name == "type") {
+        evaluateBase(f, base);
+        return {0, 0} |!f.active()|;
+        return metadata(f, f.typeOf(base));
+    }
+
+    def type := f.typeOf(base);
+    if (type.name == Keyword.KTypeinfo) return query(f, id, base, name);
+
+    return name... {
+        when "values" = {
+            def tag := f.module.scalar(Scalar.EnumTag);
+            usize count := f.typeOf(id).length() ?: 0;
+            ValueRef[] values = [];
+            for (def i <- 0..count) values.append(f.module.constant(tag, i -> int<64>));
+            f.module.initialArray(tag, values);
+        };
+        when "name" |type.symbol != 0, f.owner.program.table.syntax(type.symbol).kind == NodeKind.EnumDeclaration| = {
+            def tag := expression(f, base);
+            return {0, 0} |!f.active()|;
+            enumName(f, type.symbol, tag);
+        };
+        when "size" |type.payload().numeric() || type.payload().name == |(Keyword.KBoolean, Keyword.KCharacter)| = {
+            evaluateBase(f, base);
+            return {0, 0} |!f.active()|;
+            f.module.objectLayout(f.llvmType(base), false);
+        };
+        when "size" |type.array()| = arraySize(f, base);
+        when "size" |type.name == Keyword.KString| = {
+            def value := expression(f, base);
+            return {0, 0} |!f.active()|;
+            string? text := f.owner.program.constantText(f.context, base);
+            return word(f, text::size) |text != null|;
+            scalarCount(f, value);
+        };
+        // A qualified name can still resolve to an enum case, a field or a numeric limit.
+        when _ = readName(f, id, target);
+    };
+}
+
+pub fn<ValueRef> namedValue(FunctionLowering f, NodeId id) {
+    def program := f.owner.program;
+    def n := f.unit.node(id);
+    usize target := program.expression(f.context, id).target;
+
+    if (target != 0 && n.kind != NodeKind.InferredCase) {
+        def kind := program.table.get(target).kind;
+        if (kind == SymbolKind.Function && f.typeOf(id).name == "function" && program.local(f.context, id) == null) {
+            CallTarget? selected := program.callTarget(f.context, id);
+            return f.module.functionPointer(f.owner.declare(if (selected == null) target else selected.body));
+        }
+
+        if (kind == SymbolKind.Constant) {
+            ConstantValue? value := program.constant(target);
+            if (value != null) return constant(f, id, value);
+
+            f.fail(id, "Expected a checked constant");
+            return {0, 0};
+        }
+    }
+
+    if (n.kind == NodeKind.TypeReference) return unsupported(f, id);
+    if (n.kind == NodeKind.ProviderExpression) return provider(f, id, n.value, target);
+    return readName(f, id, target);
+}

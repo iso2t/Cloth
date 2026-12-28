@@ -6,7 +6,8 @@ using lowering.ownership.aggregates: MemberAction, finishMembers, members, visit
 using lowering.arrays.storage: assignArray, snapshot;
 using lowering.ownership.buffers: assignStruct;
 using lowering.control_flow: conditional;
-using lowering.expressions: expression, floatLiteral;
+using lowering.expressions: expression;
+using lowering.expressions.literals: floatLiteral;
 using lowering.function: FunctionLowering;
 using lowering.conversions: convertValue, lowerAs;
 using lowering.ownership.results: protectMembers, resultOwners, selectReturned, separateResults;

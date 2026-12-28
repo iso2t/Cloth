@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: CallTarget, Keyword, NodeId, NodeKind, Operator, isEquality, isLogical, isOrdering,
+                isRangeOperator, isShift;
+using lowering.arrays.iteration: arrayComparison;
+using lowering.arrays.storage: snapshot;
+using lowering.calls: call;
+using lowering.control_flow: logical;
+using lowering.conversions: convert;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.nullable.equality: liftedEquality, nullableEquality;
+using lowering.numerics.scalars: operandType, operation;
+using lowering.objects.value: objectComparison;
+using lowering.operators.operators: reverseOperator;
+using lowering.ranges.value: rangeComparison, rangeValue;
+using lowering.structs.equality: compareStruct;
+using lowering.structs.receiver: rightReceiver;
+using lowering.text.string_value: equalText, joinText;
+using value_types: ValueRef;
+
+fn<ValueRef> overloadedBinary(FunctionLowering f, NodeId id, string op, CallTarget selected) {
+    def program := f.owner.program;
+    bool reverse := rightReceiver(f, selected.target);
+    if (isEquality(op) || op == Operator.OIdentity) {
+        def a, b := f.typeOf(f.unit.child(id, 0)), f.typeOf(f.unit.child(id, 1));
+        def receiver := if (reverse) b else a;
+        def argument := if (reverse) a else b;
+        if (receiver.nullable()
+            || (argument.nullable() && !program.signature(selected.body).parameters[0].type.nullable()))
+            return liftedEquality(f, id, selected, op == Operator.ONotEqual);
+    }
+
+    ValueRef result = {0, 0};
+    if (reverse) {
+        def left := f.unit.child(id, 0);
+        result = reverseOperator(f, id, selected, f.typeOf(left), expression(f, left));
+    } else result = call(f, id);
+
+    // Invert only when != was resolved to an == overload.
+    if (op == Operator.ONotEqual && f.active() && program.table.get(selected.target).name == Operator.OEqual) {
+        def byte := f.module.integer(8);
+        def test := f.module.compare(Operator.OEqual, result, f.module.constant(byte, 0), false);
+        return f.module.integerCast(test, byte, false);
+    }
+    return result;
+}
+
+fn<ValueRef> stringBinary(FunctionLowering f, NodeId id, NodeId a, NodeId b, string op) {
+    def left := snapshot(f, a, f.typeOf(a), expression(f, a));
+    return {0, 0} |!f.active()|;
+    def right := expression(f, b);
+    return {0, 0} |!f.active()|;
+
+    if (op == Operator.OPlus) return joinText(f, id, [left, right]);
+
+    def same := equalText(f, left, right);
+    def test := if (op == Operator.ONotEqual) f.module.unary(Operator.OTilde, same) else same;
+    return f.module.integerCast(test, f.module.integer(8), false);
+}
+
+fn<ValueRef> structEquality(FunctionLowering f, NodeId id, NodeId a, NodeId b, bool negate) {
+    def left := snapshot(f, a, f.typeOf(a), expression(f, a));
+    return {0, 0} |!f.active()|;
+    def right := expression(f, b);
+    return {0, 0} |!f.active()|;
+
+    def result := compareStruct(f, id, f.typeOf(a), left, right, negate);
+    return {0, 0} |!f.active()|;
+    return f.module.integerCast(result, f.module.integer(8), false);
+}
+
+fn<ValueRef> scalarBinary(FunctionLowering f, NodeId id, NodeId a, NodeId b, string op) {
+    bool shift := isShift(op);
+    bool compare := isEquality(op) || isOrdering(op);
+    if (!shift && !compare
+        && op != &(Operator.OPlus, Operator.OMinus, Operator.OMul, Operator.ODiv, Operator.OMod, Operator.OMulMul,
+                   Operator.OAmpersand, Operator.OPipe, Operator.OCaret)) {
+        f.fail(id, #"Cannot lower binary operator '{op}'");
+        return {0, 0};
+    }
+
+    def type := if (shift) f.typeOf(a)
+                else operandType(f.typeOf(a), f.typeOf(b), f.unit.node(a).kind == NodeKind.IntegerLiteral);
+
+    // Arithmetic converts the left operand immediately. Comparisons
+    // evaluate both operands before converting either one.
+    ValueRef left = expression(f, a);
+    return {0, 0} |!f.active()|;
+    left = convert(f, a, left, type) |!compare|;
+
+    ValueRef right = expression(f, b);
+    return {0, 0} |!f.active()|;
+    left = convert(f, a, left, type) |compare|;
+    right = convert(f, b, right, type) |!shift|;
+    return operation(f, id, op, type, left, right, f.typeOf(b));
+}
+
+pub fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
+    def program := f.owner.program;
+    CallTarget? selected := program.callTarget(f.context, id);
+    if (selected != null) return overloadedBinary(f, id, op, selected);
+    if (isLogical(op)) return logical(f, id, op == Operator.OAnd);
+
+    def a, b := f.unit.child(id, 0), f.unit.child(id, 1);
+    if (isRangeOperator(op)) {
+        if (program.isRange(f.typeOf(id))) return rangeValue(f, id);
+
+        // A terminating endpoint leaves no range value to construct.
+        if (!program.expression(f.context, id).fallsThrough) {
+            expression(f, a);
+            return expression(f, b);
+        }
+    }
+
+    bool equality := isEquality(op);
+    if (equality || op == Operator.OIdentity) {
+        def left, right := f.typeOf(a), f.typeOf(b);
+        def x, y := left.payload(), right.payload();
+        if ((program.isObject(x) && program.isObject(y)) || (program.isNumber(x) && y.numeric())
+            || (program.isNumber(y) && x.numeric())) return objectComparison(f, a, b, op);
+
+        if (op == Operator.OIdentity) return nullableEquality(f, id, a, b, false);
+        if (x.array() && y.array()) return arrayComparison(f, a, b, op == Operator.ONotEqual);
+        if (left.nullable() || right.nullable() || left.name == Keyword.KNull || right.name == Keyword.KNull)
+            return nullableEquality(f, id, a, b, op == Operator.ONotEqual);
+    }
+
+    if (f.typeOf(a).name == Keyword.KString && (op == Operator.OPlus || equality))
+        return stringBinary(f, id, a, b, op);
+    if (program.isRange(f.typeOf(a)) || program.isRange(f.typeOf(b)))
+        return rangeComparison(f, id, if (op == Keyword.KIs) Operator.OColon.spelling else op);
+    if (equality && program.isStruct(f.typeOf(a))) return structEquality(f, id, a, b, op == Operator.ONotEqual);
+
+    return scalarBinary(f, id, a, b, op);
+}
