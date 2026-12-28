@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Support: NativeBuffer;
+using token.numeric_literals: decimalDigits;
+using semantic.constants.integers: number;
+using token.token: Operator;
+
+interop<C> {
+    #include <cloth/float.h>
+    #include <runtime.h>
+    #include <math.h>
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <string.h>
+
+    // A half midpoint is exact in binary64 and has at most 25 decimal
+    // places. When parsing rounded onto one, compare the original digits
+    // before breaking a tie. A midpoint cannot be a power of ten.
+    static int midpointOrder(const char *source, double midpoint) {
+        char exact[40];
+        snprintf(exact, sizeof exact, "%.25f", midpoint);
+        const char *a = source + strspn(source, "0.");
+        const char *b = exact + strspn(exact, "0.");
+        while (*b || (*a && *a != 'E' && *a != 'e')) {
+            if (*a == '.') ++a;
+            if (*b == '.') ++b;
+            int x = (*a && *a != 'E' && *a != 'e') ? *a++ : '0';
+            int y = *b ? *b++ : '0';
+            if (x != y) return x - y;
+        }
+        return 0;
+    }
+
+    static double halfValue(double x, const char *spelling) {
+        if (!isfinite(x) || !x) return x;
+        double value = fabs(x);
+        if (value > 65520.) return copysign(INFINITY, x);
+        int exponent = ilogb(value) - 10;
+        double step = ldexp(1., exponent < -24 ? -24 : exponent);
+        double units = value / step, whole = floor(units);
+        if (units - whole == .5) {
+            int order = spelling ? midpointOrder(spelling, value) : 0;
+            if (order > 0 || (!order && fmod(whole, 2.))) ++whole;
+        } else if (units - whole > .5) ++whole;
+        double result = whole * step;
+        return copysign(result > 65504. ? INFINITY : result, x);
+    }
+}
+
+fn<float<64>> parseReal(usize data, usize width) = interop<C> {
+    const char *text = (const char *)data;
+    if (width == 32) return strtof(text, NULL);
+    double x = strtod(text, NULL);
+    return width == 16 ? halfValue(x, text + (*text == '-')) : x;
+};
+
+fn<float<64>> roundNative(float<64> x, usize width) = interop<C> {
+    if (width == 16) return halfValue(x, NULL);
+    return width == 32 ? (float)x : x;
+};
+
+fn<bool> finiteNative(float<64> x) = interop<C> { return isfinite(x); };
+
+fn<T> calculate<T: float<_>>(string op, T x, T y) = op... {
+    when Operator.OPlus.spelling = x + y;
+    when Operator.OMinus.spelling = x - y;
+    when Operator.OMul.spelling = x * y;
+    when Operator.ODiv.spelling = x / y;
+    when Operator.OMulMul.spelling = x ** y;
+    when _ = x % y;
+};
+
+// Truncate before testing representability, including for integers wider
+// than the host. Each remainder is exactly representable in binary64.
+fn<string?> truncateNative(float<64> x) {
+    return null |!finiteNative(x)|;
+    float<64> magnitude = if (x < 0.0) -x else x;
+    return "0" |magnitude < 1.0|;
+    unsigned int<64>[] words = [];
+    while (magnitude >= 1.0) {
+        words.append((magnitude % 4294967296.0) -> unsigned int<64>);
+        magnitude /= 4294967296.0;
+    }
+    return (if (x < 0.0) "-" else "") + decimalDigits(words);
+}
+
+// Native values use width zero and a binary64 arithmetic value. Keep
+// original bytes when widening can change a NaN payload. Custom values
+// always carry their exact bytes in the host's integer order.
+pub typedef<struct> FloatValue {
+    pub float<64> value, pub usize width, pub unsigned int<8>[] bits;
+}
+
+fn allocationFailure() = interop<C> { clothRtError("unable to allocate a floating constant"); };
+
+fn<unsigned int<8>> byteAt(usize data, usize i) = interop<C> { return ((const unsigned char *)data)[i]; };
+fn<bool> littleEndian() = interop<C> { const uint32_t one = 1; return *(const unsigned char *)&one; };
+
+fn saveSingle(usize data, float x) = interop<C> { memcpy((void *)data, &x, sizeof x); };
+fn saveDouble(usize data, float<64> x) = interop<C> { memcpy((void *)data, &x, sizeof x); };
+
+// Both scratch results and saved encodings use host byte order. Integer
+// constant operations always start with the least significant 32-bit limb.
+fn<unsigned int<64>[]> loadWords(usize width, usize data, final unsigned int<8>[] saved ?: []) {
+    unsigned int<64>[] words = [];
+    words.reserve((width + 31) / 32);
+    usize count := (width + 7) / 8;
+    bool little := littleEndian();
+    for (def i <- 0..count) {
+        if (i % 4 == 0) words.append(0);
+        usize index := if (little) i else count - 1 - i;
+        def byte := if (data == 0) saved[index] else byteAt(data, index);
+        words[i / 4] |= (byte -> unsigned int<64>) << (8 * (i % 4));
+    }
+    if (width % 8 != 0) {
+        unsigned int<64> one := 1;
+        words[words::size - 1] &= (one << (width % 32)) - 1;
+    }
+    return words;
+}
+
+// Saved constants keep independent bytes across the next reservation.
+fn<FloatValue> copyBits(usize data, usize width) {
+    usize count := (width + 7) / 8;
+    unsigned int<8>[] bits = [];
+    bits.reserve(count);
+    for (def i <- 0..count) bits.append(byteAt(data, i));
+    return {0.0, width, bits};
+}
+
+fn literalByte(usize data, usize index, int scalar) = interop<C> {
+    ((char *)data)[index] = (char)scalar;
+};
+
+fn parseBits(usize data, usize width, usize offset) = interop<C> {
+    clothFloatParse((void *)data, width, (const char *)data + offset);
+};
+
+fn limitBits(usize data, usize width, bool negative) = interop<C> {
+    clothFloatLimit((void *)data, width, negative);
+};
+
+fn castBits(usize data, usize width, final unsigned int<8>[] bits, usize source, float<64> x) = interop<C> {
+    if (source) clothRtFloatCast((void *)data, width, ClothBinary, bits.data, source, ClothBinary);
+    else clothRtFloatCast((void *)data, width, ClothBinary, &x, 64, ClothBinary);
+};
+
+fn<float<64>> widen(usize data, usize width) = interop<C> {
+    double value;
+    clothRtFloatCast(&value, 64, ClothBinary, (const void *)data, width, ClothBinary);
+    return value;
+};
+
+fn<FloatValue> nativeResult(usize data, usize width) {
+    // Widening reads an independent buffer. Preserve the original
+    // encoding only for NaNs, whose payload can change in the conversion.
+    float<64> value := widen(data, width);
+    return {value, 0, if (value != value) copyBits(data, width).bits else []};
+}
+
+pub fn<FloatValue> negated(FloatValue x) {
+    if (x.width == 0) x.value = -x.value;
+    return x |x.bits::size == 0|;
+    usize high := if (littleEndian()) x.bits::size - 1 else 0;
+    usize sign := if (x.width == 0) 7 else (x.width - 1) % 8;
+    x.bits[high] ^= 1 << sign;
+    return x;
+}
+
+fn<bool> finiteBits(final unsigned int<8>[] bits, usize width) = interop<C> {
+    return clothFloatFinite(bits.data, width);
+};
+
+pub fn<bool> finite(FloatValue x) = if (x.width == 0) finiteNative(x.value) else finiteBits(x.bits, x.width);
+
+fn<int> relation(final unsigned int<8>[] x, final unsigned int<8>[] y, usize width) = interop<C> {
+    return clothRtFloatCompare(x.data, y.data, width);
+};
+
+// These masks match ClothFloatRelation. Only != includes unordered.
+pub fn<int> relationMask(string op) = op... {
+    when Operator.OLess.spelling = 1;
+    when Operator.OEqual.spelling = 2;
+    when Operator.OGreater.spelling = 4;
+    when Operator.OLessEqual.spelling = 3;
+    when Operator.OGreaterEqual.spelling = 6;
+    when _ = 13;
+};
+
+pub fn<bool> compareReals(string op, FloatValue x, FloatValue y) {
+    if (x.width != 0) return (relation(x.bits, y.bits, x.width) & relationMask(op)) != 0;
+    return op... {
+        when Operator.OEqual.spelling = x.value == y.value;
+        when Operator.ONotEqual.spelling = x.value != y.value;
+        when Operator.OLess.spelling = x.value < y.value;
+        when Operator.OGreater.spelling = x.value > y.value;
+        when Operator.OLessEqual.spelling = x.value <= y.value;
+        when _ = x.value >= y.value;
+    };
+}
+
+pub fn<bool> nan(FloatValue x) = compareReals(Operator.ONotEqual.spelling, x, x);
+
+fn computeBits(usize data, usize width, final unsigned int<8>[] x, final unsigned int<8>[] y, int op) = interop<C> {
+    if (!op) clothRtFloatPower((void *)data, x.data, y.data, width);
+    else clothRtFloatBinary((void *)data, x.data, y.data, width, op);
+};
+
+fn<bool> truncateBits(usize data, usize width, bool sign, final unsigned int<8>[] bits, usize source) = interop<C> {
+    return clothFloatTruncate((void *)data, width, sign, bits.data, source);
+};
+
+// Each checked program owns one workspace. Finish reading a native result
+// before another operation can grow the buffer or overwrite its bytes.
+pub final typedef<class> FloatConstants {
+    def<NativeBuffer> scratch = NativeBuffer::new;
+
+    mt<usize> buffer(usize width) {
+        usize data := scratch.reserve((width + 7) / 8);
+        if (data == 0) allocationFailure();
+        return data;
+    }
+
+    pub mt<FloatValue> parse(string text, usize width) {
+        // Normalized numeric spellings are ASCII. Reserve the result and
+        // its terminated input together so neither can invalidate the other.
+        bool native := width < 4 || width > 65536 || width == |(16, 32, 64);
+        usize offset := if (native) 0 else (width + 7) / 8;
+        usize count := text::size;
+        if (count >= usize::max - offset) allocationFailure();
+        usize data := scratch.reserve(offset + count + 1);
+        if (data == 0) allocationFailure();
+        for (def i <- 0..count) literalByte(data, offset + i, text.charAt(i).toInt());
+        literalByte(data, offset + count, 0);
+        if (native) return {parseReal(data, width), 0, []};
+        parseBits(data, width, offset);
+        return copyBits(data, width);
+    }
+
+    pub mt<FloatValue> limit(usize width, bool maximum) {
+        if (width != &(16, 32, 64)) {
+            usize data := buffer(width);
+            limitBits(data, width, !maximum);
+            return copyBits(data, width);
+        }
+        string digits := width... {
+            when 16 = "65504";
+            when 32 = "3.4028234663852886e38";
+            when _ = "1.7976931348623157e308";
+        };
+        return parse(if (maximum) digits else "-" + digits, width);
+    }
+
+    pub mt<FloatValue> rounded(FloatValue x, usize width) {
+        bool native := width == |(0, 16, 32, 64);
+        return x |x.width == 0, width != 0, x.bits::size * 8 == width|;
+        if (x.width == 0 && native) return {roundNative(x.value, width), 0, []};
+        return x |x.width == width|;
+        width = 64 |width == 0|;
+        usize data := buffer(width);
+        castBits(data, width, x.bits, x.width, x.value);
+        // Narrow to the destination before widening for the native representation.
+        if (native) return nativeResult(data, width);
+        return copyBits(data, width);
+    }
+
+    pub mt<FloatValue> operation(string op, FloatValue x, FloatValue y, usize width) {
+        if (x.width == 0) {
+            if (width == 64) return {calculate(op, x.value, y.value), 0, []};
+            float result := calculate(op, x.value -> float, y.value -> float);
+            if (width == 32 && result != result) {
+                usize raw := buffer(width);
+                saveSingle(raw, result);
+                return nativeResult(raw, width);
+            }
+            return {roundNative(result -> float<64>, width), 0, []};
+        }
+        usize data := buffer(width);
+        computeBits(data, width, x.bits, y.bits, if (op == Operator.OMulMul) 0 else op.charAt(0).toInt());
+        return copyBits(data, width);
+    }
+
+    pub mt<unsigned int<64>[]> words(FloatValue x, usize width) {
+        if (x.bits::size != 0) return loadWords(width, 0, x.bits);
+        usize data := buffer(width);
+        // The value is already rounded. Reuse the binary16 encoder on
+        // hosts without a native half type, including for subnormals.
+        if (width == 64) saveDouble(data, x.value);
+        else if (width == 32) saveSingle(data, x.value -> float);
+        else castBits(data, width, [], 0, x.value);
+        return loadWords(width, data);
+    }
+
+    pub mt<FloatValue> fromWords(final unsigned int<64>[] words, usize width) {
+        usize data := buffer(width);
+        usize count := (width + 7) / 8;
+        bool little := littleEndian();
+        for (def i <- 0..count) {
+            usize index := if (little) i else count - 1 - i;
+            def byte := (words[i / 4] >> (8 * (i % 4))) & 255;
+            literalByte(data, index, byte -> int);
+        }
+        return if (width == |(16, 32, 64)) nativeResult(data, width) else copyBits(data, width);
+    }
+
+    pub mt<string?> truncated(FloatValue x, usize width, bool sign) {
+        if (x.width == 0) return truncateNative(x.value);
+        usize data := buffer(width);
+        return null |!truncateBits(data, width, sign, x.bits, x.width)|;
+        return number(loadWords(width, data), width, sign);
+    }
+}

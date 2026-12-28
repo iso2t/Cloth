@@ -7,6 +7,7 @@ using token.token: Operator;
 
 fn<string> parameters(SourceUnit u, NodeId id, bool primary) {
     string text = "";
+
     for (def i <- 0..u.node(id).childCount) {
         NodeId child := u.child(id, i);
         Node n := u.node(child);
@@ -25,10 +26,12 @@ fn<string> parameters(SourceUnit u, NodeId id, bool primary) {
             };
             when _ = continue;
         };
+
         continue |part == ""|;
         text += ", " |text != ""|;
         text += part;
     }
+
     return text;
 }
 
@@ -39,6 +42,7 @@ fn printScope(SymbolTable table, usize scope, string indent) {
         Symbol s := table.get(id);
         SourceUnit u := table.unit(id);
         string visibility := if (s.visible) "public" else "private";
+
         string suffix := s.kind... {
             when .EnumCase = #" (case {s.ordinal})";
             when |(.Field, .Constant) = {

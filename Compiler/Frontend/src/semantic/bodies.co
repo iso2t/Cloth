@@ -3,21 +3,21 @@
 // See Documentation/compiler/internals/Frontend.rst
 
 using Diagnostics: DiagnosticCode;
-using semantic.c_interop: checkCBinding;
+using semantic.declarations.c_interop: checkCBinding;
 using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.body_checker: Body;
-using semantic.calls: call;
-using semantic.constants: evaluateConstant, converted, operandSpan;
-using semantic.constant_values: ConstantValue;
+using semantic.expressions.calls: call;
+using semantic.constants.evaluation: evaluateConstant, converted, operandSpan;
+using semantic.constants.values: ConstantValue;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, Parameter;
-using semantic.expressions: scalar;
-using semantic.invariants: checkInvariant;
-using semantic.public_surface: checkOperatorResult;
-using semantic.reference_equality: referenceEquality;
-using semantic.state_tables: StateSelection, initialArgument, initialKeyword, matchingContract;
-using semantic.states: checkPayload;
-using semantic.statements: block, checkReturn;
-using semantic.storage_borrows: checkAddressReturn;
+using semantic.expressions.expressions: scalar;
+using semantic.contracts.invariants: checkInvariant;
+using semantic.declarations.public_surface: checkOperatorResult;
+using semantic.operators.reference_equality: referenceEquality;
+using semantic.states.tables: StateSelection, initialArgument, initialKeyword, matchingContract;
+using semantic.states.states: checkPayload;
+using semantic.statements.statements: block, checkReturn;
+using semantic.ownership.storage_borrows: checkAddressReturn;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, baseName, lookup, plain, typeSymbol, valueType;
 using std::strings;

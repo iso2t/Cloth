@@ -4,7 +4,7 @@
 
 using ast.source_unit: NodeId, NodeKind;
 using semantic.body_checker: Body;
-using semantic.calls: memberType;
+using semantic.generics.substitution: memberType;
 using semantic.primitives.numeric_methods: FloatMethods, IntegerMethods, clampReceiver;
 using semantic.primitives.text_methods: BooleanMethods, CharacterMethods, StringMethods;
 using semantic.symbol_table: SymbolKind;

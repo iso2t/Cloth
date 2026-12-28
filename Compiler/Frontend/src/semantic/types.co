@@ -49,9 +49,13 @@ pub typedef<struct> ResolvedType {
         }
         return maximum;
     }
+
     pub mt<bool> pointer() = name.endsWith(Operator.OMul.spelling);
+
     pub mt<bool> reference() = name.endsWith(Operator.OAmpersand.spelling);
+
     pub mt<bool> borrowed() = reference() || pointer() || (nullable() && payload().pointer());
+
     // A const qualifier applies to a single address layer. In const int**
     // the outer pointer still permits changing which const int* is stored.
     pub mt<bool> readOnlyPointer() {
@@ -60,20 +64,27 @@ pub typedef<struct> ResolvedType {
         string inner := name.removeSuffix(Operator.OMul.spelling).removeSuffix(Operator.OQuestion.spelling);
         return name.startsWith(CONST_PREFIX) && !inner.endsWith(Operator.OMul.spelling);
     }
+
     pub mt<ResolvedType> pointed() {
         string inner := name.removeSuffix(Operator.OMul.spelling);
         if (inner.endsWith(Keyword.KConst.spelling)) return {inner.removeSuffix(Keyword.KConst.spelling), symbol};
         return {if (readOnlyPointer()) inner.removePrefix(CONST_PREFIX) else inner, symbol};
     }
+
     pub mt<ResolvedType> address(bool writable) {
         return {name + Operator.OMul.spelling, symbol} |writable|;
         return {name + CONST_POINTER, symbol} |payload().pointer()|;
         return {CONST_PREFIX + name + Operator.OMul.spelling, symbol};
     }
+
     pub mt<bool> nullable() = name.endsWith(Operator.OQuestion.spelling);
+
     pub mt<bool> array() = name.endsWith(Operator.OBracketClose.spelling);
+
     pub mt<bool> hasArrayShape() = array() || (nullable() && payload().array());
+
     pub mt<bool> growable() = array() && extent() == "";
+
     // Outer length controls mutation. Any open dimension requires the
     // rectangular runtime representation, even with a fixed outer length.
     pub mt<bool> dynamicArray() {
@@ -84,6 +95,7 @@ pub typedef<struct> ResolvedType {
         }
         return false;
     }
+
     pub mt<ResolvedType> openArray() {
         return self |!hasArrayShape()|;
         usize split := dimension();
@@ -95,6 +107,7 @@ pub typedef<struct> ResolvedType {
         }
         return {result, symbol};
     }
+
     pub mt<usize?> length() {
         return null |!array() || growable()|;
         // Extents are target usize values. Keep both 32-bit words on
@@ -105,61 +118,83 @@ pub typedef<struct> ResolvedType {
         return null |count > (usize::max -> unsigned int<64>)|;
         return count -> usize;
     }
+
     pub mt<bool> range() = name.startsWith(RANGE_PREFIX) && name.endsWith(Operator.OGreater.spelling);
+
     pub mt<ResolvedType> endpoint() = if (range())
         plain(name.removePrefix(RANGE_PREFIX).removeSuffix(Operator.OGreater.spelling)) else plain("");
+
     pub mt<ResolvedType> payload() = {name.removeSuffix(Operator.OQuestion.spelling), symbol};
+
     // Array dimensions run from outside in. In int[3]?[2] it is
     // the row int[2] that is nullable.
     pub mt<ResolvedType> withOuterArray() = withOuterArray(ARRAY_SUFFIX);
+
     pub mt<ResolvedType> withOuterArray(usize count) = withOuterArray(arraySuffix(count::str));
+
     pub mt<ResolvedType> withOuterArray(string extent) {
         usize split := dimension();
         return {name + extent, symbol} |split == name::size|;
+
         // Extents shift one place to the right, but a '?' stays after
         // the same number of brackets. This is the inverse of element().
         string[] parts := name.substring(split, name::size).split(Operator.OBracketClose.spelling);
         string result = name.substring(0, split) + extent;
+
         for (def i <- 1..parts::size) {
             result += Operator.OQuestion.spelling |parts[i].startsWith(Operator.OQuestion.spelling)|;
             result += parts[i - 1].removePrefix(Operator.OQuestion.spelling) + Operator.OBracketClose.spelling;
         }
+
         return {result, symbol};
     }
+
     mt<usize> dimension() {
         usize? generic := name.lastIndexOf(Operator.OGreater.spelling);
         usize start := if (generic == null) 0 else generic + Operator.OGreater.spelling::size;
         usize? open := name.substring(start, name::size).indexOf(Operator.OBracketOpen.spelling);
+
         return if (open == null) name::size else start + open;
     }
+
     pub mt<string> extent() {
         usize open := dimension();
         return "" |open == name::size|;
         string suffix := name.substring(open + Operator.OBracketOpen.spelling::size, name::size);
         usize? end := suffix.indexOf(Operator.OBracketClose.spelling);
+
         return if (end == null) "" else suffix.substring(0, end);
     }
+
     pub mt<ResolvedType> element() {
         usize open := dimension();
         return self |open == name::size|;
+
         // Remove the outer extent, keeping each '?' at its original
         // nesting depth. For example X[3]?[2]?[1] indexes to X[2]?[1]?.
         string rest := name.substring(open, name::size);
         string[] parts := rest.split(Operator.OBracketClose.spelling);
         string result = name.substring(0, open);
+
         for (def i <- 1..parts::size) {
             result += Operator.OQuestion.spelling |i > 1, parts[i - 1].startsWith(Operator.OQuestion.spelling)|;
             if (parts[i] != "")
                 result += parts[i].removePrefix(Operator.OQuestion.spelling) + Operator.OBracketClose.spelling;
         }
+
         return {result, symbol};
     }
+
     pub mt<bool> integer() = name == |(Keyword.KInteger, UNSIGNED_INT, Keyword.KIsize, Keyword.KUsize)
         || ((name.startsWith(INT_PREFIX) || name.startsWith(UINT_PREFIX)) && name.endsWith(Operator.OGreater.spelling));
+
     pub mt<bool> floating() = name == Keyword.KFloat || (name.startsWith(FLOAT_PREFIX)
         && name.endsWith(Operator.OGreater.spelling));
+
     pub mt<bool> softwareFloat() = floating() && width(0) != &(0, 16, 32, 64);
+
     pub mt<bool> numeric() = integer() || floating();
+
     pub mt<bool> unsignedInteger() = name == Keyword.KUsize || name.startsWith(UNSIGNED_INT);
 
     pub mt<string> primitiveFamily() = name... {
@@ -176,6 +211,7 @@ pub typedef<struct> ResolvedType {
         return self |name == right.name || (!floating() && !right.floating())|;
         if (floating() && right.floating()) return if (width(0) >= right.width(0)) self else right;
         def real := if (floating()) self else right;
+
         return if (real.width(0) > 32) real else plain(Keyword.KFloat);
     }
 
@@ -188,11 +224,13 @@ pub typedef<struct> ResolvedType {
                                           name::size - Operator.OGreater.spelling::size);
         return 0 |spelling == Keyword.KAuto|;
         int bits := std::parse<int>(integerLiteralValue(spelling) ?: "") ?: 0;
+
         return bits -> usize;
     }
 }
 
 pub fn<ResolvedType> plain(string name) = {name, 0};
+
 pub fn<ResolvedType> plain(Keyword word) = {word.spelling, 0};
 
 pub fn<ResolvedType> unsignedIntegerType(usize width) =
@@ -203,6 +241,7 @@ pub fn<ResolvedType> unsignedIntegerType(usize width) =
 pub fn<ResolvedType> concretePrimitive(SymbolTable table, ResolvedType type, bool includeNumeric) {
     string family := table.familyName(type.symbol);
     string suffix := type.name.removePrefix(table.get(type.symbol).name);
+
     return family... {
         when "String" = plain(Keyword.KString.spelling + suffix);
         when "Char" = plain(Keyword.KCharacter.spelling + suffix);
@@ -222,6 +261,7 @@ pub fn<string> baseName(string name) {
         break |ch == |(Operator.OLess, Operator.OQuestion, Operator.OMul, Operator.OAmpersand)|;
         i++;
     }
+
     return text.substring(0, i);
 }
 
@@ -237,6 +277,7 @@ pub fn<usize, NodeId?> genericParameter(SymbolTable table, usize scope, string n
         }
         owner = table.get(owner).owner;
     }
+
     return 0, null;
 }
 
@@ -247,13 +288,17 @@ pub fn<bool> genericName(SymbolTable table, usize scope, string name) {
 
 pub fn<string> genericBound(SymbolTable table, usize scope, string name) {
     usize owner, NodeId? parameter = genericParameter(table, scope, name);
+
     return "" |parameter == null|;
+
     SourceUnit u := table.unit(owner);
+
     // Equality may precede the type bound, and supplies no numeric family.
     for (def i <- 0..u.node(parameter).childCount) {
         def bound := u.childNode(parameter, i);
         return bound.value |bound.kind == NodeKind.TypeBound, bound.value != EQUALITY_BOUND|;
     }
+
     // A constructor contract always supplies a non-null class handle.
     return if (table.constructorsFor(owner, parameter)::size != 0) "Object" else "";
 }
@@ -263,6 +308,7 @@ pub fn<bool> numericWidthBound(string bound) =
 
 pub fn<usize[]> lookup(SymbolTable table, usize scope, string name, bool skipInstance ?: false) {
     usize owner = scope;
+
     while (owner != 0) {
         usize[] group := table.find(owner, name);
         if (group::size != 0) {
@@ -276,6 +322,7 @@ pub fn<usize[]> lookup(SymbolTable table, usize scope, string name, bool skipIns
         }
         owner = table.get(owner).owner;
     }
+
     return [];
 }
 
@@ -305,6 +352,7 @@ pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKin
             return typeSymbol(table, host, baseName(table.unit(host).node(owner).value));
         return 0;
     }
+
     // The path through # belongs to the file binding. Only dots after
     // the selected name can denote nested types or their constants.
     usize? separator := name.indexOf(Operator.OPound.spelling);
@@ -312,21 +360,28 @@ pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKin
                      else [name.substring(separator + 1, name::size)];
     string local := parts[parts::size - 1];
     string[] path = local.split(Operator.ODot.spelling);
+
     if (separator != null) path[0] = name.substring(0, separator + 1) + path[0];
+
     usize owner = scope;
     bool qualified := parts::size > 1;
+
     if (qualified) {
         parts.removeAt(parts::size - 1);
         owner = lookupScope(table, scope, parts);
         return 0 |owner == 0|;
     }
+
     for (def i <- 0..path::size) {
         usize target = 0;
+
         while (owner != 0 && target == 0) {
             bool imported := qualified && i == 0 && table.get(owner).file != table.get(scope).file;
+
             for (def id <- table.find(owner, path[i], imported)) {
                 Symbol s := table.get(id);
                 bool prefix := s.kind == |(.Type, .State);
+
                 if (if (i + 1 < path::size) prefix else s.kind == kind) {
                     if (use != null && !table.isScope(s.owner) && !table.accessible(scope, id)) {
                         table.fail(if (s.kind == SymbolKind.Type) DiagnosticCode.PrivateNestedType else DiagnosticCode.PrivateClassMember,
@@ -336,16 +391,20 @@ pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKin
                     target = id |s.file == table.get(scope).file || s.visible|;
                 }
             }
+
             break |qualified || i != 0|;
             owner = table.get(owner).owner;
         }
+
         if (target == 0) {
             if (i != 0 && use != null)
                 table.fail(DiagnosticCode.UnsupportedType, #"Unknown nested type '{local}'", use);
             return 0;
         }
+
         owner = target;
     }
+
     return owner;
 }
 
@@ -353,12 +412,16 @@ pub fn<ResolvedType> typeNamed(SymbolTable table, usize scope, string name, Toke
     string base := baseName(name);
     return plain(name) |primitive(base) || name == |("", Keyword.KNull)|;
     usize id = namedSymbol(table, scope, base, SymbolKind.Type, use);
+
     // Written # references have already passed file-local visibility checks.
     // A substituted argument can refer to a selection in its declaring file.
     if (id == 0 && use == null && base.contains(Operator.OPound.spelling))
         id = table.selectedSymbol(base);
+
     return plain(name) |id == 0|;
+
     string suffix := name.removePrefix(CONST_PREFIX).removePrefix(base);
+
     return {table.get(id).name + suffix, id};
 }
 
@@ -370,18 +433,23 @@ pub fn<string> argumentName(SymbolTable table, ResolvedType type, string written
     string? selected := table.selectedType(type.symbol);
     return written |selected == null && !width && !type.name.contains(Operator.OPound.spelling)|;
     string prefix := selected ?: baseName(written);
+
     return prefix + type.name.removePrefix(table.get(type.symbol).name);
 }
 
 pub fn<ResolvedType> resolveType(SymbolTable table, usize scope, NodeId id) {
     ResolvedType result := resolveBaseType(table, scope, id);
     ResolvedType base = valueType(result).payload();
+
     return result |table.failed || (!result.reference() && !base.pointer())|;
+
     while (base.pointer()) base = base.pointed().payload();
+
     if (!base.numeric() && base.name != &(Keyword.KCharacter, Keyword.KBoolean) &&
         (base.array() || base.symbol == 0 || table.syntax(base.symbol).kind != NodeKind.ClassDeclaration))
         table.fail(DiagnosticCode.InvalidStorageReference, "A storage address requires a scalar, class handle, or pointer slot",
                    table.unit(scope).node(id).span);
+
     return result;
 }
 
@@ -390,13 +458,18 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
     Node n := u.node(id);
     string name = n.value;
     string base := baseName(name);
+
     if (base == Operator.OUnderscore) return plain(Operator.OUnderscore.spelling);
+
     if (name.removePrefix(CONST_PREFIX).startsWith(UNSIGNED_PREFIX) && base != Keyword.KInteger)
         table.fail(DiagnosticCode.InvalidUnsigned, "Only int can be unsigned", n.span);
+
     if (base == Keyword.KVoid && name.contains(Operator.OQuestion.spelling))
         table.fail(DiagnosticCode.InvalidNullableType, "void has no value and cannot be nullable", n.span);
+
     if (primitive(base)) {
         usize? open, close := name.indexOf(Operator.OLess.spelling), name.indexOf(Operator.OGreater.spelling);
+
         if (open != null && close != null) {
             if (base != &(Keyword.KInteger, Keyword.KFloat))
                 table.fail(DiagnosticCode.UnsupportedWidth, "Width requires an integer or floating-point type", n.span);
@@ -411,11 +484,15 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
                 }
             }
         }
+
         return plain(name.replace(INT32, Keyword.KInteger.spelling).replace(FLOAT32, Keyword.KFloat.spelling));
     }
+
     return plain(name) |base != Keyword.KSelf, genericName(table, scope, base)|;
     ResolvedType result = typeNamed(table, scope, name, n.span);
+
     return result |table.failed|;
+
     if (base == Keyword.KSelf) {
         if (result.symbol == 0) table.fail(DiagnosticCode.ReceiverOutsideMethod,
             "The type 'self' requires an enclosing type or state host", n.span);
@@ -423,8 +500,10 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
             "The receiver type already includes its type arguments", n.span);
         return result |table.failed|;
     }
+
     string shortName = base;
     usize? separator := base.indexOf(Operator.OPound.spelling);
+
     if (separator != null) shortName = base.substring(separator + 1, base::size);
     else if (base.contains(Operator.OColonColon.spelling)) {
         string[] parts = base.split(Operator.OColonColon.spelling);
@@ -442,10 +521,12 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
             return result |table.failed|;
         }
     }
+
     if (result.symbol == 0 && base != "Object") {
         table.fail(DiagnosticCode.UnsupportedType, #"Unknown type '{shortName}'", n.span);
         return result;
     }
+
     if (result.symbol != 0 && table.syntax(result.symbol).kind == NodeKind.IntrinsicDeclaration) {
         if (base != Keyword.KSelf) {
             string family := table.familyName(result.symbol);
@@ -457,7 +538,9 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
         def concrete := concretePrimitive(table, result, false);
         return concrete |concrete.symbol == 0|;
     }
+
     usize count = 0;
+
     // Propagate normalized float widths and file selections through nested arguments.
     bool normalize := name.contains(FLOAT_PREFIX) || table.hasTypeSelections();
     string arguments = "";
@@ -471,13 +554,16 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
         }
         count++;
     }
+
     if (count > 0 && normalize) {
         usize? start := result.name.indexOf(Operator.OLess.spelling);
         usize? end := result.name.lastIndexOf(Operator.OGreater.spelling);
         if (start != null && end != null)
             result.name = result.name.substring(0, start + 1) + arguments + result.name.substring(end, result.name::size);
     }
+
     if (result.symbol != 0 && base != Keyword.KSelf) checkTypeArguments(table, result.symbol, count, shortName, n);
+
     return result;
 }
 
@@ -485,12 +571,14 @@ pub fn checkTypeArguments(SymbolTable table, usize target, usize count, string n
     Symbol s := table.get(target);
     SourceUnit source := table.unit(target);
     usize required, total = 0;
+
     for (def i <- 0..source.node(s.declaration).childCount) {
         NodeId item := source.child(s.declaration, i);
         continue |source.node(item).kind != NodeKind.TypeParameter|;
         total++;
         required++ |source.first(item, NodeKind.DefaultType) == null|;
     }
+
     if (count > total || count < required) {
         if (count == 0) table.fail(DiagnosticCode.RawGenericType, #"Expected type arguments for '{name}'", use.span, "", s.span);
         else table.fail(DiagnosticCode.GenericArity, #"Unexpected type arguments for '{name}'", use.span);
@@ -503,19 +591,27 @@ pub fn<bool> sameType(ResolvedType a, ResolvedType b) =
 pub fn<bool> compatible(ResolvedType expected, ResolvedType actual) {
     return true |sameType(expected, actual)|;
     return true |actual.name == "never"|;
+
     if (expected.nullable()) return actual.name == Keyword.KNull || compatible(expected.payload(), actual.payload());
+
     return false |actual.nullable()|;
+
     if (expected.readOnlyPointer() && actual.pointer()) return sameType(expected.pointed(), actual.pointed());
+
     return true |expected.name == Keyword.KBoolean, actual.integer()|;
+
     if (expected.array() && actual.array()) {
         ResolvedType a, b := expected.element(), actual.element();
         string extent := expected.extent();
         string size := actual.extent();
         return false |extent != "", size != "", extent != size|;
         return false |a.nullable() != b.nullable()|;
+
         return sameType(a, b) || (a.payload().array() && b.payload().array() && compatible(a, b));
     }
+
     return true |expected.reference(), valueType(expected).name == actual.name|;
+
     return false;
 }
 

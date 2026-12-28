@@ -13,6 +13,7 @@ interop<C> {
 fn<int> unicodeDigit(int scalar) = interop<C> {
     int first = scalar;
     while (utf8proc_category(first - 1) == UTF8PROC_CATEGORY_ND) --first;
+
     return (scalar - first) % 10;
 };
 
@@ -27,6 +28,7 @@ fn<int> digitValue(char ch) {
 
 pub fn<int> integerLiteralRadix(char first, char second) {
     return 10 |first != '0'|;
+
     return second... {
         when 'x' = 16;
         when 'b' = 2;
@@ -38,6 +40,7 @@ pub fn<int> integerLiteralRadix(char first, char second) {
 // Only decimal literals accept Unicode decimal digits.
 pub fn<bool> radixDigit(char ch, int radix) |radix == |(2, 8, 10, 16)| {
     if (radix == 10) return ch.isDigit();
+
     return ch.toInt()... value {
         when &(>= '0'.toInt(), <= '9'.toInt()) = value - '0'.toInt() < radix;
         when &(>= 'a'.toInt(), <= 'f'.toInt()) = radix == 16;
@@ -49,7 +52,9 @@ pub fn<bool> radixDigit(char ch, int radix) |radix == |(2, 8, 10, 16)| {
 // Enforce the 65,536-bit limit without narrowing the value
 // to a host integer. Keep little-endian 32-bit words until formatting.
 const usize MAX_WORDS = 2048;
+
 const unsigned int<64> WORD_BASE = 4294967296;
+
 const unsigned int<64> DECIMAL_BASE = 1000000000;
 
 pub fn<unsigned int<64>[]?> integerWords(string spelling) {
@@ -57,8 +62,11 @@ pub fn<unsigned int<64>[]?> integerWords(string spelling) {
     int radix := if (text::size < 2) 10 else integerLiteralRadix(text[0], text[1]);
     usize i = if (radix == 10) 0 else 2;
     usize end = text::size;
+
     end-- |radix == 10, text[end - 1] == |('i', 'I')|;
+
     unsigned int<64>[] words = [0];
+
     while (i < end) {
         unsigned int<64> scale = 1;
         unsigned int<64> carry = 0;
@@ -66,16 +74,20 @@ pub fn<unsigned int<64>[]?> integerWords(string spelling) {
             char ch := text[i];
             i++;
             continue |ch == Operator.OUnderscore|;
+
             scale *= radix -> unsigned int<64>;
             carry = carry * (radix -> unsigned int<64>) + (digitValue(ch) -> unsigned int<64>);
         }
+
         for (def j <- 0..words::size) {
             carry += words[j] * scale;
             words[j] = carry % WORD_BASE;
             carry /= WORD_BASE;
         }
+
         if (carry > 0) {
             return null |words::size == MAX_WORDS|;
+
             words.append(carry);
         }
     }
@@ -85,6 +97,7 @@ pub fn<unsigned int<64>[]?> integerWords(string spelling) {
 pub fn<string?> integerLiteralValue(string spelling) {
     unsigned int<64>[]? words := integerWords(spelling);
     return null |words == null|;
+
     return decimalDigits(words);
 }
 
@@ -94,17 +107,21 @@ pub fn<string> decimalDigits(unsigned int<64>[] words) {
     while (words::size != 0) {
         unsigned int<64> carry = 0;
         usize j = words::size;
+
         while (j != 0) {
             j--;
             carry = carry * WORD_BASE + words[j];
             words[j] = carry / DECIMAL_BASE;
             carry %= DECIMAL_BASE;
         }
+
         while (words::size > 0 && words[words::size - 1] == 0) words.removeAt(words::size - 1);
+
         string part := carry::str;
         if (words::size != 0) result = "000000000".substring(0, 9 - part::size) + part + result;
         else result = part + result;
     }
+
     return result;
 }
 
@@ -112,6 +129,7 @@ pub fn<string> decimalDigits(unsigned int<64>[] words) {
 pub fn<string> floatingLiteralText(string spelling) {
     string result = "";
     bool point, exponent = false;
+
     for (char ch <- spelling.toChars()) |ch != &(Operator.OUnderscore, 'f', 'F')| {
         point ||= ch == '.';
         if (ch == |('e', 'E')) {
@@ -119,10 +137,13 @@ pub fn<string> floatingLiteralText(string spelling) {
             else if (result.endsWith(".")) result += "0";
             exponent = true;
         }
+
         if (ch.toInt() >= 128) result += digitValue(ch)::str;
         else result += ch::str;
     }
+
     if (!point && !exponent) result += ".0";
     else if (result.endsWith(".")) result += "0";
+
     return result;
 }

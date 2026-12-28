@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Generics.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using parser.subs.type_parser: primitive;
+using semantic.body_checker: Body;
+using semantic.checked_program: DeclarationInfo;
+using semantic.generics.bounds: equalityBound, matchesTypeBound;
+using semantic.generics.substitution: argumentsOf, substitute;
+using semantic.types: ResolvedType, baseName, genericName, numericWidthBound, plain, resolveType, typeNamed,
+                      valueType;
+using token.token: Keyword, Operator;
+using token.type_spellings: EQUALITY_BOUND;
+
+pub fn<ResolvedType[]> infer(Body b, ResolvedType pattern, ResolvedType actual, DeclarationInfo info, ResolvedType[] types) {
+    return types |info.generics::size == 0 || actual.name == |(Keyword.KNull, "never")|;
+
+    string base := baseName(pattern.name);
+    ResolvedType[] result = types;
+
+    for (def i <- 0..info.generics::size) |info.generics[i] == base, result[i].name == |("", Operator.OUnderscore)| {
+        ResolvedType t, p = actual, pattern;
+        while (p.nullable() || p.array()) {
+            if (p.nullable()) {
+                t, p = t.payload(), p.payload();
+            } else {
+                return types |!t.array()|;
+                t, p = t.element(), p.element();
+            }
+        }
+        result[i] = valueType(t);
+        return result;
+    }
+
+    return types |base != baseName(actual.name)|;
+    string[] formals, values := argumentsOf(pattern.name), argumentsOf(actual.name);
+
+    if (formals::size == values::size) {
+        for (def i <- 0..formals::size)
+            result = infer(b, plain(formals[i]), typeNamed(b.table, b.context, values[i]), info, result);
+    }
+
+    return result;
+}
+
+// Assignment can wrap a present result in a nullable destination. A
+// width-bound parameter still denotes the underlying numeric type.
+pub fn<ResolvedType> resultContext(Body b, usize target, ResolvedType pattern, ResolvedType destination) {
+    return destination |!destination.nullable() || pattern.nullable()|;
+    def bound := b.program.parameterBound(target, pattern.name);
+
+    return if (numericWidthBound(bound)) destination.payload() else destination;
+}
+
+// An explicit list opts into inference only at written underscores.
+pub fn<bool> acceptsTypeCount(Body b, usize target, DeclarationInfo info, usize count) {
+    return true |count == |(0, info.generics::size)|;
+    return false |count > info.generics::size|;
+
+    def u := b.table.unit(target);
+    def decl := b.table.get(target).declaration;
+    usize index = 0;
+
+    for (def i <- 0..u.node(decl).childCount) {
+        def item := u.child(decl, i);
+        continue |u.node(item).kind != NodeKind.TypeParameter|;
+        return false |index >= count, u.first(item, NodeKind.DefaultType) == null|;
+        index++;
+    }
+    return true;
+}
+
+pub fn<ResolvedType[]> initialTypes(Body b, usize target, DeclarationInfo info, ResolvedType[] explicit, ResolvedType? hint) {
+    ResolvedType[] types = explicit;
+    if (explicit::size != 0 && explicit::size < info.generics::size) {
+        def u := b.table.unit(target);
+        def decl := b.table.get(target).declaration;
+        usize index = 0;
+
+        for (def i <- 0..u.node(decl).childCount) {
+            def item := u.child(decl, i);
+            continue |u.node(item).kind != NodeKind.TypeParameter|;
+            if (index >= explicit::size) {
+                NodeId? fallback := u.first(item, NodeKind.DefaultType);
+                if (fallback != null) types.append(substitute(b.table, resolveType(b.table, target, fallback), info, types));
+            }
+            index++;
+        }
+    }
+
+    while (types::size < info.generics::size) types.append(plain(""));
+
+    if (info.generics::size > 0 && hint != null && info.results::size == 1 &&
+        (hint.symbol != 0 || primitive(baseName(hint.name)) || numericWidthBound(b.program.parameterBound(b.context, hint.payload().name))))
+        types = infer(b, info.results[0], resultContext(b, target, info.results[0], hint), info, types);
+
+    return types;
+}
+
+pub fn<bool> satisfies(Body b, usize target, ResolvedType t, string bound, ResolvedType[] types ?: []) {
+    if (bound == EQUALITY_BOUND) return equalityBound(b.program, b.context, t);
+    if (genericName(b.table, b.context, t.name))
+        return !numericWidthBound(bound) || b.program.parameterBound(b.context, t.name) == bound;
+
+    def required := substitute(b.table, typeNamed(b.table, target, bound), b.program.signature(target), types);
+    return matchesTypeBound(b.program, t, required);
+}

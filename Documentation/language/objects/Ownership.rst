@@ -313,14 +313,13 @@ The final line is ``0``. Reading either alias afterward would fail.
 See the `automatic cleanup test
 <../../../Compiler/Tests/Frontend/Driver/automatic-memory.test>`_.
 
-When updating older code, replace standalone ``new(value)`` with the value
-itself and remove ``std::free(owner)``. Cloth diagnoses both forms with
-``C2014``. Remove ``owner::delete`` as well. Cloth treats ``delete`` as an
-unknown provider (``C3043``).
+The owner releases its value automatically at scope exit. The standard library
+does not declare ``free``, so ordinary name lookup applies. Cloth reports
+``delete`` as an unknown provider (``C3043``).
 
-Class construction keeps its scoped spelling, including ``Type::new``,
-``Type::new(...)``, ``self::new(...)`` and ``T::new(...)``. Generic constructor
-bounds such as ``T: new(int value)`` still describe what a type must provide.
+Use ``Type::new``, ``Type::new(...)``, ``self::new(...)`` or ``T::new(...)``
+to construct a class instance. Generic constructor bounds such as
+``T: new(int value)`` describe what a type must provide.
 
 If code depended on a stable address, check which storage a reference
 designates. A reference to a binding follows its slot. An alias to a

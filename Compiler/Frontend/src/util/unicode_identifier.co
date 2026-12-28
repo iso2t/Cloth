@@ -20,6 +20,7 @@ interop<C> {
 
 pub fn<bool> asciiName(string name) {
     for (def i <- 0..name::size) |name.charAt(i).toInt() > 127| return false;
+
     return true;
 }
 
@@ -27,12 +28,16 @@ pub fn<bool> asciiName(string name) {
 // word leaves room for the terminator even if every scalar takes four bytes.
 fn<usize> compose(usize storage, final unsigned int<8>[] name) = interop<C> {
     const unsigned flags = UTF8PROC_STABLE | UTF8PROC_COMPOSE;
+
     if (name.size > PTRDIFF_MAX) return SIZE_MAX;
     utf8proc_ssize_t count = utf8proc_decompose(name.data, name.size, NULL, 0, flags);
+
     if (count < 0) return SIZE_MAX;
     utf8proc_int32_t *words = reserveNative(storage, (size_t)count + 1, sizeof(*words));
+
     if (!words || utf8proc_decompose(name.data, name.size, words, count, flags) != count) return SIZE_MAX;
     utf8proc_ssize_t length = utf8proc_reencode(words, count, flags);
+
     return length < 0 ? SIZE_MAX : (size_t)length;
 };
 
@@ -68,6 +73,7 @@ pub fn<string> canonicalName(string name) {
 // remain live until the comparison finishes.
 pub final typedef<class> Identifiers {
     def<NativeBuffer> left = NativeBuffer::new;
+
     def<NativeBuffer> right = NativeBuffer::new;
 
     pub mt<string> key(string name) = if (asciiName(name)) name else normalizedName(left, name);
@@ -93,6 +99,7 @@ pub fn<bool> nameBefore(string a, string b) {
             when _ = return left.toInt() < right.toInt();
         }
     }
+
     return a::size < b::size;
 }
 
@@ -110,10 +117,12 @@ fn<bool> inXid(int scalar, bool start) = interop<C> {
 
 fn<bool> identifierChar(char ch, bool start) {
     if (ch.toInt() >= 0x80) return inXid(ch.toInt(), start);
+
     return ch == Operator.OUnderscore || ch.isLetter() || (!start && ch.isDigit());
 }
 
 pub fn<bool> identifierStart(char ch) = identifierChar(ch, true);
+
 pub fn<bool> identifierContinue(char ch) = identifierChar(ch, false);
 
 pub fn<usize> byteWidth(char ch) = ch.toInt()... {

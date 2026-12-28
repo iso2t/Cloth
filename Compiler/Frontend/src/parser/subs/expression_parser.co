@@ -282,8 +282,6 @@ fn primary(Parser p, Mark start) {
         when .Keyword |t.lexeme == Keyword.KIf| = parseIf(p, false);
         when .Keyword |t.lexeme == |(Keyword.KTrue, Keyword.KFalse)| = p.leaf(NodeKind.BooleanLiteral);
         when .Keyword |t.lexeme == Keyword.KNull| = p.leaf(NodeKind.NullLiteral);
-        when .Keyword |t.lexeme == Keyword.KNew| = p.fail(DiagnosticCode.RetiredMemoryOperation,
-            "Standalone 'new(value)' has been removed. Initialize the binding with the value directly", t.span);
         when .Operator |t.op == Operator.OUnderscore| = parsePipelineInput(p);
         when .Operator |t.op == Operator.OParenOpen| = {
             p.advance();

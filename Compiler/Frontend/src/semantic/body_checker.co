@@ -4,14 +4,14 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
-using semantic.array_indices: constantIndex, resolveExtents;
+using semantic.constants.array_indices: constantIndex, resolveExtents;
 using semantic.checked_program: CheckedProgram, CallTarget;
-using semantic.constant_values: ConstantScalar;
+using semantic.constants.values: ConstantScalar;
 using semantic.signatures: checkAppliedType;
-using semantic.states: StateFacts, changeState, newInstance, unknownStates;
+using semantic.states.states: StateFacts, changeState, newInstance, unknownStates;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, argumentName, compatible, concretePrimitive, genericBound, genericName, genericParameter,
-                      lookup, numericWidthBound, plain, resolveType, valueType;
+                      numericWidthBound, plain, resolveType, valueType;
 using std::strings;
 using token.token: Keyword, Operator, TokenSpan, isLogical;
 using token.type_spellings: AUTO_WIDTH;
@@ -27,12 +27,17 @@ pub typedef<struct> DeferredWrite {
 // conditional address can designate more than one such slot. In a loop
 // or deferred block, reads counts indirections from a captured slot.
 pub typedef<struct> Origin { pub usize depth, pub usize root, pub usize caller, pub usize reads; }
+
 pub typedef<struct> BorrowBinding { pub usize declaration, pub bool alias, pub Origin[] targets; }
+
 pub typedef<struct> ReturnedBorrow { pub NodeId site, pub usize index, pub Origin[] targets; }
+
 pub typedef<struct> BorrowEffect {
     pub NodeId site, pub Origin[] slots, pub Origin[] targets, pub bool returning;
 }
+
 pub typedef<struct> DeferredBorrows { pub usize declaration, pub BorrowEffect[] effects; }
+
 pub typedef<struct> MetadataValue { pub NodeId site, pub ResolvedType subject; }
 
 pub typedef<struct> Local {
@@ -55,6 +60,7 @@ pub typedef<struct> ReadProof {
 pub typedef<struct> CallSite { pub TokenSpan site, pub usize method, pub NodeId? inference; }
 
 pub typedef<struct> Scope |start <= size| { pub usize start, pub usize size; }
+
 pub typedef<struct> LoopJumps { pub bool breaks, pub bool continues; }
 
 // An operand after an unconditional exit still needs name and type
@@ -64,6 +70,7 @@ pub typedef<struct> ExitFlow {
     pub BorrowEffect[] borrowEffects, pub DeferredWrite[] writes, pub usize sharedWrites, pub LoopJumps jumps;
     pub bool stopped;
 }
+
 pub typedef<struct> Pipeline {
     pub NodeId source, pub NodeId operation, pub usize argument, pub ExitFlow? exit;
 }
@@ -71,10 +78,12 @@ pub typedef<struct> Pipeline {
 pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub SourceUnit unit, pub SymbolTable table, pub usize body)
     |base <= locals::size| {
     pub def<Local[]> locals = [];
+
     pub def<BorrowBinding[]> borrows = [];
     pub def<bool> captureBorrows = false;
     pub def<BorrowEffect[]> borrowEffects = [];
     pub def<DeferredBorrows[]> deferredBorrows = [];
+
     pub def<NodeId?> writeDestination = null;
     pub def<NodeId> comparisonSubject = {0};
     pub def<Pipeline> pipeline = {{0}, {0}, 0, null};
@@ -86,16 +95,20 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub def<ResolvedType[]> results = [];
     pub def<TokenSpan?> deferredBinding = null;
     pub def<DeferredWrite[]> writes = [];
+
     pub def<usize> loops = 0;
     pub def<usize> initializing = 0;
     pub def<bool> beforeInitialization = false;
     pub def<bool> fieldReceiver = false;
+
     pub def<LoopJumps> jumps = {false, false};
     pub def<bool> stopped = false;
     pub def<ReadProof[]> narrowed = [];
     pub def<usize> sharedWrites = 0;
+
     def<usize> base = 0;
     def<usize> nextIdentity = 1;
+
     def<bool> tracksObjects = false;
     pub def<bool> tracksStates = false;
     pub def<bool> tracksMetadata = false;
@@ -134,28 +147,36 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     }
 
     pub mt<Node> node(NodeId id) = unit.node(id);
+
     pub mt<NodeId> child(NodeId id, usize i) = unit.child(id, i);
+
     pub mt<Node> part(NodeId id, usize i) = unit.childNode(id, i);
+
     pub mt<bool> literalBool(NodeId id, bool expected) {
         NodeId test := unit.ungroup(id);
         return node(test).kind == NodeKind.BooleanLiteral && (node(test).value == Keyword.KTrue) == expected;
     }
 
     pub mt<bool?> testTruth(NodeId id) = program.testTruth(body, id);
+
     // Resolve names in the declaration's scope, then apply this body's arguments.
     pub mt<ResolvedType> resolve(NodeId id) {
         def type := program.specializeType(body, resolveType(table, context, id));
         checkAppliedType(program, context, type, node(id).span);
         return resolveExtents(program, context, type, id, self);
     }
+
     pub mt<Symbol> declaration() = table.get(context);
+
     pub mt<TokenSpan> returnSite() = deferredBinding ?: declaration().span;
+
     pub mt<bool> failed() = table.failed;
 
     // Defaults may create and modify their own locals. The receiver,
     // earlier parameters and storage reached through pointers are read-only.
     pub def<NodeId?> defaultParameter = null;
     pub def<bool> inGuard = false;
+
     pub mt<bool> inDefault() = defaultParameter != null;
 
     pub mt defaultError(TokenSpan where, string message) {
@@ -212,7 +233,9 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         base = locals::size;
         return saved;
     }
+
     pub mt<usize> bindingDepth() = base + 1;
+
     pub mt leave(Scope scope) |scope.size == base| {
         bool cleanup = false;
         while (locals::size > scope.size) {
@@ -224,7 +247,9 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         // Destruction can invalidate an outer alias or run user code.
         if (cleanup) unknownEffect();
     }
+
     pub mt<usize> local(string name) = localBefore(name, locals::size);
+
     mt<usize> localBefore(string name, usize i) {
         while (i != 0) {
             i--;
@@ -791,12 +816,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     pub mt unknown(NodeId id) {
         string name := node(id).value;
-        if (name == "free" && node(id).kind == NodeKind.CallExpression) {
-            for (def target <- lookup(table, context, "move")) |table.libraryFile(table.get(target).file, "std/memory.co")| {
-                table.retiredFree(unit.nameSpan(id));
-                return;
-            }
-        }
+
         table.fail(DiagnosticCode.UnknownName, #"Unknown name '{name}'", unit.nameSpan(id),
             "here", null, "", "Declare a visible binding or function with this name.");
     }

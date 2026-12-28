@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: DeclarationInfo;
+using semantic.control_flow.branches: branchTail;
+using semantic.declarations.inheritance: classMethods;
+using semantic.expressions.arguments: CallCandidates, Placement, parameterIndex, place;
+using semantic.expressions.members: arrayParameter;
+using semantic.generics.inference: acceptsTypeCount, infer, initialTypes, satisfies;
+using semantic.generics.substitution: memberType, substitute;
+using semantic.operators.operators: localHint;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, baseName, genericBound, genericName, lookup, numericWidthBound, plain, resolveType,
+                      sameType, typeNamed, valueType;
+using token.token: Keyword, Operator, isRangeOperator, isShift;
+using token.type_spellings: ARRAY_SUFFIX, UNSIGNED_INT, UNSIGNED_INT_BOUND;
+
+// A constrained primitive supplies its width only to literal expressions.
+// A typed candidate keeps its own tag when passed as a Number.
+// An array literal can have several contextual numeric leaves. Keep it
+// separate from scalar literals when gathering type argument evidence.
+pub fn<bool> numericArgumentLiteral(Body b, NodeId id) {
+    def node := b.unit.ungroup(b.argumentSource(id));
+    def item := b.node(node);
+    if (item.kind != NodeKind.ArrayLiteral) return literalCandidate(b, node);
+
+    for (def i <- 0..item.childCount) |!numericArgumentLiteral(b, b.child(node, i))| return false;
+
+    return item.childCount > 0;
+}
+
+pub fn<bool> literalCandidate(Body b, NodeId id) {
+    id = b.argumentSource(id);
+    def n := b.node(id);
+
+    return n.kind... {
+        when |(.IntegerLiteral, .FloatLiteral) = true;
+        when |(.GroupExpression, .UnaryExpression) = literalCandidate(b, b.child(id, 0));
+        when .IfExpression |n.childCount % 2 == 0| = false;
+        when |(.IfExpression, .MatchExpression) = {
+            for (def i <- 0..n.childCount) |n.isArm(i)| {
+                def tail := branchTail(b, b.child(id, i));
+
+                return false |!literalCandidate(b, tail)|;
+            }
+            true;
+        };
+        when .BinaryExpression = literalCandidate(b, b.child(id, 0)) && (isShift(n.value) || literalCandidate(b, b.child(id, 1)));
+        when _ = false;
+    };
+}
+
+// A scalar width bound cannot match a range literal. Resolve this
+// distinction before choosing the context for the literal endpoints.
+pub fn<bool> fitsNumericArguments(Body b, NodeId site, usize offset, usize target) {
+    def info := b.program.signature(target);
+    return true |info.generics::size == 0|;
+
+    for (def p <- info.parameters) |p.variadic| return true;
+    Placement? placement := place(b, site, offset, target, info, false, false);
+    return false |placement == null|;
+
+    for (def i <- 0..placement.slots::size) {
+        NodeId arg = b.child(site, offset + i);
+        arg = b.child(arg, 0) |b.node(arg).kind == NodeKind.NamedArgument|;
+        def n := b.node(b.unit.ungroup(b.argumentSource(arg)));
+        def pattern := info.parameters[placement.slots[i]].type;
+
+        if (n.kind == NodeKind.BinaryExpression && isRangeOperator(n.value)) {
+            return false |numericWidthBound(b.program.parameterBound(target, pattern.name))|;
+        } else if (b.program.isRange(pattern) && literalCandidate(b, arg)) return false;
+    }
+
+    return true;
+}
+
+pub fn<ResolvedType[]> argumentTypes(Body b, NodeId id, usize offset, final usize[] choices, usize scope,
+                                     DeclarationInfo first, ResolvedType[] explicit, ResolvedType? hint) {
+    def n := b.node(id);
+    ResolvedType[] initial = initialTypes(b, scope, first, explicit, null);
+
+    // A later typed operand can fix the width of an earlier literal or
+    // nested call. Inspect local declarations without evaluating operands.
+    if (choices::size == 1 && first.generics::size > 0) {
+        for (def i <- offset..n.childCount) {
+            NodeId item := b.child(id, i);
+            bool named := b.node(item).kind == NodeKind.NamedArgument;
+            usize slot := parameterIndex(b, first, if (named) b.node(item).value else "", i - offset);
+            continue |slot >= first.parameters::size || first.parameters[slot].variadic|;
+            ResolvedType pattern := first.parameters[slot].type;
+
+            NodeId operand := if (named) b.child(item, 0) else item;
+            ResolvedType? known := localHint(b, operand);
+            if (known != null) initial = infer(b, pattern, known, first, initial);
+            else if (b.program.isRange(pattern)) {
+                def range := b.unit.ungroup(operand);
+                def expr := b.node(range);
+                if (expr.kind == NodeKind.BinaryExpression && isRangeOperator(expr.value)) {
+                    for (def j <- 0..expr.childCount) {
+                        ResolvedType? endpoint := localHint(b, b.child(range, j));
+                        if (endpoint != null) initial = infer(b, pattern.endpoint(), endpoint, first, initial);
+                    }
+                }
+            } else if (pattern.array()) {
+                def source := b.unit.ungroup(b.argumentSource(operand));
+                continue |b.node(source).kind != NodeKind.ArrayLiteral|;
+                for (def j <- 0..b.node(source).childCount) {
+                    ResolvedType? cell := localHint(b, b.child(source, j));
+                    initial = infer(b, pattern.element(), cell, first, initial) |cell != null|;
+                }
+            }
+        }
+    }
+
+    // A destination may refine a literal's width within its family.
+    // A conversion of the result to bool, for example, supplies no width.
+    if (hint != null && first.generics::size != 0) {
+        def contextual := initialTypes(b, scope, first, initial, hint);
+        for (def i <- 0..initial::size) |initial[i].name == |("", Operator.OUnderscore)| {
+            def bound := b.program.parameterBound(choices[0], first.generics[i]);
+            initial[i] = contextual[i] |!numericWidthBound(bound) || satisfies(b, choices[0], contextual[i], bound)|;
+        }
+    }
+
+    return initial;
+}
+
+fn<ResolvedType?> variadicHint(Body b, CallCandidates group, NodeId child, ResolvedType resolved,
+                               bool direct, bool last, bool formatCall) {
+    def source := b.unit.ungroup(b.argumentSource(child));
+    def expression := b.node(source);
+
+    if (formatCall && expression.kind == NodeKind.CallExpression) direct = true;
+
+    if (!direct && expression.kind == NodeKind.ArrayLiteral && last) {
+        direct = !resolved.array() || expression.childCount == 0;
+        if (!direct) {
+            def firstItem := b.unit.ungroup(b.child(source, 0));
+            ResolvedType? known := localHint(b, firstItem);
+            direct = b.node(firstItem).kind == NodeKind.ArrayLiteral || (known != null && known.array());
+        }
+    }
+
+    def target := group.choices[0];
+    if (resolved.name != Operator.OUnderscore && !genericName(b.table, target, baseName(resolved.name)))
+        return if (direct) resolved.withOuterArray() else resolved;
+
+    // An empty variadic literal can use a default type argument.
+    return null |expression.kind != NodeKind.ArrayLiteral || expression.childCount != 0|;
+    def unit := b.table.unit(target);
+    NodeId? param := unit.first(group.method.declaration, NodeKind.TypeParameter);
+    return null |param == null|;
+
+    NodeId? fallback := unit.first(param, NodeKind.DefaultType);
+    return if (fallback == null) null else resolveType(b.table, target, fallback).withOuterArray();
+}
+
+pub fn<ResolvedType?> parameterHint(Body b, CallCandidates group, ResolvedType[] initial, usize slot,
+                                    NodeId child, bool named, bool last, bool formatCall) {
+    def first := group.first;
+    def parameter := first.parameters[slot];
+    def pattern := substitute(b.table, parameter.type, first, initial);
+    def resolved := memberType(b, pattern, group.receiver, b.table.get(group.choices[0]).owner);
+    return resolved |!parameter.variadic|;
+
+    bool direct := named || slot + 1 < first.parameters::size || group.indirect;
+    return variadicHint(b, group, child, resolved, direct, last, formatCall);
+}
+
+pub fn<ResolvedType?> literalHint(Body b, CallCandidates group, NodeId child, Node operand, ResolvedType? expected) {
+    return null |expected == null|;
+    def target := group.choices[0];
+
+    if (group.first.generics::size != 0) {
+        if (operand.kind == NodeKind.ArrayLiteral) expected = arrayLiteralHint(b, group.scope(), expected, operand);
+        return null |expected == null|;
+
+        if (b.program.isRange(expected) && genericName(b.table, target, expected.endpoint().name)) {
+            return null |genericBound(b.table, target, expected.endpoint().name) != UNSIGNED_INT_BOUND|;
+            expected = b.program.rangeOf(plain(UNSIGNED_INT));
+        }
+
+        if (literalCandidate(b, child) && genericBound(b.table, target, expected.name) == UNSIGNED_INT_BOUND)
+            expected = plain(UNSIGNED_INT);
+    }
+
+    // Null can use a known nullable slot, but supplies no type argument.
+    if (b.node(b.argumentSource(child)).kind == NodeKind.NullLiteral && genericName(b.table, target, baseName(expected.name)))
+        return null;
+
+    return expected;
+}
+
+fn<usize[]> methodHints(Body b, ResolvedType receiver, Node n) {
+    usize owner := if (receiver.symbol == 0) b.program.primitiveOwner(receiver) else receiver.symbol;
+    return [] |owner == 0|;
+
+    if (n.kind == |(.MemberCallExpression, .SafeMemberCallExpression)
+        && b.table.syntax(owner).kind == NodeKind.ClassDeclaration)
+        return classMethods(b.program, receiver, n.value);
+
+    return b.members(owner, if (n.kind == NodeKind.IndexExpression) Operator.OIndexRead.spelling else n.value);
+}
+
+// Read a receiver's declared type without invoking a method, narrowing a
+// local or committing to a specialization ahead of the pipeline input.
+fn<ResolvedType?> receiverHint(Body b, NodeId id) {
+    id = b.unit.ungroup(id);
+    def n := b.node(id);
+
+    if (n.kind == NodeKind.NewExpression) return typeNamed(b.table, b.context, b.part(id, 0).value);
+    if (n.kind == NodeKind.GuardedAccessExpression) return receiverHint(b, b.child(id, 0));
+
+    if (n.kind == |(.IfExpression, .MatchExpression)) {
+        ResolvedType? common = null;
+        for (def i <- 0..n.childCount) |n.isArm(i)| {
+            def tail := branchTail(b, b.child(id, i));
+            continue |b.node(tail).isJump()|;
+            def type := receiverHint(b, tail);
+            return null |type == null || (common != null && !sameType(common, type))|;
+            common = type;
+        }
+
+        return common;
+    }
+
+    if (n.kind == |(.MemberCallExpression, .SafeMemberCallExpression, .ScopedCallExpression, .IndexExpression)) {
+        def base := receiverHint(b, b.child(id, 0));
+        return null |base == null|;
+
+        def receiver := base.payload();
+        if (receiver.array())
+            return if (n.kind == NodeKind.IndexExpression || n.value == "removeAt") receiver.element() else null;
+
+        def choices := methodHints(b, receiver, n);
+        return null |choices::size != 1|;
+        def target := choices[0];
+        def info := b.program.signature(target);
+        return null |info.generics::size != 0 || info.results::size != 1|;
+
+        return valueType(memberType(b, info.results[0], receiver, b.table.get(target).owner));
+    }
+
+    if (n.kind == |(.MemberExpression, .SafeMemberExpression, .ProviderExpression)) {
+        ResolvedType? base := receiverHint(b, b.child(id, 0));
+        return null |base == null || base.symbol == 0|;
+        def members := b.members(base.symbol, n.value);
+        return null |members::size != 1|;
+        def field := b.table.get(members[0]);
+
+        if (field.kind == |(.State, .StateAttachment)) return base;
+        if (b.table.isScope(members[0]) || field.kind == SymbolKind.Type) return {field.name, members[0]};
+        return null |field.kind != SymbolKind.Field|;
+        return valueType(memberType(b, b.program.signature(members[0]).value, base.payload(), field.owner));
+    }
+
+    return null |n.kind != &(.NameExpression, .CallExpression, .TypeExpression)|;
+    if (n.value == Keyword.KSelf) return b.program.receiver(b.body);
+    if (n.kind == NodeKind.TypeExpression) return typeNamed(b.table, b.context, n.value);
+    if (b.local(n.value) != 0) return localHint(b, id);
+
+    def group := lookup(b.table, b.context, n.value);
+    return null |group::size != 1|;
+    def target := group[0];
+    def kind := b.table.get(target).kind;
+    if (b.table.isScope(target) || kind == SymbolKind.Type) return {n.value, target};
+    def info := b.program.signature(target);
+
+    if (kind == SymbolKind.Field) return valueType(info.value);
+    if (kind == SymbolKind.Function && n.kind == NodeKind.CallExpression
+        && info.generics::size == 0 && info.results::size == 1) return valueType(info.results[0]);
+    return null;
+}
+
+// A nonempty literal can supply the missing element type. An empty one
+// needs a provisional array shape until the other arguments are known.
+fn<ResolvedType?> arrayLiteralHint(Body b, usize scope, ResolvedType expected, Node literal) {
+    if (literal.childCount == 0)
+        return if (genericName(b.table, scope, expected.payload().name)) expected.payload().withOuterArray() else expected;
+
+    return expected |!expected.array() || !genericName(b.table, scope, baseName(expected.name))|;
+    if (genericBound(b.table, scope, baseName(expected.name)) == UNSIGNED_INT_BOUND)
+        return plain(UNSIGNED_INT + ARRAY_SUFFIX);
+
+    return null;
+}
+
+// Only a unique signature can supply a provisional parameter context.
+// The ordinary call checker still resolves dispatch after the capture.
+pub fn<ResolvedType?> pipelineHint(Body b, NodeId id, usize position, ResolvedType? hint) {
+    ResolvedType? known := receiverHint(b, b.child(id, 0));
+    return null |known == null|;
+
+    def receiver := known.payload();
+    def n := b.node(id);
+    if (receiver.array()) return arrayParameter(receiver, n.value, position);
+
+    def choices := methodHints(b, receiver, n);
+    return null |choices::size != 1|;
+    def target := choices[0];
+    def info := b.program.signature(target);
+
+    usize start = 1;
+    ResolvedType[] explicit = [];
+
+    while (start < position && b.part(id, start).kind == NodeKind.TypeArgument) {
+        explicit.append(b.resolve(b.child(id, start)));
+        start++;
+    }
+
+    def arg := b.part(id, position);
+    def slot := parameterIndex(b, info, if (arg.kind == NodeKind.NamedArgument) arg.value else "", position - start);
+    return null |slot >= info.parameters::size || !acceptsTypeCount(b, target, info, explicit::size)|;
+
+    def types := argumentTypes(b, id, start, choices, target, info, explicit, hint);
+    def pattern := substitute(b.table, info.parameters[slot].type, info, types);
+    def expected := memberType(b, pattern, receiver, b.table.get(target).owner);
+    def source := b.node(b.unit.ungroup(b.pipeline.source));
+
+    if (info.generics::size != 0 && source.kind == NodeKind.ArrayLiteral)
+        return arrayLiteralHint(b, target, expected, source);
+
+    return expected;
+}

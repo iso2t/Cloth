@@ -4,7 +4,7 @@ using Backend: EmitKind, hostBits, targetTriple;
 using Diagnostics: DiagnosticCode, error;
 using file.compiler_path: CompilerPaths;
 using file.source_file: sameFile;
-using semantic.imports: SourceModule, defaultLibrary, directory;
+using semantic.imports.resolution: SourceModule, defaultLibrary, directory;
 using std::console;
 using token.token: Keyword, Operator;
 using util.unicode_identifier: Identifiers, identifierStart, identifierContinue;
@@ -43,6 +43,7 @@ pub typedef<struct> COptions |bits == |(32, 64)| {
     }
 
     pub mt<bool> hasCInputs() = includes::size != 0 || sources::size != 0;
+
     pub mt<string> target() = if (triple == "") targetTriple(bits) else triple;
 }
 
@@ -94,46 +95,60 @@ pub fn printHelp() {
                  "  cloth --help\n"
                  "  cloth --version\n\n"
                  "Options");
+
     for (def option <- Option::values) |option.help != ""| {
         string name = option.flag;
         name += " <" + option.hint + ">" |option.hint != ""|;
+
         while (name::size < 32) name += " ";
+
         std::println("  " + name + "  " + option.help);
     }
 }
 
 fn<bool> validModule(string name) {
     return false |name == |("", Operator.OUnderscore) || !identifierStart(name.charAt(0))|;
+
     for (def i <- 1..name::size) |!identifierContinue(name.charAt(i))| return false;
+
     for (def keyword <- Keyword::values) |keyword.reserved, name == keyword| return false;
+
     return true;
 }
 
 fn<SourceModule?> parseModule(Option option, string value, final COptions options, Identifiers identifiers,
                               CompilerPaths paths) {
     usize split := value.indexOf("=") ?: 0;
+
     if (option != Option.Name && (split == 0 || split + 1 == value::size)) {
         error(DiagnosticCode.InvalidOptionValue.code, option.flag + " requires " + option.hint);
         return null;
     }
+
     string label := if (option == Option.Name) value else value.substring(0, split);
     string owner, name = "", label;
     usize? dot := label.indexOf(".");
+
     if (option == Option.SourceModule && dot != null) {
         owner = identifiers.key(label.substring(0, dot));
         name = label.substring(dot + 1, label::size);
     }
     name = identifiers.key(name);
+
     if (!validModule(name) || (option == Option.SourceModule && dot != null && !validModule(owner))) {
         error(DiagnosticCode.InvalidOptionValue.code, #"{option.flag} requires a Cloth identifier as the module name");
         return null;
     }
+
     return {"", name, ""} |option == Option.Name|;
+
     string input := value.substring(split + 1, value::size);
+
     if (option == Option.SourceModule) {
         for (def existing <- options.sourceModules) |existing.name == name, existing.owner == owner| {
             error(DiagnosticCode.InvalidCompilationRequest.code,
                   #"Duplicate source module '{label}' at '{existing.path}' and '{input}'");
+
             return null;
         }
     } else {
@@ -143,22 +158,26 @@ fn<SourceModule?> parseModule(Option option, string value, final COptions option
                 return null;
             }
             usize pos := mapping.indexOf("=") ?: 0;
+
             if (sameFile(paths, mapping.substring(pos + 1, mapping::size), input)) {
                 error(DiagnosticCode.InvalidCompilationRequest.code, "A library source has multiple module names");
                 return null;
             }
         }
     }
+
     return {owner, name, input};
 }
 
 fn<bool> validRequest(final COptions options, Mode inspection, string emitFlag, CompilerPaths paths) {
     bool emit := options.format != null;
+
     string scan := inspection... {
         when .PrintScan = "-L";
         when .SilentScan = "-l";
         when _ = "";
     };
+
     if (options.mode == Mode.PrintTarget) {
         string conflict := if (options.path != "") "--src" else if (emit) emitFlag else scan;
         if (conflict != "") {
@@ -166,10 +185,12 @@ fn<bool> validRequest(final COptions options, Mode inspection, string emitFlag, 
             return false;
         }
     }
+
     if (options.record && (options.path == "" || scan != "")) {
         error(DiagnosticCode.InvalidCompilationRequest.code, "--record-extern-interfaces requires a checked --src PATH");
         return false;
     }
+
     for (def mapping <- options.sourceModules) {
         bool known = mapping.owner == "";
         for (def dependency <- options.modules) |dependency.startsWith(mapping.owner + "=")| known = true;
@@ -179,14 +200,17 @@ fn<bool> validRequest(final COptions options, Mode inspection, string emitFlag, 
             return false;
         }
     }
+
     if (options.hasCInputs() && (options.mode == Mode.PrintTarget || scan != "")) {
         error(DiagnosticCode.InvalidCompilationRequest.code, "C inputs require a checked --src PATH");
         return false;
     }
+
     if (options.moduleName != "" && options.executable) {
         error(DiagnosticCode.InvalidCompilationRequest.code, "--module-name is only valid for library builds");
         return false;
     }
+
     for (def mapping <- options.modules) {
         if (mapping.startsWith(options.moduleName + "=")) {
             error(DiagnosticCode.InvalidCompilationRequest.code,
@@ -199,18 +223,22 @@ fn<bool> validRequest(final COptions options, Mode inspection, string emitFlag, 
             return false;
         }
     }
+
     if (emit && !options.executable && options.moduleName == "") {
         error(DiagnosticCode.InvalidCompilationRequest.code, #"{emitFlag} requires --module-name for library output");
         return false;
     }
+
     if (emit && scan != "") {
         error(DiagnosticCode.InvalidCompilationRequest.code, #"{emitFlag} is incompatible with lexer-only mode (-l or -L)");
         return false;
     }
+
     if (emit && inspection != Mode.Tokens) {
         error(DiagnosticCode.InvalidCompilationRequest.code, "Cannot combine output with inspection flags");
         return false;
     }
+
     if (options.mode != Mode.PrintTarget && options.path == "") {
         error(DiagnosticCode.InvalidCompilationRequest.code, (if (emit) emitFlag else "compilation") + " requires --src PATH");
         return false;
@@ -221,12 +249,14 @@ fn<bool> validRequest(final COptions options, Mode inspection, string emitFlag, 
 pub fn<COptions?> parseOptions(final string[] args, Identifiers identifiers) {
     def paths := CompilerPaths::new;
     COptions options = defaultOptions();
+
     // Inspection flags cannot override an informational action.
     Mode inspection = Mode.Tokens;
     bool explicitSource = false;
     string kind = "";
     string emitFlag = "";
     usize i = 0;
+
     while (i < args::size) {
         string arg := args[i];
         i++;
@@ -311,7 +341,9 @@ pub fn<COptions?> parseOptions(final string[] args, Identifiers identifiers) {
             };
             when |(.Name, .SourceModule, .External) = {
                 SourceModule? mapping := parseModule(option, value, options, identifiers, paths);
+
                 return null |mapping == null|;
+
                 option... {
                     when .Name = { options.moduleName = mapping.name; };
                     when .SourceModule = { options.sourceModules.append(mapping); };
@@ -326,12 +358,16 @@ pub fn<COptions?> parseOptions(final string[] args, Identifiers identifiers) {
     // A bare path dumps tokens or emits an executable. --src defaults to a checked library.
     kind = "library" |kind == "", (explicitSource || options.path == "" || options.moduleName != "")|;
     options.executable = kind == "executable" || (kind == "" && options.format != null);
+
     if (options.mode != Mode.PrintTarget) {
         bool check := options.format != null || kind != "" || options.hasCInputs() || options.record
                       || options.sourceModules::size != 0;
         options.mode = if (inspection == Mode.Tokens && check) Mode.Check else inspection;
     }
+
     return null |!validRequest(options, inspection, emitFlag, paths)|;
+
     options.library = defaultLibrary(paths) |options.mode == Mode.Check, options.library == ""|;
+
     return options;
 }

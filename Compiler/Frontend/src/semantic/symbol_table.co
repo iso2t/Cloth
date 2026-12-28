@@ -5,7 +5,7 @@
 
 using Diagnostics: DiagnosticCode, report;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
-using semantic.import_views: ImportView, bindingSpan, explainSelection;
+using semantic.imports.views: ImportView, bindingSpan, explainSelection;
 using std::collections;
 using token.token: Keyword, Operator, Token, TokenSpan, TokenType;
 using util.unicode_identifier: Identifiers, asciiName;
@@ -82,15 +82,18 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
 
     def<Symbol[]> symbols = [];
     def<SourceScope[]> files = [];
+
     // The driver owns the entry file. Imported syntax and source buffers
     // must stay alive through the last diagnostic and lowering pass.
     pub def<std::OwningList<Object>> imports = std::OwningList<Object>::new;
     pub def<ImportView[]> importViews = [];
+
     def<Entry[]> entries = [];
     def<usize[]> heads = [];
     def<usize[]> tails = [];
     def<usize[]> ordinals = [];
     def<usize[]> constructorBounds = [];
+
     // A type guard has a private receiver scope, outside member lookup.
     def<usize[]> invariants = [];
     pub def<bool> hasInvariants = false;
@@ -98,6 +101,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
         if (!hasInvariants || owner == 0 || owner > invariants::size) 0 else invariants[owner - 1];
     def<PrimitiveFamily[]> primitives = [];
     def<TypeSelection[]> selections = [];
+
     pub def<usize> numberInterface = 0;
     pub def<usize> owningList = 0;
 
@@ -127,6 +131,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
             return 0 |target != 0 && target != item.target|;
             target = item.target;
         }
+
         return target;
     }
 
@@ -173,6 +178,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
 
     pub mt<SourceUnit> unit(usize id) {
         usize index := get(id).file;
+
         return files[index].unit;
     }
 
@@ -182,7 +188,9 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
         def field := get(id);
         def source := unit(id);
         NodeKind owner := syntax(field.owner).kind;
+
         return false |owner == NodeKind.EnumDeclaration || source.modifier(field.declaration, Keyword.KFinal)|;
+
         return owner != NodeKind.ClassDeclaration || syntax(id).kind != NodeKind.HeaderField
             || source.modifier(field.declaration, Keyword.KDef);
     }
@@ -190,32 +198,39 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
     pub mt<bool> rightReceiver(usize id) {
         def source := unit(id);
         def declaration := get(id).declaration;
+
         for (def i <- 0..source.node(declaration).childCount) {
             def part := source.childNode(declaration, i);
             return true |part.kind == NodeKind.Parameter, part.value == Keyword.KSelf|;
         }
+
         return false;
     }
 
     pub mt<usize> head(usize scope) |scope != 0, scope <= heads::size| {
         usize index := scope - 1;
+
         return heads[index];
     }
 
     pub mt<Entry> entry(usize index) |index != 0, index <= entries::size| {
         usize offset := index - 1;
+
         return entries[offset];
     }
 
     pub mt fail(DiagnosticCode code, string message, TokenSpan where, string primary ?: "",
                 TokenSpan? related ?: null, string secondary ?: "declared here", string help ?: "",
                 TokenSpan? third ?: null, string thirdLabel ?: "") {
+
         return |failed|;
+
         failed = true;
         bool external := related != null && !(related.source === where.source);
         bool thirdExternal := third != null && !(third.source === where.source);
         usize start := if (related == null) 0 else related.start.offset;
         usize end := if (related == null) 0 else related.end.offset;
+
         report(code.code, message, where.source.path, where.source.contents, where.start.offset, where.end.offset,
                help, start, end, if (related == null) "" else secondary, if (primary == "") message else primary,
                if (external && related != null) related.source.path else "",
@@ -230,9 +245,11 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
                        string primary ?: "", bool distinctLabels ?: false) {
         return |failed|;
         failed = true;
+
         // The Diagnostics library ABI accepts a read-only byte buffer.
         // Each source range is a pair of little-endian 64-bit offsets.
         unsigned int<8>[] offsets = [];
+
         for (def site <- sites) {
             for (def offset <- [site.start.offset, site.end.offset]) {
                 unsigned int<64> value = offset -> unsigned int<64>;
@@ -242,6 +259,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
                 }
             }
         }
+
         report(code.code, message, where.source.path, where.source.contents, where.start.offset, where.end.offset,
                label = label, primary = (if (primary == "") message else primary),
                relatedSpans = offsets, distinctLabels = distinctLabels);
@@ -252,6 +270,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
         return result |scope == 0|;
         bool ascii := asciiName(name);
         usize i = head(scope);
+
         while (i != 0) {
             Entry e := entry(i);
             if ((if (visibleOnly) e.exported else e.local)
@@ -259,11 +278,13 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
                 result.append(e.target);
             i = e.next;
         }
+
         return result;
     }
 
     pub mt<usize> member(usize scope, string name, SymbolKind kind, bool visibleOnly ?: false) {
         for (def id <- find(scope, name, visibleOnly)) |get(id).kind == kind| return id;
+
         return 0;
     }
 
@@ -274,19 +295,18 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
     // declarations are private to the enclosing type or state.
     pub mt<bool> accessible(usize context, usize id) {
         def symbol := get(id);
+
         return true |symbol.visible|;
+
         if (isScope(symbol.owner)) return symbol.file == get(context).file;
         usize scope = context;
+
         while (scope != 0) {
             return true |scope == symbol.owner|;
             scope = get(scope).owner;
         }
-        return false;
-    }
 
-    pub mt retiredFree(TokenSpan where) {
-        fail(DiagnosticCode.RetiredMemoryOperation,
-             "'std::free' has been removed. The owner releases its value automatically at scope exit", where);
+        return false;
     }
 
     // Only declarations and public re-exports cross a file boundary.
@@ -295,16 +315,15 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
     pub mt<usize[]> scopeMembers(usize owner, string name, TokenSpan where, bool local) {
         usize[] group := find(owner, name, !local);
         return group |group::size != 0|;
-        if (name == "free" && owner != 0 && get(owner).name == "std") {
-            retiredFree(where);
-            return [];
-        }
+
         if (local && explainSelection(self, owner, name, where)) return [];
+
         if (local && syntax(owner).kind == NodeKind.NamespaceDeclaration) {
             def space := get(owner);
             fail(DiagnosticCode.UnknownName, #"Namespace '{space.name}' has no declaration named '{name}'", where);
             return [];
         }
+
         for (def item <- find(owner, name)) {
             if (get(item).owner == owner && (get(item).kind != SymbolKind.Namespace
                 || syntax(item).kind == NodeKind.NamespaceDeclaration)) {
@@ -312,7 +331,9 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
                 return [];
             }
         }
+
         fail(DiagnosticCode.ImportNameNotFound, #"Unknown imported name '{name}'", where);
+
         return [];
     }
 
@@ -332,6 +353,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
     // Give their generic arguments the same spelling across importing files.
     pub mt recordAliasTypes(usize target, string path, string name) {
         if (get(target).kind == SymbolKind.Namespace) {
+
             // A nested namespace precedes the file in a qualified path.
             usize? split := path.lastIndexOf(Operator.OColonColon.spelling);
             usize start := if (split == null) 0 else split + 2;
@@ -342,6 +364,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
             name += Operator.ODot.spelling;
         }
         usize index = head(target);
+
         while (index != 0) {
             def item := entry(index);
             if (item.exported && get(item.target).kind == |(.Namespace, .Type))
@@ -352,6 +375,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
 
     pub mt bind(usize scope, string name, usize target, bool exported, bool local ?: true)
         |scope != 0, scope <= symbols::size, target != 0, target <= symbols::size| {
+
         if (name.contains(Operator.OPound.spelling) && get(target).kind == SymbolKind.Type)
             selections.append({target, name});
         else if (get(scope).kind == SymbolKind.Namespace && get(target).kind == |(.Namespace, .Type)
@@ -359,7 +383,9 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
             string path := aliasPath(unit(scope), get(scope).declaration);
             if (path != "") recordAliasTypes(target, path, name);
         }
+
         entries.append({name, target, exported, local, asciiName(name), 0});
+
         usize tail := tails[scope - 1];
         if (tail == 0) heads[scope - 1] = entries::size;
         else entries[tail - 1].next = entries::size;
@@ -372,7 +398,9 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
         tails.append(0);
         ordinals.append(0);
         invariants.append(0);
+
         if (named && item.owner != 0) bind(item.owner, item.name, symbols::size, item.visible);
+
         return symbols::size;
     }
 
@@ -382,6 +410,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
         def symbol := get(scope);
         def source := unit(scope);
         def span := source.token(source.node(node).firstToken).span;
+
         constructorBounds.append(appendSymbol({SymbolKind.Function, Keyword.KNew.spelling, span, symbol.file,
                                                scope, node, false, null, false, 0}, false));
     }
@@ -389,11 +418,13 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
     pub mt<usize[]> constructorsFor(usize scope, NodeId parameter) {
         usize[] result = [];
         def source := unit(scope);
+
         for (def id <- constructorBounds) |get(id).owner == scope| {
             for (def i <- 0..source.node(parameter).childCount)
                 |source.child(parameter, i).index == get(id).declaration.index|
                 result.append(id);
         }
+
         return result;
     }
 
@@ -402,6 +433,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
                                     files::size, 0, source.root(), false, null, false, 0});
         files.append({source, root, directory, false, "", files::size == 0, null, []});
         collectItems(root, source.root(), null);
+
         return root;
     }
 
@@ -415,6 +447,7 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
             def e := entry(index);
             if (e.local && identifiers.same(e.name, name)) {
                 def prior := get(e.target);
+
                 // Ordinary namespace views can merge across files. An alias
                 // can only be extended by another selection of the same path.
                 if (prior.kind != SymbolKind.Namespace || !identifiers.same(
@@ -423,19 +456,25 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
                          bindingSpan(self, owner, name, e.target));
                     return 0;
                 }
+
                 return e.target |prior.file == fileIndex|;
+
                 usize view := appendSymbol({SymbolKind.Namespace, name, span, fileIndex, owner, id, false, null, false, 0}, false);
                 entries[index - 1].target = view;
                 usize memberIndex = head(e.target);
+
                 while (memberIndex != 0) {
                     def item := entry(memberIndex);
                     if (item.exported) bind(view, item.name, item.target, false);
                     memberIndex = item.next;
                 }
+
                 return view;
             }
+
             index = e.next;
         }
+
         return appendSymbol({SymbolKind.Namespace, name, span, fileIndex, owner, id, false, null, false, 0});
     }
 
@@ -443,7 +482,9 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
                       NodeId? group, bool primary ?: false) {
         for (def previous <- find(owner, name)) {
             Symbol other := get(previous);
+
             return previous |other.kind == SymbolKind.Namespace, kind == SymbolKind.Namespace|;
+
             if (kind == SymbolKind.Namespace || other.kind == SymbolKind.Namespace || kind == SymbolKind.Constant
                 || other.kind == SymbolKind.Constant || (other.kind == kind && !callable(kind))) {
                 fail(DiagnosticCode.DuplicateDeclaration, #"'{name}' is declared more than once in this scope",
@@ -451,15 +492,18 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
                 return 0;
             }
         }
+
         bool explicit := unit(owner).modifier(id, Keyword.KPublic);
         bool visible := explicit || group != null || kind == SymbolKind.Namespace;
         usize ordinal = 0;
+
         // Enum payload fields must not advance the case ordinal.
         if (kind == SymbolKind.EnumCase || (kind == SymbolKind.Field &&
             syntax(owner).kind == |(.ClassDeclaration, .StructDeclaration))) {
             ordinal = ordinals[owner - 1];
             ordinals[owner - 1]++;
         }
+
         return appendSymbol({kind, name, span, get(owner).file, owner, id, visible,
                              if (explicit) null else group, primary, ordinal});
     }
@@ -469,23 +513,28 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
         Node n := u.node(id);
         usize scope = owner;
         usize i = n.firstToken;
+
         i++ |u.token(i).lexeme == Keyword.KPublic|;
         i++;
+
         while (!failed && u.token(i).type == TokenType.Identifier) {
             Token part := u.token(i);
             scope = declare(scope, id, SymbolKind.Namespace, part.lexeme, part.span, null);
             break |u.token(i + 1).lexeme != Operator.OColonColon|;
             i += 2;
         }
+
         if (!failed) collectItems(scope, id, null);
     }
 
     mt collectItems(usize owner, NodeId parent, NodeId? group) {
         SourceUnit u := unit(owner);
+
         for (def i <- 0..u.node(parent).childCount) {
             return |failed|;
             NodeId id := u.child(parent, i);
             Node n := u.node(id);
+
             if (n.kind == NodeKind.TypeGuard) {
                 usize guard := appendSymbol({SymbolKind.Method, "$invariant", n.span, get(owner).file,
                                              owner, id, false, null, false, 0}, false);

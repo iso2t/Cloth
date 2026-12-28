@@ -5,11 +5,11 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
 using semantic.body_checker: Body;
-using semantic.constant_floats: nan;
-using semantic.constant_integers: compareIntegers, limit;
-using semantic.constant_values: ConstantValue, compare;
-using semantic.constants: evaluateConstant;
-using semantic.operators: numericPeer, takesPrecision;
+using semantic.constants.floats: nan;
+using semantic.constants.integers: compareIntegers, limit;
+using semantic.constants.values: ConstantValue, compare;
+using semantic.constants.evaluation: evaluateConstant;
+using semantic.operators.operators: numericPeer, takesPrecision;
 using semantic.primitives.primitive_methods: PrimitiveMethods, PrimitiveSignature, method;
 using semantic.types: ResolvedType, plain;
 using token.token: Keyword, Operator;

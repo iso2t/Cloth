@@ -1,22 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-# The old forms explain the migration, including imports and unqualified calls.
+# An undeclared free follows the same lookup rules as any other name.
 # DEFINE: %{reject} = %expect_exit 1 %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s"
-# RUN: echo 'fn f() { def i = new(42); }' > "%t.co"
-# RUN: %{reject} --check-prefix=NEW
-# RUN: echo 'typedef<class> C {} fn<C> f() = new(C::new);' > "%t.co"
-# RUN: %{reject} --check-prefix=NEW
-# NEW: [C2014] Error: Standalone 'new(value)' has been removed. Initialize the binding with the value directly
 # RUN: echo 'using std::memory; fn f(int x) { std::free(x); }' > "%t.co"
-# RUN: %{reject} --check-prefix=FREE
+# RUN: %{reject} --check-prefix=IMPORTED
 # RUN: echo 'using std::memory; using namespace std; fn f(int x) { free(x); }' > "%t.co"
-# RUN: %{reject} --check-prefix=FREE
+# RUN: %{reject} --check-prefix=UNQUALIFIED
 # RUN: echo 'using std::memory: free;' > "%t.co"
-# RUN: %{reject} --check-prefix=FREE
-# FREE: [C2014] Error: 'std::free' has been removed. The owner releases its value automatically at scope exit
+# RUN: %{reject} --check-prefix=IMPORTED
+# IMPORTED: [C3102] Error: Unknown imported name 'free'
+# UNQUALIFIED: [C3020] Error: Unknown name 'free'
 
-# Scoped constructors and bounds remain valid. Ordinary functions may
-# still be called free or delete. Visitors survive a move, then expire.
+# Scoped constructors and bounds work alongside functions named free
+# or delete. Visitors survive a move, then expire.
 # RUN: %cloth --kind executable --stdlib %stdlib --src "%S/Inputs/automatic-memory.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --empty-stderr --stdout-line 42 --stdout-line 142 --stdout-line 0 42 "%t.exe"

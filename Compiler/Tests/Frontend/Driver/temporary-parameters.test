@@ -26,5 +26,4 @@
 # A callee receiving a fresh instance uses automatic cleanup.
 # RUN: echo 'using std::memory; typedef<class> Item(pub int id); fn take(Item x) { std::free(x); } fn f() { take(Item::new(1)); }' > "%t.co"
 # RUN: %expect_exit 1 %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s"
-# CHECK: C2014
-# CHECK-SAME: 'std::free' has been removed
+# CHECK: [C3102] Error: Unknown imported name 'free'

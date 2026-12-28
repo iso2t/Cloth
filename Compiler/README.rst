@@ -74,7 +74,7 @@ Check a program
 ---------------
 
 ``--check`` (or ``-C``) is silent on success. The
-`import loader <Frontend/src/semantic/imports.co>`_ resolves project
+`import loader <Frontend/src/semantic/imports/resolution.co>`_ resolves project
 modules from the entry file's directory. Pass ``--extern NAME=PATH`` for
 each external module. The driver uses ``lib/cloth/stdlib`` next to the
 compiler executable even when that directory has no ``std/prelude.co``.
@@ -97,7 +97,7 @@ the original filename for opening the source. If two files match the
 same normalized name, the compiler reports ``C3099``.
 
 Before resolving types, the
-`intrinsic checker <Frontend/src/semantic/intrinsic_bindings.co>`_
+`intrinsic checker <Frontend/src/semantic/declarations/intrinsic_bindings.co>`_
 registers the primitive families and operations declared by the selected
 standard library. It checks the module, namespace and owner of each
 binding, including unused declarations. For example, the
@@ -114,7 +114,7 @@ declaration signatures, expression results and the selected overload
 and parameter mapping for each resolved call. It also records whether
 a loop can exit and whether its body can reach the next iteration.
 
-The `public signature checker <Frontend/src/semantic/public_surface.co>`_
+The `public signature checker <Frontend/src/semantic/declarations/public_surface.co>`_
 checks the types exposed by a public declaration, including type arguments
 and generic bounds. In the
 `public block test <Tests/Frontend/Semantic/public-blocks.test>`_,
@@ -137,7 +137,7 @@ and assignment wraps it in a nullable value. The
 `wide integer test <Tests/Frontend/Driver/stdlib-random-wide.co>`_
 checks a seeded stream by combining 1,024 words into one 65,536-bit integer.
 
-The checker examines `writes inside a loop <Frontend/src/semantic/loop_writes.co>`_
+The checker examines `writes inside a loop <Frontend/src/semantic/control_flow/loop_writes.co>`_
 before checking a repeated condition. For example, in
 ``while (item != null) { item = next(); }`` the condition must read the
 presence tag on every iteration, even if ``item`` started with a value.
@@ -148,12 +148,12 @@ For a generic function or a method on a generic struct or class, the checker
 records the declaration, concrete receiver and type arguments. Each
 distinct combination gets its own signature and expression facts.
 Recursive calls reuse the existing signature. The
-`generic instance checks <Frontend/src/semantic/instances.co>`_ also
+`generic instance checks <Frontend/src/semantic/generics/instances.co>`_ also
 follow calls between templates to catch expanding recursion such as
 ``grow<T>()`` calling ``grow<T[]>()``, even if nobody calls ``grow``.
 
 After body checking, the `struct storage checker
-<Frontend/src/semantic/struct_storage.co>`_ follows fields with their type
+<Frontend/src/semantic/declarations/struct_storage.co>`_ follows fields with their type
 arguments substituted. In ``Cell<Cell<int>>``, the inner cell holds an integer
 and the path ends. In the `recursive storage test
 <Tests/Frontend/Semantic/recursive-storage-modules.test>`_, each module
@@ -168,7 +168,7 @@ and result types. In the `callback array example
 ``last(twice, addOne)`` and ``last(saved)`` share one specialization.
 The first call returns ``addOne`` and the second returns ``twice``.
 
-The `state checker <Frontend/src/semantic/state_tables.co>`_ matches
+The `state checker <Frontend/src/semantic/states/tables.co>`_ matches
 implementations to their host's contracts. It checks the initial payload
 and each transition against the declared type. When the active states
 are known, an unavailable or ambiguous call produces ``C3130``. Otherwise
@@ -182,7 +182,7 @@ keeps only the proofs shared by all paths that reach a join. Reassigning
 ``x`` discards its previous view. The ``x::type`` provider still reports
 the declared type, including the nullable suffix.
 
-The `operator checker <Frontend/src/semantic/operator_selection.co>`_
+The `operator checker <Frontend/src/semantic/operators/selection.co>`_
 considers both receiver positions. For example, ``operator -(int n, self)``
 on ``Counter`` handles ``42 - counter``. An exact match wins over a
 conversion. Equally specific matches produce ``C3094``. When no binary
@@ -191,7 +191,7 @@ as ``operator<int<auto>> +()``. The checker records that conversion
 separately so the operand can itself be a call. See the
 `operator and equality rules <../Documentation/language/expressions/Operators.rst#operator-overloads-and-equality>`_.
 
-The `constant evaluator <Frontend/src/semantic/constants.co>`_ checks
+The `constant evaluator <Frontend/src/semantic/constants/evaluation.co>`_ checks
 all branches of a declaration and evaluates only the selected arm of
 ``if`` and the necessary operands of ``&&`` and ``||``. For example, the
 `named constants program <Tests/Frontend/Driver/Inputs/constants/main.co>`_
@@ -200,7 +200,7 @@ An evaluated call that requires runtime code produces ``C3150``.
 A cyclic dependency between constants or through a function signature
 produces ``C3151``.
 
-The checker resolves `named array dimensions <Frontend/src/semantic/array_indices.co>`_
+The checker resolves `named array dimensions <Frontend/src/semantic/constants/array_indices.co>`_
 before comparing signatures. A dimension can use a later declaration,
 an imported constant or a constant on a type. The
 `string size program <Tests/Frontend/Driver/Inputs/string-size.co>`_
@@ -267,9 +267,10 @@ the exit skips that argument, the omitted default and the body of ``pick``.
 
 In the `variadic example <Tests/Frontend/Driver/Inputs/variadic_parameters/main.co>`_,
 ``sum(1, 2)`` and ``sum([1, 2])`` both pass one array to ``sum(int... numbers)``.
-The `call checker <Frontend/src/semantic/calls.co>`_ prefers a matching
-direct call. It can collect the remaining positional arguments into a
-final variadic parameter. An omitted parameter uses its default when
+The `overload checker <Frontend/src/semantic/expressions/overloads.co>`_ prefers
+a matching direct call. The `argument checker <Frontend/src/semantic/expressions/arguments.co>`_
+can collect the remaining positional arguments into a final variadic
+parameter. An omitted parameter uses its default when
 available, so ``defaults()`` returns 42 and ``defaults([])`` returns zero.
 Pass the whole array when naming the argument, calling through a
 function value or supplying a variadic parameter that comes before
@@ -290,16 +291,16 @@ two aliases keep referring to an instance as it moves through a generic
 function. The receiving local owns it until scope exit. See
 `automatic cleanup <../Documentation/language/objects/Ownership.rst#automatic-cleanup>`_.
 
-The `ownership checker <Frontend/src/semantic/ownership.co>`_
+The `ownership checker <Frontend/src/semantic/ownership/ownership.co>`_
 tracks moves and checks direct calls to functions that consume a class
-parameter. The `lifetime checker <Frontend/src/semantic/move_lifetime.co>`_
+parameter. The `lifetime checker <Frontend/src/semantic/ownership/move_lifetime.co>`_
 reports ``C3161`` when a path reaching a use already moved the binding.
 The `call lowerer <Backend/src/lowering/calls.co>`_ keeps pending owners
 alive until dispatch. If a later argument exits early, the caller
 releases them. Exact aggregate moves into internal functions can pass a
 stack slot and reuse the original buffers.
 
-The `borrow checker <Frontend/src/semantic/storage_borrows.co>`_ tracks
+The `borrow checker <Frontend/src/semantic/ownership/storage_borrows.co>`_ tracks
 which storage a pointer or reference denotes. For example, ``int& r = n;``
 aliases a writable integer, ``int& view := n;`` gives a read-only view,
 and ``def p = &n;`` lets ``*p`` read or write the original slot. A nullable
@@ -554,7 +555,7 @@ write before the second subscript runs.
 
 Virtual and interface calls look up a method on the actual instance.
 The declared receiver type selects the overload and its argument defaults.
-The `inheritance checker <Frontend/src/semantic/inheritance.co>`_ groups
+The `inheritance checker <Frontend/src/semantic/declarations/inheritance.co>`_ groups
 public interface methods by name and parameter types. A more specific
 interface can replace an inherited default body. A class can provide its
 own implementation with ``override``. In the
@@ -583,13 +584,13 @@ An unclaimed instance lives until the end of its statement. See `temporary insta
 <../Documentation/language/objects/Ownership.rst#temporary-instances>`_.
 
 In the `deleted alias example <Tests/Frontend/Semantic/deleted-alias.co>`_,
-the `class lifetime checker <Frontend/src/semantic/object_lifetime.co>`_
+the `class lifetime checker <Frontend/src/semantic/ownership/object_lifetime.co>`_
 reports ``C3092`` at ``alias.value`` and marks the call to ``list.clear()``.
 When every path reaching an access destroys the instance, the diagnostic
 marks each release site. Otherwise the runtime checks the handle on
 access. See `object ownership <../Documentation/language/objects/Ownership.rst>`_.
 
-The `owning list checker <Frontend/src/semantic/collection_ownership.co>`_
+The `owning list checker <Frontend/src/semantic/ownership/collections.co>`_
 tracks the object through copies of its handle. In the
 `ownership example <Tests/Frontend/Semantic/ownership-flow.test>`_,
 ``list.append(move(item))`` gives the list ownership of the object that
@@ -663,7 +664,7 @@ checks that width even after the last present row is cleared.
 
 After checking ``rows[1] != null``, the program can read ``rows[1][0]``.
 A named constant equal to 1 identifies the same slot. The
-`index checker <Frontend/src/semantic/array_indices.co>`_ also recognizes
+`index checker <Frontend/src/semantic/constants/array_indices.co>`_ also recognizes
 when an insertion or removal occurs strictly after that slot.
 In ``rows[i]?.reserve(capacity)``, the index runs once and the capacity
 expression runs only for a present row. The
@@ -875,7 +876,7 @@ prints an array as one value. For a call with several parts, the compiler
 formats each part once and passes the resulting strings to the standard
 library. An explicit ``ConsoleStream`` selects the output stream.
 
-The `format checker <Frontend/src/semantic/format.co>`_ reads known
+The `format checker <Frontend/src/semantic/expressions/format.co>`_ reads known
 ``std::format`` patterns with the runtime's
 `format scanner <Runtime/include/cloth/format_spec.h>`_. It reports
 ``C3152`` for invalid specifiers, incorrect argument counts and incompatible
@@ -975,7 +976,7 @@ check for an invalidated array element.
 Compile C bindings
 ------------------
 
-The `binding checker <Frontend/src/semantic/c_interop.co>`_ accepts
+The `binding checker <Frontend/src/semantic/declarations/c_interop.co>`_ accepts
 ``bool``, ``usize``, signed and unsigned integers of 8, 16, 32 or 64 bits,
 32-bit and 64-bit floats and ``final unsigned int<8>[]`` parameters.
 A binding can return one scalar or ``void``. The

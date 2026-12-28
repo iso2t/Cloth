@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.bodies: checkBorrowContract;
+using semantic.body_checker: Body, CallSite, Origin;
+using semantic.checked_program: DeclarationInfo, ExpressionInfo, empty, value;
+using semantic.expressions.arguments: Argument, BorrowArgument, CallCandidates, Placement, argumentSlot,
+                                      checkPositionalArguments, place;
+using semantic.expressions.call_hints: argumentTypes, literalCandidate, literalHint, numericArgumentLiteral,
+                                       parameterHint;
+using semantic.expressions.constructors: constructorFor, mayCall, preservesReceiver, simpleDelegation;
+using semantic.expressions.expressions: capturePipelineInput, scalar;
+using semantic.expressions.format: checkFormat, formatList, formatRenderer;
+using semantic.expressions.overloads: Match, callableTargets, candidateSignature, completeTypes, consoleOverload,
+                                      consoleParts, nestedHint, selectOverload, viableTargets;
+using semantic.generics.substitution: memberType, substitute;
+using semantic.ownership.collections: ListOperation, listOperation;
+using semantic.ownership.ownership: consumeOwner, memoryOperation;
+using semantic.ownership.storage_borrows: callResult, origin, recordOrigins, requireReference;
+using semantic.primitives.primitive_methods: PrimitiveMethods, PrimitiveSignature;
+using semantic.states.states: checkDispatch;
+using semantic.symbol_table: Symbol, SymbolKind;
+using semantic.types: ResolvedType, baseName, genericParameter, plain, valueType;
+using token.token: Keyword, Operator;
+
+fn<Argument[], BorrowArgument[], bool> checkArguments(Body b, CallCandidates group, ResolvedType? hint,
+                                                      ResolvedType? literalType, usize renderer) {
+    def id := group.site;
+    def n := b.node(id);
+    def choices := group.choices;
+    def first := group.first;
+    def offset := group.offset;
+    def scope := group.scope();
+    def receiver := group.receiver;
+    def explicit := group.explicit;
+
+    def initial := argumentTypes(b, id, offset, choices, scope, first, explicit, hint);
+    Argument[] args = [];
+    bool mayBorrow, mayReference = false;
+
+    for (def candidate <- choices) {
+        def signature := b.program.signature(candidate);
+        mayBorrow ||= signature.borrowedResult();
+
+        for (def parameter <- signature.parameters) |parameter.type.reference()| {
+            mayReference = true;
+            break;
+        }
+
+        break |mayBorrow, mayReference|;
+    }
+
+    Placement? positions = null;
+    if (choices::size == 1 && !group.indirect) {
+        for (def p <- first.parameters) |p.variadic| {
+            bool tail := first.parameters[first.parameters::size - 1].variadic;
+            positions = place(b, id, offset, choices[0], first, tail, !tail);
+            return [], [], false |b.failed()|;
+            break;
+        }
+    }
+
+    BorrowArgument[] borrows = [];
+    bool named = false;
+    bool stopped = b.stopped;
+
+    // Use the normal parameter context for a later placeholder first.
+    // Its subsequent read binds the argument in written order, using
+    // the captured type and borrow facts without replaying any effects.
+    bool capture = b.pipeline.operation == id && b.pipeline.argument > offset;
+    usize next = offset;
+
+    while (next < n.childCount) {
+        usize i := if (capture) b.pipeline.argument else next;
+        NodeId child = b.child(id, i);
+        Node item := b.node(child);
+        string label = "";
+
+        if (item.kind == NodeKind.NamedArgument) {
+            named = true |!capture|;
+            label = item.value;
+            child = b.child(child, 0);
+        } else if (named) {
+            b.table.fail(DiagnosticCode.InvalidArgumentBinding, "Positional arguments must precede named arguments", item.span);
+        }
+
+        usize slot := argumentSlot(b, group, positions, i, label, args);
+        ResolvedType? expected = null;
+        if (choices::size > 1 && n.childCount == offset + 1 && !b.failed()) {
+            expected = nestedHint(b, id, offset, child, choices, receiver);
+            return [], [], false |b.failed()|;
+        }
+
+        if (choices::size == 1 && slot < first.parameters::size) {
+            bool formatCall := renderer != 0 && explicit::size != 0 && n.childCount == offset + 2;
+            expected = parameterHint(b, group, initial, slot, child, label != "", i + 1 == n.childCount, formatCall);
+        }
+
+        def operand := b.node(b.unit.ungroup(b.argumentSource(child)));
+        expected = literalHint(b, group, child, operand, expected);
+
+        bool contextual := literalType != null && expected != null && b.program.isNumber(expected) && literalCandidate(b, child);
+        CallSite site = {n.span, choices[0], null};
+        CallSite? previous := b.numericArgument;
+        expected = literalType |contextual|;
+
+        if (slot < first.parameters::size && numericArgumentLiteral(b, child)) {
+            if (first.generics::size != 0 && !contextual) {
+                string name := baseName(first.parameters[slot].type.name);
+                for (def j <- 0..first.generics::size) {
+                    if (first.generics[j] != name || initial[j].name != &("", Operator.OUnderscore))
+                        continue;
+                    usize owner, NodeId? parameter = genericParameter(b.table, scope, name);
+                    site.inference = parameter;
+                }
+            }
+            b.numericArgument = site;
+        }
+
+        bool list := renderer != 0 && explicit::size == 0 && slot == 1 && n.childCount == offset + 2
+            && b.node(b.unit.ungroup(child)).kind == NodeKind.ArrayLiteral && b.node(b.unit.ungroup(child)).childCount != 0;
+
+        if (capture) {
+            capturePipelineInput(b, child, expected);
+            b.numericArgument = previous;
+
+            return [], [], false |b.failed()|;
+
+            capture = false;
+            continue;
+        }
+
+        // An exit prevents dispatch, but overload resolution still needs
+        // every argument. Check later operands on their own path.
+        b.stopped = false;
+        ResolvedType actual := if (list) formatList(b, child) else scalar(b, child, expected, site);
+        stopped ||= b.stopped;
+        if (contextual && expected != null && !b.accepts(expected, actual)) b.rejectNumericArgument();
+
+        b.numericArgument = previous;
+        return [], [], false |b.failed()|;
+        next++;
+
+        // Later arguments can redirect a pointer. Save both the slot
+        // and its contents until overload resolution selects the parameter.
+        if (mayBorrow) borrows.append({origin(b, child, true), origin(b, child, false)});
+
+        bool emptyArray := operand.kind == NodeKind.ArrayLiteral && operand.childCount == 0;
+        args.append({child, label, actual, if (mayReference) b.path(child) else "",
+                     if (actual.payload().pointer()) b.pointerValue(child) else "", emptyArray});
+    }
+
+    b.stopped = stopped;
+
+    return args, borrows, positions != null;
+}
+
+fn applyArgumentEffects(Body b, NodeId id, usize best, DeclarationInfo info, Match chosen,
+                        final Argument[] args, bool specialized) {
+    for (def i <- 0..args::size) {
+        def parameter := info.parameters[chosen.mapping[i]];
+        def type := parameter.boundType();
+        b.program.ownership.passOwner(b, best, chosen.mapping[i], b.unit.ungroup(args[i].node), type, id);
+
+        if (args[i].emptyArray && specialized) {
+            // A later argument or a default can settle the element type.
+            def array := if (chosen.collection == chosen.mapping[i]) parameter.type.payload() else type.payload();
+            if (array.array()) {
+                def literal := value(array.element().withOuterArray(0));
+                // Lowering builds the original literal before the placeholder
+                // is read. Both ends of the capture need the concrete type.
+                NodeId node = args[i].node;
+                while (true) {
+                    b.program.record(b.body, node, literal);
+                    if (b.node(node).kind == NodeKind.PipelineInput) node = b.argumentSource(node);
+                    else if (b.node(node).kind == NodeKind.GroupExpression) node = b.child(node, 0);
+                    else break;
+                }
+            }
+        }
+
+        if (type.reference()) requireReference(b, args[i].node, valueType(type), parameter.immutable);
+        if (type.borrowed()) b.argumentWrites(type, parameter.immutable, args[i].storage, args[i].pointee, args[i].node);
+    }
+}
+
+fn<bool> checkConsoleArguments(Body b, usize best, DeclarationInfo info, Match chosen, final Argument[] args) {
+    return false |!consoleOverload(b.program, best)|;
+    bool parts := chosen.collection != null && consoleParts(b, best, info);
+    def selected := b.table.get(best);
+
+    for (def i <- 0..args::size) |chosen.mapping[i] == 0, info.parameters[0].type.name != "ConsoleStream"| {
+        def type := args[i].type;
+        if (!b.program.printable(type))
+            b.table.fail(DiagnosticCode.InvalidBuiltinArgument, #"'{selected.name}' requires a printable value, got {type.name}",
+                         b.node(args[i].node).span);
+        if (parts) b.program.useFormatter(b.body, args[i].node, type);
+    }
+
+    return parts;
+}
+
+pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, ResolvedType receiver,
+                            ResolvedType? hint ?: null, final ResolvedType[] destinations ?: [], usize qualifier ?: 0,
+                            ResolvedType? literalType ?: null, bool indirect ?: false) {
+    Node n := b.node(id);
+    bool constructing := n.kind == |(.NewExpression, .Initializer, .ParentType);
+    usize[] choices = callableTargets(b, id, candidates, constructing);
+    return empty() |choices::size == 0|;
+
+    ResolvedType[] explicit = [];
+    usize offset = start;
+    while (offset < n.childCount && b.part(id, offset).kind == NodeKind.TypeArgument) {
+        explicit.append(b.resolve(b.child(id, offset)));
+        offset++;
+    }
+
+    def method := b.table.get(choices[0]);
+    usize inferredClass = 0;
+    if (n.kind == NodeKind.NewExpression && method.kind == SymbolKind.Constructor && b.program.generic(method.owner)) {
+        def supplied := b.program.structArguments(b.body, receiver);
+        bool inferType = supplied::size == 0 || supplied::size < b.program.signature(method.owner).generics::size;
+        for (def type <- supplied) |type.name == Operator.OUnderscore| inferType = true;
+        if (inferType) {
+            inferredClass = method.owner;
+            explicit = supplied;
+            receiver = b.program.signature(inferredClass).value;
+        }
+    }
+
+    if (indirect && n.childCount - offset != b.program.signature(choices[0]).parameters::size) {
+        b.table.fail(DiagnosticCode.CallArity, #"No overload of '{n.value}' takes {n.childCount - offset} arguments", b.unit.nameSpan(id));
+        return empty();
+    }
+
+    bool implicit := n.kind == NodeKind.CallExpression && method.kind == SymbolKind.Method;
+    PrimitiveMethods? methods := if (implicit || n.kind == |(.MemberCallExpression, .SafeMemberCallExpression))
+        b.program.primitives.lookup(receiver) else null;
+    PrimitiveSignature? contract := methods?.signature(receiver, method.name);
+
+    // Mixed overload sets bind normally before checking the selected declaration.
+    bool canonical := contract != null && contract.matchesAll(b, choices, receiver);
+    bool console := consoleOverload(b.program, choices[0]);
+
+    if (console) {
+        for (def i <- offset..n.childCount) |b.part(id, i).kind == NodeKind.NamedArgument| {
+            b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"'{method.name}' takes positional arguments",
+                         b.unit.nameSpan(b.child(id, i)));
+            return empty();
+        }
+    }
+
+    if (canonical) {
+        checkPositionalArguments(b, id, start, offset, b.program.signature(choices[0]).parameters::size, false);
+        return empty() |b.failed()|;
+    }
+
+    choices = viableTargets(b, id, start, offset, choices, inferredClass, explicit::size);
+    return empty() |b.failed()|;
+
+    DeclarationInfo first := candidateSignature(b, choices[0], inferredClass);
+    usize renderer := if (!indirect && choices::size == 1 && method.name == "format") formatRenderer(b.program, choices[0]) else 0;
+
+    if (choices::size == 1 && n.childCount == offset + first.parameters::size && explicit::size <= 1) {
+        string operation := memoryOperation(first.intrinsic);
+        if (operation != "") return consumeOwner(b, id, offset, choices[0], operation, explicit);
+    }
+
+    CallCandidates group := {id, offset, choices, method, first, receiver, explicit, inferredClass, indirect};
+    def args, borrows, placed := checkArguments(b, group, hint, literalType, renderer);
+    return empty() |b.failed()|;
+
+    if (renderer != 0 && explicit::size == 0) {
+        if (checkFormat(b, id, offset, renderer)) return if (b.stopped) empty(false) else value(plain(Keyword.KString));
+        return empty() |b.failed()|;
+    }
+
+    usize best, Match chosen = selectOverload(b, group, args, hint, destinations, if (canonical) contract else null);
+    return empty() |best == 0|;
+
+    usize defaults = 0;
+    if (constructing && b.table.syntax(best).kind == NodeKind.ConstructorBound) {
+        return value(receiver) |receiver.symbol == 0|;
+        defaults = best;
+        best = constructorFor(b, defaults, receiver);
+        if (best == 0) {
+            b.table.fail(DiagnosticCode.UnsatisfiedGenericBound, #"No matching constructor on '{receiver.name}'",
+                         n.span, "", b.table.get(defaults).span);
+            return empty();
+        }
+    }
+
+    Symbol selected := b.table.get(best);
+    if (methods != null && contract != null && (canonical || contract.matches(b, best, receiver))) {
+        if (!canonical) checkPositionalArguments(b, id, start, offset, b.program.signature(best).parameters::size, true);
+        if (!b.failed() && (implicit || b.program.expression(b.body, b.child(id, 0)).fallsThrough))
+            methods.check(b, id, receiver, offset);
+        return empty() |b.failed()|;
+    }
+
+    if (selected.kind == |(.Method, .Operator))
+        b.checkValidator(id, if (n.kind == NodeKind.CallExpression) null else b.child(id, 0));
+    if (defaults == 0 && !selected.primary && selected.owner != 0
+        && b.table.get(selected.owner).kind != &(.File, .Namespace)) b.access(best, id);
+    if (defaults == 0 && selected.primary && selected.file != b.declaration().file) b.access(best, id);
+
+    ResolvedType[] types := completeTypes(b, id, if (inferredClass != 0) inferredClass else best, best, chosen, start, offset, args);
+    return empty() |b.failed()|;
+
+    if (inferredClass != 0) {
+        string name = b.table.get(inferredClass).name + Operator.OLess.spelling;
+        for (def i <- 0..types::size) {
+            name += Operator.OComma.spelling |i != 0|;
+            name += types[i].name;
+        }
+
+        receiver = {name + Operator.OGreater.spelling, inferredClass};
+        b.program.record(b.body, b.child(id, 0), value(receiver, inferredClass, true));
+    }
+
+    if (renderer != 0 && explicit::size != 0) {
+        checkFormat(b, id, offset, renderer, types[0], args::size == 2
+            && chosen.collection != null, explicit[0].name == Operator.OUnderscore);
+        return empty() |b.failed()|;
+    }
+
+    usize body := b.program.specialize(b.body, id, best, receiver, if (inferredClass != 0) [] else types);
+    bool chosenState := b.program.stateMethod(best);
+    if (n.kind == NodeKind.NewExpression || chosenState || (selected.kind == SymbolKind.Method && b.program.virtualMethod(best)))
+        b.program.useDispatch(b.body, id, body, receiver, constructing);
+
+    DeclarationInfo info := b.program.signature(body);
+    if (info.borrowedResult()) {
+        checkBorrowContract(b.program, best, n.span);
+        return empty() |b.failed()|;
+
+        usize? index := b.program.signature(best).borrowResultArgument(chosen.mapping);
+        Origin[] result = [];
+        if (index != null) {
+            def parameter := info.parameters[chosen.mapping[index]].boundType();
+            def arg := borrows[index];
+            result = callResult(b, if (parameter.reference()) arg.addresses else arg.values, parameter, info.results[0]);
+        }
+
+        recordOrigins(b, id, 0, result);
+    }
+
+    applyArgumentEffects(b, id, best, info, chosen, args, types::size != 0);
+    bool parts := checkConsoleArguments(b, best, info, chosen, args);
+
+    bool fresh := constructing && receiver.symbol != 0 && preservesReceiver(b, best);
+    ListOperation operation := listOperation(b.program, best);
+    if (operation == |(.Append, .Clear)) b.program.noteObjectEffect(b.body);
+    bool preserves := if (constructing) fresh && args::size == info.parameters::size && simpleDelegation(b, best)
+                      else operation != &(.Ordinary, .Clear, .Remove);
+
+    b.program.recordCall(b.body, id, best, chosen.mapping, body, offset, parts, qualifier, defaults, preserves, chosen.collection);
+
+    // A reference result still identifies the storage targeted by an
+    // assignment, even if evaluating its arguments never reaches the write.
+    return empty(false) |b.stopped, (chosenState || console || placed || constructing)|;
+
+    if (chosenState) {
+        if (args::size < info.parameters::size) {
+            for (def i <- 0..info.parameters::size) |info.parameters[i].optional| {
+                bool supplied = false;
+                for (def written <- chosen.mapping) |written == i| supplied = true;
+                if (!supplied && mayCall(b.table.unit(best), info.parameters[i].node)) b.unknownEffect();
+            }
+        }
+        checkDispatch(b, id, best, qualifier);
+    }
+
+    if (constructing) {
+        // The constructor can preserve other objects (e.g. a new empty
+        // owning list) but a temporary's destructor may invalidate them
+        // before the next statement. Recheck earlier receivers on use.
+        if (!preserves || b.table.member(selected.owner, Operator.OTilde.spelling + selected.name, SymbolKind.Destructor) != 0)
+            b.unknownEffect();
+        if (fresh && n.kind == NodeKind.NewExpression) b.program.recordLive(b.body, id);
+        return value(receiver, best);
+    }
+
+    if (!preserves) b.unknownEffect();
+    ResolvedType[] results = [];
+
+    for (ResolvedType result <- info.results) {
+        ResolvedType t := if (body != best) result
+            else memberType(b, substitute(b.table, result, info, types), receiver, selected.owner);
+        results.append(valueType(t));
+    }
+
+    bool falls := info.intrinsic != &("system.exit", "system.exit_message");
+    return {results, best, false, falls && !b.stopped};
+}

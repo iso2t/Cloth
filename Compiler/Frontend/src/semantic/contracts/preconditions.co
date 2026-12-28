@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: CallTarget, CheckedProgram, LocalReference, Parameter;
+using semantic.constants.evaluation: ConstantArgument, converted, evaluateConstant;
+using semantic.constants.values: ConstantValue;
+using token.token: Keyword, TokenSpan;
+
+pub fn<ConstantArgument> constantInput(CheckedProgram program, usize body, NodeId id, Parameter parameter,
+                                       final ConstantArgument[] earlier ?: []) {
+    def unit := program.table.unit(program.symbolFor(body));
+    def node := unit.node(program.valueSource(body, unit, id));
+    def type := parameter.boundType();
+    ConstantArgument result = {parameter.node, null, null, null};
+    // A later argument can change a referenced slot before entry.
+    return result |type.reference() || program.projection(body, id) != 0|;
+    if (node.kind == NodeKind.NullLiteral) {
+        result.present = false;
+        return result;
+    }
+    def actual := program.expression(body, id).first();
+    result.present = true |!actual.nullable(), actual.name != Keyword.KNull|;
+    // A literal boxed as Number retains its dynamic type. The constant
+    // evaluator only knows the static type of the parameter.
+    return result |program.isObject(type.payload())|;
+    if (node.kind == NodeKind.ArrayLiteral) result.length = node.childCount;
+    else if (actual.array()) result.length = actual.length();
+    ConstantValue? value := evaluateConstant(program, body, id, false, inputs = earlier);
+    if (value != null) {
+        result.value = converted(program, value, type.payload());
+        result.length = value.lower.text::size |actual.name == Keyword.KString|;
+    }
+    return result;
+}
+
+// A single parameter use lets us point to its argument even if named
+// arguments were reordered. A relation between arguments labels the call.
+fn<usize> singleParameter(CheckedProgram program, usize body, NodeId id) {
+    def unit := program.table.unit(program.symbolFor(body));
+    def node := unit.node(id);
+    if (node.kind == NodeKind.NameExpression) {
+        LocalReference? local := program.local(body, id);
+        if (local != null) return local.declaration.index + 1;
+    }
+    usize found = 0;
+    for (def i <- 0..node.childCount) {
+        usize slot := singleParameter(program, body, unit.child(id, i));
+        continue |slot == 0|;
+        return usize::max |found != 0, found != slot|;
+        found = slot;
+    }
+    return found;
+}
+
+// Constructors and guarded calls bind the same defaults and named arguments.
+pub fn<ConstantArgument[], TokenSpan[], bool> callInputs(CheckedProgram program, CallTarget call) {
+    def table := program.table;
+    def unit := table.unit(program.symbolFor(call.context));
+    def site := unit.node(call.expression);
+    def defaults := program.signature(call.defaults).parameters;
+    def declaring := table.unit(program.symbolFor(call.defaults));
+    ConstantArgument[] inputs = [];
+    TokenSpan[] spans = [];
+    for (def i <- 0..defaults::size) {
+        def parameter := defaults[i];
+        ConstantArgument input = {parameter.node, null, null, null};
+        TokenSpan where = site.span;
+        usize count = 0;
+        for (def j <- 0..call.parameterForArgument::size) |call.parameterForArgument[j] == i| {
+            NodeId arg = unit.child(call.expression, call.firstArgument + j);
+            arg = unit.child(arg, 0) |unit.node(arg).kind == NodeKind.NamedArgument|;
+            return inputs, spans, false |!program.expression(call.context, arg).fallsThrough|;
+            count++;
+            continue |call.collection == i|;
+            input = constantInput(program, call.context, arg, parameter);
+            where = unit.node(arg).span;
+        }
+        if (call.collection == i) input.length = count;
+        else if (count == 0 && parameter.optional) {
+            NodeId? fallback := declaring.first(parameter.node, NodeKind.DefaultArgument);
+            return inputs, spans, false |fallback == null || program.terminatingDefault(call.defaults, i)|;
+            input = constantInput(program, call.defaults, declaring.child(fallback, 0), parameter, inputs);
+        }
+        inputs.append(input);
+        spans.append(where);
+    }
+    return inputs, spans, true;
+}
+
+// A dynamic comparison need not hide a later, independently known
+// violation. Stop using entry values if a test might have changed them.
+fn<bool> preservesInputs(CheckedProgram program, usize body, NodeId id) {
+    def unit := program.table.unit(program.symbolFor(body));
+    def n := unit.node(id);
+    if (n.kind != &(.GroupExpression, .BinaryExpression, .UnaryExpression, .TypeCheck, .TypeReference,
+                    .NameExpression, .MemberExpression, .ProviderExpression, .BooleanLiteral,
+                    .IntegerLiteral, .FloatLiteral, .NullLiteral, .StringLiteral, .CharacterLiteral)) return false;
+    return false |program.callTarget(body, id) != null || program.projection(body, id) != 0|;
+    for (def i <- 0..n.childCount) |!preservesInputs(program, body, unit.child(id, i))|
+        return false;
+    return true;
+}
+
+fn checkCall(CheckedProgram program, CallTarget call, usize source) {
+    def table := program.table;
+    def unit := table.unit(program.symbolFor(call.context));
+    def site := unit.node(call.expression);
+    // A function value's current target can differ from its declared type.
+    if (site.kind != &(.CallExpression, .MemberCallExpression, .ScopedCallExpression)
+        || program.local(call.context, call.expression) != null) return;
+    def origin := program.symbolFor(source);
+    def contract := table.unit(origin);
+    NodeId? guard := contract.first(table.get(origin).declaration, NodeKind.CallableGuard);
+    return |guard == null|;
+    def list := contract.node(guard);
+    def parameters := program.signature(source).parameters;
+    def inputs, spans, complete = callInputs(program, call);
+    return |!complete|;
+    // Defaults and the inherited guard can come from different files.
+    for (def i <- 0..inputs::size) inputs[i].declaration = parameters[i].node;
+    for (def i <- 0..list.childCount) {
+        def test := contract.child(guard, i);
+        ConstantValue? result := evaluateConstant(program, source, test, false, inputs = inputs);
+        if (result == null) {
+            return |i + 1 < list.childCount, !preservesInputs(program, source, test)|;
+            continue;
+        }
+        continue |result.truth()|;
+        TokenSpan location = site.span;
+        usize slot := singleParameter(program, source, test);
+        for (def j <- 0..parameters::size) |slot == parameters[j].node.index + 1|
+            location = spans[j];
+        def name := table.get(origin).name;
+        def message := if (list.childCount == 1) #"Call violates the precondition of '{name}'"
+                       else #"Call violates precondition {i + 1} of {list.childCount} for '{name}'";
+        table.fail(DiagnosticCode.PreconditionViolation, message, location, "guard is false",
+                   contract.node(test).span, "guard declared here");
+        return;
+    }
+}
+
+// Run after checking all bodies, including forward declarations and
+// specializations. Speculation never executes a helper or erases a check.
+pub fn checkPreconditions(CheckedProgram program) {
+    return |!program.hasPreconditions|;
+    for (def call <- program.calls) |call.body != 0| {
+        usize source := program.guardBody(call.body);
+        if (source != 0) checkCall(program, call, source);
+        return |program.table.failed|;
+    }
+}

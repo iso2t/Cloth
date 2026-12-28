@@ -126,7 +126,7 @@ at the checked stride. See `LLVM value types
 The 16-, 32- and 64-bit floating-point types keep their LLVM ``half``,
 ``float`` and ``double`` representations. Other widths use ``iW`` at the
 effective width W. The `constant evaluator
-<../../../Compiler/Frontend/src/semantic/constant_floats.co>`_ stores the
+<../../../Compiler/Frontend/src/semantic/constants/floats.co>`_ stores the
 exact bits for these types. It shares the `software arithmetic
 <../../../Compiler/Runtime/src/float.c>`_ with generated programs.
 
@@ -398,7 +398,7 @@ A known out-of-range write produces ``C3144``. When a write still needs a
 runtime check, lowering retrieves the bounds for the destination.
 See the `checked facts
 <../../../Compiler/Frontend/src/semantic/checked_program.co>`_ and the
-`binding checker <../../../Compiler/Frontend/src/semantic/statements.co>`_.
+`constraint checker <../../../Compiler/Frontend/src/semantic/statements/constraints.co>`_.
 
 Lowering uses those facts after
 converting the initializer and before binding the local. On reassignment
@@ -546,7 +546,7 @@ for that parameter's cleanup slot. The index keeps an earlier alias of
 the same handle from taking ownership. A call or conditional that produced
 an alias or null leaves its cleanup slot empty, so the handoff skips it.
 This handoff uses the existing handle ABI and requires no allocation.
-The `ownership checker <../../../Compiler/Frontend/src/semantic/ownership.co>`_
+The `ownership checker <../../../Compiler/Frontend/src/semantic/ownership/ownership.co>`_
 records which class parameters are consumed. It checks direct calls
 once all the bodies have been checked, including specializations.
 See the `parameter move tests

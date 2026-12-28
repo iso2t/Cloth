@@ -1,0 +1,369 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/ControlFlow.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body, BorrowBinding, Local, ReadProof, Scope;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.control_flow.match_patterns: checkCoverage;
+using semantic.expressions.expressions: expression, scalar;
+using semantic.ownership.storage_borrows: bindAddress, finishArm, origin, recordOrigins, requireReference;
+using semantic.statements.statements: block, statement;
+using semantic.states.states: StateFacts, commonStates;
+using semantic.types: ResolvedType, sameType, valueType;
+using token.token: Keyword, Operator;
+
+pub fn condition(Body b, NodeId id, NodeKind owner) {
+    ResolvedType t := scalar(b, id);
+    return |t.name == |(Keyword.KBoolean, "never")|;
+
+    string message := owner... {
+        when .LoopGuard = "A loop guard must have type bool";
+        when .JumpGuard = "A jump guard must have type bool";
+        when .StateGuard = "A state guard must have type bool";
+        when .AssignmentGuard = "An assignment guard must have type bool";
+        when _ = "A condition must have type bool";
+    };
+
+    b.table.fail(DiagnosticCode.NonBooleanCondition, message, b.node(id).span);
+}
+
+fn<ExpressionInfo> branch(Body b, NodeId id, bool required, ResolvedType? hint, final ResolvedType[] expected) {
+    NodeKind kind := b.node(id).kind;
+
+    // The conditional owns the arm's scope and merges presence facts
+    // from each reachable exit, with or without braces.
+    if (kind == NodeKind.Block) return block(b, id, required, hint, true, expected);
+    if (!required || b.node(id).isJump() || kind == |(.Assignment, .AssignmentGuard, .BindingDeclaration))
+        return statement(b, id);
+
+    return expression(b, id, hint, expected);
+}
+
+pub fn<NodeId> branchTail(Body b, NodeId arm) {
+    def node := b.node(arm);
+    return arm |node.kind != NodeKind.Block || node.childCount == 0|;
+    def tail := b.child(arm, node.childCount - 1);
+
+    return if (b.node(tail).kind == NodeKind.ExpressionStatement) b.child(tail, 0) else tail;
+}
+
+// A field initialized on the missing edge is present on both exits.
+// Keep the positions of older facts so enclosing scope marks stay valid.
+pub fn<ReadProof[]> commonPresence(ReadProof[]? prior, final ReadProof[] facts) {
+    return facts |prior == null|;
+    ReadProof[] result = prior;
+
+    for (def i <- 0..result::size) |result[i].key != ""| {
+        bool found = false;
+        for (def key <- facts) |key == result[i]| { found = true; break; }
+        result[i].key = "" |!found|;
+    }
+
+    return result;
+}
+
+// A local still describes a known type only if all paths reaching
+// the join agree. Returning arms contribute neither locals nor values.
+fn<ResolvedType?[]> commonMetadata(ResolvedType?[]? prior, final Local[] path) {
+    ResolvedType?[] result = [];
+    for (def i <- 0..path::size) {
+        ResolvedType? subject := path[i].represented;
+
+        if (prior != null && prior[i] != subject) result.append(null);
+        else result.append(subject);
+    }
+
+    return result;
+}
+
+// Bind the already checked operand in a scope shared by all tests and
+// arms. The operand itself can still refer to an outer name it shadows.
+fn bindSubject(Body b, NodeId subject, NodeId operand, ResolvedType type) {
+    usize? length = null;
+    length = b.arrayLength(operand, type) |type.array()|;
+    string pointee = "";
+
+    if (type.payload().pointer()) {
+        bindAddress(b, subject, operand, false);
+        pointee = b.pointerValue(operand);
+    }
+
+    b.bind(subject, type, true);
+    b.program.record(b.body, subject, value(type));
+
+    if (type.name == Keyword.KString) b.program.recordText(b.body, subject, operand);
+    if (type.name == Keyword.KBoolean) b.program.recordCondition(b.body, subject, operand);
+    if (pointee != "") b.recordPointer(b.path(subject), pointee);
+    if (type.symbol != 0 || type.array() || type.name == Keyword.KTypeinfo)
+        b.assignLocal(b.locals::size, operand, length);
+}
+
+pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedType? hint,
+                                   final ResolvedType[] expected ?: []) {
+    if (b.node(id).kind != NodeKind.MatchExpression) return branches(b, id, required, hint, expected);
+
+    def subject := b.child(id, 0);
+    def operand := b.unit.matchOperand(id);
+    def type := scalar(b, operand);
+    return empty(false) |b.failed() || b.stopped|;
+
+    if (type.name == Keyword.KNull) {
+        b.table.fail(DiagnosticCode.ExplicitNullableType, "A match needs a typed subject", b.node(operand).span);
+        return empty();
+    }
+
+    usize before := b.narrowed::size;
+    b.watchSubject(operand);
+    Scope scope = {0, 0};
+    if (subject != operand) {
+        scope = b.enter();
+        bindSubject(b, subject, operand, type);
+    }
+
+    def outer := b.comparisonSubject;
+    b.comparisonSubject = subject;
+    def result := branches(b, id, required, hint, expected);
+    if (!b.failed()) checkCoverage(b, id, type);
+    b.comparisonSubject = outer;
+
+    // Drop only the watch. A proof shared by all continuing arms (e.g.
+    // after a returning null arm) must survive the conditional.
+    if (before < b.narrowed::size && b.narrowed[before].capture == operand) b.narrowed.removeAt(before);
+    if (subject != operand) b.leave(scope);
+
+    return result;
+}
+
+// Capture the tail before leaving the arm's scope. The storage must
+// outlive both the arm and any match-local subject.
+fn checkBranchStorage(Body b, NodeId id, NodeId arm, ExpressionInfo current,
+                      final ResolvedType[] expected, usize limit, bool possible) {
+    for (def j <- 0..current.results::size) {
+        bool reference := j < expected::size && expected[j].reference();
+        continue |!reference && !current.results[j].payload().pointer()|;
+
+        def tail := branchTail(b, arm);
+        def targets := origin(b, tail, reference, j);
+        for (def target <- targets) |target.reads == 0, target.depth > limit| {
+            b.table.fail(DiagnosticCode.PointerLifetime, "The borrowed storage must outlive this branch",
+                         b.node(tail).span);
+            break;
+        }
+
+        if (possible) recordOrigins(b, id, j, targets);
+    }
+
+    return |b.failed() || expected::size != 1 || !expected[0].reference()|;
+
+    def tail := b.unit.ungroup(branchTail(b, arm));
+    def kind := b.node(tail).kind;
+    if (kind != &(.IfExpression, .IfStatement, .MatchExpression))
+        requireReference(b, tail, valueType(expected[0]), false);
+}
+
+// Type-check every value-producing arm, even when a constant test
+// prevents that arm from contributing flow facts.
+fn<ExpressionInfo> mergeResult(Body b, NodeId arm, ExpressionInfo result, ExpressionInfo current,
+                               ResolvedType? hint, final ResolvedType[] expected) {
+    if (current.results::size == 0)
+        b.table.fail(DiagnosticCode.MissingBranchValue, "A conditional branch requires a value", b.node(arm).span);
+    return current |!result.fallsThrough|;
+
+    if (result.results::size != current.results::size) {
+        b.table.fail(DiagnosticCode.BranchResultArity,
+                     #"Conditional branches produce {result.results::size} and {current.results::size} results",
+                     b.node(branchTail(b, arm)).span);
+        return result;
+    }
+
+    for (def j <- 0..result.results::size) {
+        ResolvedType left, right := result.results[j], current.results[j];
+        continue |sameType(left, right)|;
+
+        ResolvedType? target = hint;
+        target = expected[j] |j < expected::size, expected[j].name != ""|;
+
+        if (target != null && b.accepts(target, left) && b.accepts(target, right)) result.results[j] = target;
+        else if (left.name == Keyword.KNull && right.name != Keyword.KNull)
+            result.results[j] = {right.payload().name + Operator.OQuestion.spelling, right.symbol};
+        else if (right.name == Keyword.KNull)
+            result.results[j] = {left.payload().name + Operator.OQuestion.spelling, left.symbol};
+        else if (!b.program.isObject(right.payload()) && b.accepts(right, left)
+            && right.name != Keyword.KBoolean) result.results[j] = right;
+        else if (b.program.isObject(left.payload()) || !b.accepts(left, right))
+            b.table.fail(DiagnosticCode.BranchTypeMismatch,
+                         #"Conditional result {j + 1} has types {left.name} and {right.name}",
+                         b.node(branchTail(b, arm)).span);
+    }
+
+    return result;
+}
+
+fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint, final ResolvedType[] expected) {
+    Node n := b.node(id);
+    bool named := n.kind == NodeKind.MatchExpression && b.part(id, 0).kind == NodeKind.MatchSubject;
+    bool otherwise := n.kind == NodeKind.MatchExpression || n.childCount % 2 != 0;
+
+    if (required && !otherwise) {
+        b.table.fail(DiagnosticCode.MissingElse, "A conditional value requires else", n.span);
+        return empty();
+    }
+
+    usize entry := b.narrowed::size;
+    ReadProof[]? common = null;
+    Local[] incoming = b.locals;
+    BorrowBinding[] addresses = b.borrows;
+    BorrowBinding[]? merged = null;
+    Local[]? selected = null;
+    StateFacts[]? states = null;
+    usize[] changedLengths = [];
+    usize[] escaped = [];
+    bool falls = false;
+    bool reachable = true;
+    string? commonText = null;
+    ResolvedType? commonType = null;
+    ResolvedType?[]? metadata = null;
+    ExpressionInfo result = empty(false);
+
+    usize i = n.firstTest();
+    while (i < n.childCount && !b.failed()) {
+        bool test := i + 1 < n.childCount;
+        NodeId conditionId := b.child(id, i);
+        bool possible = reachable;
+        bool enclosingGuard := b.inGuard;
+
+        if (test) {
+            // A later filter may write through an earlier test's operand.
+            b.inGuard = true |n.kind != &(.IfStatement, .IfExpression)|;
+            condition(b, conditionId, n.kind);
+
+            // The test runs on both edges. Its calls can invalidate
+            // receiver and state facts even if the true arm returns.
+            incoming = b.locals |reachable|;
+            if (reachable) {
+                for (def j <- 0..addresses::size) addresses[j].targets = b.borrows[j].targets;
+            }
+
+            bool? truth := b.testTruth(conditionId);
+            if (b.stopped) {
+                reachable = false;
+                possible = false;
+                b.stopped = false;
+            } else if (truth != null) {
+                if (truth) reachable = false;
+                else possible = false;
+            }
+            i++;
+        }
+
+        NodeId arm := b.child(id, i);
+        Scope saved := b.enter();
+        ReadProof[] before := b.narrowed;
+        if (test) b.narrow(conditionId, true);
+        b.inGuard = enclosingGuard;
+        def savedJumps := b.jumps;
+
+        ExpressionInfo current := branch(b, arm, required, hint, expected);
+
+        // A terminating block has no tail address. Save its flow just
+        // as expression() does for a direct call that never returns.
+        if (required && !current.fallsThrough && (b.node(arm).kind == NodeKind.Block || b.node(arm).isJump()))
+            b.program.record(b.body, arm, current);
+
+        if (required && current.fallsThrough && !b.failed()) {
+            usize limit := if (named) saved.start else saved.size;
+            checkBranchStorage(b, id, arm, current, expected, limit, possible);
+        }
+
+        bool exits := possible && current.fallsThrough;
+        b.jumps = savedJumps |!possible|;
+
+        if (exits) {
+            common = commonPresence(common, b.narrowed);
+            if (required && current.first().name == Keyword.KTypeinfo) {
+                ResolvedType? subject := b.representedType(arm);
+                if (!falls) commonType = subject;
+                else if (commonType != subject) commonType = null;
+            }
+        }
+
+        if (addresses::size != 0) {
+            def values := finishArm(b, addresses, merged, exits);
+            merged = values |exits|;
+        }
+
+        b.narrowed = before;
+        b.leave(saved);
+
+        if (exits) {
+            states = commonStates(states, b.locals) |b.tracksStates|;
+            metadata = commonMetadata(metadata, b.locals) |b.tracksMetadata|;
+            for (def j <- 0..incoming::size) {
+                if (incoming[j].live && !b.locals[j].live) escaped.append(j);
+                if (b.locals[j].length != incoming[j].length) changedLengths.append(j);
+            }
+
+            if (test && !reachable && i == 1) selected = b.locals;
+        }
+
+        b.locals = incoming;
+
+        if (test) b.narrow(conditionId, false);
+
+        if (exits) {
+            // Only branches which reach the join contribute a string.
+            // Keep the receiver's effects when folding a subsequent ::size.
+            if (required && current.first().name == Keyword.KString) {
+                string? text := b.program.constantText(b.body, arm);
+                if (!falls) commonText = text;
+                else if (commonText != text) commonText = null;
+            }
+            falls = true;
+        }
+
+        if (required && current.fallsThrough) result = mergeResult(b, arm, result, current, hint, expected);
+        i++;
+    }
+
+    if (!otherwise && reachable) {
+        common = commonPresence(common, b.narrowed);
+        states = commonStates(states, b.locals) |b.tracksStates|;
+        metadata = commonMetadata(metadata, b.locals) |b.tracksMetadata|;
+    }
+
+    if (merged != null) {
+        def values := finishArm(b, addresses, merged, !otherwise && reachable);
+        for (def j <- 0..values::size) b.borrows[j].targets = values[j].targets;
+    }
+
+    if (common != null) b.narrowed = common;
+    else b.restore(entry);
+
+    if (selected != null) b.locals = selected;
+    else {
+        for (def slot <- changedLengths) b.locals[slot].length = null;
+        if (states != null) {
+            for (def j <- 0..incoming::size) b.locals[j].states = states[j];
+        }
+        if (metadata != null) {
+            for (def j <- 0..incoming::size) b.locals[j].represented = metadata[j];
+        }
+    }
+
+    for (def slot <- escaped) b.locals[slot].live = false;
+
+    if (!required) return empty(falls || (!otherwise && reachable));
+    if (commonText != null) b.program.rememberText(b.body, id, commonText);
+    if (commonType != null) b.metadata.append({id, commonType});
+
+    // Each arm boxes into the requested Number view. In particular, a
+    // nullable destination keeps its presence tag at the merge.
+    if (hint != null && b.program.isNumber(hint.payload()) && result.results::size == 1 && b.accepts(hint, result.first()))
+        result.results[0] = hint;
+
+    result.fallsThrough = falls;
+
+    return result;
+}
