@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{build} = %cloth --stdlib %stdlib --kind executable --src "%s"
+// RUN: %if cross-target %{ %{build} --target-bits %cross_bits --emit-object "%t.cross.o" %}
+// RUN: %{build} --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stderr --stdout-line 1 --stdout-line 2 --stdout-line 3 --stdout-line 4 \
+// RUN:   --stdout-line 5 --stdout-line 6 --stdout-line 7 --stdout-line 9 --stdout-line 8 \
+// RUN:   --stdout-line 10 --stdout-line 11 42 "%t.exe"
+
+using std::console;
+using std::memory;
+
+typedef<class> Item(pub int id) {
+    pub mt<int> read() = id;
+    pub ~Item { std::println(id); }
+}
+typedef<class> Sink {
+    pub mt consume(Item item) { std::move(item); }
+    pub mt<Item> make(int id) = Item::new(id);
+}
+typedef<struct> Row { pub Item first, pub Item[] rest; }
+
+fn<int> inspect(Item item) = item.id;
+fn<Item> relay(Item item) = std::move(item);
+fn consume(Item item) { std::move(item); }
+fn pass(int n, Item item) { consume(std::move(item)); }
+fn<int> total(Row row) = row.first.id + row.rest[0].id;
+fn<Row> row() = {Item::new(8), [Item::new(9)]};
+fn<int> optional(Item? item) {
+    if (item == null) return 0;
+    def owned := std::move(item);
+    return owned.id;
+}
+fn<int> make(Sink? sink) = 10 |> sink?.make(_) |> optional(_);
+fn<int> takeItems(Item[] values) {
+    def owned := std::move(values);
+    return owned[0].id;
+}
+
+fn guarded(Sink? sink) {
+    Item::new(3) |> sink?.consume(_);
+    def item := Item::new(4);
+    std::move(item) |> sink?.consume(_);
+}
+
+fn interrupted(bool stop) {
+    Item::new(6) |> pass(if (stop) { return; } else 0, _);
+}
+
+fn early(bool stop) {
+    Item::new(7) |> _... item {
+        when _ |stop| = return;
+        when _ = item.id;
+    } |> std::println(_);
+}
+
+pub fn<int> main() {
+    def first := Item::new(1);
+    if ((first |> inspect(_)) != 1 || first.read() != 1) return 1;
+    std::move(first) |> relay(_) |> consume(_);
+    2 |> Item::new(_) |> consume(_);
+    guarded(null);
+    Sink? sink := Sink::new();
+    Item::new(5) |> sink?.consume(_);
+    interrupted(true);
+    early(true);
+    if ((row() |> total(_)) != 17) return 2;
+    if (make(null) != 0 || make(sink) != 10) return 3;
+    Item[] items = [Item::new(11)];
+    if ((std::move(items) |> takeItems(_)) != 11) return 4;
+    return 42;
+}

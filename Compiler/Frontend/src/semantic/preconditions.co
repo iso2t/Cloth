@@ -12,7 +12,7 @@ using token.token: Keyword, TokenSpan;
 pub fn<ConstantArgument> constantInput(CheckedProgram program, usize body, NodeId id, Parameter parameter,
                                        final ConstantArgument[] earlier ?: []) {
     def unit := program.table.unit(program.symbolFor(body));
-    def node := unit.node(unit.ungroup(id));
+    def node := unit.node(program.valueSource(body, unit, id));
     def type := parameter.boundType();
     ConstantArgument result = {parameter.node, null, null, null};
     // A later argument can change a referenced slot before entry.

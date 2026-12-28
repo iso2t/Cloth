@@ -2,7 +2,7 @@
 
 // See Documentation/compiler/internals/Frontend.rst
 
-using ast.source_unit: NodeId, NodeKind;
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
 using Diagnostics: DiagnosticCode;
 using semantic.ownership: OwnershipFacts, resolveMoves;
 using semantic.move_lifetime: checkLifetime;
@@ -670,6 +670,12 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         def n := unit.node(id);
         return n.kind... {
             when .StringLiteral = n.value;
+            when .PipelineInput = {
+                LocalReference? read := local(context, id);
+                return null |read == null|;
+                constantText(context, read.declaration);
+            };
+            when .PipelineExpression = constantText(context, unit.child(id, 1));
             when |(.GroupExpression, .ExpressionStatement) = constantText(context, unit.child(id, 0));
             when .CastExpression |callTarget(context, id) == null| = constantText(context, unit.child(id, 0));
             when .Block |n.childCount != 0| = constantText(context, unit.child(id, n.childCount - 1));
@@ -1119,6 +1125,16 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt<NodeId> comparisonSource(usize context, NodeId use) {
         LocalReference? binding := local(context, use);
         return if (binding == null) use else binding.declaration;
+    }
+    // Follow the producer only for identity and ownership. Evaluating
+    // either end of a pipeline must still go through the capture.
+    pub mt<NodeId> valueSource(usize context, SourceUnit unit, NodeId id) {
+        id = unit.ungroup(id);
+        if (unit.node(id).kind == NodeKind.PipelineInput) {
+            LocalReference? read := local(context, id);
+            if (read != null) id = unit.ungroup(read.declaration);
+        }
+        return if (unit.node(id).kind == NodeKind.PipelineExpression) unit.child(id, 1) else id;
     }
     // A presence proof changes the read type. The same place still
     // stores a tag and payload when it is assigned to or addressed.

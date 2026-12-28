@@ -6,6 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeKind;
 using parser.cursor: GuardPart, Mark, Parser, found;
 using parser.subs.literal_parser: parseCharacter, parseString, stringAhead;
+using parser.subs.pipeline_parser: parsePipeline, parsePipelineInput;
 using parser.subs.statement_parser: parseBlock, parseIf, parseStatement;
 using parser.subs.type_parser: callArgumentsAhead, filePrefix, namedCheck, namedReceiver, parseArguments, parseType, primitive;
 using std::strings;
@@ -18,18 +19,19 @@ pub fn<bool> assignment(string op) =
 
 pub fn<int> precedence(string op) = op... {
     when Operator.OElvis.spelling = 0;
-    when Operator.OOr.spelling = 1;
-    when Operator.OAnd.spelling = 2;
-    when Operator.OPipe.spelling = 3;
-    when Operator.OCaret.spelling = 4;
-    when Operator.OAmpersand.spelling = 5;
-    when |(Operator.OEqual.spelling, Operator.ONotEqual.spelling, Operator.OIdentity.spelling) = 6;
+    when Operator.OPipeline.spelling = 1;
+    when Operator.OOr.spelling = 2;
+    when Operator.OAnd.spelling = 3;
+    when Operator.OPipe.spelling = 4;
+    when Operator.OCaret.spelling = 5;
+    when Operator.OAmpersand.spelling = 6;
+    when |(Operator.OEqual.spelling, Operator.ONotEqual.spelling, Operator.OIdentity.spelling) = 7;
     when |(Operator.OLess.spelling, Operator.OGreater.spelling, Operator.OLessEqual.spelling,
-           Operator.OGreaterEqual.spelling, Operator.OColon.spelling, Keyword.KIs.spelling) = 7;
-    when |(Operator.ORange.spelling, Operator.ORangeInclusive.spelling) = 8;
-    when |(Operator.OShiftLeft.spelling, Operator.OShiftRight.spelling) = 9;
-    when |(Operator.OPointerRight.spelling, Operator.OPointerLeft.spelling) = 10;
-    when |(Operator.OPlus.spelling, Operator.OMinus.spelling) = 11;
+           Operator.OGreaterEqual.spelling, Operator.OColon.spelling, Keyword.KIs.spelling) = 8;
+    when |(Operator.ORange.spelling, Operator.ORangeInclusive.spelling) = 9;
+    when |(Operator.OShiftLeft.spelling, Operator.OShiftRight.spelling) = 10;
+    when |(Operator.OPointerRight.spelling, Operator.OPointerLeft.spelling) = 11;
+    when |(Operator.OPlus.spelling, Operator.OMinus.spelling) = 12;
     when |(Operator.OMul.spelling, Operator.ODiv.spelling, Operator.OMod.spelling) = 20;
     when Operator.OMulMul.spelling = 30;
     when _ = -1;
@@ -56,7 +58,9 @@ pub fn parseExpression(Parser p, int minimum ?: 0, bool stopAssignment ?: false,
 
 fn infix(Parser p, Mark start, int minimum, bool stopAssignment, bool stopRange) {
     while (p.isToken(TokenType.Operator) || p.at(Keyword.KIs)) {
-        string op := p.peekOperator();
+        // Only "{ |>" continues the input. Other braces still delimit guard bodies.
+        bool braced := p.at(Operator.OBraceOpen) && p.at(Operator.OPipeline, 1);
+        string op := if (braced) Operator.OPipeline.spelling else p.peekOperator();
         if (op == |(Operator.OParenClose, Operator.OBracketClose, Operator.OBraceClose,
                     Operator.OComma, Operator.OSemicolon)
             || (p.guardHead != usize::max && guardDelimiter(p, op))
@@ -70,6 +74,7 @@ fn infix(Parser p, Mark start, int minimum, bool stopAssignment, bool stopRange)
             when < minimum = return;
             when _ = level;
         };
+        if (braced) p.advance();
         p.consumeOperator(op);
         if ((isComparison(op) || op == |(Keyword.KIs, Operator.OColon)) && groupAhead(p)
             && comparisonGroup(p, op, p.last())) {
@@ -77,6 +82,10 @@ fn infix(Parser p, Mark start, int minimum, bool stopAssignment, bool stopRange)
             continue;
         }
         op... {
+            when Operator.OPipeline.spelling = {
+                parsePipeline(p, start, rank + 1, stopRange, braced);
+                if (braced) postfix(p, start);
+            };
             when |(Operator.OPointerRight.spelling, Operator.OPointerLeft.spelling) = arrow(p, start, op);
             when Keyword.KIs.spelling = typeCheck(p, start, stopRange);
             when _ = {
@@ -208,12 +217,13 @@ fn typeCheck(Parser p, Mark start, bool stopRange) {
     // A name can denote a type or the lower bound of an inline range.
     // Parse the continuation at range precedence, then keep it only if its
     // root is a range. Otherwise a following cast applies to the whole test.
-    if (!stopRange && precedence(p.peekOperator()) >= 8 && (!typed || possibleBound(p))) {
+    int rangeRank := precedence(Operator.ORange.spelling);
+    if (!stopRange && precedence(p.peekOperator()) >= rangeRank && (!typed || possibleBound(p))) {
         if (typed) {
             p.rewind(target);
             unary(p, stopRange);
         }
-        infix(p, target, 8, true, false);
+        infix(p, target, rangeRank, true, false);
         return |p.failed|;
         if (p.last().kind == NodeKind.BinaryExpression && (isRangeOperator(p.last().value))) {
             p.finish(start, NodeKind.BinaryExpression, Keyword.KIs.spelling);
@@ -274,6 +284,7 @@ fn primary(Parser p, Mark start) {
         when .Keyword |t.lexeme == Keyword.KNull| = p.leaf(NodeKind.NullLiteral);
         when .Keyword |t.lexeme == Keyword.KNew| = p.fail(DiagnosticCode.RetiredMemoryOperation,
             "Standalone 'new(value)' has been removed. Initialize the binding with the value directly", t.span);
+        when .Operator |t.op == Operator.OUnderscore| = parsePipelineInput(p);
         when .Operator |t.op == Operator.OParenOpen| = {
             p.advance();
             parseExpression(p);

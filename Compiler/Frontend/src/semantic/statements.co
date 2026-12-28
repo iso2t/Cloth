@@ -12,7 +12,7 @@ using semantic.checked_program: BitSlice, ExpressionInfo, LocalReference, empty,
 using semantic.index_operators: setterHint;
 using semantic.loop_writes: literalTest, loopPresence;
 using semantic.match_patterns: checkCoverage;
-using semantic.expressions: broadcastType, expression, scalar, subscript;
+using semantic.expressions: broadcastType, expression, pipeline, scalar, subscript;
 using semantic.constants: converted, evaluateConstant, nonFiniteOperand, operandSpan;
 using semantic.constant_floats: finite;
 using semantic.constant_values: ConstantValue, compare, rangeMatch;
@@ -708,7 +708,7 @@ fn<ExpressionInfo> branch(Body b, NodeId id, bool required, ResolvedType? hint, 
     return expression(b, id, hint, expected);
 }
 
-fn<NodeId> branchTail(Body b, NodeId arm) {
+pub fn<NodeId> branchTail(Body b, NodeId arm) {
     def node := b.node(arm);
     return arm |node.kind != NodeKind.Block || node.childCount == 0|;
     def tail := b.child(arm, node.childCount - 1);
@@ -1172,8 +1172,9 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
         when |(.Block, .DeferredBlock) = return block(b, id, false, null);
         when .ExpressionStatement = {
             def item := b.child(id, 0);
-            if (b.node(item).kind == NodeKind.MatchExpression) {
-                def flow := conditional(b, item, false, null);
+            bool piped := b.node(item).kind == NodeKind.PipelineExpression && b.part(item, 1).kind == NodeKind.MatchExpression;
+            if (piped || b.node(item).kind == NodeKind.MatchExpression) {
+                def flow := if (piped) pipeline(b, item, null, [], false) else conditional(b, item, false, null);
                 if (!b.failed()) b.program.record(b.body, item, flow);
                 b.stopped = false;
                 return flow;

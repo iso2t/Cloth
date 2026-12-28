@@ -213,6 +213,8 @@ fn<ValueRef> mutateArray(FunctionLowering f, NodeId id, Destination? guarded, Va
     string name := f.unit.node(id).value;
     Destination? place = guarded;
     ValueRef? captured = payload;
+    if (captured == null && f.unit.node(receiver).kind == NodeKind.PipelineInput)
+        captured = expression(f, receiver);
     if (place == null && captured == null && f.unit.node(receiver).kind == NodeKind.SafeMemberExpression) {
         for (def guard <- f.guards) |guard.member.index == receiver.index| {
             place = guard.destination;

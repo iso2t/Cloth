@@ -77,7 +77,7 @@ fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
     // once, then let the following operator distinguish the two lists.
     bool discard, places = false, true;
     do {
-        if (p.at(Operator.OUnderscore)) {
+        if (p.at(Operator.OUnderscore) && (p.at(Operator.OComma, 1) || assignment(p.peekOperator(1)))) {
             discard = true;
             p.leaf(NodeKind.Discard);
         } else {

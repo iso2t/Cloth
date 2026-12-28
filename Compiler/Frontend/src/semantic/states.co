@@ -44,6 +44,7 @@ pub fn<usize> qualifiedState(Body b, NodeId receiver, NodeId use, ResolvedType h
 }
 
 pub fn<ResolvedType> stateHost(Body b, NodeId receiver, ResolvedType type) {
+    receiver = b.argumentSource(receiver);
     if (b.node(receiver).kind == NodeKind.NameExpression && b.node(receiver).value == Keyword.KSelf
         && b.table.enclosing(b.context, SymbolKind.State) != 0) return b.program.receiver(b.body);
     return type.payload();
@@ -250,7 +251,8 @@ pub fn<ExpressionInfo> transition(Body b, NodeId id, ResolvedType host, usize ta
 // Evaluate arguments first. An argument can change the receiver's active states.
 pub fn checkDispatch(Body b, NodeId id, usize contract, usize qualifier) {
     return |b.failed()|;
-    NodeId source := b.unit.ungroup(if (qualifier == 0) b.child(id, 0) else b.child(b.child(id, 0), 0));
+    def base := if (qualifier == 0) b.child(id, 0) else b.child(b.child(id, 0), 0);
+    NodeId source := b.program.valueSource(b.body, b.unit, base);
     Node receiver := b.node(source);
     StateFacts instance = unknownStates();
     if (receiver.kind == NodeKind.NameExpression) {

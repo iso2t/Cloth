@@ -672,6 +672,11 @@ explicitly skips its default expression.
 
    fn<int> span(int first, int last ?: first + 2) = last - first;
 
+In a `pipeline <Pipelines.rst#evaluation-order>`_, Cloth evaluates the
+input before the receiver and the written arguments. In
+``read() |> process(context(), _)``, ``read()`` runs first and supplies
+the second argument.
+
 A base class declares a virtual method with ``pub virtual mt``. A derived
 class can supply a different body with ``pub override mt``. Calls use the
 parameter labels and defaults from the original virtual declaration.

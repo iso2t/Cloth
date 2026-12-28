@@ -14,6 +14,7 @@ Grouping
 From weakest to strongest, the binary operators group as follows.
 
 #. ``?:`` (nullable fallback)
+#. ``|>`` (`pipeline <Pipelines.rst>`_)
 #. ``||``
 #. ``&&``
 #. ``|`` (integer bitwise OR)
@@ -31,6 +32,13 @@ From weakest to strongest, the binary operators group as follows.
 Fallback and exponentiation associate to the right. A leading numeric
 sign applies after exponentiation, so ``-2 ** 2`` gives -4.
 ``!`` negates a boolean. Parenthesize the part you want to evaluate first.
+
+Pipelines group from the left. In ``a || b |> check(_) ?: false``,
+``check`` receives the result of ``a || b`` and the fallback applies to
+the result of ``check``. The braced form ``a || b { |> check(_) } ?: false``
+takes the same input. The closing brace ends the last stage, so
+``x { |> convert(_) } + 1`` adds one to the result just like
+``(x |> convert(_)) + 1``.
 
 The postfix `match expression <../statements/ControlFlow.rst#match-expressions-and-statements>`_
 binds before binary operators. Write ``(x + y)... { ... }`` to match the

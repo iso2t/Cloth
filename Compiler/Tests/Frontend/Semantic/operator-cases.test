@@ -1,6 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 # RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
 
+# Pipelines always capture the left operand before the stage.
+EXPECT: C3093
+typedef<struct> Box { pub operator |>(int n) = n; }
+
+EXPECT: C3093
+typedef<struct> Box { pub operator<int> |>() = 1; }
+
 # Infer the result of the selected method independently at each width.
 EXPECT: OK
 typedef<class> Gauge {

@@ -74,6 +74,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     pub def<usize> loopDepth = 0;
     pub def<GuardValue[]> guards = [];
     pub def<ValueRef> comparisonSubject = {0, 0};
+    pub def<ValueRef> pipelineInput = {0, 0};
     pub def<ResolvedType?> primitive = null;
     pub def<ValueRef> objectSelf = {0, 0};
     pub def<NodeId?> projecting = null;
@@ -387,7 +388,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
 
     pub mt<ValueRef> temporaryObjectOwner(NodeId source) {
-        def site := unit.ungroup(source);
+        def site := owner.program.ownership.ownerSource(owner.program, context, unit, source);
         // Defaults and the final result all use the enclosing call site.
         // Capture the newest slot immediately after each evaluation.
         usize i = owners::size;
@@ -1048,7 +1049,9 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     // binding may share the very same LLVM constant as an unconstrained one.
     mt<Binding?> numericBinding(NodeId id) {
         id = owner.program.comparisonSource(context, id) |unit.node(id).kind == NodeKind.ComparisonSubject|;
-        NodeId site := unit.ungroup(id);
+        // Follow a capture only for bounds. The numeric value was saved
+        // before the receiver and the other arguments could change it.
+        NodeId site := owner.program.valueSource(context, unit, id);
         return null |unit.node(site).kind != NodeKind.NameExpression || owner.program.local(context, site) == null|;
         Binding? item := lookup(site);
         return null |item == null || item.address.handle != 0|;

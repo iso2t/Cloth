@@ -112,6 +112,7 @@ pub typedef<enum> Operator(pub string spelling, pub string label, pub bool token
         OOr("||", "OR"),
         OOrEqual("||=", "OR_EQUAL"),
         OPipe("|", "PIPE"),
+        OPipeline("|>", "PIPELINE"),
         OCaret("^", "CARET"),
         OShiftLeft("<<", "SHIFT_LEFT"),
         OShiftRight(">>", "SHIFT_RIGHT", false),

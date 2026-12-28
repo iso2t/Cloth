@@ -299,6 +299,21 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
     def info := k... {
         when |(.IntegerLiteral, .CharacterLiteral, .StringLiteral) = return textValue(n.value);
         when .BooleanLiteral = return booleanValue(n.value == Keyword.KTrue);
+        when .PipelineExpression = {
+            def source := unit.child(id, 0);
+            ConstantValue? captured := evaluateConstant(program, body, source, required, false, flow, testing, inputs);
+            return null |captured == null|;
+            ConstantArgument[] stage = inputs;
+            stage.append({source, captured, null, null});
+            return evaluateConstant(program, body, unit.child(id, 1), required, membership, flow, testing, stage);
+        };
+        when .PipelineInput = {
+            LocalReference? read := program.local(body, id);
+            return null |read == null|;
+            for (def input <- inputs) |input.declaration == read.declaration| return input.value;
+            // A call precondition can ask about an argument in isolation.
+            return evaluateConstant(program, body, read.declaration, required, membership, flow, testing, inputs);
+        };
         when .QuantifiedComparison =
             return evaluateConstant(program, body, unit.child(id, 1), required, membership, flow, testing, inputs);
         when |(.GroupExpression, .ExpressionStatement, .MatchPattern, .MatchSubject, .Block)

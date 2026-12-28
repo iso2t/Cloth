@@ -63,6 +63,7 @@ fn<DeclarationInfo> operatorSignature(SymbolTable table, usize id, DeclarationIn
         && op != &(Operator.OAssign, Operator.OFinalAssign));
     string problem = "";
     if (isConditionalAssignment(op)) problem = "is a built-in conditional assignment and cannot be overloaded";
+    if (op == Operator.OPipeline) problem = "is built in and cannot be overloaded";
     for (def parameter <- info.parameters) |parameter.optional| problem = "requires explicit operands";
     if (problem == "") {
         if (provider || selector != "") {
