@@ -52,6 +52,7 @@ pub typedef<struct> ReadProof {
     pub mt<bool> presence() = pointee == "" && number == null && capture == null;
 }
 
+pub typedef<struct> Pipeline { pub NodeId source, pub NodeId operation, pub usize argument; }
 pub typedef<struct> CallSite { pub TokenSpan site, pub usize method, pub NodeId? inference; }
 
 pub typedef<struct> Scope |start <= size| { pub usize start, pub usize size; }
@@ -66,6 +67,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub def<DeferredBorrows[]> deferredBorrows = [];
     pub def<NodeId?> writeDestination = null;
     pub def<NodeId> comparisonSubject = {0};
+    pub def<Pipeline> pipeline = {{0}, {0}, 0};
     def<NodeId[]> stableSubjects = [];
     pub def<ReturnedBorrow[]> returnedBorrows = [];
     pub def<usize[]> constrained = [];
@@ -140,8 +142,12 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             table.fail(DiagnosticCode.InvalidParameterDefault, message, where, "", unit.nameSpan(parameter));
     }
 
+    // Inspect the syntax of a contextual argument without evaluating it.
+    pub mt<NodeId> argumentSource(NodeId id) =
+        if (node(id).kind == NodeKind.PipelineInput) pipeline.source else id;
+
     pub mt<NodeId> storageRoot(NodeId id) {
-        NodeId root = id;
+        NodeId root = argumentSource(id);
         root = comparisonSubject |node(root).kind == NodeKind.ComparisonSubject|;
         while (node(root).kind == |(.GroupExpression, .IndexExpression, .MemberExpression,
                                     .SafeMemberExpression, .CastExpression)) root = child(root, 0);
@@ -244,6 +250,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub mt<string> pointerValue(NodeId id) {
         def source := unit.ungroup(id);
         def n := node(source);
+        if (n.kind == NodeKind.PipelineInput) return pointerTarget(storageKey(source));
         if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OAmpersand) {
             string key := path(child(source, 0));
             return if (directSlot(key)) key else "";
@@ -575,8 +582,9 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // while the slot is unchanged. Track it through ordinary write invalidation
     // without making a nullable slot present just by reading it.
     pub mt watchSubject(NodeId source) {
-        string key := path(source);
-        if (key != "") narrowed.append({key, plain(""), sharedAddress(source, true), "", null, source});
+        def operand := argumentSource(source);
+        string key := path(operand);
+        if (key != "") narrowed.append({key, plain(""), sharedAddress(operand, true), "", null, source});
     }
 
     pub mt finishSubject(usize before) {
@@ -591,7 +599,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         return id |node(id).kind != NodeKind.ComparisonSubject|;
         def source := program.comparisonSource(body, id);
         return source |node(source).kind == NodeKind.MatchSubject|;
-        for (def fact <- narrowed) |fact.capture == source, fact.key != ""| return source;
+        for (def fact <- narrowed) |fact.capture == source, fact.key != ""| return argumentSource(source);
         for (def stable <- stableSubjects) |stable == source| return source;
         return id;
     }
@@ -747,6 +755,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // Some uses (assignment targets and explicit null handling) need the
     // declared type even when a read currently yields its payload.
     pub mt<ResolvedType> declaredType(NodeId id, ResolvedType t) {
+        if (node(id).kind == NodeKind.PipelineInput)
+            return program.expression(body, pipeline.source, true).first();
         if (node(id).kind == NodeKind.ComparisonSubject)
             return program.expression(body, comparisonSubject, true).first();
         return t |t.nullable() || !present(id)|;
@@ -911,6 +921,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     }
 
     pub mt assignLocal(usize slot, NodeId source, usize? length) {
+        if (node(source).kind == |(.PipelineInput, .PipelineExpression))
+            source = program.valueSource(body, unit, source);
         Local binding := locals[slot - 1];
         Node n := node(source);
         if (binding.type.growable()) locals[slot - 1].length = length;

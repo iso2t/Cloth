@@ -106,6 +106,23 @@ pub final typedef<class> SourceUnit |tokens::size != 0| {
         return if (node(subject).kind == NodeKind.MatchSubject) child(subject, 0) else subject;
     }
 
+    // Look only at the outer call. In '_::Reading::read()', the state
+    // qualifier wraps the receiver in a provider node.
+    pub mt<usize?> callInput(NodeId call) {
+        def n := node(call);
+        for (def i <- 0..n.childCount) {
+            NodeId part = child(call, i);
+            def kind := node(part).kind;
+            if (i == 0 && n.kind != NodeKind.CallExpression) {
+                continue |n.kind == NodeKind.NewExpression|;
+                if (n.kind == NodeKind.ScopedCallExpression && kind == NodeKind.ProviderExpression)
+                    part = child(part, 0);
+            } else if (kind == NodeKind.NamedArgument) part = child(part, 0);
+            return i |node(part).kind == NodeKind.PipelineInput|;
+        }
+        return null;
+    }
+
     // Parentheses group a read without changing which binding it reads.
     pub mt<NodeId> ungroup(NodeId id) {
         while (node(id).kind == NodeKind.GroupExpression) id = child(id, 0);

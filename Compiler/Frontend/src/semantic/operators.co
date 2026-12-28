@@ -199,12 +199,17 @@ pub fn<ExpressionInfo> cast(Body b, NodeId id) {
     ResolvedType? hint = null;
     // Only a literal takes its precision from the cast. Computed values
     // have already rounded at their own width.
-    hint = destination.payload() |destination.payload().floating(), takesPrecision(b, b.child(id, 0))|;
+    hint = destination.payload() |destination.payload().floating(), takesPrecision(b, b.argumentSource(b.child(id, 0)))|;
     ResolvedType source := scalar(b, b.child(id, 0), hint);
     if (source.symbol != 0 || (b.program.numberState != 0 && b.part(id, 1).value == b.table.get(b.program.numberState).name)) {
         string name := b.part(id, 1).value;
         def host := stateHost(b, b.child(id, 0), source);
         usize targetState := stateTarget(b, host, name);
+        if (targetState != 0 && b.part(id, 0).kind == NodeKind.PipelineInput) {
+            b.table.fail(DiagnosticCode.InvalidStateTarget, "A pipeline conversion cannot change an object's state",
+                         b.part(id, 1).span, "", b.node(b.pipeline.source).span, "Pipeline input");
+            return empty();
+        }
         if (targetState != 0) return transition(b, id, host, targetState, name);
         missingState(b, b.child(id, 0), b.child(id, 1), host, name, true);
         return empty() |b.failed()|;
@@ -285,6 +290,10 @@ fn<bool> bounds(Node n) = n.kind == NodeKind.BinaryExpression && isRangeOperator
 // would apply its side effects before the left operand.
 pub fn<ResolvedType?> localHint(Body b, NodeId id) {
     Node n := b.node(id);
+    if (n.kind == NodeKind.PipelineInput) {
+        def read := b.program.local(b.body, id);
+        return if (read != null) read.type else localHint(b, b.pipeline.source);
+    }
     if (n.kind == NodeKind.GroupExpression) return localHint(b, b.child(id, 0));
     return null |n.kind != &(.NameExpression, .TypeReference)|;
     usize slot := b.local(n.value);

@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{build} = %cloth --kind executable --src "%s"
+// RUN: %if cross-target %{ %{build} --target-bits %cross_bits --emit-object "%t.cross.o" %}
+// RUN: %{build} --emit llvm-ir -o "%t.ll"
+// RUN: %filecheck "%s" < "%t.ll"
+// RUN: %{build} --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 21 "%t.exe"
+
+fn<int> next(int& cursor) {
+    cursor++;
+    return cursor;
+}
+
+fn<int> pair(int a, int b) = 10 * a + b;
+fn<int> order() {
+    int cursor = 0;
+    return next(cursor) |> pair(next(cursor), _);
+}
+
+// CHECK-LABEL: define internal i32 @cloth.order(
+// CHECK:      [[IN:%[0-9]+]] = call i32 @cloth.next(
+// CHECK-NEXT: [[ARG:%[0-9]+]] = call i32 @cloth.next(
+// CHECK-NEXT: [[OUT:%[0-9]+]] = call i32 @cloth.pair(i32 [[ARG]], i32 [[IN]])
+// CHECK-NEXT: ret i32 [[OUT]]
+
+fn<T> keep<T: unsigned int<_>>(T value) = value;
+fn<int> widen(int offset, unsigned int<8> x) = offset + (x -> int);
+fn<int, int> neighbors(int n) = n - 1, n + 1;
+fn<int> scale(int offset, int sample, int gain ?: 2) = (sample - offset) * gain;
+fn<int> choose(int x) = x;
+fn<int> choose(string x) = -1;
+fn increment(int* value) { *value += 1; }
+fn store(int& dest, int x) { dest = x; }
+
+pub fn<int> main() {
+    unsigned int<8> small := 42 |> keep(_) |> keep(_);
+    def other := 42 |> keep<unsigned int<8>>(_);
+    if (small != other || small != 42) return 1;
+    int low, high := 10 |> neighbors(_);
+    if (low != 9 || high != 11) return 2;
+    int x = 0;
+    _, x = 41 |> neighbors(_);
+    if (x != 42) return 3;
+    &x |> increment(_);
+    if (x != 43) return 4;
+    // A nested call restores the outer captured value before its second argument.
+    3 |> pair(2 |> choose(_), _) |> scale(sample = _, offset = 2) |> store(x, _);
+    if (x != 42) return 5;
+    unsigned int<16> bits := 0xFFFB;
+    if ((bits |> _ -> int<16>) != -5) return 6;
+    if ((40 |> keep(_) |> widen(2, _)) != 42) return 7;
+    int[] items = [42];
+    items |> _.append(99);
+    if (items::size != 1) return 8;
+    return order();
+}

@@ -124,6 +124,22 @@ fn<ValueRef> unsupported(FunctionLowering f, NodeId id) {
     return {0, 0};
 }
 
+fn<ValueRef> pipeline(FunctionLowering f, NodeId id) {
+    def source, stage := f.unit.child(id, 0), f.unit.child(id, 1);
+    def operand := expression(f, source);
+    return {0, 0} |!f.active()|;
+    def outer, pending := f.pipelineInput, f.pendingMark();
+    def type := f.typeOf(source);
+    f.pipelineInput = snapshot(f, source, type, operand);
+    f.holdPointer(f.pipelineInput, type);
+    bool discarded := f.unit.node(stage).kind == NodeKind.MatchExpression
+                      && f.owner.program.expression(f.context, stage).results::size == 0;
+    def result := if (discarded) conditional(f, stage, false) else expression(f, stage);
+    f.releasePointers(pending);
+    f.pipelineInput = outer;
+    return result;
+}
+
 fn<ValueRef> quantified(FunctionLowering f, NodeId id) {
     def source := f.unit.child(id, 0);
     def operand := expression(f, source);
@@ -277,6 +293,8 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     }
 
     return n.kind... {
+        when .PipelineExpression = pipeline(f, id);
+        when .PipelineInput = f.pipelineInput;
         when .ComparisonSubject = f.comparisonSubject;
         when .MatchPattern = patternTest(f, id);
         when .QuantifiedComparison = quantified(f, id);

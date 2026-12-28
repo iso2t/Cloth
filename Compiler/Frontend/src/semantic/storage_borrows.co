@@ -210,6 +210,7 @@ pub fn<Origin[]> origin(Body b, NodeId id, bool address, usize index ?: 0) {
     def n := b.node(id);
     return n.kind... {
         when .NullLiteral = [];
+        when .PipelineExpression = origin(b, b.child(id, 1), address, index);
         when |(.GroupExpression, .ExpressionStatement, .NamedArgument) = origin(b, b.child(id, 0), address, index);
         when .UnaryExpression |n.value == Operator.OAmpersand| = origin(b, b.child(id, 0), true);
         when .UnaryExpression |n.value == Operator.OMul| = {

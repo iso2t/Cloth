@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{build} = %cloth --kind executable --src "%s"
+// RUN: %if cross-target %{ %{build} --target-bits %cross_bits --emit-object "%t.cross.o" %}
+// RUN: %{build} --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+const int ANSWER = 42 |> _ -> int<16> |> _... n {
+    when < 0 = 1 / 0;
+    when _ = n -> int;
+};
+
+typedef<struct> Sample {
+    pub int value;
+    pub operator<int> ->() = value;
+}
+
+namespace bytes {
+    pub fn<int> widen(unsigned int<8> x) = x -> int;
+}
+
+typedef<class> Meter {
+    pub def<int> trace = 0;
+    pub def<int[]> samples = [42];
+    pub mt<int> replace() { samples[0] = 0; return 1; }
+    pub mt<int> readByte(unsigned int<8> x) = x -> int;
+    pub mt<int> tick(int digit) {
+        trace = trace * 10 + digit;
+        return digit;
+    }
+    pub mt<int> process(int first, int second, int last ?: tick(4)) {
+        tick(5);
+        return first * 10 + second;
+    }
+    pub state<int> ::read(int offset ?: 0);
+    pub state<int> ::addByte(unsigned int<8> x);
+    pub state<int> Loaded {
+        mt<int> read(int offset) = state + offset;
+        mt<int> addByte(unsigned int<8> x) = state + (x -> int);
+    }
+}
+
+typedef<class> Station(pub Meter meter);
+
+fn<Meter?> acquire(Meter meter, bool present) {
+    meter.tick(2);
+    return meter |present|;
+    return null;
+}
+
+fn<int> process(Meter meter, bool present, bool enabled) {
+    int value = 0;
+    value = meter.tick(1) |> acquire(meter, present)?.process(meter.tick(3), _) ?: -1 |enabled|;
+    return value;
+}
+
+// The jump belongs to the present path. Absence still reaches the fallback.
+fn<int> bypass(Meter? meter) =
+    42 |> meter?.process(_, if (true) { return 4; } else 0) ?: 42;
+
+fn<int> twice(int x) = x * 2;
+fn<T> keep<T: unsigned int<_>>(T value) = value;
+fn<int> first(int ignored, int[] values) = values[0];
+
+fn<int> checked(int? x) {
+    x |> _... {
+        when null = return -1;
+        when _ = {};
+    };
+    return x;
+}
+
+fn<int> resolve(int? raw) = raw |> _... n {
+    when null = return -1;
+    when _ = n;
+} |> twice(_);
+
+fn<int> accumulate(int[] values) {
+    int sum = 0;
+    for (def x <- values) {
+        sum += x |> _... n {
+            when < 0 = continue;
+            when 0 = break;
+            when _ |n == |(1, 2)| = n;
+            when _ = n - 1;
+        } |> twice(_);
+    }
+    return sum;
+}
+
+pub fn<int> main() {
+    def meter := Meter::new();
+    if (process(meter, true, false) != 0 || meter.trace != 0) return 1;
+    if (process(meter, false, true) != -1 || meter.trace != 12) return 2;
+    meter.trace = 0;
+    if (process(meter, true, true) != 31 || meter.trace != 12345) return 3;
+    Meter? absent := null;
+    if ((absent |> _?.tick(1) ?: 7) != 7) return 4;
+    if ((meter |> _.tick(6)) != 6) return 5;
+    meter -> Loaded(40);
+    if ((meter |> _::Loaded::read(2)) != ANSWER) return 6;
+    if ((2 |> meter::Loaded::read(_)) != ANSWER) return 7;
+    if (resolve(null) != -1 || resolve(21) != ANSWER) return 8;
+    if (accumulate([1, -2, 2, 19, 0, 7]) != ANSWER) return 9;
+    if (checked(null) != -1 || checked(42) != ANSWER) return 10;
+    Sample sample := {42};
+    if ((sample |> _ -> int) != ANSWER) return 11;
+    if ((42 |> keep(_) |> meter.readByte(_)) != ANSWER) return 12;
+    if ((meter.samples |> first(meter.replace(), _)) != ANSWER || meter.samples[0] != 0) return 13;
+    if (bypass(null) != ANSWER || bypass(meter) != 4) return 14;
+    def station := Station::new(meter);
+    if ((42 |> keep(_) |> bytes::widen(_)) != ANSWER) return 15;
+    if ((42 |> keep(_) |> station.meter.readByte(_)) != ANSWER) return 16;
+    if ((2 |> keep(_) |> meter::Loaded::addByte(_)) != ANSWER) return 17;
+    return ANSWER;
+}

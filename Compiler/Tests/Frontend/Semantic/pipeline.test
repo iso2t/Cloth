@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{reject} = %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t.co" 2> "%t.err"
+# DEFINE: %{error} = %filecheck "%s" --input-file "%t.err"
+
+# RUN: echo 'fn sink(int x) {} fn bad() = 1 |> sink(_) |> _ -> int;' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=VOID
+# VOID: [C3026] Error: Cannot forward an expression that produces no value
+# VOID: Pipeline placeholder
+# RUN: echo 'fn<int, int> two(int x) = x, x; fn bad() = 1 |> two(_) |> _ -> int;' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=MANY
+# MANY: [C3055] Error: A pipeline stage requires exactly one input value
+# MANY: Pipeline placeholder
+
+# RUN: echo 'fn take(int& x) {} fn bad(int x) = x |> take(_);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=STORAGE
+# RUN: echo 'fn take(final int& x) {} fn bad(int x) = x |> take(_);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=STORAGE
+# STORAGE: [C3146] Error: A pipeline input cannot supply storage for int&
+# STORAGE: Pipeline input
+# RUN: echo 'fn<int*> id(int* x) = x; fn<int*> bad() { int x = 3; return &x |> id(_); }' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=ESCAPE
+# ESCAPE: [C3147] Error: This address must come from the same caller
+
+# RUN: echo 'fn take(string x) {} fn bad(int x) = x |> take(_);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=TYPE
+# TYPE: [C3024] Error: Expected string, found pipeline input of type int
+# TYPE: .co:1:48
+# TYPE: Pipeline input
+# RUN: echo 'fn take(int x) {} fn bad(int? x) = x |> take(_);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=NULLABLE
+# NULLABLE: [C3024] Error: Expected int, found pipeline input of type int?
+
+# RUN: echo 'fn<int> bad(int x) = x |> _... { when > 0 = 3; };' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=MATCH
+# MATCH: [C3154] Error: Non-exhaustive match
+# RUN: echo 'fn<int> runtime() = 1; const int N = runtime() |> _... { when _ = 3; };' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=CONST
+# RUN: echo 'fn<int> runtime(int x) = x; const int N = 3 |> runtime(_);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=CONST
+# CONST: [C3150] Error: A constant initializer requires a compile-time value
+
+# DEFINE: %{device} = typedef<class> Device { pub state<int> ::read(); pub state<void> Open { mt<int> read() = 1; } }
+# RUN: echo '%{device} fn bad(Device x) = x |> _ -> Open;' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=TRANSITION
+# TRANSITION: [C3128] Error: A pipeline conversion cannot change an object's state
+# RUN: echo '%{device} fn<int> bad() { def d := Device::new(); return d |> _::Open::read(); }' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=STATE
+# RUN: echo 'typedef<class> Device { pub state<int> ::read(int x); pub state<void> Open { mt<int> read(int x) = x; } }' > "%t.co"
+# RUN: echo 'fn<int> bad() { def d := Device::new(); d -> Open(); def alias := d;' >> "%t.co"
+# RUN: echo '    return 1 |> _... n { when _ = { alias <- Open; n; }; } |> d::Open::read(_); }' >> "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=STATE
+# STATE: [C3130] Error: Cannot call 'read' on an object with no active state
+
+# DEFINE: %{item} = using std::memory; typedef<class> Item { pub mt<int> read() = 1; }
+# RUN: echo '%{item} fn take(Item x) { std::move(x); } fn bad() { def x := Item::new(); x |> take(_); }' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=BORROWED
+# BORROWED: [C3161] Error: Parameter 'x' of 'take' requires an owned class instance
+# RUN: echo '%{item} typedef<class> Sink { pub mt take(Item x) {} }' > "%t.co"
+# RUN: echo 'fn bad(Sink? s) { def x := Item::new(); std::move(x) |> s?.take(_); x.read(); }' >> "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=MOVED
+# MOVED: [C3161] Error: Class owner 'x' may already have been moved
+# RUN: echo 'using std::collections; %{item} fn<int> bad(Item x) { def alias := x; def list := std::OwningList<Item>::new; std::move(x) |> list.append(_); list.clear(); return alias |> _.read(); }' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=DELETED
+# DELETED: [C3092] Error: Access to a deleted class instance

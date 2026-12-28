@@ -134,7 +134,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
 
     mt<Handle?> handle(final Handle[] handles, NodeId id) {
         id = program.comparisonSource(body, id) |unit.node(id).kind == NodeKind.ComparisonSubject|;
-        def source := unit.ungroup(id);
+        def source := program.valueSource(body, unit, id);
         def n := unit.node(source);
         if (n.kind == NodeKind.Block && n.childCount > 0)
             return handle(handles, unit.child(source, n.childCount - 1));
@@ -154,7 +154,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     // A borrow of stored data carries the owner's identity through
     // nested struct fields and subscripts. A value copy drops that link.
     mt<Handle?> owner(final Handle[] handles, NodeId source) {
-        def place := unit.ungroup(source);
+        def place := program.valueSource(body, unit, source);
         def n := unit.node(place);
         return n.kind... {
             when .UnaryExpression |n.value == |(Operator.OAmpersand, Operator.OMul)| = owner(handles, unit.child(place, 0));
@@ -174,7 +174,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     }
 
     pub mt<bool?> presence(final Handle[] handles, NodeId source) {
-        def id := unit.ungroup(source);
+        def id := program.valueSource(body, unit, source);
         def n := unit.node(id);
         return n.kind... {
             when .NullLiteral = false;
@@ -500,7 +500,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         if (k == NodeKind.ExpressionStatement && program.expression(body, id).results::size == 1) {
             // A move or removal can identify the exact instance being
             // discarded. Other calls may return a visitor to a live owner.
-            def site := unit.ungroup(unit.child(id, 0));
+            def site := program.valueSource(body, unit, unit.child(id, 0));
             Handle? h := handle(path.handles, site);
             return path |h == null || h.alias|;
             Consumption? move := program.ownership.consumed(body, site);

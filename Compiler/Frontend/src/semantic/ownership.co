@@ -47,10 +47,19 @@ pub final typedef<class> OwnershipFacts {
         for (def item <- memberMoves) |item.body == body, item.site.index == site.index| return item;
         return null;
     }
+    // A guarded method allocates its cleanup slot at the call. It stays
+    // empty on the absent edge, even when the value crosses another pipe.
+    pub mt<NodeId> ownerSource(CheckedProgram program, usize body, SourceUnit unit, NodeId site) {
+        site = program.valueSource(body, unit, site);
+        while (unit.node(site).kind == NodeKind.GuardedAccessExpression) site = unit.child(site, 0);
+        return site;
+    }
     // A call or a conditional may produce an owned instance or an alias.
     // Its temporary cleanup slot tells the caller which path ran.
     pub mt<bool> instanceArgument(CheckedProgram program, usize body, NodeId site) {
-        def node := source(program, body).node(site);
+        def unit := source(program, body);
+        site = ownerSource(program, body, unit, site);
+        def node := unit.node(site);
         if (node.kind == NodeKind.NewExpression) return true;
         bool branch := node.kind == |(.IfExpression, .MatchExpression);
         return false |!branch && !callSite(node.kind)|;
@@ -82,7 +91,9 @@ pub final typedef<class> OwnershipFacts {
         if (b.program.isObject(expected.payload())) {
             return |!delegation && !instanceArgument(b.program, b.body, arg)|;
         } else {
-            return |!b.program.isAggregate(expected) || (!delegation && b.node(arg).kind == NodeKind.NameExpression)|;
+            return |!b.program.isAggregate(expected)|;
+            def source := b.program.valueSource(b.body, b.unit, arg);
+            return |!delegation, b.node(source).kind == NodeKind.NameExpression|;
             return |!b.program.containsObjects(b.body, expected)|;
         }
         def symbol := b.table.get(target);
@@ -248,7 +259,8 @@ pub fn<ExpressionInfo> consumeOwner(Body b, NodeId id, usize offset, usize targe
     return empty();
 }
 
-fn<bool> callSite(NodeKind kind) = kind == |(.CallExpression, .ScopedCallExpression, .MemberCallExpression);
+fn<bool> callSite(NodeKind kind) =
+    kind == |(.CallExpression, .ScopedCallExpression, .MemberCallExpression, .SafeMemberCallExpression);
 
 fn<SourceUnit> source(CheckedProgram program, usize body) = program.table.unit(program.symbolFor(body));
 

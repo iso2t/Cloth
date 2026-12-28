@@ -8,7 +8,7 @@ using semantic.bit_slices: bitSliceOperand, checkBitSlice;
 using semantic.body_checker: Body, CallSite, DeferredWrite, Local;
 using semantic.bodies: checkConstant;
 using semantic.constant_floats: finite;
-using semantic.calls: call, memberType;
+using semantic.calls: call, memberType, pipelineHint;
 using semantic.checked_program: ExpressionInfo, LocalReference, empty, value;
 using semantic.constants: checkFiniteRangeBound;
 using semantic.index_operators: indexed;
@@ -460,7 +460,15 @@ fn<ExpressionInfo> interpolatedString(Body b, NodeId id) {
 }
 
 fn<ExpressionInfo> guardedAccess(Body b, NodeId id, ResolvedType? hint) {
-    ExpressionInfo result = expression(b, b.child(id, 0), hint);
+    def member := b.child(id, 0);
+    ExpressionInfo result = expression(b, member, hint);
+    // A jump in an argument only terminates the present edge. The
+    // absent edge bypasses that argument and still reaches the fallback.
+    if (!result.fallsThrough && b.node(member).kind == NodeKind.SafeMemberCallExpression
+        && b.program.expression(b.body, b.child(member, 0)).first().nullable()) {
+        result.fallsThrough = true;
+        b.stopped = false;
+    }
     if (result.results::size > 1) {
         b.table.fail(DiagnosticCode.MultipleResultsInScalar,
                      "Guarded access requires at most one result", b.part(id, 0).span);
@@ -471,14 +479,69 @@ fn<ExpressionInfo> guardedAccess(Body b, NodeId id, ResolvedType? hint) {
     return result;
 }
 
+// The source is the declaration of a value, never the storage of an
+// argument. Remember pointer provenance before any other operand runs.
+pub fn<ExpressionInfo> capturePipelineInput(Body b, NodeId read, ResolvedType? hint) {
+    LocalReference? prior := b.program.local(b.body, read);
+    return value(prior.type) |prior != null|;
+    def source := b.pipeline.source;
+    def input := expression(b, source, hint);
+    return empty(false) |b.failed() || !input.fallsThrough|;
+    if (input.receiver) b.table.fail(DiagnosticCode.TypeReceiverValue, "Expected a value expression", b.node(source).span);
+    if (input.results::size != 1) {
+        bool missing := input.results::size == 0;
+        b.table.fail(if (missing) DiagnosticCode.VoidValue else DiagnosticCode.MultipleResultsInScalar,
+                     if (missing) "Cannot forward an expression that produces no value" else "A pipeline stage requires exactly one input value",
+                     b.node(source).span, "", b.node(read).span, "Pipeline placeholder");
+        return empty(false);
+    }
+    def type := input.first();
+    b.program.recordLocal(b.body, read, source, type);
+    if (type.payload().pointer()) {
+        recordOrigins(b, read, 0, origin(b, source, false));
+        b.recordPointer(b.storageKey(read), b.pointerValue(source));
+    }
+    return value(type);
+}
+
+pub fn<ExpressionInfo> pipeline(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] expected, bool required ?: true) {
+    def source, stage := b.child(id, 0), b.child(id, 1);
+    def outer := b.pipeline;
+    NodeId operation = stage;
+    while (b.node(operation).kind == NodeKind.GuardedAccessExpression) operation = b.child(operation, 0);
+    def kind := b.node(operation).kind;
+    b.pipeline = {source, operation, 0};
+    if (kind != &(.CastExpression, .MatchExpression)) {
+        usize position := b.unit.callInput(operation) ?: 0;
+        // Direct calls and constructors can resolve an argument's type
+        // before checking any operand. A receiver expression can itself
+        // have effects, so capture its input before checking the receiver.
+        if (kind == |(.CallExpression, .NewExpression)) b.pipeline.argument = position;
+        else if (position != 0) {
+            def literal := b.node(b.unit.ungroup(source)).kind;
+            if (literal != &(.IntegerLiteral, .FloatLiteral, .NullLiteral, .InferredCase)) {
+                NodeId read = b.child(operation, position);
+                read = b.child(read, 0) |b.node(read).kind == NodeKind.NamedArgument|;
+                def context := pipelineHint(b, operation, position, hint);
+                if (!capturePipelineInput(b, read, context).fallsThrough) {
+                    b.pipeline = outer;
+                    return empty(false);
+                }
+            }
+        }
+    }
+    def result := if (!required && kind == NodeKind.MatchExpression) conditional(b, stage, false, null)
+                  else expression(b, stage, hint, expected);
+    if (!required && kind == NodeKind.MatchExpression && !b.failed()) b.program.record(b.body, stage, result);
+    b.pipeline = outer;
+    return result;
+}
+
 fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] expected) {
     Node n := b.node(id);
     return n.kind... {
-        when .PipelineExpression = {
-            b.table.fail(DiagnosticCode.UnsupportedOperator, "Pipeline expressions are not yet supported by the checker",
-                         b.unit.token(b.part(id, 0).pastToken).span);
-            empty();
-        };
+        when .PipelineExpression = pipeline(b, id, hint, expected);
+        when .PipelineInput = capturePipelineInput(b, id, hint);
         when .QuantifiedComparison = quantified(b, id);
         when .MatchPattern = checkPattern(b, id);
         when .ComparisonSubject = {
