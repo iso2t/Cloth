@@ -4,27 +4,27 @@
 
 using Frontend: BitSlice, ConstantValue, CallTarget, IndexedAccess, Keyword, LocalReference, NodeId, NodeKind, Operator,
                 ResolvedType, isConditionalAssignment, isShift, updateOperation;
-using lowering.aggregate_storage: allocateLocal, readSlot, writeSlot;
-using lowering.aggregate_ownership: MemberAction, Replacement, Transfer, beforeStore, afterStore;
-using lowering.array_place: Destination, destination, refresh;
-using lowering.array_iteration: arrayLoop;
-using lowering.array_shape: SlotAddress, updateGrowableWitness;
-using lowering.array_storage: assignArray, snapshot;
-using lowering.string_value: joinText;
+using lowering.storage.aggregates: allocateLocal, readSlot, writeSlot;
+using lowering.ownership.aggregates: MemberAction, Replacement, Transfer, beforeStore, afterStore;
+using lowering.arrays.place: Destination, destination, refresh;
+using lowering.arrays.iteration: arrayLoop;
+using lowering.arrays.shape: SlotAddress, updateGrowableWitness;
+using lowering.arrays.storage: assignArray, snapshot;
+using lowering.text.string_value: joinText;
 using lowering.constants: constant;
 using lowering.control_flow: conditional, loop, loopJump;
 using lowering.expressions: expression;
 using lowering.invariants: owners, checkOwners, mutated;
 using lowering.function: FunctionLowering;
-using lowering.grouped_updates: groupedUpdate;
-using lowering.object_value: updateFieldOwner;
-using lowering.index_operators: IndexPlace, captureIndex, indexed, updateOperator, writeIndexResult;
-using lowering.struct_receiver: memberReceiver, pack;
-using lowering.struct_value: fieldRoot;
-using lowering.ranges: rangeLoop;
-using lowering.rectangular: RowWrite, rowAddress, writeRow;
+using lowering.updates.grouped: groupedUpdate;
+using lowering.objects.value: updateFieldOwner;
+using lowering.operators.indexing: IndexPlace, captureIndex, indexed, updateOperator, writeIndexResult;
+using lowering.structs.receiver: memberReceiver, pack;
+using lowering.structs.value: fieldRoot;
+using lowering.ranges.iteration: rangeLoop;
+using lowering.arrays.rectangular: RowWrite, rowAddress, writeRow;
 using lowering.results: distributedValue, resultSource, selectResult;
-using lowering.scalars: operation, unitValue;
+using lowering.numerics.scalars: operation, unitValue;
 using value_types: ValueRef;
 
 pub fn store(FunctionLowering f, NodeId target, ResolvedType type, SlotAddress place, ValueRef value, Transfer transfer ?: Transfer.Copy) {

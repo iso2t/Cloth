@@ -3,7 +3,7 @@
 using Diagnostics: DiagnosticCode;
 using Frontend: NodeId, NodeKind, ResolvedType, SymbolKind;
 using program_lowering: EnumField;
-using lowering.array_shape: tracksShape;
+using lowering.arrays.shape: tracksShape;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using value_types: Scalar, ValueRef;

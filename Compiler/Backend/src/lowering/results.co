@@ -2,14 +2,14 @@
 
 using Frontend: NodeId, NodeKind, Operator, ResolvedType;
 using lowered_module: BlockRef;
-using lowering.aggregate_ownership: MemberAction, finishMembers, members, visitor;
-using lowering.array_storage: assignArray, snapshot;
-using lowering.buffer_ownership: assignStruct;
+using lowering.ownership.aggregates: MemberAction, finishMembers, members, visitor;
+using lowering.arrays.storage: assignArray, snapshot;
+using lowering.ownership.buffers: assignStruct;
 using lowering.control_flow: conditional;
 using lowering.expressions: expression, floatLiteral;
 using lowering.function: FunctionLowering;
-using lowering.object_value: handleOf;
-using lowering.software_float: floatSign;
+using lowering.objects.value: handleOf;
+using lowering.numerics.software_float: floatSign;
 using value_types: StoragePlace, ValueRef;
 
 // A struct returned as one result is still one value. Only the checked

@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Frontend: CallTarget, IndexedAccess, Keyword, NodeId, NodeKind, Operator, ResolvedType, isShift, updateOperation;
+using class_objects: objectData;
+using lowering.storage.aggregates: allocateLocal, readSlot;
+using lowering.ownership.aggregates: Transfer;
+using lowering.arrays.storage: snapshot;
+using lowering.calls: OwnerArgument, aggregateArgument, instanceArgument, passArguments;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.objects.value: directSelf, handleOf;
+using lowering.operators.operators: operatorFunction, reverseOperator;
+using lowering.numerics.scalars: operation, unitValue;
+using lowering.text.string_value: joinText;
+using lowering.structs.receiver: checkReceiver, memberReceiver, pack;
+using value_types: ValueRef;
+
+fn check(FunctionLowering f, ResolvedType type, ValueRef receiver, bool direct) {
+    if (f.owner.program.isObject(type)) objectData(f, receiver, direct);
+    else if (f.owner.program.isStruct(type)) checkReceiver(f, receiver);
+}
+
+fn<ValueRef> invoke(FunctionLowering f, NodeId site, usize body, ResolvedType type, ValueRef[] args) {
+    def method := operatorFunction(f, body, type);
+    return {0, 0} |!f.active()|;
+    f.effects++;
+    def value := f.module.invoke(method, args);
+    def results := f.owner.program.signature(body).results;
+    return value |results::size == 0|;
+    return f.adoptValue(site, results[0], value);
+}
+
+pub fn<ValueRef> invokeUpdate(FunctionLowering f, NodeId site, usize body, ResolvedType type, ValueRef[] args, bool direct) {
+    check(f, type, args[0], direct);
+    return invoke(f, site, body, type, args);
+}
+
+fn validate(FunctionLowering f, IndexedAccess access, ResolvedType type, ValueRef receiver, ValueRef index, bool direct) {
+    check(f, type, receiver, direct);
+    return |access.validator == 0 || !f.active()|;
+    def valid := invoke(f, access.site, access.validator, type, [receiver, index]);
+    return |!f.active()|;
+    def m := f.module;
+    m.checkArray(m.compare(Operator.OEqual, valid, m.constant(m.integer(8), 0), false));
+    check(f, type, receiver, direct);
+}
+
+// Both dedicated updates and the binary fallback evaluate their right
+// operand after capturing the receiver. Only the fallback returns a value.
+pub fn<ValueRef> updateOperator(FunctionLowering f, NodeId id, CallTarget target, ResolvedType type, ValueRef receiver) {
+    def site := f.unit.child(id, 0);
+    if (f.owner.program.table.rightReceiver(target.target)) return reverseOperator(f, id, target, type, receiver);
+    bool direct := directSelf(f, site);
+    ValueRef[] args = [receiver];
+    if (f.unit.node(id).kind != NodeKind.Update) {
+        if (f.owner.program.isObject(type) && !f.owner.program.liveObject(f.context, site))
+            objectData(f, receiver, direct);
+        def rhs := f.unit.child(id, 1);
+        def parameter := f.owner.program.signature(target.body).parameters[0].type;
+        def value := f.convert(rhs, expression(f, rhs), parameter);
+        return {0, 0} |!f.active()|;
+        args.append(snapshot(f, rhs, parameter, value));
+    }
+    return invokeUpdate(f, id, target.body, type, args, direct);
+}
+
+fn<ValueRef> updatedElement(FunctionLowering f, NodeId id, NodeId site, ValueRef old, ResolvedType type) {
+    def node := f.unit.node(id);
+    CallTarget? custom := f.owner.program.callTarget(f.context, id);
+    if (custom != null) {
+        bool structure := f.owner.program.isStruct(type) && !f.owner.program.table.rightReceiver(custom.target);
+        def slot := if (structure) allocateLocal(f, site, type, old) else old;
+        def receiver := if (structure) pack(f, slot) else old;
+        def value := updateOperator(f, id, custom, type, receiver);
+        return {0, 0} |!f.active()|;
+        return value |f.owner.program.table.get(custom.target).name != node.value|;
+        // A dedicated class update mutates the captured object itself.
+        return {0, 0} |f.owner.program.isObject(type)|;
+        return if (structure) readSlot(f, site, type, slot) else old;
+    }
+    def op := updateOperation(node.value);
+    if (node.kind == NodeKind.Update)
+        return operation(f, id, op, type, old, unitValue(f, id, type), type);
+    def rhs := f.unit.child(id, 1);
+    def left := snapshot(f, site, type, old);
+    ValueRef right = expression(f, rhs);
+    return {0, 0} |!f.active()|;
+    right = f.convert(rhs, right, type) |!isShift(op)|;
+    if (type.name == Keyword.KString && node.value == Operator.OPlusEqual) return joinText(f, id, [left, right]);
+    return operation(f, id, op, type, left, right, f.typeOf(rhs));
+}
+
+pub typedef<struct> IndexPlace {
+    pub IndexedAccess access, pub ResolvedType type, pub ValueRef receiver, pub ValueRef index, pub bool direct;
+}
+
+// Keep selection separate from the getter so a group can evaluate all
+// its receivers and keys before reading any of the selected values.
+pub fn<IndexPlace?> captureIndex(FunctionLowering f, IndexedAccess access) {
+    def program := f.owner.program;
+    def site := access.site;
+    def base, key := f.unit.child(site, 0), f.unit.child(site, 1);
+    def type := f.typeOf(base);
+    bool direct := directSelf(f, base);
+    def receiver := if (program.isStruct(type)) memberReceiver(f, base) else expression(f, base);
+    return null |!f.active()|;
+    check(f, type, receiver, direct);
+    def signature := program.signature(if (access.setter == 0) access.getter else access.setter);
+    def parameter := signature.parameters[0].type;
+    def index := snapshot(f, key, parameter, f.convert(key, expression(f, key), parameter));
+    return null |!f.active()|;
+    return {access, type, receiver, index, direct};
+}
+
+pub fn<ValueRef> readIndexPlace(FunctionLowering f, IndexPlace place) {
+    def access := place.access;
+    validate(f, access, place.type, place.receiver, place.index, place.direct);
+    return {0, 0} |access.getter == 0 || !f.active()|;
+    return invoke(f, access.site, access.getter, place.type, [place.receiver, place.index]);
+}
+
+// The right side or an earlier write may have changed the collection.
+pub fn<ValueRef> writeIndexPlace(FunctionLowering f, IndexPlace place, ValueRef value, OwnerArgument[] pending ?: []) {
+    def access := place.access;
+    validate(f, access, place.type, place.receiver, place.index, place.direct);
+    return {0, 0} |!f.active()|;
+    passArguments(f, pending, 2);
+    return invoke(f, access.site, access.setter, place.type, [place.receiver, place.index, value]);
+}
+
+// A distributed value has already been evaluated. Protect its owner
+// until the setter's bounds check succeeds, just as for a scalar write.
+pub fn writeIndexResult(FunctionLowering f, IndexPlace place, ValueRef value) {
+    def program := f.owner.program;
+    def site := place.access.site;
+    def setter := place.access.setter;
+    def type := program.signature(setter).parameters[1].type;
+    OwnerArgument[] pending = [];
+    if (f.containsObjects(type) && program.ownership.claimsParameter(program, setter, 1)) {
+        if (program.isAggregate(type)) {
+            def copy, owner := aggregateArgument(f, site, type, value, 1, Transfer.Copy);
+            value = copy;
+            pending.append(owner);
+        } else {
+            def handle := handleOf(f, value, type.nullable());
+            def slot := f.objectSlot(site, true);
+            f.transferObject(handle, slot, 0, true);
+            pending.append(instanceArgument(f, slot, handle, 1, 2));
+        }
+    } else value = snapshot(f, site, type, value);
+    if (f.active()) writeIndexPlace(f, place, value, pending);
+}
+
+pub fn<ValueRef> indexed(FunctionLowering f, IndexedAccess access, NodeId? write ?: null) {
+    IndexPlace? place := captureIndex(f, access);
+    return {0, 0} |place == null|;
+    ValueRef value = readIndexPlace(f, place);
+    return value |write == null || !f.active()|;
+    def program := f.owner.program;
+    def site := access.site;
+    def destination := program.signature(access.setter).parameters[1].type;
+    OwnerArgument[] pending = [];
+    if (access.getter == 0) {
+        def rhs := f.unit.child(write, 1);
+        // Hold the incoming owner until the validator has checked the
+        // captured receiver and index again, just as for a method call.
+        bool forward := f.containsObjects(destination) && program.ownership.claimsParameter(program, access.setter, 1);
+        if (forward && program.isAggregate(destination)) {
+            def input, transfer := f.lowerOwned(rhs, destination);
+            return {0, 0} |!f.active()|;
+            def copy, owner := aggregateArgument(f, rhs, destination, input, 1, transfer);
+            value = copy;
+            pending.append(owner);
+        } else {
+            value = snapshot(f, site, destination, f.convert(rhs, expression(f, rhs), destination));
+            return {0, 0} |!f.active()|;
+            if (forward && program.ownership.instanceArgument(program, f.context, f.unit.ungroup(rhs)))
+                pending.append(instanceArgument(f, f.temporaryObjectOwner(rhs), handleOf(f, value, destination.nullable()), 1, 2));
+        }
+    } else {
+        def element := program.signature(access.getter).results[0];
+        value = updatedElement(f, write, site, value, element);
+        return {0, 0} |!f.active() || value.handle == 0|;
+        value = snapshot(f, site, destination, f.convertValue(site, value, element, destination));
+    }
+    return {0, 0} |!f.active()|;
+    return writeIndexPlace(f, place, value, pending);
+}

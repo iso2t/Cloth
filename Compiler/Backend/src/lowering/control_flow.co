@@ -2,7 +2,7 @@
 
 using Frontend: LoopFlow, NodeId, NodeKind, ResolvedType;
 using lowered_module: BlockRef;
-using lowering.array_storage: snapshot;
+using lowering.arrays.storage: snapshot;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using lowering.results: ResultExit, lowerValues, resultExit, yieldResults;

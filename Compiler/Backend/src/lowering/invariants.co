@@ -4,11 +4,11 @@
 
 using Frontend: Keyword, NodeId, NodeKind, ResolvedType;
 using lowered_module: RecordIndex;
-using lowering.aggregate_storage: allocateLocal;
-using lowering.array_storage: word;
+using lowering.storage.aggregates: allocateLocal;
+using lowering.arrays.storage: word;
 using lowering.function: FunctionLowering, ObjectAccess;
-using lowering.system_exit: diagnosticSite;
-using lowering.storage_borrows: borrowedOwners;
+using lowering.intrinsics.system_exit: diagnosticSite;
+using lowering.storage.borrows: borrowedOwners;
 using value_types: Scalar, TypeRef, ValueRef;
 
 pub typedef<struct> GuardedStorage {

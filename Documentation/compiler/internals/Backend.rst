@@ -130,7 +130,7 @@ effective width W. The `constant evaluator
 exact bits for these types. It shares the `software arithmetic
 <../../../Compiler/Runtime/src/float.c>`_ with generated programs.
 
-`Custom float lowering <../../../Compiler/Backend/src/lowering/software_float.co>`_
+`Custom float lowering <../../../Compiler/Backend/src/lowering/numerics/software_float.co>`_
 passes the address of each operand and its width to the runtime.
 A conversion also supplies both numeric kinds. For example,
 ``int<14>`` and ``float<14>`` both use ``i14``, but converting the integer
@@ -171,7 +171,7 @@ checks the instructions and links without the Cloth runtime.
 
 For a single assignment, ``destination`` captures the containing storage
 before the right side runs. The `array access code
-<../../../Compiler/Backend/src/lowering/array_place.co>`_ can refresh a
+<../../../Compiler/Backend/src/lowering/arrays/place.co>`_ can refresh a
 direct cell from its saved index if the buffer moved. For multiple
 assignment, ``receive`` saves the results first and then selects each
 destination in order. Both paths call
@@ -257,7 +257,7 @@ and a storage owner. A literal's bytes live in a private constant global
 and its owner is null. For a string ``::size`` query, lowering
 counts UTF-8 leading bytes up to the stored length, so an embedded zero
 counts as a character. See `string lowering
-<../../../Compiler/Backend/src/lowering/string_value.co>`_ and its `linked tests
+<../../../Compiler/Backend/src/lowering/text/string_value.co>`_ and its `linked tests
 <../../../Compiler/Tests/Frontend/Driver/string-size.test>`_.
 
 The `text runtime <../../../Compiler/Runtime/src/text.c>`_ measures joins
@@ -276,7 +276,7 @@ slice and reuses the input if no scalar changes. ``replaceFirst`` joins
 two slices and the replacement through string interpolation.
 
 The `writer intrinsics
-<../../../Compiler/Backend/src/lowering/text_intrinsics.co>`_ carry the
+<../../../Compiler/Backend/src/lowering/text/intrinsics.co>`_ carry the
 reservation in a string with an owner and no readable bytes. The runtime
 checks each append against the owner's next byte offset and capacity.
 Finishing requires a full reservation and seals it against further writes
@@ -290,7 +290,7 @@ most four bytes on the stack. ``encodeUtf8`` copies the stored bytes once
 into an independent mutable array.
 
 For a checked ``FormatCall``, `format lowering
-<../../../Compiler/Backend/src/lowering/text_format.co>`_ evaluates the
+<../../../Compiler/Backend/src/lowering/text/format.co>`_ evaluates the
 arguments in source order and validates the pattern before rendering.
 A private byte array holds the growing result, including room for the
 string owner. The writer copies literals, collapses ``%%`` and writes
@@ -324,7 +324,7 @@ offsets and a descriptor pointing to a buffer allocated for that slot.
 the cells into the destination's buffer. Whole-struct assignment therefore
 preserves a cell address already captured for an indexed write or a
 scalar borrow from a local struct. See
-`aggregate loads and stores <../../../Compiler/Backend/src/lowering/aggregate_storage.co>`_,
+`aggregate loads and stores <../../../Compiler/Backend/src/lowering/storage/aggregates.co>`_,
 `array storage <../storage/Aggregates.rst#array-storage>`_, and the
 `linked field tests <../../../Compiler/Tests/Frontend/Driver/fixed-array-fields.test>`_.
 
@@ -345,7 +345,7 @@ traverses the dimensions with counted loops and loads or stores each element's f
 extent skips the element traversal. Initialization allocates a
 buffer for each nested array field and uses the surrounding
 indices to give each struct element its own cells. See the `buffer copy
-implementation <../../../Compiler/Backend/src/lowering/array_storage.co>`_ and
+implementation <../../../Compiler/Backend/src/lowering/arrays/storage.co>`_ and
 `array of structs tests <../../../Compiler/Tests/Frontend/Driver/array-of-structs.test>`_.
 
 For ``rows[r][c]``, lowering checks ``r`` against the row count before
@@ -374,16 +374,16 @@ and fixed shape table, see `array storage
 <../storage/Aggregates.rst#array-storage>`_.
 
 For a built-in write such as ``cells[i] = value`` on a fixed-size array,
-`destination selection <../../../Compiler/Backend/src/lowering/array_place.co>`_
+`destination selection <../../../Compiler/Backend/src/lowering/arrays/place.co>`_
 locates the buffer and owner. The `indexing helpers
-<../../../Compiler/Backend/src/lowering/array_access.co>`_ check the subscript
+<../../../Compiler/Backend/src/lowering/arrays/access.co>`_ check the subscript
 and project the cell address. A compound update reads that cell
 before evaluating the right-hand side. A fixed-size local keeps its
 address across reassignment. For a fixed-size field inside a growable
 array element, the selection carries a reload operation. Before the
 store, it uses the saved indices to find the cell in the current buffer
 and checks that the growable element still exists. See `address selection
-<../../../Compiler/Backend/src/lowering/array_place.co>`_, `assignment lowering
+<../../../Compiler/Backend/src/lowering/arrays/place.co>`_, `assignment lowering
 <../../../Compiler/Backend/src/lowering/statements.co>`_, the `buffer replacement test
 <../../../Compiler/Tests/Frontend/Driver/growable-struct-cells.test>`_, and the `nested assignment test
 <../../../Compiler/Tests/Frontend/Driver/rectangular-array-write.test>`_.
@@ -423,7 +423,7 @@ could have changed. See the `native borrow tests
 
 The local keeps its scalar representation. When a constrained local
 converts to ``Number``, `numeric boxing
-<../../../Compiler/Backend/src/lowering/number_box.co>`_ captures its current value and both
+<../../../Compiler/Backend/src/lowering/numerics/number_box.co>`_ captures its current value and both
 endpoints. ``cloth_rt_number_constrain_owned`` packages them with the state tag
 and inclusion flag in an immutable snapshot. The ``Constrained`` state
 method reads that payload. See the `state definition
@@ -443,7 +443,7 @@ individual backing allocations. The `native box tests
 slot reuse, table growth, state queries and the last release of a shared box.
 
 The `copy and disposal helpers
-<../../../Compiler/Backend/src/lowering/buffer_ownership.co>`_ visit
+<../../../Compiler/Backend/src/lowering/ownership/buffers.co>`_ visit
 ``Number`` and ``Object`` handles in locals, fields and array cells.
 An ``Object`` can carry the same box after a conversion from ``Number``.
 The runtime ignores inline integers and class handles in these helpers.
@@ -469,7 +469,7 @@ also supplies ``::size``. See the `linked mutation tests
 
 Copying to fixed-size storage also checks the current length against the
 destination extent. See the `runtime call builders
-<../../../Compiler/Backend/src/lowering/array_storage.co>`_ and `growable buffer
+<../../../Compiler/Backend/src/lowering/arrays/storage.co>`_ and `growable buffer
 layout <../storage/Aggregates.rst#growable-array-buffers>`_.
 
 For rectangular arrays with an open dimension and non-nullable rows,
@@ -500,7 +500,7 @@ statement consumes them. Exiting a block releases its locals, including
 when a ``break``, ``continue``, or ``return`` crosses that block.
 The `lifetime test <../../../Compiler/Tests/Frontend/Driver/Inputs/growable-array-lifetime.co>`_
 checks the live allocation count at scope boundaries. See `lifetime lowering
-<../../../Compiler/Backend/src/lowering/buffer_ownership.co>`_ and the `linked driver test
+<../../../Compiler/Backend/src/lowering/ownership/buffers.co>`_ and the `linked driver test
 <../../../Compiler/Tests/Frontend/Driver/growable-array.test>`_.
 
 Class reference storage
@@ -555,7 +555,7 @@ See the `parameter move tests
 <../../../Compiler/Tests/Frontend/Driver/temporary-parameters.test>`_.
 
 For a field or element, the `object lowerer
-<../../../Compiler/Backend/src/lowering/object_value.co>`_ captures the
+<../../../Compiler/Backend/src/lowering/objects/value.co>`_ captures the
 destination as it would for assignment. After evaluating a replacement
 it resolves the saved indices against the current buffers.
 ``clothRtObjectMoveMember`` checks the owning address and transfers the
@@ -580,7 +580,7 @@ the registry records the parent handle and the field's cleanup slot.
 Cycle checks follow parent handles through fields, aggregate members,
 state payloads and owning lists. A visitor creates no parent link.
 
-The `field store <../../../Compiler/Backend/src/lowering/object_value.co>`_
+The `field store <../../../Compiler/Backend/src/lowering/objects/value.co>`_
 installs the new value and ownership before running the old child's
 destructor. A reference or pointer to a direct object field carries a
 distinct access mode so an indirect store can find the cleanup slot.
@@ -589,7 +589,7 @@ binding. See the `field ownership tests
 <../../../Compiler/Tests/Frontend/Driver/class-fields.test>`_.
 
 The `aggregate ownership pass
-<../../../Compiler/Backend/src/lowering/aggregate_ownership.co>`_ emits
+<../../../Compiler/Backend/src/lowering/ownership/aggregates.co>`_ emits
 a function per aggregate layout to visit its class and interface handles.
 It skips absent nullable payloads and follows the live cells of each
 array descriptor. Only the address registered for a handle can release
@@ -786,7 +786,7 @@ assignment destination is in use, even if a later expression redirects
 the pointer binding. Stack usage is bounded by the borrow sites,
 pointers in scope and nesting of expressions. Repeated iterations
 use these same records.
-See `borrow record construction <../../../Compiler/Backend/src/lowering/storage_borrows.co>`_,
+See `borrow record construction <../../../Compiler/Backend/src/lowering/storage/borrows.co>`_,
 the `single-record IR test <../../../Compiler/Tests/Frontend/Driver/fixed-array-borrow-record.co>`_,
 and the `reference invalidation tests <../../../Compiler/Tests/Frontend/Driver/reference-invalidation.test>`_.
 
@@ -829,7 +829,7 @@ the box carries the old value and its constraint even after ``change``
 writes to ``x``. See the `pipeline context tests
 <../../../Compiler/Tests/Frontend/Driver/pipeline-context.co>`_.
 
-Use `snapshot <../../../Compiler/Backend/src/lowering/array_storage.co>`_
+Use `snapshot <../../../Compiler/Backend/src/lowering/arrays/storage.co>`_
 before the receiver or other arguments can change a buffer. For example,
 in ``meter.samples |> first(meter.replace(), _)`` the call reads the
 original elements even though ``replace`` overwrites the first one.
@@ -965,7 +965,7 @@ false branch skips all of that work. The `assignment guard tests
 <../../../Compiler/Tests/Frontend/Driver/assignment-guards.co>`_ trace
 an overloaded indexed update and both values of a swap.
 
-For a `grouped update <../../../Compiler/Backend/src/lowering/grouped_updates.co>`_,
+For a `grouped update <../../../Compiler/Backend/src/lowering/updates/grouped.co>`_,
 capture each destination before loading the original values. Preserve
 array coordinates and borrow descriptors across operand evaluation.
 Lower a shared producer once and select each result before computing
@@ -981,11 +981,11 @@ coordinates identify the receiver. As ``refresh`` walks the current
 buffers, ``ReceiverBorrow`` links each generation to its parent.
 Pass the resulting borrow to the operator so its body still detects
 invalidation. An explicit reference keeps its original generation.
-See `struct receivers <../../../Compiler/Backend/src/lowering/struct_receiver.co>`_
-and `rectangular rows <../../../Compiler/Backend/src/lowering/rectangular.co>`_.
+See `struct receivers <../../../Compiler/Backend/src/lowering/structs/receiver.co>`_
+and `rectangular rows <../../../Compiler/Backend/src/lowering/arrays/rectangular.co>`_.
 
 For `conditional updates
-<../../../Compiler/Backend/src/lowering/conditional_updates.co>`_, save the
+<../../../Compiler/Backend/src/lowering/updates/conditional.co>`_, save the
 truth or presence test for every destination before lowering any operand.
 Branch on the union of the tests for a shared producer. Branch separately
 for each pairwise operand, conversion and store. A skipped setter keeps
@@ -1045,7 +1045,7 @@ runtime can check each once. See `invariant lowering
 <../../../Compiler/Tests/Frontend/Driver/type-guards.co>`_.
 
 A failed invariant reports ``C5002``. For both guard failures,
-`source lowering <../../../Compiler/Backend/src/lowering/system_exit.co>`_
+`source lowering <../../../Compiler/Backend/src/lowering/intrinsics/system_exit.co>`_
 embeds the path, original lines, first line number and byte offsets of
 each label in a constant ``ClothDiagnosticSite``. The `runtime reporter
 <../../../Compiler/Runtime/src/process_diagnostic.c>`_ highlights the
@@ -1071,11 +1071,11 @@ supplies the storage layout. Its fields hold the start, the end, and a
 one-byte inclusion flag in that order. An immutable local holds this
 aggregate in SSA. A value-producing ``if`` selects the whole
 aggregate so the endpoints and flag come from the same arm. See the
-`range representation <../../../Compiler/Backend/src/lowering/range_value.co>`_ and
+`range representation <../../../Compiler/Backend/src/lowering/ranges/value.co>`_ and
 `checked storage layout <../../../Compiler/Backend/src/lowered_module.co>`_.
 
 Locals and struct fields use the same range type from
-`range lowering <../../../Compiler/Backend/src/lowering/range_value.co>`_. For ``Range<T>?``, the standard nullable layout puts a
+`range lowering <../../../Compiler/Backend/src/lowering/ranges/value.co>`_. For ``Range<T>?``, the standard nullable layout puts a
 presence byte before the aligned range payload. Comparisons with ``null``
 read that byte. The inclusion flag stays inside the payload, so even
 the all-zero payload of ``0..0`` can be present. When the frontend
@@ -1114,7 +1114,7 @@ check presence, individual field differences, operand effects, and early
 returns.
 
 For built-in array equality, the frontend checks rank and cell type.
-`arrayComparison <../../../Compiler/Backend/src/lowering/array_iteration.co>`_
+`arrayComparison <../../../Compiler/Backend/src/lowering/arrays/iteration.co>`_
 evaluates both operands once in source order.
 When a computed right operand can reassign a mutable left local, lowering
 captures the left presence and any cells the comparison needs.
@@ -1160,7 +1160,7 @@ has a presence tag to compare. The `nullable row driver test
 row tags, equality after clearing or replacing a row, and a right
 operand that reassigns the left array.
 
-`rangeLoop <../../../Compiler/Backend/src/lowering/ranges.co>`_ uses the
+`rangeLoop <../../../Compiler/Backend/src/lowering/ranges/iteration.co>`_ uses the
 checked counter type. A range written in the header supplies its
 bounds directly. For a stored range, the loop extracts the bounds once
 on entry. Both paths feed the same counter phi. The end test uses the
@@ -1195,7 +1195,7 @@ also rounds its bounds and step amount before comparing them. The
 covers the three native floating-point widths.
 
 For an array, `iteration lowering
-<../../../Compiler/Backend/src/lowering/array_iteration.co>`_ captures
+<../../../Compiler/Backend/src/lowering/arrays/iteration.co>`_ captures
 the source before entering the body. A mutable source needs a
 copy because the body can change a row that the loop has yet to visit.
 The target-sized index advances along the outer dimension. With inline
@@ -1220,14 +1220,14 @@ and element fields. A returned snapshot owns its growable buffers through
 the loop exit. Assigning a struct or fixed array containing those buffers
 copies the buffers before releasing the destination. Class disposal,
 temporary cleanup and return-value transfers use the same per-type
-operations. See `buffer ownership <../../../Compiler/Backend/src/lowering/buffer_ownership.co>`_.
+operations. See `buffer ownership <../../../Compiler/Backend/src/lowering/ownership/buffers.co>`_.
 
 The checked operation selects the primitive implementation and its adapted
 arguments. The checked body supplies formatters
 for explicit conversions, printing, and interpolation. A type information
 value points to a module constant with its spelling, element descriptor,
 rank, extent, width and predicates. See `built-in lowering
-<../../../Compiler/Backend/src/lowering/text_intrinsics.co>`_ and `type metadata
+<../../../Compiler/Backend/src/lowering/text/intrinsics.co>`_ and `type metadata
 <../../../Compiler/Backend/src/lowering/type_metadata.co>`_.
 
 The text runtime allocates immutable UTF-8 bytes with a reference-counted

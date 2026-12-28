@@ -314,7 +314,7 @@ updates the original slot. The `nullable storage example
 reads both slots after such a write. When two branches give a pointer
 different targets, the checker keeps only facts true on both paths.
 
-The `storage lowering pass <Backend/src/lowering/storage_borrows.co>`_
+The `storage lowering pass <Backend/src/lowering/storage/borrows.co>`_
 uses a plain address when that is sufficient. It can also carry an
 object handle, an array generation or a pointer to the original numeric
 bounds. A write through a reference result checks those bounds before
@@ -359,7 +359,7 @@ discarded with ``_``. Writing ``read() -> void`` runs the call and discards
 all its results. Returning a void call from a function that promises
 one result reports ``C3032`` at the call.
 
-The `scalar pass <Backend/src/lowering/scalars.co>`_ handles integers,
+The `scalar pass <Backend/src/lowering/numerics/scalars.co>`_ handles integers,
 floating-point numbers, booleans and characters. It supports arithmetic,
 remainder, powers, comparisons, bitwise operations, shifts, numeric casts,
 compound assignments and postfix updates. Integer and floating-point
@@ -396,7 +396,7 @@ copies a range, changes the copy and iterates over the original bounds.
 It returns 42. Passing ``overflow`` violates the named constraint and
 produces a runtime error.
 
-`Boxing a number <Backend/src/lowering/number_box.co>`_ preserves the
+`Boxing a number <Backend/src/lowering/numerics/number_box.co>`_ preserves the
 primitive type for equality and ``is`` tests. The runtime encodes a plain
 ``int`` in the handle itself. Other widths and floating-point types use
 descriptors with type tags and comparison functions. If both operands
@@ -418,7 +418,7 @@ two active states supply the method. Both calls produce a runtime error.
 Writing ``value::Constrained::accepts(candidate)`` selects the implementation
 from that state.
 
-The `string pass <Backend/src/lowering/string_value.co>`_ stores a UTF-8
+The `string pass <Backend/src/lowering/text/string_value.co>`_ stores a UTF-8
 data pointer, a byte length and an optional owner. Literals live in
 read-only globals. Copies of runtime strings retain their owner, so a
 substring can outlive the original binding. This also works for nullable
@@ -426,7 +426,7 @@ strings, struct fields and array elements. The ``::size`` provider counts
 Unicode scalars. For example, ``"é\0😀"::size`` is 3.
 
 Use ``+`` or ``+=`` to concatenate strings and ``==`` or ``!=`` to compare
-their contents. `Interpolation <Backend/src/lowering/text_format.co>`_
+their contents. `Interpolation <Backend/src/lowering/text/format.co>`_
 uses the receiver's ``::str`` operator and formats array elements
 recursively. If a `partial standard library <Tests/Frontend/Driver/primitive-text.test>`_
 omits the boolean formatter, ``print(true)`` reports ``C3049`` even when
@@ -445,7 +445,7 @@ space. Checking the declaration succeeds. Emitting code for
 
 The compiler compiles the standard library's
 `string and character methods <Stdlib/StandardLibrary/src/std/primitive.co>`_
-and lowers their `intrinsics <Backend/src/lowering/text_intrinsics.co>`_
+and lowers their `intrinsics <Backend/src/lowering/text/intrinsics.co>`_
 to runtime calls. For example, ``"é😀".charAt(1)`` returns ``'😀'``.
 
 The `control-flow pass <Backend/src/lowering/control_flow.co>`_ handles
@@ -456,7 +456,7 @@ uses ``return 1 |options == null|;`` to stop when option parsing fails.
 The following match can read ``options.mode`` directly. Its arms cover
 every mode, so adding a mode requires updating the match.
 
-A `range loop <Backend/src/lowering/ranges.co>`_ takes an inline or stored
+A `range loop <Backend/src/lowering/ranges/iteration.co>`_ takes an inline or stored
 numeric range. With an explicit step, the endpoints can appear
 in either order. For example, ``for (def i <- 8..0; i -= 2)`` visits
 8, 6, 4 and 2. A ``continue`` still runs the step. Endpoints run in
@@ -489,7 +489,7 @@ and skips operations that need its value. In the
 both branches return from ``typeTest`` before the ``is`` test or ``.toInt()``
 can run.
 
-`Stored ranges <Backend/src/lowering/range_value.co>`_ have two numeric
+`Stored ranges <Backend/src/lowering/ranges/value.co>`_ have two numeric
 endpoints and a byte-sized flag. For example, ``def r = 1..4`` excludes
 4 until ``r.inclusive = true``. You can read and update ``r.start`` and
 ``r.end``, test membership with ``x : r`` or ``x is r``, compare ranges
@@ -507,17 +507,17 @@ A separately compiled library can return a range by value. In the
 the library returns ``std::range(12, 16, true)``. The caller steps by two
 and sums 12, 14 and 16 to get 42.
 
-The `struct pass <Backend/src/lowering/struct_value.co>`_ uses the checker's
+The `struct pass <Backend/src/lowering/structs/value.co>`_ uses the checker's
 field order for positional literals, nested reads and writes. You can pass
 and return structs by value. Each concrete generic type gets its own
 layout. For example, ``Box<int>`` and ``Box<bool>`` can appear in one function.
 An empty struct occupies one byte.
 
-A `method call <Backend/src/lowering/struct_receiver.co>`_ on a mutable
+A `method call <Backend/src/lowering/structs/receiver.co>`_ on a mutable
 struct can update its fields through ``self``. On an immutable value, the
 method works on a copy. When a receiver is an element of a growable
 array, the runtime checks that its buffer is still valid after evaluating
-the arguments. The `default equality operator <Backend/src/lowering/struct_equality.co>`_
+the arguments. The `default equality operator <Backend/src/lowering/structs/equality.co>`_
 compares fields in order and stops at the first mismatch. A declared
 operator takes precedence.
 
@@ -528,7 +528,7 @@ right operand still short-circuits. The
 records which calls run in each case.
 
 For ``items[i] += amount()``, the
-`index operator pass <Backend/src/lowering/index_operators.co>`_
+`index operator pass <Backend/src/lowering/operators/indexing.co>`_
 evaluates ``items`` and ``i`` once. It checks the index before the getter
 and again before the setter because ``amount()`` can invalidate it.
 A dedicated update on a class element mutates the captured object and
@@ -540,14 +540,14 @@ The `class lowering pass <Backend/src/class_objects.co>`_ represents
 each instance by a 64-bit runtime handle on both target widths.
 ``Box<int>::new(42)`` evaluates the arguments and any defaults before
 allocating the instance. The
-`constructor <Backend/src/lowering/object_value.co>`_ initializes the
+`constructor <Backend/src/lowering/objects/value.co>`_ initializes the
 base class first, then the fields in declaration order. A secondary
 constructor delegates to the primary constructor on the same handle.
 
 The `function pass <Backend/src/lowering/function.co>`_ keeps the handle
 used to select a field. In ``bag.rows[i].n = change(bag);`` the call can
 delete ``bag`` or replace its rows. Before storing, the
-`array lowering pass <Backend/src/lowering/array_place.co>`_ checks the
+`array lowering pass <Backend/src/lowering/arrays/place.co>`_ checks the
 captured owner and locates the cell again using the original index.
 The `fixed array test <Tests/Frontend/Driver/fixed-array-owner-checks.co>`_
 also checks that destroying the owner in the first subscript stops the
@@ -564,7 +564,7 @@ neither interface replaces the other's ``choose`` method. The checker
 reports ``C3124`` at ``Both`` and marks both method declarations.
 
 When a base class or interface hides a concrete equality operator,
-`reference equality <Backend/src/lowering/reference_equality.co>`_
+`reference equality <Backend/src/lowering/operators/reference_equality.co>`_
 checks the runtime types of both operands. It selects the most specific
 applicable overload and falls back to handle identity. Two absent
 nullable values compare equal without invoking an operator.
@@ -607,15 +607,15 @@ In the `player example <Tests/Frontend/Driver/Inputs/active-states.co>`_,
 ``p -> Playing(41)`` and ``p -> Muted(null)`` activate two implementations
 of ``status``. Use ``p::Playing::status()`` to choose one. After
 ``p <- Muted``, ``p::status()`` selects the only remaining implementation.
-The `state lowering pass <Backend/src/lowering/state_value.co>`_ saves
+The `state lowering pass <Backend/src/lowering/objects/states.co>`_ saves
 the payload on entry to a method. A method can leave or replace its own
 state and still read the original payload through ``state``.
 
-`Nullable values <Backend/src/lowering/nullable_value.co>`_ pair a presence
+`Nullable values <Backend/src/lowering/nullable/value.co>`_ pair a presence
 byte with the payload. An ``int?`` can hold zero or ``null``, and a ``bool?``
 can hold ``false`` or ``null``. After a successful ``x != null`` test, a read
 of ``x`` gives its payload. Assigning ``null`` to a mutable ``x`` clears the
-tag. `Nullable equality <Backend/src/lowering/nullable_equality.co>`_
+tag. `Nullable equality <Backend/src/lowering/nullable/equality.co>`_
 treats two absent values as equal and calls a struct's equality operator
 only when both operands are present.
 
@@ -625,7 +625,7 @@ For ``float? x``, ``x -> int?`` converts a present value and preserves
 `nullable cast test <Tests/Frontend/Driver/nullable-float.test>`_
 reports ``C3062`` at the cast.
 
-`Guarded access <Backend/src/lowering/guarded_access.co>`_ evaluates
+`Guarded access <Backend/src/lowering/nullable/guarded_access.co>`_ evaluates
 the receiver once. In ``sample?.read(index()) ?: 7``, an absent sample
 skips both calls. The fallback runs only if the guarded result is absent.
 For a mutable array of nullable counters, ``items[i]?.add(2)`` updates
@@ -638,15 +638,15 @@ its stored array. If ``items`` can also be absent, write
 The compiler supports arrays of scalars, numeric ranges and structs.
 Both the whole array and individual cells can be nullable.
 For example, ``int?[2]`` has two nullable cells and ``int[2]?`` can be
-absent as a whole. The `array storage pass <Backend/src/lowering/array_storage.co>`_
+absent as a whole. The `array storage pass <Backend/src/lowering/arrays/storage.co>`_
 keeps ``def a = [1, 2]`` inline as ``int[2]``. Write ``int[] a = [1, 2]``
 for a growable array. Both forms support ``::size``, checked indexing,
 indexed updates, equality, iteration, arguments and return values.
-The `array access pass <Backend/src/lowering/array_access.co>`_ also
+The `array access pass <Backend/src/lowering/arrays/access.co>`_ also
 handles ``reserve``, ``append``, ``insert``, ``removeAt`` and ``clear``
 on growable arrays.
 
-`Rectangular arrays <Backend/src/lowering/rectangular.co>`_ can mix fixed
+`Rectangular arrays <Backend/src/lowering/arrays/rectangular.co>`_ can mix fixed
 and growable dimensions. For example, ``int[][2]`` can grow by adding
 two-element rows. An ``int[][]`` starts with an unknown row width when
 initialized with ``[]``. Appending ``[]`` establishes a width of zero.
@@ -671,7 +671,7 @@ expression runs only for a present row. The
 `guarded mutation test <Tests/Frontend/Driver/Inputs/guarded-array-mutations.co>`_
 counts those evaluations.
 
-Array copies are independent. A `loop over an array <Backend/src/lowering/array_iteration.co>`_
+Array copies are independent. A `loop over an array <Backend/src/lowering/arrays/iteration.co>`_
 visits the values present when iteration starts, even if the loop body
 clears the source. A loop over a standard collection calls its
 ``foreach`` operator once and reads the values from the returned
@@ -683,13 +683,13 @@ The compiler releases owned buffers on scope exit, including paths
 that return, break or continue.
 
 Struct copies also preserve independent array contents. The
-`aggregate storage pass <Backend/src/lowering/aggregate_storage.co>`_
+`aggregate storage pass <Backend/src/lowering/storage/aggregates.co>`_
 keeps fixed arrays inline in values and gives each stored field its own
-backing cells. The `buffer helpers <Backend/src/lowering/buffer_ownership.co>`_
+backing cells. The `buffer helpers <Backend/src/lowering/ownership/buffers.co>`_
 copy growable fields before releasing the old destination, even for a
 self-assignment.
 
-The `aggregate ownership pass <Backend/src/lowering/aggregate_ownership.co>`_
+The `aggregate ownership pass <Backend/src/lowering/ownership/aggregates.co>`_
 tracks class instances in array elements and struct fields. Passing
 ``items`` copies its storage and gives the parameter aliases. Passing
 ``std::move(items)`` consumes the binding and gives the parameter the
@@ -698,17 +698,17 @@ value and its owned children. Other aliases stay borrowed. See
 
 Fixed and growable arrays can contain structs with their own array fields.
 For example, a ``Row`` in a ``Row[]`` can hold both an ``int[2]`` pair and
-an ``int[]?`` buffer. The `element callbacks <Backend/src/lowering/array_cells.co>`_
+an ``int[]?`` buffer. The `element callbacks <Backend/src/lowering/arrays/cells.co>`_
 give each inserted row independent storage. A row returned by
 ``rows.removeAt(i)`` keeps its contents after ``rows.clear()``.
 
 In the `array of structs example
 <Tests/Frontend/Driver/Inputs/array-of-struct-values.co>`_,
 ``Row[2][0]`` still has two rows. Iteration visits both rows, but the
-`aggregate storage pass <Backend/src/lowering/aggregate_storage.co>`_
+`aggregate storage pass <Backend/src/lowering/storage/aggregates.co>`_
 can skip the copy loop because neither row contains a cell.
 
-For an `indexed assignment <Backend/src/lowering/array_place.co>`_ such as
+For an `indexed assignment <Backend/src/lowering/arrays/place.co>`_ such as
 ``rows[i].pair[j] = next()``, the compiler evaluates both indices once.
 If ``next()`` resizes ``rows``, the write uses the current buffer and checks
 that row ``i`` still exists. A method call borrows the original receiver.
@@ -720,7 +720,7 @@ If an index returns from the function, evaluation stops there. The
 prints 1 through 7 and returns 42 before either call marked 99 can run.
 
 Each nullable array field has a hidden
-`shape record <Backend/src/lowering/array_shape.co>`_. Assigning ``null``
+`shape record <Backend/src/lowering/arrays/shape.co>`_. Assigning ``null``
 to ``grid.rows`` preserves its last known dimensions. A copy of ``grid``
 remembers them too. For example, if ``rows`` held ``[[]]``, assigning
 ``[[42]]`` after setting the field to ``null`` fails the width check.
@@ -887,7 +887,7 @@ values of one type use the ordinary variadic function. For mixed types
 such as ``std::format("%i %s", 42, "ok")``, the compiler specializes
 ``formatValue`` for each field.
 
-The `file intrinsics <Backend/src/lowering/file_intrinsics.co>`_
+The `file intrinsics <Backend/src/lowering/intrinsics/files.co>`_
 open, read, write, seek and close files. A failed operation returns the
 corresponding ``FileError`` case.
 

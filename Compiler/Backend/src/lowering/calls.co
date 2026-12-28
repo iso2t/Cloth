@@ -3,16 +3,16 @@
 using Frontend: CallTarget, Consumption, FormatCall, Keyword, LocalReference, MemberMove, NodeId, NodeKind, ResolvedType,
                 SymbolKind, directFunction, isEquality;
 using class_objects: createObject, objectData, stateTag;
-using lowering.object_value: directSelf, handleOf, moveMember;
+using lowering.objects.value: directSelf, handleOf, moveMember;
 using function_abi: FunctionRef;
-using lowering.aggregate_ownership: MemberAction, Transfer, members, visitor;
-using lowering.array_storage: arrayValue, snapshot, word;
+using lowering.ownership.aggregates: MemberAction, Transfer, members, visitor;
+using lowering.arrays.storage: arrayValue, snapshot, word;
 using lowering.expressions: expression;
 using lowering.invariants: constructed;
 using lowering.function: FunctionLowering;
-using lowering.struct_receiver: checkReceiver, memberReceiver;
-using lowering.text_format: renderFormat;
-using lowering.system_exit: diagnosticSite, reportExit;
+using lowering.structs.receiver: checkReceiver, memberReceiver;
+using lowering.text.format: renderFormat;
+using lowering.intrinsics.system_exit: diagnosticSite, reportExit;
 using native_module: exported;
 using value_types: Scalar, StoragePlace, ValueRef;
 

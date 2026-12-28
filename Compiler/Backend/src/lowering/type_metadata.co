@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using Frontend: NodeId, NodeKind, Operator, ResolvedType;
-using lowering.array_storage: word;
+using lowering.arrays.storage: word;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using value_types: Scalar, TypeRef, ValueRef;

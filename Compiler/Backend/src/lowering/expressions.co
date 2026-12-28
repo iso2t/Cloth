@@ -4,31 +4,31 @@
 
 using Frontend: BitSlice, ConstantValue, CallTarget, IndexedAccess, Keyword, NodeId, NodeKind, Operator, ResolvedType,
                 SymbolKind, isEquality, isLogical, isOrdering, isRangeOperator, isShift;
-using lowering.array_access: mutate, readIndex;
-using lowering.array_iteration: arrayComparison;
-using lowering.array_storage: arraySize, literal, snapshot, word;
+using lowering.arrays.access: mutate, readIndex;
+using lowering.arrays.iteration: arrayComparison;
+using lowering.arrays.storage: arraySize, literal, snapshot, word;
 using lowering.calls: call;
 using lowering.control_flow: conditional, logical, patternTest;
 using lowering.enum_value: enumName, readEnumField;
 using lowering.type_metadata: metadata, query;
 using lowering.constants: constant;
 using lowering.function: FunctionLowering;
-using lowering.index_operators: indexed;
-using lowering.state_value: stateExpression;
-using lowering.guarded_access: guardedAccess;
-using lowering.operator_value: projectOperand, reverseOperator, unaryOperator;
-using lowering.object_value: objectComparison, readObjectField;
-using lowering.nullable_value: fallback, typeTest;
-using lowering.nullable_equality: liftedEquality, nullableEquality;
+using lowering.operators.indexing: indexed;
+using lowering.objects.states: stateExpression;
+using lowering.nullable.guarded_access: guardedAccess;
+using lowering.operators.operators: projectOperand, reverseOperator, unaryOperator;
+using lowering.objects.value: objectComparison, readObjectField;
+using lowering.nullable.value: fallback, typeTest;
+using lowering.nullable.equality: liftedEquality, nullableEquality;
 using lowering.results: resultList;
-using lowering.range_value: rangeComparison, rangeValue;
-using lowering.string_value: scalarCount, equalText, joinText;
-using lowering.text_format: formatExpression, interpolate;
-using lowering.struct_value: readField, structLiteral;
-using lowering.struct_receiver: rightReceiver;
-using lowering.struct_equality: compareStruct;
-using lowering.scalars: numericLimit, operandType, operation;
-using lowering.software_float: floatSign;
+using lowering.ranges.value: rangeComparison, rangeValue;
+using lowering.text.string_value: scalarCount, equalText, joinText;
+using lowering.text.format: formatExpression, interpolate;
+using lowering.structs.value: readField, structLiteral;
+using lowering.structs.receiver: rightReceiver;
+using lowering.structs.equality: compareStruct;
+using lowering.numerics.scalars: numericLimit, operandType, operation;
+using lowering.numerics.software_float: floatSign;
 using value_types: Scalar, TypeRef, ValueRef;
 
 fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {

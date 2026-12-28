@@ -2,7 +2,7 @@
 
 using Frontend: NodeId, NodeKind, ResolvedType, StateSelection, SymbolKind;
 using function_abi: FunctionRef;
-using lowering.aggregate_ownership: disposeMembers, visitor;
+using lowering.ownership.aggregates: disposeMembers, visitor;
 using lowering.function: FunctionLowering;
 using program_lowering: ProgramLowering;
 using value_types: Scalar, StoragePlace, TypeRef, ValueRef;

@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Compiler/Runtime/include/cloth/text.h
+
+using Frontend: Keyword, NodeId, Operator, ResolvedType;
+using lowering.function: FunctionLowering;
+using lowering.nullable.value: packNullable;
+using lowering.text.string_value: output;
+using value_types: Scalar, TypeRef;
+
+// ClothCharacterTest reserves 3 for LetterOrDigit. The library implements
+// that predicate itself by combining the two individual tests.
+fn<int<64>> characterTest(string key) = key... {
+    when "char.is_whitespace" = 0;
+    when "char.is_letter" = 1;
+    when "char.is_digit" = 2;
+    when "char.is_upper" = 4;
+    when "char.is_lower" = 5;
+    when _ = -1;
+};
+
+// The runtime returns presence separately so an empty directory stays distinct from null.
+fn returnOptional(FunctionLowering f, string name, TypeRef payload, TypeRef argument) {
+    def m := f.module;
+    def byte := m.integer(8);
+    def slot := m.spill(payload, m.initial(payload));
+    def input := m.spill(argument, m.parameter(0));
+    def present := m.runtime(name, byte, [slot, input]);
+    m.ret(packNullable(f, m.structure([byte, payload]), m.load(slot), present));
+}
+
+// Intrinsics borrow the incoming parameters directly. Only ordinary
+// Cloth bodies need to bind mutable copies of their arguments.
+pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
+    def m := f.module;
+    def byte := m.integer(8);
+    def number := m.integer();
+    def text := m.textType();
+    key... {
+        when |("console.write", "console.write_error") = {
+            def address := m.spill(text, m.parameter(0));
+            if (key == "console.write")
+                m.runtime("text_write_v2", m.scalar(Scalar.Void), [address, m.constant(byte, 0)]);
+            else m.runtime("text_write_error_v2", m.scalar(Scalar.Void), [address]);
+            m.ret();
+        };
+        when "text.utf8.decode" = returnOptional(f, "decode_utf8_v2", text, m.descriptor());
+        when "text.utf8.encode" = m.ret(output(f, "encode_utf8", m.descriptor(), [m.spill(text, m.parameter(0))]));
+        when "console.read_line" = returnOptional(f, "text_input_v2", text, text);
+        when "io.path.read_directory" = returnOptional(f, "path_read_directory_v2", m.descriptor(), text);
+        when "io.directory.open" =
+            m.ret(m.runtime("directory_open_v2", byte, [m.parameter(0), m.spill(text, m.parameter(1))]));
+        when "io.directory.read" = {
+            def slot := m.spill(m.descriptor(), m.initial(m.descriptor()));
+            def present := m.runtime("directory_read_v2", byte, [m.parameter(0), slot]);
+            m.ret(packNullable(f, m.structure([byte, m.descriptor()]), m.load(slot), present));
+        };
+        when "io.directory.close" = m.ret(m.runtime("directory_close", byte, [m.parameter(0)]));
+        when "io.path.directory_status" =
+            m.ret(m.runtime("path_directory_status_v2", number, [m.spill(text, m.parameter(0))]));
+        when "char.code_point" = m.ret(m.parameter(0));
+        when "char.map_case" = m.ret(m.runtime("char_case", number, [m.parameter(0), m.parameter(1)]));
+        when "char.format" = m.ret(output(f, "text_char_v2", text, [m.parameter(0)]));
+        when "string.char_at" = {
+            def address := m.spill(text, m.parameter(0));
+            m.ret(m.runtime("text_at_v2", number, [address, m.parameter(1)]));
+        };
+        when "string.substring" = {
+            def address := m.spill(text, m.parameter(0));
+            m.ret(output(f, "text_substring_v2", text, [address, m.parameter(1), m.parameter(2)]));
+        };
+        when "string.to_chars" = m.ret(output(f, "text_chars_v2", m.descriptor(), [m.spill(text, m.parameter(0))]));
+        when "string.writer.reserve" = m.ret(output(f, "text_reserve", text, [m.parameter(0)]));
+        when "string.writer.scalar" = {
+            def target := m.spill(text, m.parameter(0));
+            m.ret(m.runtime("text_write_scalar", m.scalar(Scalar.Size), [target, m.parameter(1), m.parameter(2)]));
+        };
+        when "string.writer.part" = {
+            def target, part := m.spill(text, m.parameter(0)), m.spill(text, m.parameter(2));
+            m.ret(m.runtime("text_write_part", m.scalar(Scalar.Size), [target, m.parameter(1), part]));
+        };
+        when "string.writer.finish" = m.ret(output(f, "text_finish", text, [m.spill(text, m.parameter(0))]));
+        when "string.split" = {
+            def source, separator := m.spill(text, m.parameter(0)), m.spill(text, m.parameter(1));
+            m.ret(output(f, "text_split_v2", m.descriptor(), [source, separator]));
+        };
+        when "string.split_char" =
+            m.ret(output(f, "text_split_char", m.descriptor(), [m.spill(text, m.parameter(0)), m.parameter(1)]));
+        when "format.parts" = {
+            def pattern := m.spill(text, m.parameter(0));
+            m.ret(output(f, "format_parts", m.descriptor(), [pattern, m.parameter(1)]));
+        };
+        when "format.text" = {
+            def spec := m.spill(text, m.parameter(0));
+            m.ret(output(f, "format_text_field", text, [spec, m.spill(text, m.parameter(1))]));
+        };
+        when "format.scalar" = {
+            def type := f.owner.program.signature(f.context).parameters[2].type;
+            def spec := m.spill(text, m.parameter(0));
+            def index, value := m.parameter(1), m.parameter(2);
+            def name := m.spill(text, m.textLiteral(type.spelling()));
+            type.name... {
+                when Keyword.KCharacter.spelling = m.ret(output(f, "format_char_field", text, [spec, index, name, value]));
+                when _ |type.integer()| = {
+                    def source := m.spill(f.owner.valueType(f.context, site, type), value);
+                    def width := m.constant(number, type.width(f.owner.program.sizeBits) -> int<64>);
+                    def sign := m.constant(byte, if (type.unsignedInteger()) 0 else 1);
+                    m.ret(output(f, "format_integer_field", text, [spec, index, name, source, width, sign]));
+                };
+                when _ |type.softwareFloat()| = {
+                    def source := m.spill(m.integer(type.width(0)), value);
+                    def width := m.constant(number, type.width(0) -> int<64>);
+                    m.ret(output(f, "text_float_bits", text, [spec, index, name, source, width]));
+                };
+                when _ |type.floating()| = {
+                    def wide := m.numericCast(value, m.floating(64), true);
+                    m.ret(output(f, "format_float_field", text, [spec, index, name, wide]));
+                };
+                when _ = {
+                    m.runtime("format_type_error", m.scalar(Scalar.Void), [spec, index, name]);
+                    m.ret(m.initial(text));
+                };
+            }
+        };
+        when |("string.encode_chars", "string.concat_parts", "format.join") = {
+            def parts := m.parameter(0);
+            def routine := if (key == "string.encode_chars") "text_from_chars_v2" else "text_join_v2";
+            m.ret(output(f, routine, text, [m.extract(parts, 0), m.extract(parts, 1)]));
+        };
+        when "string.matches_affix" = {
+            def suffix := m.compare(Operator.ONotEqual, m.parameter(2), m.constant(byte, 0), false);
+            def end := m.select(suffix, m.constant(number, 2), m.constant(number, 1));
+            def source, affix := m.spill(text, m.parameter(0)), m.spill(text, m.parameter(1));
+            m.ret(m.runtime("text_matches_v2", byte, [source, affix, end]));
+        };
+        when "string.find" = {
+            def size := m.scalar(Scalar.Size);
+            def source, needle := m.spill(text, m.parameter(0)), m.spill(text, m.parameter(1));
+            def index := m.runtime("text_find_v2", size, [source, needle, m.parameter(2)]);
+            def found := m.integerCast(m.compare(Operator.ONotEqual, index, m.constant(size, -1), false), byte, false);
+            m.ret(packNullable(f, m.structure([byte, size]), index, found));
+        };
+        when |("integer.to_string_radix", "integer.format", "float.format") = {
+            ResolvedType? type := f.primitive;
+            if (type == null) {
+                f.fail(site, "Expected a numeric receiver for formatting");
+                return;
+            }
+            def width := m.constant(number, type.width(f.owner.program.sizeBits) -> int<64>);
+            if (type.integer()) {
+                def source := m.spill(f.owner.valueType(f.context, site, type), m.parameter(0));
+                def sign := m.constant(byte, if (type.unsignedInteger()) 0 else 1);
+                def radix := if (key == "integer.format") m.constant(number, 10) else m.parameter(1);
+                m.ret(output(f, "text_integer_v2", text, [source, width, sign, radix]));
+            } else if (type.softwareFloat()) {
+                def empty := m.initial(m.pointer());
+                def source := m.spill(m.integer(type.width(0)), m.parameter(0));
+                m.ret(output(f, "text_float_bits", text, [empty, m.constant(m.scalar(Scalar.Size), 0), empty, source, width]));
+            } else {
+                def wide := m.numericCast(m.parameter(0), m.floating(64), true);
+                m.ret(output(f, "text_float_v2", text, [wide, width]));
+            }
+        };
+        when _ = {
+            def property := characterTest(key);
+            if (property >= 0) m.ret(m.runtime("char_test", byte, [m.parameter(0), m.constant(number, property)]));
+            else f.fail(site, #"Unsupported standard library intrinsic {f.unit.node(site).value}");
+        };
+    }
+}
