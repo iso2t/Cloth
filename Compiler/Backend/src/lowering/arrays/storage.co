@@ -8,6 +8,8 @@ using lowering.arrays.cells: assignCells;
 using lowering.arrays.shape: descriptor, extentEnd, fixedShape;
 using lowering.ownership.buffers: assignStruct, cloneBuffers, replaceBuffers;
 using lowering.function: FunctionLowering;
+using lowering.ownership.scope: ownArray, ownStruct;
+using lowering.ownership.transfers: literalItem, literalPositions;
 using lowering.expressions: expression;
 using lowering.text.format: consoleText;
 using value_types: StoragePlace, TypeRef, ValueRef;
@@ -63,12 +65,12 @@ pub fn<ValueRef> snapshot(FunctionLowering f, NodeId site, ResolvedType type, Va
         // A transfer can repeat inside a loop. Its previous result now
         // belongs to the receiver, so never dispose it on re-entry.
         if (transfer) return cloneBuffers(f, site, type, value);
-        def slot := f.ownStruct(site, type, true);
+        def slot := ownStruct(f, site, type, true);
         assignStruct(f, site, type, slot, value);
         return m.load(slot);
     }
     return value |!type.payload().dynamicArray()|;
-    def slot := f.ownArray(site, type, true, transfer);
+    def slot := ownArray(f, site, type, true, transfer);
     if (transfer) m.store(m.initial(f.owner.valueType(f.context, site, type)), slot);
     assignArray(f, site, slot, type, value);
     return {0, 0} |!f.active()|;
@@ -101,7 +103,7 @@ fn<ValueRef> convertRows(FunctionLowering f, NodeId id, ValueRef value, Resolved
     ValueRef result = value;
     if (!source.dynamicArray()) {
         def flat := f.owner.valueType(f.context, id, source);
-        def owner := f.ownArray(id, open, true);
+        def owner := ownArray(f, id, open, true);
         transferRows(f, id, source, owner, m.spill(flat, value), m.spill(rows, fixedShape(f, source)), layout, false);
         result = m.load(owner);
     }
@@ -188,15 +190,15 @@ pub fn<ValueRef> arrayValue(FunctionLowering f, NodeId id, ResolvedType type, No
     usize count := items::size;
     def storage := f.owner.valueType(f.context, id, element);
     return {0, 0} |!f.active()|;
-    def position := f.literalPositions(outer, type, count);
+    def position := literalPositions(f, outer, type, count);
     if (type.dynamicArray() && element.hasArrayShape()) {
         def layout := f.owner.rowLayout(f, id, type);
-        def dest := f.ownArray(id, type, true);
+        def dest := ownArray(f, id, type, true);
         m.store(m.insert(fixedShape(f, type), 1, word(f, 0)), dest);
         if (count != 0) m.rowsCall("reserve", [dest, word(f, count)], layout);
         for (def i <- 0..count) {
             NodeId item := items[i];
-            def row := f.literalItem(position, item, element);
+            def row := literalItem(f, position, item, element);
             return {0, 0} |!f.active()|;
             m.rowsCall("insert", [dest, word(f, i), m.spill(storage, row)], layout);
         }
@@ -205,7 +207,7 @@ pub fn<ValueRef> arrayValue(FunctionLowering f, NodeId id, ResolvedType type, No
     ValueRef[] cells = [];
     for (def i <- 0..count) {
         NodeId item := items[i];
-        def value := if (formatParts) consoleText(f, item) else f.literalItem(position, item, element);
+        def value := if (formatParts) consoleText(f, item) else literalItem(f, position, item, element);
         return {0, 0} |!f.active()|;
         cells.append(snapshot(f, item, element, value));
     }

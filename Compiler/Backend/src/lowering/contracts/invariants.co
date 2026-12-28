@@ -6,7 +6,10 @@ using Frontend: Keyword, NodeId, NodeKind, ResolvedType;
 using lowered_module: RecordIndex;
 using lowering.storage.aggregates: allocateLocal;
 using lowering.arrays.storage: word;
-using lowering.function: FunctionLowering, ObjectAccess;
+using lowering.function: FunctionLowering;
+using lowering.contracts.contracts: checkContract;
+using lowering.objects.access: ObjectAccess, classField;
+using lowering.storage.references: borrowDescriptor;
 using lowering.intrinsics.system_exit: diagnosticSite;
 using lowering.storage.borrows: borrowedOwners;
 using value_types: Scalar, TypeRef, ValueRef;
@@ -43,7 +46,7 @@ pub fn invariantBody(FunctionLowering f, NodeId declaration, bool structure) {
         usize parent := classGuard(f, program.classBase(type));
         if (parent != 0) m.invoke(f.owner.declare(parent), [f.objectSelf, m.parameter(1)]);
     }
-    f.checkContract(declaration, type.name, m.parameter(1));
+    checkContract(f, declaration, type.name, m.parameter(1));
     if (f.active()) m.ret();
 }
 
@@ -94,8 +97,8 @@ pub fn<ValueRef> owners(FunctionLowering f, NodeId id, RecordIndex? choice ?: nu
     return none |!f.active()|;
     def n := f.unit.node(id);
     if (n.kind == |(.GroupExpression, .IndexExpression)) return owners(f, f.unit.child(id, 0), choice);
-    if (f.classField(id) || n.kind == NodeKind.SafeMemberExpression) {
-        ObjectAccess? access := f.fieldAccess(id);
+    if (classField(f, id) || n.kind == NodeKind.SafeMemberExpression) {
+        ObjectAccess? access := f.accesses.find(id);
         if (access != null) {
             return none |!f.owner.program.table.hasInvariants|;
             return link(f, none, 0, access.handle, choice);
@@ -119,7 +122,7 @@ pub fn<ValueRef> owners(FunctionLowering f, NodeId id, RecordIndex? choice ?: nu
         if (guard != 0) return link(f, outer, guard, f.receiver, choice);
         return outer;
     }
-    def descriptor := f.borrowDescriptor(id);
+    def descriptor := borrowDescriptor(f, id);
     if (descriptor.handle != 0) return borrowedOwners(f, descriptor);
     return none;
 }

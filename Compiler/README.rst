@@ -281,7 +281,7 @@ stores ``Box<int>.of`` in a local variable. The function value retains
 the specialization of ``Box``, so calling it with 41 produces a
 ``Box<int>`` whose ``get()`` method returns 41.
 
-The `function pass <Backend/src/lowering/function.co>`_
+The `binding table <Backend/src/lowering/storage/bindings.co>`_
 tracks bindings by declaration, so an inner binding can shadow an outer
 one. Ordinary immutable scalars and ranges use their LLVM values directly.
 Mutable locals and arrays normally use slots in the function's entry block.
@@ -544,9 +544,9 @@ allocating the instance. The
 base class first, then the fields in declaration order. A secondary
 constructor delegates to the primary constructor on the same handle.
 
-The `function pass <Backend/src/lowering/function.co>`_ keeps the handle
-used to select a field. In ``bag.rows[i].n = change(bag);`` the call can
-delete ``bag`` or replace its rows. Before storing, the
+The `receiver access check <Backend/src/lowering/objects/access.co>`_ keeps
+the handle used to select a field. In ``bag.rows[i].n = change(bag);`` the
+call can delete ``bag`` or replace its rows. Before storing, the
 `array lowering pass <Backend/src/lowering/arrays/place.co>`_ checks the
 captured owner and locates the cell again using the original index.
 The `fixed array test <Tests/Frontend/Driver/fixed-array-owner-checks.co>`_

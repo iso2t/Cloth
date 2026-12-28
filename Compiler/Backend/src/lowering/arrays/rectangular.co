@@ -10,6 +10,9 @@ using lowering.arrays.shape: SlotAddress, updateGrowableWitness;
 using lowering.arrays.storage: word;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.conversions: convert, convertValue;
+using lowering.objects.access: checkObjectAccess, checkReceiverAccess;
+using lowering.ownership.scope: ownArray;
 using lowering.structs.receiver: ReceiverBorrow;
 using value_types: ValueRef;
 
@@ -33,7 +36,7 @@ pub fn<ValueRef> mutateRows(FunctionLowering f, NodeId id, ResolvedType array, V
             m.rowsCall("reserve", [current, index], layout);
             return {0, 0};
         }
-        def removed := f.ownArray(id, row, true);
+        def removed := ownArray(f, id, row, true);
         m.rowsCall("remove", [current, index, removed], layout);
         if (f.containsObjects(row)) {
             def pending := pendingMembers(f);
@@ -42,10 +45,10 @@ pub fn<ValueRef> mutateRows(FunctionLowering f, NodeId id, ResolvedType array, V
             finishMembers(f, pending, true);
             members(f, removed, visit, MemberAction.Receive);
         }
-        return f.convertValue(id, m.load(removed), row, array.element());
+        return convertValue(f, id, m.load(removed), row, array.element());
     }
     NodeId item := f.unit.child(id, f.unit.node(id).childCount - 1);
-    def value := f.convert(item, expression(f, item), row);
+    def value := convert(f, item, expression(f, item), row);
     return {0, 0} |!f.active()|;
     def current := afterArguments(f, id, dest, slot);
     index = elements(f, m.load(current), storage).length |name == "append"|;
@@ -65,7 +68,7 @@ pub typedef<struct> RowWrite {
 // Replay checked offsets against its current descriptors, never the AST.
 pub fn<ValueRef> rowAddress(FunctionLowering f, RowWrite path, bool rootOnly ?: false, ReceiverBorrow? borrow ?: null) {
     def m := f.module;
-    if (!f.checkObjectAccess(path.root, true)) f.checkReceiverAccess(path.root);
+    if (!checkObjectAccess(f, path.root, true)) checkReceiverAccess(f, path.root);
     def stored := f.declaredType(path.root);
     ResolvedType type = stored.payload().openArray();
     ValueRef slot = path.place.operand;
@@ -131,7 +134,7 @@ pub fn writeRow(FunctionLowering f, NodeId target, RowWrite path, ValueRef value
     ValueRef indices = m.initial(coordinates, false);
     for (def i <- 0..count) indices = m.insert(indices, i, path.offsets[i]);
     def layout := f.owner.rowLayout(f, target, f.typeOf(path.root));
-    def row := f.convertValue(target, value, type, type.openArray());
+    def row := convertValue(f, target, value, type, type.openArray());
     ValueRef cell = {0, 0};
     Replacement? prior = null;
     if (f.containsObjects(type)) {

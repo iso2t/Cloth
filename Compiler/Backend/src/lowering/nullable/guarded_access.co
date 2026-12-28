@@ -8,8 +8,11 @@ using lowering.arrays.place: Destination, destination, guardedDestination, refre
 using lowering.arrays.shape: SlotAddress;
 using lowering.calls: call;
 using lowering.expressions: expression;
-using lowering.invariants: rememberParent;
+using lowering.contracts.invariants: rememberParent;
 using lowering.function: FunctionLowering;
+using lowering.conversions: convert;
+using lowering.objects.access: checkReceiverAccess, classField;
+using lowering.storage.addresses: mutableLocal;
 using lowering.objects.value: fieldSlot, readObjectField;
 using lowering.structs.receiver: StructPlace, pack, structPlace;
 using lowering.structs.value: fieldIndex;
@@ -87,11 +90,11 @@ pub fn<ValueRef> guardedAccess(FunctionLowering f, NodeId id) {
         if (place.owner.handle != 0) m.checkBorrow(place.owner, place.permission);
         payload = readSlot(f, source, type, slot.operand);
     } else if (array != null || (((field && f.owner.program.isStruct(type.payload())) || (method && type.payload().dynamicArray()))
-                                  && f.mutableLocal(source))) {
+                                  && mutableLocal(f, source))) {
         def dest := array ?: destination(f, source, true, field);
         array = dest;
         return {0, 0} |!f.active()|;
-        if (!f.classField(source)) f.checkReceiverAccess(source);
+        if (!classField(f, source)) checkReceiverAccess(f, source);
         slot = refresh(f, dest);
         RowWrite? row = dest.row;
         if (row != null) {
@@ -132,7 +135,7 @@ pub fn<ValueRef> guardedAccess(FunctionLowering f, NodeId id) {
     def result := f.typeOf(id);
     ValueRef value = expression(f, rest);
     f.guards.removeAt(f.guards::size - 1);
-    value = f.convert(rest, value, result) |result.name != Keyword.KVoid, f.active()|;
+    value = convert(f, rest, value, result) |result.name != Keyword.KVoid, f.active()|;
     return value |!f.valid() || end.handle == 0|;
     def exit := m.current();
     if (f.active()) m.jump(end);

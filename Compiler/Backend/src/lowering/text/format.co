@@ -8,6 +8,8 @@ using lowering.enum_value: enumName;
 using lowering.expressions: expression;
 using lowering.operators.operators: operatorFunction;
 using lowering.function: FunctionLowering;
+using lowering.ownership.results: adoptValue;
+using lowering.ownership.scope: cleanup, ownArray;
 using lowering.objects.value: directSelf;
 using lowering.text.string_value: joinText, output;
 using lowering.structs.receiver: memberReceiver, pack, checkReceiver;
@@ -19,7 +21,7 @@ fn appendText(FunctionLowering f, ValueRef buffer, ValueRef value) {
 }
 
 fn<ValueRef> finishText(FunctionLowering f, NodeId site, ValueRef buffer) {
-    return f.adoptValue(site, {Keyword.KString.spelling, 0}, output(f, "format_finish", f.module.textType(), [buffer]));
+    return adoptValue(f, site, {Keyword.KString.spelling, 0}, output(f, "format_finish", f.module.textType(), [buffer]));
 }
 
 // A null spec selects the primitive's ordinary ::str spelling. Explicit
@@ -87,14 +89,14 @@ typedef<struct> PatternWriter {
             m.position(render);
         }
         // Invoke a user provider once. Its result only has to survive the append.
-        def scope := f.mark();
+        def scope := f.ownership.mark();
         def helper := f.owner.declare(renderer);
         // Keep mismatched fields intact for the helper's type diagnostic.
         def conversion := m.select(isText, m.textLiteral("%s"), original);
         def result := m.invoke(helper, [conversion, index, value]);
-        def text := f.adoptValue(site, {Keyword.KString.spelling, 0}, result);
+        def text := adoptValue(f, site, {Keyword.KString.spelling, 0}, result);
         m.runtime("append_text_field", m.scalar(Scalar.Void), [buffer, spec, m.spill(m.textType(), text)]);
-        f.cleanup(scope);
+        cleanup(f, scope);
         m.jump(done);
         m.position(done);
     }
@@ -105,7 +107,7 @@ pub fn<ValueRef> renderFormat(FunctionLowering f, FormatCall pack, ValueRef patt
         def array := pack.operands[1 - pack.pattern];
         return formatArray(f, pack.site, f.typeOf(array), values[0], pattern, pack.renderers[0]);
     }
-    def buffer := f.ownArray(pack.site, {BYTE_ARRAY, 0}, true);
+    def buffer := ownArray(f, pack.site, {BYTE_ARRAY, 0}, true);
     def writer := PatternWriter::start(f, buffer, pattern, word(f, values::size));
     for (def i <- 0..values::size) writer.field(f, pack.site, pack.renderers[i], word(f, i + 1), values[i]);
     writer.next(f);
@@ -132,7 +134,7 @@ fn<ValueRef> formatArray(FunctionLowering f, NodeId site, ResolvedType type, Val
     def value := if (direct) input else snapshot(f, site, type, input);
     def data := if (dynamic) m.extract(value, 0) else m.spill(f.owner.valueType(f.context, site, type), value);
     def length := if (dynamic) m.extract(value, 1) else word(f, type.length() ?: 0);
-    def buffer := f.ownArray(site, {BYTE_ARRAY, 0}, true);
+    def buffer := ownArray(f, site, {BYTE_ARRAY, 0}, true);
     PatternWriter? writer = null;
     if (pattern == null) appendText(f, buffer, m.textLiteral("["));
     else writer = PatternWriter::start(f, buffer, pattern, length);
@@ -143,7 +145,7 @@ fn<ValueRef> formatArray(FunctionLowering f, NodeId site, ResolvedType type, Val
     m.incoming(index, word(f, 0), start);
     m.branch(m.compare(Operator.OLess, index, length, false), body, done);
     m.position(body);
-    def scope := f.mark();
+    def scope := f.ownership.mark();
     if (writer == null) {
         def first := m.compare(Operator.OEqual, index, word(f, 0), false);
         appendText(f, buffer, m.select(first, m.initial(m.textType()), m.textLiteral(", ")));
@@ -159,7 +161,7 @@ fn<ValueRef> formatArray(FunctionLowering f, NodeId site, ResolvedType type, Val
         return {0, 0} |!f.active()|;
         appendText(f, buffer, text);
     }
-    f.cleanup(scope);
+    cleanup(f, scope);
     m.incoming(index, step, m.current());
     m.jump(test);
     m.position(done);
@@ -193,7 +195,7 @@ fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, Val
         def direct := m.constant(m.integer(8), if (directSelf(f, site)) 1 else 0);
         def method := m.runtime("object_method", m.pointer(), [value, word(f, slot), direct]);
         f.effects++;
-        return f.adoptValue(site, {Keyword.KString.spelling, 0}, m.invokeIndirect(m.textType(), method, [value]));
+        return adoptValue(f, site, {Keyword.KString.spelling, 0}, m.invokeIndirect(m.textType(), method, [value]));
     }
     if (target == 0 && owner != 0 && program.table.syntax(owner).kind == NodeKind.EnumDeclaration)
         return enumName(f, owner, value);
@@ -209,7 +211,7 @@ fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, Val
     def method := operatorFunction(f, program.findBody(target, type, []), type);
     return {0, 0} |!f.active()|;
     f.effects++;
-    return f.adoptValue(site, {Keyword.KString.spelling, 0}, m.invoke(method, [operand]));
+    return adoptValue(f, site, {Keyword.KString.spelling, 0}, m.invoke(method, [operand]));
 }
 
 // Console parts are evaluated as values. Interpolation can instead

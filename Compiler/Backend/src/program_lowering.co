@@ -13,6 +13,7 @@ using lowering.arrays.cells: emitCellCallbacks;
 using lowering.arrays.shape: FixedBounds, descriptor, tracksShape, rowDimensions;
 using lowering.ownership.buffers: emitBufferHelper;
 using lowering.function: FunctionLowering;
+using lowering.returns: finish;
 using lowering.numerics.number_box: NumberType;
 using lowering.operators.reference_equality: comparisonBody;
 using lowering.structs.equality: equalityBody;
@@ -572,7 +573,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             body.primitive = task.primitive;
             ResolvedType? comparison := task.equality;
             Initializer? initializer := task.initializer;
-            if (initializer != null) body.finish(initializer.site, initializer.type);
+            if (initializer != null) finish(body, initializer.site, initializer.type);
             else if (comparison != null) equalityBody(body, comparison);
             else body.run(task.defaultParameter, task.bySlot);
             i++;

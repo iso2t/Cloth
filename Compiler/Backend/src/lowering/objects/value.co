@@ -10,8 +10,16 @@ using lowering.arrays.shape: SlotAddress;
 using lowering.arrays.storage: assignArray, snapshot;
 using lowering.calls: call;
 using lowering.expressions: expression;
-using lowering.function: FunctionLowering, ObjectAccess;
-using lowering.invariants: mutated;
+using lowering.function: FunctionLowering;
+using lowering.conversions: convert, convertValue, lowerAs;
+using lowering.objects.access: ObjectAccess, captureObject, checkReceiverAccess, classField;
+using lowering.ownership.results: adoptValue;
+using lowering.ownership.scope: objectSlot;
+using lowering.ownership.transfers: exposeHeader;
+using lowering.returns: finishVoid;
+using lowering.storage.bindings: parameterValue;
+using lowering.storage.references: borrowDescriptor;
+using lowering.contracts.invariants: mutated;
 using lowering.nullable.equality: compareOptional;
 using lowering.numerics.number_box: equalNumbers;
 using lowering.arrays.rectangular: RowWrite, rowAddress, writeRow;
@@ -37,7 +45,7 @@ pub fn ownershipIntrinsic(FunctionLowering f, NodeId id, string key) {
             return;
         };
     }
-    f.finishVoid();
+    finishVoid(f);
 }
 
 pub fn<bool> directSelf(FunctionLowering f, NodeId id) {
@@ -49,14 +57,14 @@ pub fn<bool> directSelf(FunctionLowering f, NodeId id) {
 pub fn<ValueRef> fieldSlot(FunctionLowering f, NodeId id, ValueRef? supplied ?: null) {
     usize field := f.owner.program.expression(f.context, id).target;
     if (f.unit.node(id).kind == NodeKind.NameExpression) {
-        f.captureObject(id, f.objectSelf, true, f.destroying);
+        captureObject(f, id, f.objectSelf, true, f.destroying);
         return objectField(f, id, field, f.objectSelf, true);
     }
     NodeId source := f.unit.child(id, 0);
     def handle := if (supplied != null) supplied else expression(f, source);
     return {0, 0} |!f.active()|;
     bool direct := directSelf(f, source);
-    f.captureObject(id, handle, direct, if (direct) f.destroying else f.owner.program.liveObject(f.context, source));
+    captureObject(f, id, handle, direct, if (direct) f.destroying else f.owner.program.liveObject(f.context, source));
     return objectField(f, id, field, handle, direct);
 }
 
@@ -115,8 +123,8 @@ pub fn<ValueRef> objectComparison(FunctionLowering f, NodeId a, NodeId b, string
     def type := if (program.isNumber(y.payload())) y.payload() else x.payload();
     if (number) {
         ResolvedType optional := {type.name + Operator.OQuestion.spelling, type.symbol};
-        if (x.payload().numeric()) left = f.convert(a, left, if (x.nullable()) optional else type);
-        if (y.payload().numeric()) right = f.convert(b, right, if (y.nullable()) optional else type);
+        if (x.payload().numeric()) left = convert(f, a, left, if (x.nullable()) optional else type);
+        if (y.payload().numeric()) right = convert(f, b, right, if (y.nullable()) optional else type);
         return {0, 0} |!f.active()|;
     }
     if (!x.payload().numeric() && !y.payload().numeric() && classEqualityMayCall(program, type, op)) {
@@ -159,7 +167,7 @@ fn<ValueRef> exchangeAggregate(FunctionLowering f, MemberMove move, ResolvedType
         m.position(present);
     }
     def payload := type.payload();
-    def prior := f.convertValue(id, if (type.nullable()) m.extract(value, 1) else value, stored.payload(), payload);
+    def prior := convertValue(f, id, if (type.nullable()) m.extract(value, 1) else value, stored.payload(), payload);
     bool detach := row == null && payload.dynamicArray() && f.owner.flatCell(f.context, id, payload.element());
     def result := if (detach) prior else snapshot(f, id, payload, prior, true);
     if (f.containsObjects(type)) {
@@ -176,7 +184,7 @@ fn<ValueRef> exchangeAggregate(FunctionLowering f, MemberMove move, ResolvedType
     }
     if (row != null) writeRow(f, id, row, next);
     else store(f, id, type, place, next);
-    def taken := f.adoptValue(move.site, payload, result);
+    def taken := adoptValue(f, move.site, payload, result);
     mutated(f, id);
     return taken;
 }
@@ -191,9 +199,9 @@ pub fn<ValueRef> moveMember(FunctionLowering f, MemberMove move) {
     def type := f.declaredType(id);
     NodeId? replacement := move.replacement;
     def next := if (replacement == null) m.initial(f.owner.valueType(f.context, id, type))
-                else f.lowerAs(replacement, type);
+                else lowerAs(f, replacement, type);
     return {0, 0} |!f.active()|;
-    f.checkReceiverAccess(id);
+    checkReceiverAccess(f, id);
     SlotAddress place = dest.place;
     RowWrite? row = dest.row;
     if (replacement != null) {
@@ -208,10 +216,10 @@ pub fn<ValueRef> moveMember(FunctionLowering f, MemberMove move) {
     // Class fields have a separate cleanup slot. Aggregate ownership is
     // keyed by the address of the handle, past any nullable tag.
     ValueRef owner = address;
-    if (f.classField(id)) owner = fieldOwner(f, id, type, address);
+    if (classField(f, id)) owner = fieldOwner(f, id, type, address);
     else if (type.nullable()) owner = m.field(f.owner.slotType(f.context, id, type), address, 1);
     m.runtime("object_move_member", m.scalar(Scalar.Void),
-              [owner, handle, handleOf(f, next, type.nullable()), f.objectSlot(move.site, true)]);
+              [owner, handle, handleOf(f, next, type.nullable()), objectSlot(f, move.site, true)]);
     writeSlot(f, id, type, address, next);
     f.effects++;
     mutated(f, id);
@@ -223,15 +231,15 @@ pub fn<ValueRef> moveMember(FunctionLowering f, MemberMove move) {
 pub fn updateFieldOwner(FunctionLowering f, NodeId id, ResolvedType type, ValueRef address, ValueRef value) {
     id = f.unit.ungroup(id);
     def m := f.module;
-    if (f.classField(id)) {
-        ObjectAccess? access := f.fieldAccess(id);
+    if (classField(f, id)) {
+        ObjectAccess? access := f.accesses.find(id);
         if (access == null) { f.fail(id, "Expected the captured class field receiver"); return; }
         f.effects++;
         storeFieldOwner(f, id, type, access.handle, address, value);
         return;
     }
     return |!f.owner.program.objectBorrows|;
-    def descriptor := f.borrowDescriptor(id);
+    def descriptor := borrowDescriptor(f, id);
     return |descriptor.handle == 0|;
     def borrow := unpackBorrow(f, descriptor, false);
     def field, end := m.block("borrow.object.field"), m.block("borrow.stored");
@@ -269,21 +277,21 @@ pub fn initializeClass(FunctionLowering f, NodeId declaration) {
         def id := member.declaration;
         def n := f.unit.node(id);
         ValueRef value = {0, 0};
-        if (n.kind == NodeKind.HeaderField) value = f.parameterValue(id, field);
+        if (n.kind == NodeKind.HeaderField) value = parameterValue(f, id, field);
         else {
             NodeId source := f.unit.child(id, n.childCount - 1);
-            value = f.lowerAs(source, field);
+            value = lowerAs(f, source, field);
         }
         return |!f.active()|;
         def slot := objectField(f, id, entry.target, f.objectSelf, true);
         if (field.payload().dynamicArray()) assignArray(f, id, slot, field, value);
         else initializeField(f, id, field, slot, value);
-        if (f.active() && n.kind == NodeKind.HeaderField) f.exposeHeader(id, field);
+        if (f.active() && n.kind == NodeKind.HeaderField) exposeHeader(f, id, field);
         if (f.active() && program.isObject(field.payload()))
             storeFieldOwner(f, id, field, f.objectSelf, slot, value);
         else if (f.active() && f.containsObjects(field))
             members(f, slot, visitor(f, id, field), MemberAction.Install, parent = f.objectSelf);
     }
     if (f.active()) initializeState(f, type);
-    if (f.active()) f.finishVoid();
+    if (f.active()) finishVoid(f);
 }

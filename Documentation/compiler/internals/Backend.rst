@@ -11,9 +11,18 @@ entry point. Declaring each LLVM function before lowering its body lets
 recursive calls use the same declaration. See the `object-file example
 <../driver/Objects.rst#functions-in-another-file>`_.
 
-Each `function body <../../../Compiler/Backend/src/lowering/function.co>`_
-borrows the module's LLVM builder and tracks its own locals, loop targets,
-and array lifetimes.
+Each `FunctionLowering <../../../Compiler/Backend/src/lowering/function.co>`_
+borrows the module's LLVM builder for one body. For an ordinary function,
+it `binds the parameters <../../../Compiler/Backend/src/lowering/parameters.co>`_,
+checks the precondition if present and lowers the body.
+
+On entry to a block, the lowerer saves a mark in both the
+`BindingTable <../../../Compiler/Backend/src/lowering/storage/bindings.co>`_
+and the `OwnershipStack <../../../Compiler/Backend/src/lowering/ownership/scope.co>`_.
+At the end of the block it releases owners in reverse order and restores
+the previous bindings. An `early return
+<../../../Compiler/Backend/src/lowering/returns.co>`_ emits cleanup for
+that exit while keeping the stack intact for other branches.
 
 LLVM reference buffers
 ----------------------
@@ -521,8 +530,8 @@ the allocation. Fixed array backing storage inside a stored
 aggregate belongs to the instance. Growable fields own their buffers.
 See `class layout and callbacks <../../../Compiler/Backend/src/class_objects.co>`_.
 
-The `function lowerer <../../../Compiler/Backend/src/lowering/function.co>`_
-records class owners on the same cleanup stack as buffers.
+The `ownership stack <../../../Compiler/Backend/src/lowering/ownership/scope.co>`_
+records both class owners and buffers.
 An entry-block slot holds the generation-checked handle separately from
 the binding's value. Zero means that this slot has nothing to destroy.
 The registry records the address of the current owner slot as an identity
@@ -777,9 +786,11 @@ detects reuse of an allocation address. A fixed-size local array keeps
 its cells in place.
 
 A borrow site outside repeated control flow uses one record in the
-function's entry block. Within a loop, the site reserves enough stack
-records for the pointer bindings and values currently being evaluated,
-plus one free record. It selects a record that no saved pointer names.
+function's entry block. For object fields and array elements in a loop,
+`livePointers <../../../Compiler/Backend/src/lowering/storage/references.co>`_
+collects the pointers held by local bindings and expressions still being
+evaluated. The site reserves enough stack records for these pointers plus
+one free record. It selects a record that no saved pointer names.
 Each nested owner or invariant link uses the same selected index in its
 own table. The record remains intact while an earlier call argument or
 assignment destination is in use, even if a later expression redirects
@@ -994,19 +1005,23 @@ the pending invariant checks for surrounding direct writes. The
 exercise unused class results and independent array snapshots.
 
 When several results contain class handles and at least one is an
-aggregate, keep the temporary owners reserved by result position.
+aggregate, `resultOwners <../../../Compiler/Backend/src/lowering/ownership/results.co>`_
+reserves the temporary owners by result position.
 On the edge that performs a store, select only that position's owners.
 Cleanup releases any unselected results. The `grouped ownership test
 <../../../Compiler/Tests/Frontend/Driver/grouped-ownership.co>`_ checks
 destructor order for an unused result and an early return.
 
-Plain multiple assignment saves the results first. During writeback
-`receive <../../../Compiler/Backend/src/lowering/statements.co>`_ selects
-one destination at a time, including the receiver and key of a custom
-index setter. This lets later indices observe earlier stores.
+For plain multiple assignment, `receive
+<../../../Compiler/Backend/src/lowering/statements.co>`_ evaluates the
+producer once. It uses `selectResult
+<../../../Compiler/Backend/src/lowering/results.co>`_ to extract each
+value and saves them all before the first write. During writeback it
+selects one destination at a time, including the receiver and key of a
+custom index setter. This lets later indices observe earlier stores.
 
 For ``CallableGuard`` and ``TypeGuard``, `checkContract
-<../../../Compiler/Backend/src/lowering/function.co>`_ lowers each child
+<../../../Compiler/Backend/src/lowering/contracts/contracts.co>`_ lowers each child
 in order. A successful check leads to the next test. The failure branch
 reports that child's source span and, for a list, its position and the
 total count. See the `guard list tests
@@ -1040,7 +1055,7 @@ and borrow records carry the outer checks through calls. After a write
 the runtime walks from the innermost affected value outwards. Grouped
 assignments submit all affected owners after the last store so the
 runtime can check each once. See `invariant lowering
-<../../../Compiler/Backend/src/lowering/invariants.co>`_, the `owner records
+<../../../Compiler/Backend/src/lowering/contracts/invariants.co>`_, the `owner records
 <../../../Compiler/Runtime/include/cloth/object.h>`_ and the `native tests
 <../../../Compiler/Tests/Frontend/Driver/type-guards.co>`_.
 

@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: LocalReference, NodeId, NodeKind, Operator, ResolvedType;
+using lowering.calls: call;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.objects.access: classField;
+using lowering.storage.aggregates: readSlot;
+using lowering.storage.bindings: Binding, lookupBinding;
+using lowering.storage.borrows: captureAddress, checkElement, unpackBorrow;
+using lowering.structs.value: fieldRoot;
+using value_types: ValueRef;
+
+pub final typedef<class> ReferenceState {
+    // An indirect store captures its destination before the right-hand side.
+    def<Binding[]> indirect = [];
+    def<ValueRef[]> pending = [];
+
+    pub mt capture(Binding target) = indirect.append(target);
+
+    pub mt<Binding?> captured(NodeId site) {
+        usize i = indirect::size;
+        while (i != 0) {
+            i--;
+            return indirect[i] |indirect[i].declaration.index == site.index|;
+        }
+
+        return null;
+    }
+
+    pub mt<usize> mark() = pending::size;
+
+    pub mt hold(ValueRef slot) = pending.append(slot);
+
+    pub mt<ValueRef> at(usize index) = pending[index];
+
+    pub mt<ValueRef> pop() = pending.removeAt(pending::size - 1);
+}
+
+// A field address already validated its class handle. A read still
+// needs the generation and permission checks carried by a borrow.
+pub fn checkBorrowAccess(FunctionLowering f, NodeId id) {
+    if ((f.unit.node(id).kind == NodeKind.UnaryExpression && f.unit.node(id).value == Operator.OMul)
+        || f.returnsReference(id)) {
+        Binding? saved := f.references.captured(id);
+        if (saved != null) {
+            checkElement(f, saved.borrow);
+            return;
+        }
+    }
+
+    return |classField(f, id)|;
+
+    if (f.unit.node(id).kind == NodeKind.NameExpression && !f.receiverRoot(id)) {
+        Binding? local := lookupBinding(f, id);
+        if (local != null) checkElement(f, local.borrow);
+        return;
+    }
+
+    return |f.receiver.handle == 0|;
+
+    NodeId root := fieldRoot(f, id);
+    if (f.unit.node(root).kind == NodeKind.IndexExpression) {
+        // An address projected through an indexed element retains
+        // its owner's borrow even when the buffer can move.
+        checkBorrowAccess(f, f.unit.child(root, 0));
+    } else if (f.receiverRoot(root)) f.module.checkBorrow(f.handle, f.permission);
+}
+
+// Retrieve the original descriptor without evaluating the pointer
+// expression again. Its owner can differ from the current binding.
+pub fn<ValueRef> borrowDescriptor(FunctionLowering f, NodeId id) {
+    if (f.unit.node(id).kind == NodeKind.NameExpression) {
+        if (f.owner.program.local(f.context, id) != null) {
+            Binding? local := lookupBinding(f, id);
+            return local.address |local != null|;
+        }
+    } else {
+        Binding? saved := f.references.captured(id);
+        return saved.address |saved != null|;
+    }
+    return {0, 0};
+}
+
+// A pointer can carry ownership, an array generation and numeric
+// bounds. Aliases forward the original descriptor.
+pub fn<ValueRef> referenceArgument(FunctionLowering f, NodeId id) {
+    def n := f.unit.node(id);
+    if (n.kind == NodeKind.GroupExpression) return referenceArgument(f, f.unit.child(id, 0));
+    if (f.returnsReference(id)) return call(f, id);
+
+    if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul) {
+        def pointer := expression(f, f.unit.child(id, 0));
+        if (f.active()) {
+            def readOnly := f.typeOf(f.unit.child(id, 0)).readOnlyPointer();
+            checkElement(f, borrowedSlot(f, id, pointer, readOnly).borrow);
+        }
+        return pointer;
+    }
+
+    if (n.kind == NodeKind.NameExpression && !classField(f, id) && !f.receiverRoot(id)) {
+        Binding? binding := lookupBinding(f, id);
+        if (binding != null && binding.address.handle != 0) {
+            checkElement(f, binding.borrow);
+            return binding.address;
+        }
+    }
+
+    return captureAddress(f, id);
+}
+
+fn<ValueRef> pointerValue(FunctionLowering f, ValueRef value, ResolvedType type) {
+    return value |!type.nullable()|;
+
+    def m := f.module;
+    def present := m.compare(Operator.ONotEqual, m.extract(value, 0), m.constant(m.integer(8), 0), false);
+    return m.select(present, m.extract(value, 1), m.initial(m.pointer()));
+}
+
+// Read the pointer bindings at the borrow site. A deferred read can
+// revisit that site before the loop reaches its next header.
+pub fn<ValueRef[]> livePointers(FunctionLowering f) {
+    ValueRef[] pointers = [];
+
+    for (def i <- 0..f.bindings.mark()) {
+        def item := f.bindings.at(i);
+        continue |item.borrow != null || item.deferred != null|;
+
+        LocalReference? local := f.owner.program.local(f.context, item.declaration);
+        continue |local == null || !local.type.payload().pointer()|;
+
+        def value := if (item.direct) item.value else f.module.load(item.value);
+        pointers.append(pointerValue(f, value, local.type));
+    }
+
+    for (def i <- 0..f.references.mark()) pointers.append(f.module.load(f.references.at(i)));
+
+    return pointers;
+}
+
+fn<bool> tracksBorrows(FunctionLowering f) {
+    def program := f.owner.program;
+    return program.arrayBorrows || program.objectBorrows || program.constraintBorrows;
+}
+
+pub fn holdDescriptor(FunctionLowering f, ValueRef pointer) {
+    return |!f.active() || pointer.handle == 0 || !tracksBorrows(f)|;
+
+    def slot := f.module.allocate(f.module.pointer(), true);
+    f.module.store(pointer, slot);
+    f.references.hold(slot);
+}
+
+pub fn holdPointer(FunctionLowering f, ValueRef value, ResolvedType type) {
+    return |!f.active() || !tracksBorrows(f) || !type.borrowed()|;
+
+    holdDescriptor(f, pointerValue(f, value, type));
+}
+
+pub fn releasePointers(FunctionLowering f, usize mark) {
+    while (f.references.mark() > mark) {
+        def slot := f.references.pop();
+        if (f.active()) f.module.store(f.module.initial(f.module.pointer()), slot);
+    }
+}
+
+pub fn<Binding> borrowedSlot(FunctionLowering f, NodeId id, ValueRef argument, bool immutable) {
+    bool numeric = false;
+    if (!immutable && f.owner.program.constraintBorrows) {
+        LocalReference? local := f.owner.program.local(f.context, id);
+        numeric = if (local != null) local.type.numeric() else f.declaredType(id).numeric();
+    }
+    def slot := unpackBorrow(f, argument, numeric);
+    return {id, slot.cell, immutable, false, slot, null, argument};
+}
+
+pub fn<ValueRef> readIndirect(FunctionLowering f, NodeId id, ValueRef address) {
+    return {0, 0} |!f.active()|;
+    bool immutable := f.isDefault() || (!f.returnsReference(id) && f.typeOf(f.unit.child(id, 0)).readOnlyPointer());
+    def binding := borrowedSlot(f, id, address, immutable);
+    checkElement(f, binding.borrow);
+    return f.view(id, readSlot(f, id, f.declaredType(id), binding.value));
+}
+
+pub fn referenceParameter(FunctionLowering f, NodeId id, ValueRef argument, bool immutable) {
+    def binding := borrowedSlot(f, id, argument, immutable);
+    f.bindings.add(binding);
+    checkElement(f, binding.borrow);
+}
+
+pub fn bindReference(FunctionLowering f, NodeId id, NodeId source, bool immutable) {
+    def address := referenceArgument(f, source);
+    if (f.active()) referenceParameter(f, id, address, immutable);
+}

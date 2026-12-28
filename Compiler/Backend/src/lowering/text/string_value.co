@@ -3,6 +3,7 @@
 using Frontend: Keyword, NodeId, Operator;
 using lowering.arrays.storage: word;
 using lowering.function: FunctionLowering;
+using lowering.ownership.results: adoptValue;
 using value_types: Scalar, TypeRef, ValueRef;
 
 pub fn referenceText(FunctionLowering f, ValueRef dest, bool retain, bool optional) {
@@ -70,7 +71,7 @@ pub fn<ValueRef> joinText(FunctionLowering f, NodeId site, final ValueRef[] part
     ValueRef values = m.initial(array);
     for (def i <- 0..parts::size) values = m.insert(values, i, parts[i]);
     def result := output(f, "text_join_v2", text, [m.spill(array, values), word(f, parts::size)]);
-    return f.adoptValue(site, {Keyword.KString.spelling, 0}, result);
+    return adoptValue(f, site, {Keyword.KString.spelling, 0}, result);
 }
 
 fn<ValueRef> textAddress(FunctionLowering f, ValueRef value, bool optional) {

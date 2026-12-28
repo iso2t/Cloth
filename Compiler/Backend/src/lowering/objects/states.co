@@ -6,8 +6,11 @@ using lowering.ownership.aggregates: MemberAction, aggregateDisposer, members, v
 using lowering.arrays.storage: assignArray, snapshot, word;
 using lowering.ownership.buffers: assignStruct;
 using lowering.expressions: expression;
-using lowering.invariants: location;
+using lowering.contracts.invariants: location;
 using lowering.function: FunctionLowering;
+using lowering.conversions: lowerAs;
+using lowering.returns: finishVoid;
+using lowering.storage.constraints: numberConstrained;
 using lowering.objects.value: directSelf, handleOf;
 using value_types: Scalar, StoragePlace, TypeRef, ValueRef;
 
@@ -21,7 +24,7 @@ fn enter(FunctionLowering f, NodeId site, ValueRef handle, StateSelection select
     if (argument != null) {
         stored = f.owner.valueType(f.context, site, type);
         return |!f.active()|;
-        value = snapshot(f, argument, type, f.lowerAs(argument, type));
+        value = snapshot(f, argument, type, lowerAs(f, argument, type));
         return |!f.active()|;
     } else if (type.name != Keyword.KVoid) {
         f.fail(site, "Expected a state payload");
@@ -79,7 +82,7 @@ pub fn statePrologue(FunctionLowering f, NodeId site, usize symbol, bool initial
     }
     if (initial) {
         enter(f, site, f.objectSelf, selection, initialArgument(program.table, symbol));
-        if (f.active()) f.finishVoid();
+        if (f.active()) finishVoid(f);
         return;
     }
     def type := selection.payload;
@@ -100,7 +103,7 @@ pub fn<ValueRef> stateExpression(FunctionLowering f, NodeId id, usize target) {
     return {0, 0} |!f.active()|;
     bool direct := directSelf(f, source);
     if (n.kind == NodeKind.TypeCheck) {
-        if (target == f.owner.program.numberState && type.numeric()) return f.numberConstrained(source);
+        if (target == f.owner.program.numberState && type.numeric()) return numberConstrained(f, source);
         def flag := m.constant(m.integer(8), if (direct) 1 else 0);
         return m.runtime("object_has_state", m.integer(8),
             [handleOf(f, handle, type.nullable()), stateTag(f.owner, target), flag]);

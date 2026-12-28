@@ -6,8 +6,11 @@ using lowering.arrays.access: readIndex;
 using lowering.arrays.shape: SlotAddress, growableWitness, tracksShape;
 using lowering.arrays.storage: snapshot;
 using lowering.expressions: expression;
-using lowering.invariants: checkLiteral, rememberParent;
+using lowering.contracts.invariants: checkLiteral, rememberParent;
 using lowering.function: FunctionLowering;
+using lowering.objects.access: checkReceiverAccess, classField;
+using lowering.ownership.transfers: literalItem, literalPositions;
+using lowering.storage.addresses: localSlot;
 using value_types: ValueRef;
 
 pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id, ValueRef outer ?: {0, 0}) {
@@ -29,10 +32,10 @@ pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id, ValueRef outer ?: 
         return {0, 0};
     }
     ValueRef result = f.module.initial(storage);
-    def position := f.literalPositions(outer, type, fields::size);
+    def position := literalPositions(f, outer, type, fields::size);
     for (def i <- 0..fields::size) {
         NodeId item := f.unit.child(id, i);
-        def value := f.literalItem(position, item, fields[i]);
+        def value := literalItem(f, position, item, fields[i]);
         return {0, 0} |!f.active()|;
         def field := snapshot(f, item, fields[i], value);
         return {0, 0} |!f.active()|;
@@ -55,7 +58,7 @@ pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id, ValueRef outer ?: 
 pub fn<NodeId> fieldRoot(FunctionLowering f, NodeId id) {
     NodeId root = id;
     while (f.unit.node(root).kind == |(.MemberExpression, .GroupExpression)) {
-        break |f.classField(root) || f.enumField(root) || f.namedConstant(root)|;
+        break |classField(f, root) || f.enumField(root) || f.namedConstant(root)|;
         root = f.unit.child(root, 0);
     }
     return root;
@@ -97,13 +100,13 @@ pub fn<ValueRef> readField(FunctionLowering f, NodeId id) {
     NodeId root := fieldRoot(f, id);
     if (f.unit.node(root).kind == NodeKind.IndexExpression && f.owner.program.indexed(f.context, root) == null)
         return readIndex(f, root, id);
-    ValueRef? slot := f.localSlot(root);
+    ValueRef? slot := localSlot(f, root);
     return {0, 0} |!f.active()|;
     if (slot == null) return project(f, root, id, expression(f, root), false);
-    if (f.receiverRoot(root) && f.unit.node(root).value != Keyword.KSelf) f.checkReceiverAccess(root);
+    if (f.receiverRoot(root) && f.unit.node(root).value != Keyword.KSelf) checkReceiverAccess(f, root);
     def field := project(f, root, id, slot, true);
     return {0, 0} |!f.active()|;
-    if (!f.classField(root)) f.checkReceiverAccess(root);
+    if (!classField(f, root)) checkReceiverAccess(f, root);
     def type := f.declaredType(id);
     return readSlot(f, id, type, field, tracksShape(type));
 }

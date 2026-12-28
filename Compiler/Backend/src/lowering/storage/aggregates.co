@@ -6,6 +6,7 @@ using lowering.arrays.shape: capacityIndex, childBounds, fixedBounds, fixedShape
 using lowering.arrays.storage: word;
 using lowering.ownership.buffers: cloneBuffers, replaceBuffers;
 using lowering.function: FunctionLowering;
+using lowering.ownership.scope: ownStruct;
 using lowering.nullable.value: packNullable;
 using value_types: StoragePlace, TypeRef, ValueRef;
 
@@ -197,13 +198,13 @@ pub fn<ValueRef> allocateLocal(FunctionLowering f, NodeId site, ResolvedType typ
     def stored := f.owner.slotType(f.context, site, type);
     return {0, 0} |!f.active()|;
     if (f.owner.ownsBuffers(type)) {
-        def slot := f.ownStruct(site, type, temporary, false, StoragePlace.Slot);
+        def slot := ownStruct(f, site, type, temporary, false, StoragePlace.Slot);
         def result := if (take) value else replaceBuffers(f, site, type, slot, value, StoragePlace.Slot);
         storeValue(f, site, type, slot, result, true, []);
         return slot;
     }
     def slot := if (f.containsObjects(type) && !f.owner.program.isObject(type.payload()))
-        f.ownStruct(site, type, temporary, false, StoragePlace.Slot) else f.module.allocate(stored);
+        ownStruct(f, site, type, temporary, false, StoragePlace.Slot) else f.module.allocate(stored);
     storeValue(f, site, type, slot, value, true, []);
     return slot;
 }

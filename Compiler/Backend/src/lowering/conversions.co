@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: Keyword, NodeId, NodeKind, ResolvedType;
+using lowering.arrays.storage: convertArray;
+using lowering.control_flow: conditional;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.nullable.value: convertNullable;
+using lowering.numerics.number_box: boxNumber;
+using lowering.numerics.software_float: softwareCast;
+using value_types: TypeRef, ValueRef;
+
+// Box the selected binding inside the branch. After the merge we
+// would have its numeric value but no longer know its bounds.
+pub fn<ValueRef> lowerAs(FunctionLowering f, NodeId id, ResolvedType target) {
+    if (f.owner.program.isNumber(target.payload())) {
+        def kind := f.unit.node(id).kind;
+        if (kind == NodeKind.GroupExpression) return lowerAs(f, f.unit.child(id, 0), target);
+        if (kind == |(.IfExpression, .MatchExpression) && f.owner.program.expression(f.context, id).results::size == 1)
+            return conditional(f, id, true, target);
+    }
+
+    return convert(f, id, expression(f, id), target);
+}
+
+pub fn<ValueRef> convert(FunctionLowering f, NodeId id, ValueRef value, ResolvedType target) =
+    convertValue(f, id, value, f.typeOf(id), target);
+
+pub fn<ValueRef> convertValue(FunctionLowering f, NodeId id, ValueRef value, ResolvedType source, ResolvedType target) {
+    return {0, 0} |!f.active()|;
+    return value |source.name == target.name|;
+    return value |source.payload().pointer(), target.payload().pointer(), source.nullable() == target.nullable()|;
+    return value |f.owner.program.isObject(source), f.owner.program.isObject(target)|;
+
+    if (source.payload().numeric() && f.owner.program.isNumber(target.payload()))
+        return boxNumber(f, id, value, source, target);
+    if (target.nullable()) return convertNullable(f, id, value, source, target);
+    if (source.array() && target.array()) return convertArray(f, id, value, source, target);
+    if (source.integer() && target.name == Keyword.KBoolean) return f.module.boolean(value);
+
+    if (target.integer() && source.symbol != 0 && !source.nullable() && !source.array()
+        && f.owner.program.table.syntax(source.symbol).kind == NodeKind.EnumDeclaration)
+        return f.module.integerCast(value, f.owner.valueType(f.context, id, target), false);
+
+    if (source.numeric() && target.numeric()) {
+        TypeRef type := f.owner.valueType(f.context, id, target);
+        return {0, 0} |!f.valid()|;
+
+        if (source.integer() && target.integer()) return f.module.integerCast(value, type, !source.unsignedInteger());
+        if (source.softwareFloat() || target.softwareFloat()) return softwareCast(f, id, value, source, target);
+        bool signed := if (source.integer()) !source.unsignedInteger() else !target.unsignedInteger();
+        return f.module.numericCast(value, type, signed);
+    }
+
+    f.fail(id, #"Cannot lower conversion from '{source.name}' to '{target.name}'");
+    return {0, 0};
+}

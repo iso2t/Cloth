@@ -13,6 +13,10 @@ using lowering.enum_value: enumName, readEnumField;
 using lowering.type_metadata: metadata, query;
 using lowering.constants: constant;
 using lowering.function: FunctionLowering;
+using lowering.conversions: convert, lowerAs;
+using lowering.objects.access: classField;
+using lowering.storage.bindings: readBinding;
+using lowering.storage.references: holdPointer, readIndirect, referenceArgument, releasePointers;
 using lowering.operators.indexing: indexed;
 using lowering.objects.states: stateExpression;
 using lowering.nullable.guarded_access: guardedAccess;
@@ -111,11 +115,11 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
     // Comparisons evaluate both operands before choosing their common
     // representation. Arithmetic converts the left operand immediately.
     bool compare := isEquality(op) || isOrdering(op);
-    left = f.convert(a, left, type) |!compare|;
+    left = convert(f, a, left, type) |!compare|;
     ValueRef right = expression(f, b);
     return {0, 0} |!f.active()|;
-    left = f.convert(a, left, type) |compare|;
-    right = f.convert(b, right, type) |!shift|;
+    left = convert(f, a, left, type) |compare|;
+    right = convert(f, b, right, type) |!shift|;
     return operation(f, id, op, type, left, right, f.typeOf(b));
 }
 
@@ -128,14 +132,14 @@ fn<ValueRef> pipeline(FunctionLowering f, NodeId id) {
     def source, stage := f.unit.child(id, 0), f.unit.child(id, 1);
     def operand := expression(f, source);
     return {0, 0} |!f.active()|;
-    def outer, pending := f.pipelineInput, f.pendingMark();
+    def outer, pending := f.pipelineInput, f.references.mark();
     def type := f.typeOf(source);
     f.pipelineInput = snapshot(f, source, type, operand);
-    f.holdPointer(f.pipelineInput, type);
+    holdPointer(f, f.pipelineInput, type);
     bool discarded := f.unit.node(stage).kind == NodeKind.MatchExpression
                       && f.owner.program.expression(f.context, stage).results::size == 0;
     def result := if (discarded) conditional(f, stage, false) else expression(f, stage);
-    f.releasePointers(pending);
+    releasePointers(f, pending);
     f.pipelineInput = outer;
     return result;
 }
@@ -156,8 +160,8 @@ fn<ValueRef> quantified(FunctionLowering f, NodeId id) {
 fn<ValueRef> unary(FunctionLowering f, NodeId id, string op) {
     NodeId child := f.unit.child(id, 0);
     return op... {
-        when Operator.OAmpersand.spelling = f.referenceArgument(child);
-        when Operator.OMul.spelling = f.readIndirect(id, expression(f, child));
+        when Operator.OAmpersand.spelling = referenceArgument(f, child);
+        when Operator.OMul.spelling = readIndirect(f, id, expression(f, child));
         when Operator.OPlus.spelling = expression(f, child);
         when |(Operator.OMinus.spelling, Operator.ONot.spelling, Operator.OTilde.spelling) = {
             // The checker validates a negated literal as one signed value.
@@ -197,8 +201,8 @@ fn<ValueRef> namedValue(FunctionLowering f, NodeId id) {
 
     def n := f.unit.node(id);
     return n.kind... {
-        when .NameExpression = f.view(id, f.read(id));
-        when .MemberExpression = f.view(id, if (f.classField(id)) readObjectField(f, id) else readField(f, id));
+        when .NameExpression = f.view(id, readBinding(f, id));
+        when .MemberExpression = f.view(id, if (classField(f, id)) readObjectField(f, id) else readField(f, id));
         when .ProviderExpression |n.value == |("min", "max"), f.typeOf(id).numeric()| = {
             def base := f.unit.child(id, 0);
             if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
@@ -326,7 +330,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         when .MemberCallExpression |f.typeOf(f.unit.child(id, 0)).dynamicArray()| = mutate(f, id);
         when |(.CallExpression, .MemberCallExpression, .ScopedCallExpression) = {
             def result := call(f, id);
-            if (f.returnsReference(id)) return f.readIndirect(id, result);
+            if (f.returnsReference(id)) return readIndirect(f, id, result);
             result;
         };
         when |(.IfExpression, .IfStatement, .MatchExpression) = conditional(f, id, true);
@@ -339,7 +343,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
                 expression(f, operand);
                 return {0, 0};
             }
-            f.lowerAs(operand, f.typeOf(id));
+            lowerAs(f, operand, f.typeOf(id));
         };
         when .FloatLiteral = floatLiteral(f, id, f.typeOf(id));
         when |(.IntegerLiteral, .CharacterLiteral, .BooleanLiteral) = {

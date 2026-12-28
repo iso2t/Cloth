@@ -4,6 +4,8 @@
 
 using Frontend: Keyword, NodeId, NodeKind, Operator, ResolvedType, isEquality, isRangeOperator;
 using lowering.function: FunctionLowering;
+using lowering.conversions: convert;
+using lowering.storage.bindings: readBinding;
 using lowering.expressions: expression;
 using lowering.numerics.software_float: checkFloatRange, compareScalar;
 using value_types: ValueRef;
@@ -35,14 +37,14 @@ pub fn<RangeValue> boundsOf(FunctionLowering f, NodeId id, ResolvedType type) {
     if (f.projection(id) != 0 || f.owner.program.callTarget(f.context, id) != null)
         return unpack(f, expression(f, id), type);
     if (n.kind == NodeKind.GroupExpression) return boundsOf(f, f.unit.child(id, 0), type);
-    if (n.kind == NodeKind.TypeReference && f.owner.program.expression(f.context, id).target == 0) return unpack(f, f.read(id), type);
+    if (n.kind == NodeKind.TypeReference && f.owner.program.expression(f.context, id).target == 0) return unpack(f, readBinding(f, id), type);
     if (n.kind != NodeKind.BinaryExpression || !isRangeOperator(n.value))
         return unpack(f, expression(f, id), type);
     def m := f.module;
     NodeId a, b := f.unit.child(id, 0), f.unit.child(id, 1);
-    ValueRef start = f.convert(a, expression(f, a), type);
+    ValueRef start = convert(f, a, expression(f, a), type);
     return {{0, 0}, {0, 0}, {0, 0}} |!f.active()|;
-    ValueRef finish = f.convert(b, expression(f, b), type);
+    ValueRef finish = convert(f, b, expression(f, b), type);
     return {{0, 0}, {0, 0}, {0, 0}} |!f.active()|;
     if (type.floating()) {
         if (!type.softwareFloat()) {
@@ -70,7 +72,7 @@ pub fn<ValueRef> rangeValue(FunctionLowering f, NodeId id) {
             NodeId field := f.unit.child(id, i);
             ResolvedType flag := {Keyword.KBoolean.spelling, 0};
             ResolvedType target := if (i == 2) flag else type;
-            def value := f.convert(field, expression(f, field), target);
+            def value := convert(f, field, expression(f, field), target);
             return {0, 0} |!f.active()|;
             result = m.insert(result, i, value);
         }
@@ -122,11 +124,11 @@ pub fn<ValueRef> rangeComparison(FunctionLowering f, NodeId id, string op) {
         test = equal(f, left, boundsOf(f, b, type), type);
     } else {
         ValueRef member = {0, 0};
-        member = f.convert(a, expression(f, a), type) |!first|;
+        member = convert(f, a, expression(f, a), type) |!first|;
         return {0, 0} |!f.active()|;
         def range := boundsOf(f, if (first) a else b, type);
         return {0, 0} |!f.active()|;
-        member = f.convert(b, expression(f, b), type) |first|;
+        member = convert(f, b, expression(f, b), type) |first|;
         return {0, 0} |!f.active()|;
         def lower := compareScalar(f, type, Operator.OLessEqual, range.start, member);
         test = m.binary(Operator.OAmpersand, lower, withinEnd(f, member, range.finish, range.inclusive, type), false);

@@ -5,6 +5,8 @@ using lowered_module: BlockRef;
 using class_objects: stateTag, typeTag;
 using lowering.arrays.storage: word;
 using lowering.function: FunctionLowering;
+using lowering.ownership.scope: ownStruct;
+using lowering.storage.constraints: numberBounds;
 using lowering.nullable.value: packNullable;
 using lowering.objects.value: handleOf;
 using lowering.ranges.value: unpackBounds;
@@ -69,10 +71,10 @@ fn<ValueRef> box(FunctionLowering f, NodeId site, ValueRef input, ResolvedType s
         def data := m.spill(storage, value);
         def layout := descriptor(f, site, type, target.payload(), bytes);
         value = m.runtime("number_box_owned", m.integer(64), [layout, data, tag]);
-        m.store(value, f.ownStruct(site, target.payload(), true));
+        m.store(value, ownStruct(f, site, target.payload(), true));
     }
     if (constrain && f.owner.program.numberState != 0) {
-        ValueRef? bounds := f.numberBounds(site, type);
+        ValueRef? bounds := numberBounds(f, site, type);
         if (bounds != null) value = constrainBox(f, site, value, type, target.payload(), bounds);
     }
     return value |!target.nullable()|;
@@ -99,7 +101,7 @@ fn<ValueRef> constrainBox(FunctionLowering f, NodeId site, ValueRef value, Resol
     def finish := box(f, site, limits.finish, type, number, false);
     def inclusive := m.integerCast(limits.inclusive, m.integer(8), false);
     def result := m.runtime("number_constrain_owned", m.integer(64), [value, tag, start, finish, inclusive]);
-    m.store(result, f.ownStruct(site, number, true));
+    m.store(result, ownStruct(f, site, number, true));
     return result |merge.handle == 0|;
     def end := m.jump(merge);
     m.position(merge);

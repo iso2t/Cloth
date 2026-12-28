@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: ConstantValue, NodeId, NodeKind, Operator, ResolvedType;
+using lowering.constants: constantRange;
+using lowering.function: FunctionLowering;
+using lowering.numerics.software_float: compareScalar;
+using lowering.ranges.value: withinEnd;
+using lowering.storage.bindings: Binding, ConstrainedSlot, bind, lookupBinding;
+using value_types: Scalar, ValueRef;
+
+pub fn borrowBounds(FunctionLowering f, ValueRef address, ValueRef bounds) =
+    f.bindings.constrain(address, bounds, {0, 0});
+
+pub fn<ValueRef> rangeAddress(FunctionLowering f, ValueRef address) {
+    ConstrainedSlot? cell := f.bindings.constraint(address);
+    return if (cell == null) f.module.initial(f.module.pointer()) else cell.bounds;
+}
+
+// Only a named binding carries its constraint into a box. An immutable
+// binding may share the very same LLVM constant as an unconstrained one.
+fn<Binding?> numericBinding(FunctionLowering f, NodeId id) {
+    id = f.owner.program.comparisonSource(f.context, id) |f.unit.node(id).kind == NodeKind.ComparisonSubject|;
+
+    // Follow a capture only for bounds. The numeric value was saved
+    // before the receiver and the other arguments could change it.
+    NodeId site := f.owner.program.valueSource(f.context, f.unit, id);
+    return null |f.unit.node(site).kind != NodeKind.NameExpression || f.owner.program.local(f.context, site) == null|;
+
+    Binding? item := lookupBinding(f, site);
+    return null |item == null || item.address.handle != 0|;
+    return item;
+}
+
+fn<ValueRef?> storedBounds(FunctionLowering f, Binding item) {
+    return null |item.direct|;
+
+    ConstrainedSlot? cell := f.bindings.constraint(item.value, true);
+    return if (cell == null) null else cell.bounds;
+}
+
+pub fn<ValueRef> numberConstrained(FunctionLowering f, NodeId site) {
+    def byte := f.module.integer(8);
+    Binding? item := numericBinding(f, site);
+    if (item == null) return f.module.constant(byte, 0);
+
+    ValueRef? data := storedBounds(f, item);
+    if (data != null) {
+        def present := f.module.compare(Operator.ONotEqual, data, f.module.initial(f.module.pointer()), false);
+        return f.module.integerCast(present, byte, false);
+    }
+    return f.module.constant(byte, if (f.owner.program.constraint(f.context, item.declaration) != null) 1 else 0);
+}
+
+pub fn<ValueRef?> numberBounds(FunctionLowering f, NodeId site, ResolvedType type) {
+    Binding? item := numericBinding(f, site);
+    return null |item == null|;
+
+    ValueRef? stored := storedBounds(f, item);
+    return stored |stored != null|;
+
+    ConstantValue? bounds := f.owner.program.constraint(f.context, item.declaration);
+    return null |bounds == null|;
+    return f.module.constantGlobal("cloth.binding.range", constantRange(f, site, type, bounds));
+}
+
+// Evaluate the range once. Every writable alias carries the original
+// bounds even if its source pointer is redirected during a write.
+pub fn bindRange(FunctionLowering f, NodeId id, ResolvedType type, ValueRef value, ValueRef range, bool immutable) {
+    enforceRange(f, type, value, range);
+    return |!f.active()|;
+
+    def slot := bind(f, id, type, value, immutable);
+    return |!f.active() || immutable|;
+
+    ValueRef bounds = {0, 0};
+    if (f.owner.program.constraintBorrows && f.owner.program.needsSlot(f.context, id, f.isDefault())) {
+        bounds = if (f.module.constantValueOf(range)) f.module.constantGlobal("cloth.binding.range", range)
+                 else f.module.spill(f.module.range(f.owner.valueType(f.context, id, type)), range);
+    }
+
+    f.bindings.constrain(slot, bounds, range);
+}
+
+fn enforceRange(FunctionLowering f, ResolvedType type, ValueRef value, ValueRef range) {
+    def m := f.module;
+    def start, end := m.extract(range, 0), m.extract(range, 1);
+    def inclusive := m.compare(Operator.ONotEqual, m.extract(range, 2), m.constant(m.integer(8), 0), false);
+    def lower := compareScalar(f, type, Operator.OLessEqual, start, value);
+    def upper := withinEnd(f, value, end, inclusive, type);
+    def fits := m.binary(Operator.OAmpersand, lower, upper, false);
+    return |m.constantValueOf(fits), !m.isZero(fits)|;
+
+    def invalid, valid := m.block("invalid"), m.block("valid");
+    m.branch(m.unary(Operator.OTilde, fits), invalid, valid);
+    m.position(invalid);
+    m.runtime("error", m.scalar(Scalar.Void), [m.constraintLabel()]);
+    m.unreachable();
+    m.position(valid);
+}
+
+pub fn checkStore(FunctionLowering f, NodeId target, ResolvedType type, ValueRef slot, ValueRef value) {
+    return |!type.numeric() || !f.active()|;
+
+    ConstrainedSlot? cell := f.bindings.constraint(slot);
+    return |cell == null|;
+
+    if (cell.range.handle != 0) {
+        if (!f.owner.program.provenStore(f.context, target)) enforceRange(f, type, value, cell.range);
+        return;
+    }
+
+    def m := f.module;
+    def check, store := m.block("constraint.check"), m.block("constraint.store");
+    m.branch(m.compare(Operator.ONotEqual, cell.bounds, m.initial(m.pointer()), false), check, store);
+    m.position(check);
+    def range := m.loadBuffer(m.range(f.owner.valueType(f.context, target, type)), cell.bounds);
+    enforceRange(f, type, value, range);
+    m.jump(store);
+    m.position(store);
+}

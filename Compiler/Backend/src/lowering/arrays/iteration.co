@@ -11,6 +11,9 @@ using lowering.arrays.storage: snapshot, word;
 using lowering.control_flow: loopBody;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.conversions: convert, convertValue;
+using lowering.ownership.scope: objectSlot;
+using lowering.storage.bindings: bind;
 using lowering.objects.value: equalObjects;
 using lowering.operators.operators: unaryOperator;
 using lowering.text.string_value: equalText;
@@ -76,13 +79,13 @@ pub fn arrayLoop(FunctionLowering f, NodeId id) {
         element = fields[0];
         value = m.extract(value, 0);
     }
-    value = f.convertValue(target, value, element, binding.type);
+    value = convertValue(f, target, value, element, binding.type);
     return |!f.active()|;
-    f.bind(target, binding.type, value);
+    bind(f, target, binding.type, value);
     // The element starts as an alias. A replacement belongs to this
     // iteration, including on a break or continue edge.
-    def start := f.mark();
-    if (f.owner.program.isObject(binding.type.payload())) f.objectSlot(target, false);
+    def start := f.ownership.mark();
+    if (f.owner.program.isObject(binding.type.payload())) objectSlot(f, target, false);
     loopBody(f, f.unit.child(id, 2), next, end, start);
     return |!f.valid()|;
     if (flow.reachesContinuation) {
@@ -127,7 +130,7 @@ fn<Buffer> comparisonBuffer(FunctionLowering f, NodeId id, bool capture, bool ce
     if (!rows || open.name == type.payload().name) return arrayBuffer(f, id, capture, cells);
     ResolvedType target = open;
     target.name += Operator.OQuestion.spelling |type.nullable()|;
-    ValueRef value = f.convert(id, expression(f, id), target);
+    ValueRef value = convert(f, id, expression(f, id), target);
     value = snapshot(f, id, target, value) |capture, cells|;
     return valueBuffer(f, id, target, value, cells);
 }

@@ -7,6 +7,8 @@ using lowering.ownership.aggregates: MemberAction;
 using lowering.arrays.storage: snapshot;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.ownership.results: resultOwners;
+using lowering.storage.references: holdPointer;
 using lowering.results: distributedValue, selectResult;
 using value_types: ValueRef;
 
@@ -41,7 +43,7 @@ fn<ValueRef> replacement(FunctionLowering f, UpdateTarget target, ValueRef test,
     m.branch(test, run, end);
     m.position(run);
     ValueRef input = shared;
-    usize start := f.mark();
+    usize start := f.ownership.mark();
     if (shared.handle == 0) input = expression(f, source);
     if (!f.active()) {
         if (f.valid()) m.position(end);
@@ -50,7 +52,7 @@ fn<ValueRef> replacement(FunctionLowering f, UpdateTarget target, ValueRef test,
     def types := f.owner.program.expression(f.context, source).results;
     usize index := if (types::size == 1) 0 else position;
     if (separate && shared.handle == 0 && f.containsObjects(types[index]))
-        f.resultOwners(start, f.mark(), position, MemberAction.Reserve);
+        resultOwners(f, start, f.ownership.mark(), position, MemberAction.Reserve);
     def part := selectResult(f, input, types::size, index);
     def value := distributedValue(f, source, part, types[index], target.storage);
     def saved := snapshot(f, source, target.storage, value);
@@ -59,7 +61,7 @@ fn<ValueRef> replacement(FunctionLowering f, UpdateTarget target, ValueRef test,
     def from := m.jump(end);
     m.position(end);
     def result := m.phi(empty, prior, saved, from);
-    f.holdPointer(result, target.storage);
+    holdPointer(f, result, target.storage);
     return result;
 }
 

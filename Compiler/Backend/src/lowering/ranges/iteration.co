@@ -6,6 +6,10 @@ using lowered_module: BlockRef;
 using lowering.control_flow: loopBody;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.conversions: lowerAs;
+using lowering.ownership.scope: cleanup;
+using lowering.storage.addresses: address;
+using lowering.storage.bindings: bind;
 using lowering.operators.operators: reverseOperator;
 using lowering.ranges.value: boundsOf, withinEnd;
 using lowering.numerics.scalars: operation, unitValue;
@@ -50,7 +54,7 @@ fn<ValueRef, ValueRef> wideStep(FunctionLowering f, string op, usize width, Valu
 fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, ValueRef counter,
            BlockRef body, BlockRef exit) {
     def m := f.module;
-    def current := m.load(f.address(f.unit.child(id, 0)));
+    def current := m.load(address(f, f.unit.child(id, 0)));
     bool sign := !type.unsignedInteger();
     string op = Operator.OPlusPlus.spelling;
     ValueRef amount = {0, 0};
@@ -59,21 +63,21 @@ fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, Valu
         op = f.unit.node(step).value;
         if (f.unit.node(step).kind == NodeKind.Assignment) {
             NodeId rhs := f.unit.child(step, 1);
-            usize mark := f.mark();
+            usize mark := f.ownership.mark();
             string update := updateOperation(op);
             CallTarget? custom := f.owner.program.callTarget(f.context, step);
             if (custom != null) {
                 amount = reverseOperator(f, step, custom, type, current);
                 op = Operator.OAssign.spelling;
             } else if (isBitwise(update)) {
-                def right := if (isShift(update)) expression(f, rhs) else f.lowerAs(rhs, type);
+                def right := if (isShift(update)) expression(f, rhs) else lowerAs(f, rhs, type);
                 amount = operation(f, step, update, type, current, right, f.typeOf(rhs));
                 op = Operator.OAssign.spelling;
             } else {
-                amount = f.lowerAs(rhs, type);
+                amount = lowerAs(f, rhs, type);
                 op = update |op != Operator.OAssign|;
             }
-            f.cleanup(mark, true);
+            cleanup(f, mark, true);
             return |!f.active()|;
         }
     }
@@ -167,7 +171,7 @@ pub fn rangeLoop(FunctionLowering f, NodeId id) {
     m.position(body);
     def counter := m.merge(storage);
     m.incoming(counter, start, entry);
-    f.bind(target, type, counter);
+    bind(f, target, type, counter);
     loopBody(f, f.unit.child(id, count - 1), next, exit);
     return |!f.valid()|;
     if (flow.reachesContinuation) {

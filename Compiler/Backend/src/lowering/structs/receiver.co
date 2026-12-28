@@ -4,8 +4,10 @@ using Frontend: NodeId, NodeKind, ResolvedType;
 using lowering.storage.aggregates: allocateLocal, fieldData;
 using lowering.arrays.access: checkedIndex, elements, fixedOffset;
 using lowering.expressions: expression;
-using lowering.invariants: owners;
-using lowering.function: FunctionLowering, ObjectAccess;
+using lowering.contracts.invariants: owners;
+using lowering.function: FunctionLowering;
+using lowering.objects.access: ObjectAccess, checkObjectAccess;
+using lowering.storage.addresses: address, mutableLocal;
 using lowering.structs.value: fieldRoot, project;
 using value_types: ValueRef;
 
@@ -31,7 +33,7 @@ pub final typedef<class> ReceiverBorrow {
             owner = f.handle;
             permission = f.permission;
         } else {
-            ObjectAccess? access := f.fieldAccess(root);
+            ObjectAccess? access := f.accesses.find(root);
             if (access != null) {
                 owner = access.handle;
                 permission = f.module.constant(f.module.integer(8), if (access.direct) 1 else 0);
@@ -96,7 +98,7 @@ fn<StructPlace?> arrayReceiver(FunctionLowering f, NodeId id, NodeId root) {
     bool dynamic := type.dynamicArray();
     if (dynamic) {
         type = type.openArray();
-        if (borrow.owner.handle != 0 && !f.checkObjectAccess(base, true)) m.checkBorrow(borrow.owner, borrow.permission);
+        if (borrow.owner.handle != 0 && !checkObjectAccess(f, base, true)) m.checkBorrow(borrow.owner, borrow.permission);
     }
     usize i = indices::size;
     while (i != 0) {
@@ -139,10 +141,10 @@ pub fn<StructPlace?> structPlace(FunctionLowering f, NodeId id) {
         return null |f.owner.program.indexed(f.context, root) != null|;
         return arrayReceiver(f, id, root);
     }
-    return null |!f.mutableLocal(root)|;
-    def slot := f.view(id, f.address(id), true);
+    return null |!mutableLocal(f, root)|;
+    def slot := f.view(id, address(f, id), true);
     return {slot, f.handle, f.permission} |f.receiverRoot(root)|;
-    ObjectAccess? access := f.fieldAccess(root);
+    ObjectAccess? access := f.accesses.find(root);
     if (access != null) return {slot, access.handle, f.module.constant(f.module.integer(8), if (access.direct) 1 else 0)};
     return {slot, {0, 0}, {0, 0}};
 }

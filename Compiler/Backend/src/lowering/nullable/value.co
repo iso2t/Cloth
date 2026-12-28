@@ -6,6 +6,7 @@ using lowering.objects.value: directSelf, handleOf;
 using lowering.numerics.number_box: numberIs;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.conversions: convert, convertValue, lowerAs;
 using value_types: TypeRef, ValueRef;
 
 pub fn<ValueRef> typeTest(FunctionLowering f, NodeId id) {
@@ -64,7 +65,7 @@ pub fn<ValueRef> convertNullable(FunctionLowering f, NodeId id, ValueRef value, 
 
     def dest := target.payload();
 
-    if (!source.nullable()) return packNullable(f, type, f.convertValue(id, value, source, dest));
+    if (!source.nullable()) return packNullable(f, type, convertValue(f, id, value, source, dest));
 
     def from := source.payload();
     def tag := m.extract(value, 0);
@@ -77,7 +78,7 @@ pub fn<ValueRef> convertNullable(FunctionLowering f, NodeId id, ValueRef value, 
         m.branch(tag, present, end);
         m.position(present);
 
-        def array := f.convertValue(id, m.extract(value, 1), from, dest);
+        def array := convertValue(f, id, m.extract(value, 1), from, dest);
 
         return {0, 0} |!f.active()|;
 
@@ -95,7 +96,7 @@ pub fn<ValueRef> convertNullable(FunctionLowering f, NodeId id, ValueRef value, 
         payload = m.select(present, payload, m.initial(f.owner.valueType(f.context, id, from)));
     }
 
-    return packNullable(f, type, f.convertValue(id, payload, from, dest), tag);
+    return packNullable(f, type, convertValue(f, id, payload, from, dest), tag);
 }
 
 // Only evaluate the fallback on the missing edge. A fallback that
@@ -105,13 +106,13 @@ pub fn<ValueRef> fallback(FunctionLowering f, NodeId id) {
     def left := f.typeOf(a);
     def result := f.typeOf(id);
 
-    return f.lowerAs(b, result) |left.name == Keyword.KNull|;
+    return lowerAs(f, b, result) |left.name == Keyword.KNull|;
 
     def value := expression(f, a);
 
     return {0, 0} |!f.active()|;
 
-    if (!left.nullable()) return f.convert(a, value, result);
+    if (!left.nullable()) return convert(f, a, value, result);
 
     def m := f.module;
     def present := if (result.nullable()) value else m.extract(value, 1);
@@ -119,7 +120,7 @@ pub fn<ValueRef> fallback(FunctionLowering f, NodeId id) {
     def missing, end := m.block("nullable.fallback"), m.block("nullable.end");
     m.branch(m.extract(value, 0), end, missing);
     m.position(missing);
-    def other := f.lowerAs(b, result);
+    def other := lowerAs(f, b, result);
 
     return {0, 0} |!f.valid()|;
 

@@ -6,7 +6,9 @@ using Frontend: NodeId, NodeKind, Operator, ResolvedType;
 using function_abi: FunctionRef;
 using lowering.arrays.shape: tracksShape;
 using lowering.arrays.storage: word;
-using lowering.function: FunctionLowering, ObjectAccess;
+using lowering.function: FunctionLowering;
+using lowering.objects.access: ObjectAccess, classField;
+using lowering.storage.references: borrowDescriptor;
 using lowering.storage.borrows: unpackBorrow;
 using lowering.structs.value: fieldRoot;
 using value_types: Scalar, StoragePlace, ValueRef;
@@ -157,7 +159,7 @@ fn<ValueRef, ValueRef> receiver(FunctionLowering f, NodeId target) {
     NodeId root = fieldRoot(f, target);
     while (f.unit.node(root).kind == NodeKind.IndexExpression) root = fieldRoot(f, f.unit.child(root, 0));
     if (f.receiverRoot(root)) return f.handle, f.permission;
-    ObjectAccess? access := f.fieldAccess(root);
+    ObjectAccess? access := f.accesses.find(root);
     if (access != null) return access.handle, f.module.initial(f.module.integer(8));
     return f.module.initial(f.module.integer(64)), f.module.initial(f.module.integer(8));
 }
@@ -177,10 +179,10 @@ pub fn<Replacement?> beforeStore(FunctionLowering f, NodeId target, ResolvedType
     def kind := f.unit.node(id).kind;
     def parent, permission = receiver(f, id);
     if (f.owner.program.isObject(type.payload())) {
-        return null |f.classField(id)|;
+        return null |classField(f, id)|;
         if (kind != &(.MemberExpression, .IndexExpression) && !f.receiverRoot(id)) {
             return null |!f.owner.program.objectBorrows|;
-            def descriptor := f.borrowDescriptor(id);
+            def descriptor := borrowDescriptor(f, id);
             return null |descriptor.handle == 0|;
             def borrow := unpackBorrow(f, descriptor, false);
             parent = borrow.owner;

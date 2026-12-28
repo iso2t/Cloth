@@ -4,8 +4,11 @@ using Frontend: NodeId, NodeKind, Operator;
 using lowering.arrays.access: Buffer, checkedIndex, elements, fixedOffset;
 using lowering.arrays.shape: SlotAddress, tracksShape;
 using lowering.expressions: expression;
-using lowering.invariants: rememberParent;
-using lowering.function: FunctionLowering, ObjectAccess;
+using lowering.contracts.invariants: rememberParent;
+using lowering.function: FunctionLowering;
+using lowering.objects.access: ObjectAccess, checkObjectAccess, checkReceiverAccess;
+using lowering.storage.addresses: resolvePlace;
+using lowering.storage.references: checkBorrowAccess;
 using lowering.arrays.rectangular: RowWrite, rowAddress, selectRow;
 using lowering.structs.receiver: ReceiverBorrow;
 using lowering.structs.value: fieldIndex, fieldRoot, projectSlot;
@@ -28,9 +31,9 @@ fn<SlotAddress> field(FunctionLowering f, NodeId index, NodeId target, ValueRef 
 
 fn checkBuffer(FunctionLowering f, NodeId array) {
     // Match the owner checks at writable access and at descriptor load.
-    if (!f.checkObjectAccess(array, true)) {
-        f.checkBorrowAccess(array);
-        f.checkBorrowAccess(array);
+    if (!checkObjectAccess(f, array, true)) {
+        checkBorrowAccess(f, array);
+        checkBorrowAccess(f, array);
     }
 }
 
@@ -109,7 +112,7 @@ pub fn<SlotAddress> refresh(FunctionLowering f, Destination dest, ReceiverBorrow
 pub fn<Destination> destination(FunctionLowering f, NodeId target, bool read, bool guardedFieldPath ?: false) {
     NodeId id := fieldRoot(f, target);
     if (f.unit.node(id).kind != NodeKind.IndexExpression) {
-        def place := f.place(target);
+        def place := resolvePlace(f, target);
         return {place, place, [], null};
     }
     bool member := id.index != target.index;
@@ -146,7 +149,7 @@ pub fn<Destination> destination(FunctionLowering f, NodeId target, bool read, bo
         ValueRef base = f.view(array, dest.place.operand, true);
         step.offset = fixedOffset(f, index, f.typeOf(array).length() ?: 0);
         return dest |!f.active()|;
-        if (!f.checkObjectAccess(array, true)) f.checkBorrowAccess(array);
+        if (!checkObjectAccess(f, array, true)) checkBorrowAccess(f, array);
         base = f.view(array, refresh(f, dest).operand, true) |dest.path::size != 0|;
         cell = m.cell(f.storageType(array), base, step.offset);
     }
@@ -167,8 +170,8 @@ pub fn<ValueRef> afterArguments(FunctionLowering f, NodeId call, Destination des
     // A guard already validated the class handle while reading the tag.
     // A call in an argument can invalidate that check.
     ObjectAccess? checked = null;
-    checked = f.fieldAccess(receiver) |f.unit.node(call).kind == NodeKind.SafeMemberCallExpression|;
-    if (checked == null || checked.effects != f.effects) f.checkReceiverAccess(receiver);
+    checked = f.accesses.find(receiver) |f.unit.node(call).kind == NodeKind.SafeMemberCallExpression|;
+    if (checked == null || checked.effects != f.effects) checkReceiverAccess(f, receiver);
     return slot |dest.path::size == 0|;
     return payloadAddress(f, receiver, refresh(f, dest));
 }

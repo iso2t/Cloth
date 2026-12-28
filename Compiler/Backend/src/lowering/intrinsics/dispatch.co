@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, Operator;
+using lowering.function: FunctionLowering;
+using lowering.intrinsics.files: fileIntrinsic;
+using lowering.intrinsics.system_exit: exitIntrinsic;
+using lowering.numerics.scalars: numericIntrinsic;
+using lowering.objects.value: ownershipIntrinsic;
+using lowering.text.intrinsics: textIntrinsic;
+
+pub fn lowerIntrinsic(FunctionLowering f, NodeId intrinsic) {
+    string quote := Operator.ODoubleQuotation.spelling;
+    f.unit.node(intrinsic).value.removePrefix(quote).removeSuffix(quote)... key {
+        when "system.exit" = exitIntrinsic(f, false);
+        when "system.exit_message" = exitIntrinsic(f, true);
+        when |("float.abs", "integer.leading_zeros", "integer.trailing_zeros") = numericIntrinsic(f, intrinsic, key);
+        when _ |key.startsWith("io.file.")| = fileIntrinsic(f, intrinsic, key);
+        when _ |key.startsWith("collections.ownership.")| = ownershipIntrinsic(f, intrinsic, key);
+        when _ |key.startsWith("numeric.") || key.startsWith("math.")| = numericIntrinsic(f, intrinsic, key);
+        when _ = textIntrinsic(f, intrinsic, key);
+    }
+}

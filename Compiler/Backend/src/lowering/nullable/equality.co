@@ -11,6 +11,7 @@ using lowering.objects.value: directSelf;
 using lowering.arrays.storage: snapshot;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.conversions: convert;
 using lowering.text.string_value: equalText;
 using lowering.ranges.value: RangeValue, equal, unpack;
 using lowering.numerics.scalars: operandType;
@@ -169,8 +170,8 @@ pub fn<ValueRef> nullableEquality(FunctionLowering f, NodeId id, NodeId a, NodeI
     return {0, 0} |!f.active()|;
     if (f.owner.program.isRange(left.payload()) && f.owner.program.isRange(right.payload())) {
         def range := if (left.nullable()) left else right;
-        def first := f.convert(a, x, range);
-        def second := f.convert(b, expression(f, b), range);
+        def first := convert(f, a, x, range);
+        def second := convert(f, b, expression(f, b), range);
         return {0, 0} |!f.active()|;
         return m.integerCast(compareNullable(f, id, range, first, second, negate), byte, false);
     }
@@ -190,7 +191,7 @@ pub fn<ValueRef> nullableEquality(FunctionLowering f, NodeId id, NodeId a, NodeI
         def test := compareNullable(f, id, type, x, y, negate, left.nullable(), right.nullable());
         return m.integerCast(test, byte, false);
     }
-    def first, second := f.convert(a, x, type), f.convert(b, y, type);
+    def first, second := convert(f, a, x, type), convert(f, b, y, type);
     return {0, 0} |!f.active()|;
     return m.integerCast(compareNullable(f, id, type, first, second, negate), byte, false);
 }

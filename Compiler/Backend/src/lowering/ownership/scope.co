@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: LocalReference, NodeId, ResolvedType;
+using function_abi: FunctionRef;
+using lowering.function: FunctionLowering;
+using lowering.ownership.aggregates: disposeMembers, visitor;
+using value_types: Scalar, StoragePlace, TypeRef, ValueRef;
+
+pub typedef<struct> ScopeOwner {
+    pub ValueRef slot, pub bool temporary, pub FunctionRef dispose, pub TypeRef taggedArray;
+    pub NodeId? instance, pub ValueRef visit, pub TypeRef clear, pub ValueRef result;
+}
+
+// A mark identifies the prefix belonging to the surrounding scope.
+// Lowering a jump can emit cleanup without removing entries needed by a sibling edge.
+pub final typedef<class> OwnershipStack {
+    def<ScopeOwner[]> entries = [];
+
+    pub mt<usize> mark() = entries::size;
+
+    pub mt trackObject(ValueRef slot, NodeId instance, bool temporary) {
+        entries.append({slot, temporary, {0, 0}, {0, 0}, instance, {0, 0}, {0, 0}, {0, 0}});
+    }
+
+    pub mt trackValue(ValueRef slot, bool temporary, ValueRef visit, FunctionRef dispose ?: {0, 0},
+                      TypeRef taggedArray ?: {0, 0}, TypeRef clear ?: {0, 0}) {
+        entries.append({slot, temporary, dispose, taggedArray, null, visit, clear, {0, 0}});
+    }
+
+    pub mt<ScopeOwner> at(usize index) = entries[index];
+
+    pub mt<ScopeOwner> last() = entries[entries::size - 1];
+
+    pub mt forget(usize index) {
+        entries.removeAt(index);
+    }
+
+    pub mt rememberResult(ValueRef value) {
+        entries[entries::size - 1].result = value;
+    }
+
+    pub mt<bool> hasMembers(usize start) {
+        for (def i <- start..entries::size) |entries[i].visit.handle != 0 || entries[i].instance != null| return true;
+
+        return false;
+    }
+
+    // The index identifies a candidate for promotion only when the count is one.
+    pub mt<usize, usize> temporaryCandidates() {
+        usize count, index = 0;
+
+        for (def i <- 0..entries::size) {
+            continue |!entries[i].temporary || (entries[i].instance == null && entries[i].visit.handle == 0)|;
+            index = i;
+            count++;
+        }
+
+        return count, index;
+    }
+
+    pub mt<ValueRef> promote(usize index, NodeId target) {
+        entries[index].instance = target;
+        entries[index].temporary = false;
+
+        return entries[index].slot;
+    }
+
+    pub mt<ValueRef> local(NodeId declaration) {
+        for (def item <- entries) {
+            NodeId? name := item.instance;
+            if (name != null && !item.temporary && name.index == declaration.index) return item.slot;
+        }
+
+        return {0, 0};
+    }
+
+    // Defaults and the final result can share a call site. Find the most recent slot.
+    pub mt<ValueRef?> temporary(NodeId site) {
+        usize i = entries::size;
+        while (i != 0) {
+            i--;
+            def item := entries[i];
+            NodeId? name := item.instance;
+            if (name != null && item.temporary && name.index == site.index) return item.slot;
+        }
+
+        return null;
+    }
+}
+
+// Zero the descriptor in the entry block. A skipped branch can still
+// reach the cleanup for a temporary allocated on the other path.
+pub fn<ValueRef> ownArray(FunctionLowering f, NodeId site, ResolvedType type, bool temporary, bool transfer ?: false) {
+    def storage := f.owner.valueType(f.context, site, type);
+    return {0, 0} |!f.active()|;
+
+    def slot := f.module.allocate(storage, true);
+    def element := type.payload().element();
+
+    if (element.hasArrayShape() || f.owner.cellLayout(f, site, element).handle != 0 || f.containsObjects(type)) {
+        if (!transfer) {
+            def dispose := f.owner.bufferHelper(f, site, type, false);
+            f.ownership.trackValue(slot, temporary, visitor(f, site, type), dispose);
+        }
+        return slot;
+    }
+
+    TypeRef tagged = {0, 0};
+    tagged = storage |type.nullable()|;
+    if (!transfer) f.ownership.trackValue(slot, temporary, visitor(f, site, type), taggedArray = tagged);
+
+    return slot;
+}
+
+pub fn<ValueRef> ownStruct(FunctionLowering f, NodeId site, ResolvedType type, bool temporary, bool transfer ?: false,
+                           StoragePlace place ?: StoragePlace.Value) {
+    def slot := f.module.allocate(f.owner.storageType(f.context, site, type, place), true);
+    return slot |transfer|;
+
+    FunctionRef dispose = {0, 0};
+    if (f.owner.ownsBuffers(type)) dispose = f.owner.bufferHelper(f, site, type, false, place);
+
+    // A Number may hold a class. Its single owner uses the separate
+    // object slot, while this slot retains only immutable boxes.
+    ValueRef walk = {0, 0};
+    if (!f.owner.canHoldBox(type.payload())) walk = visitor(f, site, type, place);
+    f.ownership.trackValue(slot, temporary, walk, dispose);
+
+    return slot;
+}
+
+// A local value can be overwritten or copied through aliases. Keep
+// its cleanup slot separate from the value's storage.
+pub fn<ValueRef> objectSlot(FunctionLowering f, NodeId site, bool temporary) {
+    def slot := f.module.allocate(f.module.integer(64), true);
+    f.ownership.trackObject(slot, site, temporary);
+
+    return slot;
+}
+
+pub fn bindObject(FunctionLowering f, ValueRef slot, ValueRef handle, bool fresh ?: false) {
+    f.module.runtime("object_bind", f.module.scalar(Scalar.Void),
+                     [slot, handle, f.module.constant(f.module.integer(8), if (fresh) 1 else 0)]);
+}
+
+// A fresh expression can be passed through a constructor parameter
+// into a field. Once bound to a name, further copies are aliases.
+pub fn objectTemporary(FunctionLowering f, ValueRef slot, bool temporary) {
+    f.module.runtime("object_temporary", f.module.scalar(Scalar.Void),
+                     [slot, f.module.constant(f.module.integer(8), if (temporary) 1 else 0)]);
+}
+
+// A binding can take only a newly produced value. A return can
+// additionally transfer any owner in the scopes the edge leaves.
+pub fn transferObject(FunctionLowering f, ValueRef handle, ValueRef destination, usize start,
+                      bool temporariesOnly ?: false) {
+    for (def i <- start..f.ownership.mark()) {
+        def item := f.ownership.at(i);
+        continue |item.instance == null || (temporariesOnly && !item.temporary)|;
+        f.module.runtime("object_transfer", f.module.scalar(Scalar.Void), [item.slot, handle, destination]);
+    }
+}
+
+pub fn<ValueRef> localObjectOwner(FunctionLowering f, NodeId target) {
+    LocalReference? local := f.owner.program.local(f.context, target);
+
+    return {0, 0} |local == null|;
+    return f.ownership.local(local.declaration);
+}
+
+pub fn<ValueRef> temporaryObjectOwner(FunctionLowering f, NodeId source) {
+    def site := f.owner.program.ownership.ownerSource(f.owner.program, f.context, f.unit, source);
+    ValueRef? slot := f.ownership.temporary(site);
+    return slot |slot != null|;
+
+    f.fail(site, "Expected a cleanup slot for a temporary class argument");
+    return {0, 0};
+}
+
+fn disposeOwner(FunctionLowering f, ScopeOwner item) {
+    def m := f.module;
+    if (item.visit.handle != 0) disposeMembers(f, item.slot, item.visit);
+
+    if (item.instance != null) {
+        // Temporary determines when this runs. Only the slot
+        // that still owns the instance can destroy it.
+        f.effects++;
+        m.runtime("object_cleanup", m.scalar(Scalar.Void), [item.slot, m.constant(m.integer(8), 0)]);
+    } else if (item.dispose.handle != 0) {
+        f.effects++;
+        m.invoke(item.dispose, [item.slot]);
+    } else if (item.visit.handle == 0) {
+        ValueRef slot = item.slot;
+        slot = m.field(item.taggedArray, slot, 1) |item.taggedArray.handle != 0|;
+        m.arrayCall("release", [slot]);
+    }
+
+    // A direct aggregate parameter uses its caller's temporary.
+    // Leave that slot empty for the caller's statement cleanup.
+    if (item.clear.handle != 0) m.storeBuffer(item.clear, item.slot, m.initial(item.clear));
+}
+
+// Transfers emit cleanup on one edge. The other edges still need the
+// same owners until the lexical scope closes.
+pub fn cleanup(FunctionLowering f, usize start, bool temporariesOnly ?: false, bool forget ?: true)
+    |start <= f.ownership.mark()| {
+    usize i = f.ownership.mark();
+    while (i > start) {
+        i--;
+        def item := f.ownership.at(i);
+        continue |temporariesOnly, !item.temporary|;
+
+        if (f.active()) disposeOwner(f, item);
+        if (forget) f.ownership.forget(i);
+    }
+}

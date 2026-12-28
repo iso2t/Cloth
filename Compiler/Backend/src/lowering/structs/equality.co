@@ -9,6 +9,8 @@ using lowering.arrays.shape: tracksShape;
 using lowering.arrays.iteration: compareBuffers;
 using lowering.arrays.storage: snapshot, word;
 using lowering.function: FunctionLowering;
+using lowering.ownership.scope: cleanup;
+using lowering.parameters: unpackReceiver;
 using lowering.text.string_value: equalText;
 using lowering.nullable.equality: compareNullable, nestedComparison;
 using lowering.objects.value: equalObjects;
@@ -118,25 +120,25 @@ pub fn equalityBody(FunctionLowering f, ResolvedType type) {
     def m := f.module;
     NodeId site := f.owner.program.table.get(type.symbol).declaration;
     def storage := f.owner.slotType(f.context, site, type);
-    f.unpackReceiver();
+    unpackReceiver(f);
     def peer := allocateLocal(f, site, type, m.parameter(1), false);
     def fields := f.owner.program.structFields(f.context, type);
     for (def i <- 0..fields::size) {
         def end := m.block("if.end");
-        usize mark := f.mark();
+        usize mark := f.ownership.mark();
         def same := compareField(f, site, fields[i], storage, peer, i, f.owner.witness(type, i));
         return |!f.active()|;
         def different := m.unary(Operator.ONot, same);
-        f.cleanup(mark);
+        cleanup(f, mark);
         def yes, no := m.block("if.then"), m.block("if.else");
         m.branch(different, yes, no);
         m.position(yes);
-        f.cleanup(0, false, false);
+        cleanup(f, 0, false, false);
         m.ret(m.constant(m.integer(8), 0));
         m.position(no);
         m.jump(end);
         m.position(end);
     }
-    f.cleanup(0);
+    cleanup(f, 0);
     if (f.active()) m.ret(m.constant(m.integer(8), 1));
 }
