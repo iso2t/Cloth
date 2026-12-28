@@ -18,6 +18,10 @@ already nullable result. In ``hasNeedle``, the fallback supplies ``false``
 for an absent string. A call with no results can be guarded as a statement.
 A call with several results cannot be used this way.
 
+In ``read() |> receiver?.process(_)``, ``read()`` runs even when
+``receiver`` is absent. See `guards and nullable values in pipelines
+<Pipelines.rst#guards-and-nullable-values>`_.
+
 A check such as ``if (item != null)`` lets the branch use ``item`` directly.
 The same rule applies to a field or a known array slot while the compiler
 can establish that it still holds the checked value. Assigning a value

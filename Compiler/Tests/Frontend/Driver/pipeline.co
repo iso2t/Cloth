@@ -34,6 +34,16 @@ fn<int> choose(string x) = -1;
 fn increment(int* value) { *value += 1; }
 fn store(int& dest, int x) { dest = x; }
 
+fn<int> level(unsigned int<8> raw, bool strict) =
+    raw
+        |> _ -> int
+        |> scale(10, _, gain = 2)
+        |> _... n {
+            when < 0 = 0;
+            when > 100 |strict| = 100;
+            when _ = n;
+        };
+
 pub fn<int> main() {
     unsigned int<8> small := 42 |> keep(_) |> keep(_);
     def other := 42 |> keep<unsigned int<8>>(_);
@@ -54,5 +64,7 @@ pub fn<int> main() {
     int[] items = [42];
     items |> _.append(99);
     if (items::size != 1) return 8;
+    if (level(5, true) != 0 || level(40, true) != 60) return 9;
+    if (level(80, true) != 100 || level(80, false) != 140) return 10;
     return order();
 }

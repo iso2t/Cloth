@@ -56,7 +56,7 @@ expires. Between launches, the `C adapter
 the call arguments and then for each attribute list.
 
 On Windows the second buffer holds the quoted command and its UTF-16
-conversion. Once Clang exits, the `driver
+conversion. Once Clang exits, the `Clang driver
 <../../../Compiler/Backend/src/clang_driver.co>`_ reads the bitcode into
 that buffer on every platform. LLVM borrows the bytes through a scoped
 view. Destroy the view before reusing the buffer for another file.
@@ -796,6 +796,47 @@ invariants of the enclosing values. Returning
 or forwarding a caller's pointer passes the original record. Its storage
 lives in the frame that captured the address. See the `storage borrow test
 <../../../Compiler/Tests/Frontend/Driver/storage-references.test>`_.
+
+Lowering pipelines
+~~~~~~~~~~~~~~~~~~
+
+In the `evaluation order example
+<../../language/expressions/Pipelines.rst#evaluation-order>`_, the
+first call to ``next`` supplies the second argument of ``pair``.
+Inspect ``@cloth.order`` in the IR from the `pipeline driver test
+<../../../Compiler/Tests/Frontend/Driver/pipeline.co>`_.
+
+.. code-block:: sh
+
+   cloth --kind executable --src Compiler/Tests/Frontend/Driver/pipeline.co \
+       --emit llvm-ir -o build/pipeline.ll
+
+The two calls to ``next`` produce separate SSA values. The call to
+``pair`` uses them in reverse order. The pipeline needs no runtime
+helper. In `expression lowering
+<../../../Compiler/Backend/src/lowering/expressions.co>`_, lower child 0
+of the `checked pipeline <Frontend.rst#checking-pipelines>`_ once. Stop
+if that expression transferred control. Save the enclosing
+``FunctionLowering.pipelineInput``, install the captured value and lower
+child 1. Each ``PipelineInput`` reads this value. Restore the enclosing
+value before continuing. Match and comparison subjects have separate
+storage so they can nest inside a stage.
+
+Use `snapshot <../../../Compiler/Backend/src/lowering/array_storage.co>`_
+before the receiver or other arguments can change a buffer. For example,
+in ``meter.samples |> first(meter.replace(), _)`` the call reads the
+original elements even though ``replace`` overwrites the first one.
+``holdPointer`` keeps a borrowed pointer's descriptor available until
+``releasePointers`` restores the previous mark. See the
+`buffer and control flow tests <../../../Compiler/Tests/Frontend/Driver/pipeline-flow.co>`_.
+
+For an owned class argument, ``temporaryObjectOwner`` finds the
+producer's cleanup slot through ``ownerSource``. The `call
+<../../../Compiler/Backend/src/lowering/calls.co>`_ passes ownership
+at dispatch. If a guarded receiver is absent or an argument jumps
+out of the call, the caller still cleans up that slot. The
+`ownership test <../../../Compiler/Tests/Frontend/Driver/pipeline-ownership.co>`_
+checks the order and number of destructor calls on these paths.
 
 Thread confinement
 ------------------

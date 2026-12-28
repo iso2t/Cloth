@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/language/expressions/Pipelines.rst
+
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
 using parser.cursor: Mark, Parser;

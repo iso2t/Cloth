@@ -42,6 +42,8 @@ Expressions and statements
   `declaration guards <statements/Bindings.rst#numeric-binding-constraints>`_, and
   `assignment guards <statements/Bindings.rst#assignment-guards>`_
 * `Operators, arithmetic, conversions, and equality <expressions/Operators.rst>`_
+* `Pipeline expressions <expressions/Pipelines.rst>`_ pass a value to a
+  call, conversion or match with ``|>`` and ``_``.
 * `Reading bit slices <expressions/Operators.rst#reading-integer-and-floating-point-bits>`_
   and `writing bit slices <expressions/Operators.rst#writing-integer-and-floating-point-bits>`_
   on integers and floats

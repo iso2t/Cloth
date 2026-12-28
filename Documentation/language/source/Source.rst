@@ -22,9 +22,11 @@ Names and statement boundaries
 
 Source text is UTF-8. Names are case-sensitive and can contain Unicode
 letters, combining marks and digits according to the `identifier rules
-<Visibility.rst>`_. A lone ``_`` discards a result, stands for a type
-argument to infer or matches any input in a ``when _`` arm. To read the
-matched value, `name the subject <../statements/ControlFlow.rst#naming-the-subject>`_.
+<Visibility.rst>`_. A lone ``_`` can discard a result, request type
+inference, or receive the input to a `pipeline stage
+<../expressions/Pipelines.rst>`_. In ``when _`` it matches any input.
+To read the matched value, `name the subject
+<../statements/ControlFlow.rst#naming-the-subject>`_.
 Words such as ``fn``, ``pub`` and ``return`` are reserved. The words
 ``auto``, ``intrinsic``, ``namespace`` and ``when`` have special meanings
 in particular contexts and can also be ordinary identifiers.

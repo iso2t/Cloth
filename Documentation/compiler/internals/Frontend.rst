@@ -171,7 +171,7 @@ In ``int n |0..4| = 2;`` the ``BindingDeclaration`` holds a ``BindingTarget``,
 a ``BindingGuard`` and the initializer, in that order. The guard spans
 both pipes and contains the range expression. The checker resolves the
 range at the local's numeric type and records its bounds for later
-writes. See the `parser fixture
+writes. See the `declaration guard parser fixture
 <../../../Compiler/Tests/Frontend/Parser/declaration-guards.co>`_ and
 `constraint cases <../../../Compiler/Tests/Frontend/Semantic/binding-constraints-cases.test>`_.
 
@@ -281,7 +281,7 @@ explicit effects before binding and implicit calls after resolving
 operators. After body checking it tries the predicate with known struct
 fields, simple primary constructor arguments and field initializers, or
 the value of a direct field write. It leaves unknown inputs to the
-runtime. See the `parser fixture <../../../Compiler/Tests/Frontend/Parser/type-guards.co>`_
+runtime. See the `type guard parser fixture <../../../Compiler/Tests/Frontend/Parser/type-guards.co>`_
 and `type guard cases <../../../Compiler/Tests/Frontend/Semantic/type-guard-cases.test>`_.
 
 Declaration collection builds a ``SymbolTable`` for each file, including
@@ -408,6 +408,47 @@ These distinctions determine which side effects can reach the next
 operation. See the `checked program definitions
 <../../../Compiler/Frontend/src/semantic/checked_program.co>`_ and the
 `body-checking tests <../../../Compiler/Tests/Frontend/Semantic/body-overload.co>`_.
+
+Checking pipelines
+~~~~~~~~~~~~~~~~~~
+
+In ``next(cursor) |> pair(next(cursor), _)`` the two calls to ``next``
+must stay in source order. The `stage parser
+<../../../Compiler/Frontend/src/parser/subs/pipeline_parser.co>`_ keeps
+the first call as child 0 of a ``PipelineExpression``. Child 1 is the
+ordinary call to ``pair``. Its last argument is a ``PipelineInput`` leaf
+at the written underscore. The input's ``pastToken`` locates the ``|>``
+token. These separate spans let a diagnostic point to both ends of a
+type mismatch. See the `pipeline tree
+<../../../Compiler/Tests/Frontend/Parser/pipeline.co>`_ and
+`placeholder diagnostics <../../../Compiler/Tests/Frontend/Parser/pipeline-errors.test>`_.
+
+The parser opens a new placeholder scope for each right operand and
+restores the enclosing scope after a nested stage. ``SourceUnit.callInput``
+inspects the immediate receiver and arguments of a call. It unwraps a
+named argument or a state qualifier to find the placeholder's child
+index. For a match, ``matchOperand`` unwraps an optional ``MatchSubject``.
+
+The `call checker <../../../Compiler/Frontend/src/semantic/calls.co>`_
+can use the destination and parameter types to check the input before
+any arguments written to the left of ``_``. For a method, ``pipelineHint``
+can obtain a parameter type from a unique signature without evaluating
+the receiver. The `expression checker
+<../../../Compiler/Frontend/src/semantic/expressions.co>`_ uses
+``capturePipelineInput`` to check for one result and record a local
+reference from the placeholder to the input in the current body.
+Visiting the argument then reads its saved type. The stage supplies
+the complete result list and control flow of the pipeline.
+
+Use ``CheckedProgram.valueSource`` to trace identity and ownership.
+For instance, a constructor passed through ``_`` still supplies an
+owner. The placeholder itself has no storage to lend to a reference
+parameter. A pointer value retains its original lifetime. The
+`constant evaluator <../../../Compiler/Frontend/src/semantic/constants.co>`_
+saves the input as a ``ConstantArgument`` keyed by the same source node
+for the duration of the stage. See the `pipeline checking cases
+<../../../Compiler/Tests/Frontend/Semantic/pipeline.test>`_ and
+`Lowering pipelines <Backend.rst#lowering-pipelines>`_.
 
 Checking bit slices
 ~~~~~~~~~~~~~~~~~~~
