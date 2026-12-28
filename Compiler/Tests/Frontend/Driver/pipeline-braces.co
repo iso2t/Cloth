@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{build} = %cloth --stdlib "%stdlib" --kind executable --src "%s"
+// RUN: %if cross-target %{ %{build} --target-bits %cross_bits --emit-object "%t.cross.o" %}
+// RUN: %{build} --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: echo Ada > "%t.in"
+// RUN: %expect_exit --stdout-line "What is your name?" --stdout-line "Hello, Ada!" --empty-stderr 0 "%t.exe" < "%t.in"
+// RUN: %python -c "from pathlib import Path; Path(r'%t.in').write_bytes(b'')"
+// RUN: %expect_exit --stdout-line "What is your name?" --stdout-line "Hello, guest!" --empty-stderr 0 "%t.exe" < "%t.in"
+
+using std::console;
+using std::format;
+
+pub fn main() {
+    string name = std::input("What is your name?\n") ?: "guest";
+
+    name {
+        |> std::format("Hello, %s!", _)
+        |> std::println(_)
+    };
+}

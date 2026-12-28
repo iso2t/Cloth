@@ -6,7 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
 using parser.cursor: Mark, Parser;
 using parser.subs.expression_parser: parseExpression;
-using token.token: Operator;
+using token.token: Operator, Token;
 
 // Only expression primaries reach here. Patterns, discards and inferred
 // type arguments consume their own underscores before expression parsing.
@@ -25,8 +25,26 @@ pub fn parsePipelineInput(Parser p) {
     }
 }
 
-pub fn parsePipelineStage(Parser p, Mark start, int minimum, bool stopRange) {
-    def pipe := p.previous();
+pub fn parsePipeline(Parser p, Mark start, int minimum, bool stopRange, bool braced) {
+    while (!p.failed) {
+        def pipe := p.previous();
+        stage(p, pipe, minimum, stopRange && !braced);
+        return |p.failed|;
+
+        // Include the closing brace in the final pipeline's span. Each
+        // intermediate result becomes the input to the next stage.
+        bool last := !braced || p.take(Operator.OBraceClose);
+        p.finish(start, NodeKind.PipelineExpression, pipe.lexeme);
+        return |last|;
+        if (!p.take(Operator.OPipeline)) {
+            string help := if (p.at(Operator.OSemicolon)) "Put the statement's semicolon after the closing '}'." else "";
+            p.fail(DiagnosticCode.InvalidPipelineStage, "Expected '|>' or '}' after a pipeline stage",
+                   p.peek().span, help, pipe.span, "Pipeline operator");
+        }
+    }
+}
+
+fn stage(Parser p, Token pipe, int minimum, bool stopRange) {
     string expected := "Expected a call, conversion or match after '|>'";
     if (p.eof() || p.peek().op == |(.OSemicolon, .OComma, .OParenClose, .OBracketClose, .OBraceClose, .OPipeline)) {
         p.fail(DiagnosticCode.InvalidPipelineStage, expected, pipe.span);
@@ -64,6 +82,4 @@ pub fn parsePipelineStage(Parser p, Mark start, int minimum, bool stopRange) {
                "A pipeline placeholder must occupy a complete argument, receiver, conversion operand or match subject",
                p.unit.token(input).span, "", pipe.span, "Pipeline operator");
     }
-    // Preserve source order. The operator is the token following child 0.
-    p.finish(start, NodeKind.PipelineExpression, pipe.lexeme);
 }

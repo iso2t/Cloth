@@ -51,7 +51,9 @@ fn<Meter?> acquire(Meter meter, bool present) {
 
 fn<int> process(Meter meter, bool present, bool enabled) {
     int value = 0;
-    value = meter.tick(1) |> acquire(meter, present)?.process(meter.tick(3), _) ?: -1 |enabled|;
+    value = meter.tick(1) {
+        |> acquire(meter, present)?.process(meter.tick(3), _)
+    } ?: -1 |enabled|;
     return value;
 }
 

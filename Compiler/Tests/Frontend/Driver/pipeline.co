@@ -35,14 +35,15 @@ fn increment(int* value) { *value += 1; }
 fn store(int& dest, int x) { dest = x; }
 
 fn<int> level(unsigned int<8> raw, bool strict) =
-    raw
+    raw {
         |> _ -> int
         |> scale(10, _, gain = 2)
         |> _... n {
             when < 0 = 0;
             when > 100 |strict| = 100;
             when _ = n;
-        };
+        }
+    };
 
 pub fn<int> main() {
     unsigned int<8> small := 42 |> keep(_) |> keep(_);
@@ -66,5 +67,7 @@ pub fn<int> main() {
     if (items::size != 1) return 8;
     if (level(5, true) != 0 || level(40, true) != 60) return 9;
     if (level(80, true) != 100 || level(80, false) != 140) return 10;
+    int result := 1 + 2 { |> pair(_, 4 { |> choose(_) }) } + 8;
+    if (result != 42) return 11;
     return order();
 }

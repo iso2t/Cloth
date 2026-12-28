@@ -417,11 +417,16 @@ must stay in source order. The `stage parser
 <../../../Compiler/Frontend/src/parser/subs/pipeline_parser.co>`_ keeps
 the first call as child 0 of a ``PipelineExpression``. Child 1 is the
 ordinary call to ``pair``. Its last argument is a ``PipelineInput`` leaf
-at the written underscore. The input's ``pastToken`` locates the ``|>``
-token. These separate spans let a diagnostic point to both ends of a
-type mismatch. See the `pipeline tree
+at the written underscore. These separate spans let a diagnostic point
+to both ends of a type mismatch. See the `pipeline tree
 <../../../Compiler/Tests/Frontend/Parser/pipeline.co>`_ and
 `placeholder diagnostics <../../../Compiler/Tests/Frontend/Parser/pipeline-errors.test>`_.
+
+After an input, ``{`` followed by ``|>`` starts a braced pipeline at the
+same precedence as ``|>``. Both spellings produce one ``PipelineExpression``
+per stage. The final node spans the closing brace, while its second
+child ends at the stage itself. The token immediately before that
+child's ``firstToken`` is the corresponding ``|>`` in either spelling.
 
 The parser opens a new placeholder scope for each right operand and
 restores the enclosing scope after a nested stage. ``SourceUnit.callInput``

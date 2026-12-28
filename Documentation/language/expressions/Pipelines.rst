@@ -7,6 +7,33 @@ Use ``|>`` to pass one value to the next operation. In ``x |> f(10, _)``,
 ``f`` receives ``x`` as its second argument. Each operation after ``|>``
 is a *stage*. Give each stage exactly one value placeholder, ``_``.
 
+For a multiline pipeline, put the input before the opening brace and
+start each stage with ``|>``.
+
+.. code-block:: text
+
+   using std::console;
+   using std::format;
+
+   pub fn main() {
+       string name = std::input("What is your name?\n") ?: "guest";
+
+       name {
+           |> std::format("Hello, %s!", _)
+           |> std::println(_)
+       };
+   }
+
+With input ``Ada``, the first stage formats ``Hello, Ada!`` and the second
+prints it. At end of input the `greeting program
+<../../../Compiler/Tests/Frontend/Driver/pipeline-braces.co>`_ uses ``guest``.
+
+The braces are optional. Both ``x { |> f(_) |> g(_) }`` and
+``x |> f(_) |> g(_)`` pass the result of ``f`` to ``g``. Inside the braces,
+write one or more stages without semicolons between them. The semicolon
+after ``}`` ends the whole statement. A pipeline can also supply a value
+inside a larger expression.
+
 This function converts a byte to an integer, scales it and limits the
 result.
 
@@ -15,14 +42,15 @@ result.
    fn<int> scale(int offset, int sample, int gain ?: 2) = (sample - offset) * gain;
 
    fn<int> level(unsigned int<8> raw, bool strict) =
-       raw
+       raw {
            |> _ -> int
            |> scale(10, _, gain = 2)
            |> _... n {
                when < 0 = 0;
                when > 100 |strict| = 100;
                when _ = n;
-           };
+           }
+       };
 
 ``level(5, true)`` returns 0 and ``level(40, true)`` returns 60.
 With input 80 the scaled value is 140.
@@ -103,7 +131,9 @@ the pipeline. To supply a fallback input, write ``(raw ?: 0) |> twice(_)``.
 
 .. code-block:: text
 
-   result = read() |> cache?.lookup(_, options()) ?: fallback() |enabled|;
+   result = read() {
+       |> cache?.lookup(_, options())
+   } ?: fallback() |enabled|;
 
 If ``enabled`` is false, the `assignment guard
 <../statements/Bindings.rst#assignment-guards>`_ skips the entire

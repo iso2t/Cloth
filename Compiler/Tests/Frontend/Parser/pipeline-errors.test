@@ -26,6 +26,9 @@
 # RUN: echo 'fn<int> bad() = x |> _... { when _ = _; };' > "%t.co"
 # RUN: %{reject}
 # RUN: %{error} --check-prefix=TWICE
+# RUN: echo 'fn<int> bad() = x { |> f(_) |> g(_, _) };' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=TWICE
 # TWICE: [C2016] Error: A pipeline stage can consume its input only once
 # TWICE: First placeholder
 
@@ -88,7 +91,35 @@
 # RUN: echo 'fn<int> bad() = x |> _ -> Active();' > "%t.co"
 # RUN: %{reject}
 # RUN: %{error} --check-prefix=STAGE
+# RUN: echo 'fn<int> bad() = x { |> f(_) |> };' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=STAGE
 # STAGE: [C2015] Error: Expected a call, conversion or match after '|>'
+
+# RUN: echo 'fn<int> bad() = x { |> f(y { |> g(_) }) };' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=BRACED
+# BRACED: [C2016] Error: Expected a pipeline input placeholder in this stage
+# BRACED: .co:1:24
+# BRACED: Pipeline operator
+
+# RUN: echo 'fn<int> bad() = x { |> f(_); |> g(_) };' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefixes=SEPARATOR,SEMI
+# RUN: echo 'fn<int> bad() = x { |> f(_) g(_) };' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=SEPARATOR
+# RUN: echo 'fn<int> bad() = x { |> f(_)' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=SEPARATOR
+# SEPARATOR: [C2015] Error: Expected '|>' or '}' after a pipeline stage
+# SEPARATOR: Pipeline operator
+# SEMI: Put the statement's semicolon after the closing '}'.
+
+# RUN: echo 'fn bad() { x { |> use(_) } }' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=TERMINATOR
+# TERMINATOR: [C2013] Error: Expected ';' after statement
 
 # RUN: echo 'fn<int> good(int x) = x |> _ -> int;' > "%t.co"
 # RUN: %cloth -P --src "%t.co" | %filecheck "%s" --check-prefix=CAST

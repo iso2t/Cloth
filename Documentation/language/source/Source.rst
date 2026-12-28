@@ -33,9 +33,11 @@ in particular contexts and can also be ordinary identifiers.
 
 End each binding, assignment, update, expression statement, or jump with
 a semicolon, including the last one before ``}``. Imports and declarations
-with an ``=`` body also take a semicolon. Braced functions, types,
-``if``, ``while`` and ``for`` statements and standalone
-`matches <../statements/ControlFlow.rst#match-expressions-and-statements>`_
+with an ``=`` body also take a semicolon. A braced pipeline used as a
+statement ends with ``};``, as in ``value { |> print(_) };``.
+
+Braced functions, types, ``if``, ``while`` and ``for`` statements and
+standalone `matches <../statements/ControlFlow.rst#match-expressions-and-statements>`_
 end at their closing brace. Each ``when`` arm inside a match ends with
 a semicolon, including an arm with a block body.
 For example, ``fn stop() { return; }`` and ``fn stop() = return;`` both

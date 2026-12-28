@@ -1,0 +1,14 @@
+using std::console;
+using std::format;
+using std::values;
+
+pub fn main() {
+    std::input("What is your name?\n")
+        |> std::unwrap(_)
+        |> _... n {
+            when _ = if (n.isEmpty()) "Guest" else n;
+        }
+        |> std::format("Hello, %s!", _)
+        |> std::println(_);
+
+}

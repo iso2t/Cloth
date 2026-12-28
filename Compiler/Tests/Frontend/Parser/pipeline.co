@@ -169,3 +169,53 @@ fn<int> unnamed() = x is low..high |> _... { when true = 1; when _ = 0; };
 // CHECK: MatchExpression
 // CHECK-NEXT: PipelineInput: _
 // CHECK-NEXT: MatchPattern
+
+fn<int> braced() = a || ready {
+    |> combine(_, options { |> normalize(_) })
+    |> cache?.lookup(_)
+} ?: fallback;
+
+// CHECK-LABEL: FunctionDeclaration: braced
+// CHECK: ElvisExpression: ?: [173:20-176:14]
+// CHECK-NEXT: PipelineExpression: |> [173:20-176:2]
+// CHECK-NEXT: PipelineExpression: |> [173:20-174:47]
+// CHECK-NEXT: BinaryExpression: ||
+// CHECK-NEXT: NameExpression: a
+// CHECK-NEXT: NameExpression: ready
+// CHECK-NEXT: CallExpression: combine [174:8-174:47]
+// CHECK-NEXT: PipelineInput: _ [174:16-174:17]
+// CHECK-NEXT: PipelineExpression: |> [174:19-174:46]
+// CHECK-NEXT: NameExpression: options
+// CHECK-NEXT: CallExpression: normalize
+// CHECK-NEXT: PipelineInput: _
+// CHECK-NEXT: GuardedAccessExpression [175:8-175:24]
+// CHECK-NEXT: SafeMemberCallExpression: lookup
+// CHECK-NEXT: NameExpression: cache
+// CHECK-NEXT: PipelineInput: _
+// CHECK-NEXT: NameExpression: fallback
+
+fn<int> after() {
+    return x { |> wrap(_) }[0] + 1 |ready { |> test(_) }|;
+    return x |> first(_) { |> second(_) } |> third(_);
+}
+
+// CHECK-LABEL: FunctionDeclaration: after
+// CHECK: JumpGuard
+// CHECK-NEXT: PipelineExpression: |>
+// CHECK-NEXT: NameExpression: ready
+// CHECK-NEXT: CallExpression: test
+// CHECK-NEXT: PipelineInput: _
+// CHECK-NEXT: ReturnStatement
+// CHECK-NEXT: BinaryExpression: +
+// CHECK-NEXT: IndexExpression
+// CHECK-NEXT: PipelineExpression: |>
+// CHECK: IntegerLiteral: 0
+// CHECK-NEXT: IntegerLiteral: 1
+// CHECK-NEXT: ReturnStatement
+// CHECK-NEXT: PipelineExpression: |>
+// CHECK-NEXT: PipelineExpression: |>
+// CHECK-NEXT: PipelineExpression: |>
+// CHECK-NEXT: NameExpression: x
+// CHECK-NEXT: CallExpression: first
+// CHECK: CallExpression: second
+// CHECK: CallExpression: third

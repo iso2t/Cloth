@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+namespace std {
+
+    // Returns the underlying value, requiring it to be present.
+    pub fn<T> unwrap<T>(T? wrapper) |wrapper != null| = wrapper;
+
+    // Returns the non-null value of wrapper if it exists, else it returns
+    // a fallback value.
+    pub fn<T> unwrapOr<T>(T? wrapper, T fallback) = wrapper ?: fallback;
+
+}

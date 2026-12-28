@@ -35,7 +35,9 @@ sign applies after exponentiation, so ``-2 ** 2`` gives -4.
 
 Pipelines group from the left. In ``a || b |> check(_) ?: false``,
 ``check`` receives the result of ``a || b`` and the fallback applies to
-the result of ``check``. To add to a completed pipeline, write
+the result of ``check``. The braced form ``a || b { |> check(_) } ?: false``
+takes the same input. The closing brace ends the last stage, so
+``x { |> convert(_) } + 1`` adds one to the result just like
 ``(x |> convert(_)) + 1``.
 
 The postfix `match expression <../statements/ControlFlow.rst#match-expressions-and-statements>`_

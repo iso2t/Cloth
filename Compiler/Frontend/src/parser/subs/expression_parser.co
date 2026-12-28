@@ -6,7 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeKind;
 using parser.cursor: GuardPart, Mark, Parser, found;
 using parser.subs.literal_parser: parseCharacter, parseString, stringAhead;
-using parser.subs.pipeline_parser: parsePipelineInput, parsePipelineStage;
+using parser.subs.pipeline_parser: parsePipeline, parsePipelineInput;
 using parser.subs.statement_parser: parseBlock, parseIf, parseStatement;
 using parser.subs.type_parser: callArgumentsAhead, filePrefix, namedCheck, namedReceiver, parseArguments, parseType, primitive;
 using std::strings;
@@ -58,7 +58,9 @@ pub fn parseExpression(Parser p, int minimum ?: 0, bool stopAssignment ?: false,
 
 fn infix(Parser p, Mark start, int minimum, bool stopAssignment, bool stopRange) {
     while (p.isToken(TokenType.Operator) || p.at(Keyword.KIs)) {
-        string op := p.peekOperator();
+        // Only "{ |>" continues the input. Other braces still delimit guard bodies.
+        bool braced := p.at(Operator.OBraceOpen) && p.at(Operator.OPipeline, 1);
+        string op := if (braced) Operator.OPipeline.spelling else p.peekOperator();
         if (op == |(Operator.OParenClose, Operator.OBracketClose, Operator.OBraceClose,
                     Operator.OComma, Operator.OSemicolon)
             || (p.guardHead != usize::max && guardDelimiter(p, op))
@@ -72,6 +74,7 @@ fn infix(Parser p, Mark start, int minimum, bool stopAssignment, bool stopRange)
             when < minimum = return;
             when _ = level;
         };
+        if (braced) p.advance();
         p.consumeOperator(op);
         if ((isComparison(op) || op == |(Keyword.KIs, Operator.OColon)) && groupAhead(p)
             && comparisonGroup(p, op, p.last())) {
@@ -79,7 +82,10 @@ fn infix(Parser p, Mark start, int minimum, bool stopAssignment, bool stopRange)
             continue;
         }
         op... {
-            when Operator.OPipeline.spelling = parsePipelineStage(p, start, rank + 1, stopRange);
+            when Operator.OPipeline.spelling = {
+                parsePipeline(p, start, rank + 1, stopRange, braced);
+                if (braced) postfix(p, start);
+            };
             when |(Operator.OPointerRight.spelling, Operator.OPointerLeft.spelling) = arrow(p, start, op);
             when Keyword.KIs.spelling = typeCheck(p, start, stopRange);
             when _ = {
