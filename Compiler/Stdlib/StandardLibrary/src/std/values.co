@@ -9,4 +9,19 @@ namespace std {
     // a fallback value.
     pub fn<T> unwrapOr<T>(T? wrapper, T fallback) = wrapper ?: fallback;
 
+    // Returns null if the value matches the sentinel.
+    pub fn<T?> nullIf<T>(T? value, T sentinel) =
+        if (value == sentinel) null else value;
+
+    // Returns the first non-null value, or null if none exist.
+    pub fn<T?> firstPresent<T>(T?... values) {
+        for (T? value <- values) {
+            if (value != null) return value;
+        }
+        return null;
+    }
+
+    // Checks whether a value is present.
+    pub fn<bool> isPresent<T>(T? value) = value != null;
+
 }

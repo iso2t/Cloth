@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{build} = %cloth --stdlib "%stdlib" --kind executable --src "%s"
+// RUN: %if cross-target %{ %{build} --target-bits %cross_bits --emit-object "%t.cross.o" %}
+// RUN: %{build} --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+using std::numeric;
+
+fn<bool> bounded(Number value) = value is Constrained;
+fn<int> change(int& x) { x = 7; return x; }
+fn<bool> saved(int current, Number prior) =
+    current == 7 && prior == 42 && prior is Constrained && prior::accepts(49) && !prior::accepts(50);
+
+fn<T> first<T>(T[] values) = values[0];
+fn<T> firstUnsigned<T: unsigned int<_>>(T[] values) = values[0];
+fn<T> firstOr<T>(T[] values, T fallback) = if (values::size == 0) fallback else values[0];
+fn<int> count<T = int>(T[] values) = values::size -> int;
+fn<T> keep<T: unsigned int<_>>(T n) = n;
+fn<T> mark<T: unsigned int<_>>(T n, Env env) {
+    env.trace = 10 * env.trace + 1;
+    return n;
+}
+
+typedef<class> Reader {
+    pub mt<int> take(unsigned int<8> n) = n -> int;
+    pub mt<T> read<T>(T[] values) = values[0];
+}
+typedef<class> Env(pub Reader item) {
+    pub def<int> trace = 0;
+    pub operator [](int index) -> Reader = item;
+    pub mt<Reader> reader() {
+        trace = 10 * trace + 2;
+        return item;
+    }
+}
+
+pub fn<int> main() {
+    int x |0..50| = 42;
+    if (!(x |> bounded(_)) || (x + 0 |> bounded(_))) return 1;
+    if (!((x) |> _ -> Number |> bounded(_))) return 2;
+    if (!(x |> _::Constrained::accepts(42)) || (x |> _::accepts(50))) return 3;
+    // The argument changes the binding after capture and before boxing.
+    if (!(x |> saved(change(x), _)) || x != 7) return 4;
+
+    // Leave the destination untyped so only the call supplies evidence.
+    def empty := (([])) |> firstOr(_, 42);
+    def text := [] { |> firstOr(fallback = "ok", values = _) };
+    if (empty != 42 || text != "ok" || ([] |> count(_)) != 0) return 5;
+    def inferred := [42] |> first(_);
+    def unsignedValue := ([42]) |> firstUnsigned(_);
+    if (inferred != 42 || unsignedValue != 42) return 6;
+    unsigned int<8> byte := 42;
+    def narrow := [1, byte] |> firstUnsigned(_);
+    def env := Env::new(Reader::new());
+    if (env.item.take(narrow) != 1 || ([42] |> env.item.read(_)) != 42) return 7;
+
+    int result := 42 {
+        |> mark(_, env)
+        |> env.reader().take(_)
+    };
+    if (result != 42 || env.trace != 12) return 8;
+    Reader[] readers = [env.item];
+    if ((42 |> keep(_) |> readers[0].take(_)) != 42) return 9;
+    if ((42 |> keep(_) |> (if (x == 7) env.item else readers[0]).take(_)) != 42) return 10;
+    if ((42 |> keep(_) |> (x... { when 7 = env[0]; when _ = env.item; }).take(_)) != 42) return 11;
+    int[] values = [7];
+    2 |> keep(_) |> values.reserve(_);
+    0 |> keep(_) |> values.insert(_, 42);
+    return 0 |> keep(_) |> values.removeAt(_);
+}

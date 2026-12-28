@@ -145,7 +145,8 @@ an absent cache skips both arguments.
 A trailing `return guard <../statements/ControlFlow.rst#jump-guards>`_
 also covers the whole statement. To make one transformation conditional,
 use a match stage. A ``return``, ``break`` or ``continue`` in an arm
-skips the remaining stages. See the `control flow examples
+skips the remaining stages. Cloth still checks the names and types
+in those stages. See the `control flow examples
 <../../../Compiler/Tests/Frontend/Driver/pipeline-flow.co>`_.
 
 Results and types
@@ -177,6 +178,13 @@ Both calls to ``keep`` below use ``unsigned int<8>``.
    fn<T> keep<T: unsigned int<_>>(T value) = value;
    fn<unsigned int<8>> answer() = 42 |> keep(_) |> keep(_);
 
+Array literals follow the usual inference rules. Given
+``fn<T> firstOr<T>(T[] values, T fallback)``, the call
+``[] |> firstOr(_, 42)`` infers ``int`` from the fallback. In
+``[42] |> first(_)`` with ``fn<T> first<T>(T[] values)``, the element
+itself supplies the type. See the `runnable inference examples
+<../../../Compiler/Tests/Frontend/Driver/pipeline-context.co>`_.
+
 A `constant initializer <../source/Visibility.rst#file-and-type-constants>`_
 can use a pipeline when the input and every operation it evaluates are
 permitted at compile time. Here ``SAMPLE`` has the signed value ``-5``.
@@ -195,6 +203,11 @@ one. For ``fn increment(int& n)``, call ``increment(count)`` directly.
 A `pointer parameter <Calls.rst#pointer-parameters>`_ can receive an
 explicit address, as in ``&count |> incrementPointer(_)``.
 The usual lifetime checks apply.
+
+When a numeric binding has an active `Constrained state
+<../statements/Bindings.rst#querying-the-constrained-state>`_,
+``x |> _ -> Number`` preserves its bounds. You can also test a candidate
+directly with ``x |> _::Constrained::accepts(42)``.
 
 An array receiver such as ``items |> _.append(99)`` modifies the captured
 copy. The original array keeps its length. A class handle still refers

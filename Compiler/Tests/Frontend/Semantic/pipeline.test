@@ -38,6 +38,12 @@
 # RUN: %{error} --check-prefix=NULLABLE
 # NULLABLE: [C3024] Error: Expected int, found pipeline input of type int?
 
+# The provisional type of an empty literal cannot infer its own element type.
+# RUN: echo 'fn<T> first<T>(T[] a) = a[0]; fn bad() { def x := [] |> first(_); }' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=EMPTY
+# EMPTY: [C3137] Error: Cannot infer type argument 'T'
+
 # RUN: echo 'fn<int> bad(int x) = x |> _... { when > 0 = 3; };' > "%t.co"
 # RUN: %{reject}
 # RUN: %{error} --check-prefix=MATCH
@@ -64,6 +70,35 @@
 # RUN: %{reject}
 # RUN: %{error} --check-prefix=STATE
 # STATE: [C3130] Error: Cannot call 'read' on an object with no active state
+
+# RUN: echo 'using std::numeric; fn<bool> bad(int x) = x |> _::Constrained::accepts(42);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=UNBOUNDED
+# UNBOUNDED: [C3130] Error: This numeric binding has no active Constrained state
+
+# A terminating input skips execution but never hides names or argument errors.
+# DEFINE: %{stopped} = fn<int> pair(int a, int b) = a + b; fn<int> bad() = 1 |> _... { when _ = return 42; }
+# RUN: echo '%{stopped} |> pair(_, missing);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=UNKNOWN
+# RUN: echo '%{stopped} |> pair(missing, _);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=UNKNOWN
+# RUN: echo '%{stopped} |> missing.take(_);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=UNKNOWN
+# RUN: echo '%{stopped} |> pair(1, _) ?: missing;' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=UNKNOWN
+# RUN: echo 'typedef<class> Sink { pub mt<int> pair(int a, int b) = a + b; }' > "%t.co"
+# RUN: echo '%{stopped} |> Sink::new().pair(missing, _);' >> "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=UNKNOWN
+# UNKNOWN: [C3020] Error: Unknown name 'missing'
+# RUN: echo '%{stopped} |> pair("wrong", _);' > "%t.co"
+# RUN: %{reject}
+# RUN: %{error} --check-prefix=ARGUMENT
+# ARGUMENT: [C3024] Error: No overload of 'pair' accepts these arguments
 
 # DEFINE: %{item} = using std::memory; typedef<class> Item { pub mt<int> read() = 1; }
 # RUN: echo '%{item} fn take(Item x) { std::move(x); } fn bad() { def x := Item::new(); x |> take(_); }' > "%t.co"

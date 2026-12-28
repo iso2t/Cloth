@@ -708,7 +708,7 @@ fn<ExpressionInfo> branch(Body b, NodeId id, bool required, ResolvedType? hint, 
     return expression(b, id, hint, expected);
 }
 
-fn<NodeId> branchTail(Body b, NodeId arm) {
+pub fn<NodeId> branchTail(Body b, NodeId arm) {
     def node := b.node(arm);
     return arm |node.kind != NodeKind.Block || node.childCount == 0|;
     def tail := b.child(arm, node.childCount - 1);

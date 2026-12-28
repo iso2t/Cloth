@@ -482,11 +482,16 @@ fn<ExpressionInfo> guardedAccess(Body b, NodeId id, ResolvedType? hint) {
 // The source is the declaration of a value, never the storage of an
 // argument. Remember pointer provenance before any other operand runs.
 pub fn<ExpressionInfo> capturePipelineInput(Body b, NodeId read, ResolvedType? hint) {
+    return empty(false) |b.pipeline.exit != null|;
     LocalReference? prior := b.program.local(b.body, read);
     return value(prior.type) |prior != null|;
     def source := b.pipeline.source;
     def input := expression(b, source, hint);
-    return empty(false) |b.failed() || !input.fallsThrough|;
+    return empty(false) |b.failed()|;
+    if (!input.fallsThrough) {
+        b.pipeline.exit = b.saveExit();
+        return empty(false);
+    }
     if (input.receiver) b.table.fail(DiagnosticCode.TypeReceiverValue, "Expected a value expression", b.node(source).span);
     if (input.results::size != 1) {
         bool missing := input.results::size == 0;
@@ -510,7 +515,7 @@ pub fn<ExpressionInfo> pipeline(Body b, NodeId id, ResolvedType? hint, final Res
     NodeId operation = stage;
     while (b.node(operation).kind == NodeKind.GuardedAccessExpression) operation = b.child(operation, 0);
     def kind := b.node(operation).kind;
-    b.pipeline = {source, operation, 0};
+    b.pipeline = {source, operation, 0, null};
     if (kind != &(.CastExpression, .MatchExpression)) {
         usize position := b.unit.callInput(operation) ?: 0;
         // Direct calls and constructors can resolve an argument's type
@@ -523,17 +528,19 @@ pub fn<ExpressionInfo> pipeline(Body b, NodeId id, ResolvedType? hint, final Res
                 NodeId read = b.child(operation, position);
                 read = b.child(read, 0) |b.node(read).kind == NodeKind.NamedArgument|;
                 def context := pipelineHint(b, operation, position, hint);
-                if (!capturePipelineInput(b, read, context).fallsThrough) {
-                    b.pipeline = outer;
-                    return empty(false);
-                }
+                capturePipelineInput(b, read, context);
             }
         }
     }
     def result := if (!required && kind == NodeKind.MatchExpression) conditional(b, stage, false, null)
                   else expression(b, stage, hint, expected);
     if (!required && kind == NodeKind.MatchExpression && !b.failed()) b.program.record(b.body, stage, result);
+    def exit := b.pipeline.exit;
     b.pipeline = outer;
+    if (exit != null) {
+        b.restoreExit(exit);
+        return empty(false);
+    }
     return result;
 }
 

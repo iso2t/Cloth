@@ -438,12 +438,26 @@ The `call checker <../../../Compiler/Frontend/src/semantic/calls.co>`_
 can use the destination and parameter types to check the input before
 any arguments written to the left of ``_``. For a method, ``pipelineHint``
 can obtain a parameter type from a unique signature without evaluating
-the receiver. The `expression checker
+the receiver. It follows declared method results, indexed elements
+and conditional arms with a common type. Array methods use the same
+element and ``usize`` parameter types as ordinary calls.
+
+The `expression checker
 <../../../Compiler/Frontend/src/semantic/expressions.co>`_ uses
 ``capturePipelineInput`` to check for one result and record a local
 reference from the placeholder to the input in the current body.
-Visiting the argument then reads its saved type. The stage supplies
-the complete result list and control flow of the pipeline.
+Visiting the argument then reads its saved type. For a generic array
+parameter, inspect the original literal for element types. If a later
+argument fixes the type of ``[]``, record the concrete type on the
+placeholder, any enclosing groups and the literal itself. Lowering
+needs that type before it visits the stage.
+
+When the input transfers control, the checker saves the flow at that
+exit and still checks the receiver and arguments. It then restores the
+saved flow so unreachable writes and jumps cannot affect another path.
+For example, a ``break`` in an argument after a returning input cannot
+provide a way out of a loop. See the `control flow tests
+<../../../Compiler/Tests/Frontend/Driver/pipeline-flow.co>`_.
 
 Use ``CheckedProgram.valueSource`` to trace identity and ownership.
 For instance, a constructor passed through ``_`` still supplies an

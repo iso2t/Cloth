@@ -586,6 +586,14 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     b.fieldReceiver = false |fieldTest|;
     left = b.declaredType(first, left) |op == Operator.OElvis || b.node(second).kind == NodeKind.NullLiteral|;
     return empty() |b.failed()|;
+    // A non-returning left operand cannot reach the fallback. Its scalar
+    // hint can be a non-nullable destination, even for a guarded call.
+    if (op == Operator.OElvis && b.stopped && !b.program.expression(b.body, first).fallsThrough) {
+        def exit := b.saveExit();
+        scalar(b, second, hint);
+        b.restoreExit(exit);
+        return empty(false);
+    }
     if (left.name == "never") {
         if (n.kind == NodeKind.TypeCheck && b.node(second).kind == NodeKind.TypeReference
             && b.node(second).value.startsWith(Keyword.KVoid.spelling))

@@ -822,6 +822,13 @@ child 1. Each ``PipelineInput`` reads this value. Restore the enclosing
 value before continuing. Match and comparison subjects have separate
 storage so they can nest inside a stage.
 
+When boxing a numeric input, ``numericBinding`` follows
+``CheckedProgram.valueSource`` to find the original declaration's bounds.
+The box takes its value from the capture. In ``x |> saved(change(x), _)``
+the box carries the old value and its constraint even after ``change``
+writes to ``x``. See the `pipeline context tests
+<../../../Compiler/Tests/Frontend/Driver/pipeline-context.co>`_.
+
 Use `snapshot <../../../Compiler/Backend/src/lowering/array_storage.co>`_
 before the receiver or other arguments can change a buffer. For example,
 in ``meter.samples |> first(meter.replace(), _)`` the call reads the

@@ -61,6 +61,23 @@ fn<int> process(Meter meter, bool present, bool enabled) {
 fn<int> bypass(Meter? meter) =
     42 |> meter?.process(_, if (true) { return 4; } else 0) ?: 42;
 
+// An exit in the input precedes both receiver evaluation and the guard.
+fn<int> stopBeforeReceiver(Meter meter) =
+    1 |> _... { when _ = return 42; }
+      |> acquire(meter, false)?.process(meter.tick(3), _) ?: meter.tick(4);
+
+fn<int> stopBeforeArgument(Meter meter) =
+    1 |> _... { when _ = return 42; }
+      |> first(meter.tick(1), _);
+
+// An unreachable break cannot create a fallthrough path out of the loop.
+fn<int> noBreak() {
+    while (true) {
+        1 |> _... { when _ = return 42; }
+          |> first(if (true) { break; } else 0, _);
+    }
+}
+
 fn<int> twice(int x) = x * 2;
 fn<T> keep<T: unsigned int<_>>(T value) = value;
 fn<int> first(int ignored, int[] values) = values[0];
@@ -115,5 +132,7 @@ pub fn<int> main() {
     if ((42 |> keep(_) |> bytes::widen(_)) != ANSWER) return 15;
     if ((42 |> keep(_) |> station.meter.readByte(_)) != ANSWER) return 16;
     if ((2 |> keep(_) |> meter::Loaded::addByte(_)) != ANSWER) return 17;
-    return ANSWER;
+    meter.trace = 0;
+    if (stopBeforeReceiver(meter) != ANSWER || stopBeforeArgument(meter) != ANSWER || meter.trace != 0) return 18;
+    return noBreak();
 }

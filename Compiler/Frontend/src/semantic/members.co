@@ -26,6 +26,9 @@ fn<usize?> arrayArity(string name) = name... {
     when _ = null;
 };
 
+pub fn<ResolvedType> arrayParameter(ResolvedType array, string name, usize position) =
+    if (name == "append" || (name == "insert" && position == 2)) array.element() else plain(Keyword.KUsize);
+
 fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
     Node n := b.node(id);
     string name := n.value;
@@ -64,10 +67,9 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
     usize before := b.narrowed::size;
     def proofs := b.receiverProofs(id);
     for (def i <- 1..n.childCount) {
-        bool item := name == "append" || (name == "insert" && i == 2);
-        ResolvedType expected := if (item) array.element() else plain(Keyword.KUsize);
+        ResolvedType expected := arrayParameter(array, name, i);
         ResolvedType actual := scalar(b, b.child(id, i), expected);
-        if (item && actual.array()) b.checkRow(base, b.child(id, i), actual);
+        if (expected.array() && actual.array()) b.checkRow(base, b.child(id, i), actual);
         if (!b.stopped && !b.accepts(expected, actual))
             b.table.fail(DiagnosticCode.InvalidBuiltinArgument,
                          #"'{name}' requires {expected.name}, got {actual.name}", b.part(id, i).span);
@@ -313,7 +315,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
                 return empty() |b.failed()|;
                 if (literalType != null) {
                     NodeId source := if (qualifier == 0) b.child(id, 0) else b.child(b.child(id, 0), 0);
-                    LocalReference? local := b.program.local(b.body, b.unit.ungroup(source));
+                    LocalReference? local := b.program.local(b.body, b.program.valueSource(b.body, b.unit, source));
                     if (local == null || b.program.constraint(b.body, local.declaration) == null) {
                         b.table.fail(DiagnosticCode.InvalidStateDispatch,
                             "This numeric binding has no active Constrained state", b.unit.nameSpan(id));
