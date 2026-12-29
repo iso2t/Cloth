@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using Diagnostics: DiagnosticCode;
-using ast.source_unit: NodeId, NodeKind;
+using ast.source_unit: NodeId;
 using semantic.bodies: checkInstance;
 using semantic.body_checker: Body;
 using semantic.generics.substitution: memberType;
 using semantic.checked_program: ExpressionInfo, empty, value;
 using semantic.operators.reference_equality: classEqualityMayCall;
 using semantic.symbol_table: SymbolKind;
-using semantic.types: ResolvedType, plain, sameType;
+using semantic.types: ResolvedType, sameType;
 using token.token: Keyword, Operator, isEquality;
 using token.type_spellings: AUTO_WIDTH;
 

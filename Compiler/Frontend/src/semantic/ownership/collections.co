@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using Diagnostics: DiagnosticCode;
-using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using ast.source_unit: NodeId, SourceUnit;
 using semantic.checked_program: CheckedProgram;
-using semantic.symbol_table: SymbolKind, SymbolTable;
+using semantic.symbol_table: SymbolTable;
 using token.token: Keyword, Operator, TokenSpan;
 using token.type_spellings: SNAPSHOT_PREFIX;
 

@@ -3,7 +3,7 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
 using semantic.body_checker: Body;
-using semantic.checked_program: CheckedProgram, ExpressionInfo, value;
+using semantic.checked_program: CheckedProgram, value;
 using semantic.expressions.expressions: scalar;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, baseName, genericName, plain, sameType;

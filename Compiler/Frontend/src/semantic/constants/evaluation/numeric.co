@@ -11,7 +11,6 @@ using semantic.constants.floats: negated;
 using semantic.constants.integers: arithmetic, compareIntegers, limit, wrap;
 using semantic.constants.values: ConstantValue, asFloat, booleanValue, realValue, textValue;
 using semantic.types: ResolvedType, sameType;
-using std::strings;
 using token.token: Keyword, Operator, isShift;
 
 pub fn<ConstantValue> converted(CheckedProgram program, ConstantValue value, ResolvedType target) {

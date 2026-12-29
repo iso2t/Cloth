@@ -7,7 +7,6 @@ using semantic.body_checker: Body;
 using semantic.declarations.inheritance: classMethods;
 using semantic.states.states: stateHost;
 using semantic.types: ResolvedType, genericBound, plain, typeNamed;
-using std::strings;
 
 // A state-qualified call looks up methods on the host while retaining
 // the state through which the caller selected them.

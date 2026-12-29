@@ -8,7 +8,6 @@ using semantic.body_checker: Body;
 using semantic.checked_program: ExpressionInfo, empty, value;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, genericName, numericWidthBound, plain;
-using std::strings;
 using token.token: Keyword;
 
 fn checkMetadataAccess(Body b, NodeId id, string name) {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using compiler_options: COptions, Mode, parseOptions, printHelp;
+using compiler_options: COptions, parseOptions, printHelp;
 using driver: runDriver;
 using util.unicode_identifier: Identifiers;
 using std::console;

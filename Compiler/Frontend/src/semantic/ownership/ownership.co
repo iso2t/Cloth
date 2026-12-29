@@ -9,7 +9,6 @@ using semantic.statements.assignments: writable;
 using semantic.ownership.storage_borrows: storage;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, genericName, plain, sameType;
-using std::strings;
 using token.token: Keyword, Operator, TokenSpan;
 
 pub typedef<struct> Consumption {

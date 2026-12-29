@@ -13,7 +13,6 @@ using semantic.constants.evaluation.numeric: converted;
 using semantic.constants.integers: compareIntegers, extractBits, pattern;
 using semantic.constants.providers: enumCase;
 using semantic.constants.values: ConstantValue, booleanValue, scalarValue, textValue;
-using std::strings;
 
 pub fn<ConstantValue?> fieldValue(ConstantContext ctx, NodeId id, usize field) {
     def program := ctx.program;
