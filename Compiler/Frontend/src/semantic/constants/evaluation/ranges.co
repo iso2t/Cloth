@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using semantic.body_checker: Body;
+using semantic.checked_program: CheckedProgram;
+using semantic.constants.evaluation: evaluateConstant;
+using semantic.constants.evaluation.context: ConstantArgument, ConstantContext, operandSpan;
+using semantic.constants.evaluation.dispatch: evaluate;
+using semantic.constants.evaluation.numeric: converted;
+using semantic.constants.floats: finite;
+using semantic.constants.values: ConstantValue, booleanValue;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType;
+using token.token: Operator, isRangeOperator;
+
+pub fn<bool> nonFiniteOperand(CheckedProgram program, usize body, NodeId id) {
+    return false |!program.expression(body, id).first().floating()|;
+    ConstantValue? value := evaluateConstant(program, body, id, false);
+    return value != null && !finite(value.lower.real);
+}
+
+// Conditional expressions and floating exponentiation are first evaluated
+// in required constant mode, after ordinary range checking.
+fn<bool> knownBound(SourceUnit unit, NodeId id) {
+    if (unit.node(id).kind == NodeKind.GroupExpression) return knownBound(unit, unit.child(id, 0));
+    return unit.node(id).kind != &(.IfExpression, .MatchExpression) && unit.node(id).value != Operator.OMulMul;
+}
+
+pub fn checkFiniteRangeBound(Body b, NodeId id, DiagnosticCode code) {
+    // A constant initializer only checks the branch actually evaluated.
+    return |b.failed() || b.stopped || b.declaration().kind == SymbolKind.Constant|;
+    if (knownBound(b.unit, id) && nonFiniteOperand(b.program, b.body, id))
+        b.table.fail(code, "A floating range requires finite values", operandSpan(b.unit, id));
+}
+
+pub fn<ConstantValue?> rangeValue(ConstantContext ctx, NodeId id, ResolvedType type,
+                                  final ConstantArgument[] inputs, bool membership) {
+    def unit := ctx.unit;
+    def n := unit.node(id);
+    return null |n.kind != NodeKind.StructLiteral, !isRangeOperator(n.value)|;
+    return null |n.childCount < 2 || (n.kind == NodeKind.StructLiteral && n.childCount != 3)|;
+
+    def endpoint := type.endpoint();
+    ConstantValue result = booleanValue(false);
+    for (usize i <- 0..2) {
+        def bound := unit.child(id, i);
+        ConstantValue? value := evaluate(ctx, bound, inputs);
+        return null |value == null|;
+        def number := converted(ctx.program, value, endpoint).lower;
+        if (endpoint.floating() && !finite(number.real)) {
+            def code := if (membership && knownBound(unit, bound) && n.kind == NodeKind.BinaryExpression)
+                        DiagnosticCode.InvalidRangeMembership else DiagnosticCode.InvalidRangeValue;
+            if (ctx.required) ctx.program.table.fail(code, "A floating range requires finite values",
+                                                     operandSpan(unit, bound));
+            return null;
+        }
+        if (i == 0) result.lower = number;
+        else result.upper = number;
+    }
+
+    result.inclusive = n.value == Operator.ORangeInclusive;
+    if (n.kind == NodeKind.StructLiteral) {
+        ConstantValue? flag := evaluate(ctx, unit.child(id, 2), inputs);
+        return null |flag == null|;
+        result.inclusive = flag.truth();
+    }
+    return result;
+}

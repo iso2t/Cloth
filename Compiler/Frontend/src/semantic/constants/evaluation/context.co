@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using semantic.body_checker: Body;
+using semantic.checked_program: CheckedProgram, LocalReference;
+using semantic.constants.values: ConstantValue;
+using semantic.symbol_table: SymbolKind;
+using token.token: Keyword, TokenSpan;
+
+pub typedef<struct> ConstantContext {
+    pub CheckedProgram program, pub usize body, pub SourceUnit unit;
+    pub bool required, pub Body? flow, pub bool testing;
+
+    // Range bounds and selected arms use argument bindings without
+    // consulting flow-sensitive locals or collecting test facts.
+    pub mt<ConstantContext> forValue() = {program, body, unit, required, null, false};
+}
+
+// Speculative evaluation of a direct call binds only the facts known
+// about each argument. Unknown operands stop the walk, as for range checks.
+pub typedef<struct> ConstantArgument {
+    pub NodeId declaration, pub ConstantValue? value, pub bool? present, pub usize? length;
+}
+
+// A type guard can use facts about its own fields through an implicit
+// receiver or an explicit self, but never through another instance.
+fn<NodeId?> parameterDeclaration(ConstantContext ctx, NodeId id) {
+    def kind := ctx.unit.node(id).kind;
+    return null |kind != &(.NameExpression, .MemberExpression)|;
+
+    def table := ctx.program.table;
+    usize symbol := ctx.program.symbolFor(ctx.body);
+    if (table.syntax(symbol).kind == NodeKind.TypeGuard) {
+        if (kind == NodeKind.MemberExpression) {
+            def receiver := ctx.unit.ungroup(ctx.unit.child(id, 0));
+            return null |ctx.unit.node(receiver).value != Keyword.KSelf|;
+        }
+        usize field := ctx.program.expression(ctx.body, id).target;
+        return null |field == 0|;
+        def item := table.get(field);
+        return null |item.kind != SymbolKind.Field || item.owner != table.get(symbol).owner|;
+        return item.declaration;
+    }
+
+    return null |kind != NodeKind.NameExpression|;
+    LocalReference? local := ctx.program.local(ctx.body, id);
+    return null |local == null|;
+    return local.declaration;
+}
+
+pub fn<ConstantArgument?> parameterFact(ConstantContext ctx, NodeId id, final ConstantArgument[] inputs) {
+    return null |inputs::size == 0|;
+    NodeId? declaration := parameterDeclaration(ctx, ctx.unit.ungroup(id));
+    return null |declaration == null|;
+    for (def input <- inputs) |input.declaration.index == declaration.index| return input;
+    return null;
+}
+
+// The native AST discards grouping parentheses. Use the first and last
+// operands for the boundaries of a compound expression.
+pub fn<TokenSpan> operandSpan(SourceUnit unit, NodeId id) {
+    def n := unit.node(id);
+    if (n.kind == NodeKind.GroupExpression) return operandSpan(unit, unit.child(id, 0));
+    TokenSpan span = n.span;
+    if (n.kind == |(.CastExpression, .BinaryExpression))
+        span.start = operandSpan(unit, unit.child(id, 0)).start;
+    if (n.kind == |(.UnaryExpression, .BinaryExpression))
+        span.end = operandSpan(unit, unit.child(id, n.childCount - 1)).end;
+    return span;
+}

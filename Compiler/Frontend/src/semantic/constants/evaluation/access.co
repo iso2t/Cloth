@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.bodies: checkEnumSource;
+using semantic.checked_program: BitSlice;
+using semantic.constants.evaluation: evaluateConstant;
+using semantic.constants.evaluation.context: ConstantArgument, ConstantContext;
+using semantic.constants.evaluation.dispatch: evaluate;
+using semantic.constants.evaluation.numeric: converted;
+using semantic.constants.integers: compareIntegers, extractBits, pattern;
+using semantic.constants.providers: enumCase;
+using semantic.constants.values: ConstantValue, booleanValue, scalarValue, textValue;
+using std::strings;
+
+pub fn<ConstantValue?> fieldValue(ConstantContext ctx, NodeId id, usize field) {
+    def program := ctx.program;
+    def table := program.table;
+    def base := ctx.unit.child(id, 0);
+    def type := program.expression(ctx.body, base).first();
+    ConstantValue? object := evaluate(ctx.forValue(), base, []);
+    return null |object == null|;
+
+    if (program.isRange(type)) {
+        string name := table.get(field).name;
+        if (name == "inclusive") return booleanValue(object.inclusive);
+        return scalarValue(if (name == "start") object.lower else object.upper);
+    }
+
+    return null |type.symbol == 0 || table.syntax(type.symbol).kind != NodeKind.EnumDeclaration|;
+    usize item := enumCase(program, type.symbol, object.lower.text);
+    return null |item == 0|;
+    def source, site := program.enumArgument(field, item);
+    checkEnumSource(program, item, field, source, site);
+    return null |table.failed|;
+
+    // A default may itself refer to another payload. Guard the expression
+    // independently of the declaration's type-checking state.
+    return null |!program.enterPayload(source, site)|;
+    ConstantValue? value := evaluateConstant(program, source, site, ctx.required);
+    program.leavePayload();
+    return null |value == null|;
+    return converted(program, value, program.signature(field).value);
+}
+
+fn<ConstantValue?> enumIndex(ConstantContext ctx, NodeId id) {
+    def unit := ctx.unit;
+    def array := unit.child(id, 0);
+    if (unit.node(array).kind != NodeKind.ProviderExpression || unit.node(array).value != "values"
+        || ctx.program.callTarget(ctx.body, array) != null || ctx.program.indexed(ctx.body, id) != null) return null;
+
+    def index := unit.child(id, 1);
+    ConstantValue? tag := evaluate(ctx.forValue(), index, []);
+    return null |tag == null|;
+    def type := ctx.program.expression(ctx.body, array).first();
+    return null |!type.array() || type.growable()|;
+    if (tag.lower.text.startsWith("-") || compareIntegers(tag.lower.text, type.extent()) >= 0) {
+        if (ctx.required) ctx.program.table.fail(DiagnosticCode.InvalidIndex,
+                                                 "Constant index is outside the enum's case list",
+                                                 unit.node(index).span);
+        return null;
+    }
+    return tag;
+}
+
+pub fn<ConstantValue?> indexValue(ConstantContext ctx, NodeId id, final ConstantArgument[] inputs) {
+    BitSlice? slice := ctx.program.bitSlice(ctx.body, id);
+    return enumIndex(ctx, id) |slice == null|;
+    return null |slice.sourceWidth == 0|;
+
+    ConstantValue? source := evaluate(ctx, slice.base, inputs);
+    return null |source == null|;
+    def words := if (source.lower.text == "") ctx.program.floats.words(source.lower.real, slice.sourceWidth)
+                 else pattern(source.lower.text, slice.sourceWidth);
+    return textValue(extractBits(words, slice.low, slice.width));
+}

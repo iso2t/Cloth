@@ -609,6 +609,23 @@ first. It uses the receiver's `type hierarchy
 `state selections <../../../Compiler/Frontend/src/semantic/checked/states.co>`_
 to find the implementation to specialize.
 
+`evaluateConstant <../../../Compiler/Frontend/src/semantic/constants/evaluation.co>`_
+uses the same expression walk for required initializers and speculative
+checks. The `ConstantContext
+<../../../Compiler/Frontend/src/semantic/constants/evaluation/context.co>`_
+pairs the body's checked facts with the source unit that owns its syntax.
+When an operand has no known value, the `evaluator
+<../../../Compiler/Frontend/src/semantic/constants/evaluation/dispatch.co>`_
+returns ``null`` for a speculative check. For required initializers it reports
+the innermost failing expression unless a more specific diagnostic already
+explains the failure. The `binary evaluator
+<../../../Compiler/Frontend/src/semantic/constants/evaluation/binary.co>`_
+short-circuits ``&&`` and ``||`` before visiting the right operand. The
+`named constants test <../../../Compiler/Tests/Frontend/Driver/named-constants.test>`_
+exercises `initializers
+<../../../Compiler/Tests/Frontend/Driver/Inputs/constants/main.co>`_
+that skip division by zero and a call to a runtime function.
+
 Each program owns a `floating-point evaluator
 <../../../Compiler/Frontend/src/semantic/constants/floats.co>`_. Checking and
 lowering reuse its native buffer for parsing, limits, arithmetic and
@@ -823,7 +840,8 @@ Use ``CheckedProgram.valueSource`` to trace identity and ownership.
 For instance, a constructor passed through ``_`` still supplies an
 owner. The placeholder itself has no storage to lend to a reference
 parameter. A pointer value retains its original lifetime. The
-`constant evaluator <../../../Compiler/Frontend/src/semantic/constants/evaluation.co>`_
+`pipeline evaluator
+<../../../Compiler/Frontend/src/semantic/constants/evaluation/branches.co>`_
 saves the input as a ``ConstantArgument`` keyed by the same source node
 for the duration of the stage. See the `pipeline checking cases
 <../../../Compiler/Tests/Frontend/Semantic/pipeline.test>`_ and
@@ -856,7 +874,8 @@ and result width.
 The result type is ``unsigned int<K>``, where ``K = hi - lo + 1``. An open
 numeric generic has ``sourceWidth`` zero. Each concrete instance checks the
 indices again against its own width. The
-`constant evaluator <../../../Compiler/Frontend/src/semantic/constants/evaluation.co>`_
+`bit slice evaluator
+<../../../Compiler/Frontend/src/semantic/constants/evaluation/access.co>`_
 uses the same record to extract bits from the integer representation
 or the saved floating-point encoding.
 

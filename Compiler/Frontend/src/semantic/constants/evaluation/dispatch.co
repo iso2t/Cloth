@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.constants.evaluation.access: indexValue;
+using semantic.constants.evaluation.binary: binary;
+using semantic.constants.evaluation.branches: pipeline, pipelineInput, selectedArm;
+using semantic.constants.evaluation.context: ConstantArgument, ConstantContext;
+using semantic.constants.evaluation.numeric: conversion, unary;
+using semantic.constants.evaluation.ranges: rangeValue;
+using semantic.constants.evaluation.references: comparisonSubject, referenceValue;
+using semantic.constants.values: ConstantValue, booleanValue, realValue, textValue;
+using token.token: Keyword;
+
+// Report the innermost nonconstant expression unless a more specific
+// diagnostic already identified the failing operand.
+pub fn<ConstantValue?> evaluate(ConstantContext ctx, NodeId id, final ConstantArgument[] inputs,
+                                bool membership ?: false) {
+    def table := ctx.program.table;
+    return null |table.failed|;
+    ConstantValue? value := fold(ctx, id, inputs, membership);
+    if (ctx.required && value == null && !table.failed)
+        table.fail(DiagnosticCode.InvalidConstant, "A constant initializer requires a compile-time value",
+                   ctx.unit.node(id).span);
+    return value;
+}
+
+// Only ordinary numeric facts reach splitTest. User operators name a
+// callable in the checked expression, even for built-in results.
+fn<bool> testable(NodeKind kind, usize target) {
+    return false |kind == |(.IfExpression, .MatchExpression, .TypeCheck)|;
+    return false |target != 0, kind == |(.UnaryExpression, .BinaryExpression, .CastExpression)|;
+    return true;
+}
+
+fn<ConstantValue?> fold(ConstantContext ctx, NodeId id, final ConstantArgument[] inputs, bool membership) {
+    def n := ctx.unit.node(id);
+    def info := n.kind... {
+        when |(.IntegerLiteral, .CharacterLiteral, .StringLiteral) = return textValue(n.value);
+        when .BooleanLiteral = return booleanValue(n.value == Keyword.KTrue);
+        when .PipelineExpression = return pipeline(ctx, id, inputs, membership);
+        when .PipelineInput = return pipelineInput(ctx, id, inputs, membership);
+        when .QuantifiedComparison = return evaluate(ctx, ctx.unit.child(id, 1), inputs, membership);
+        when |(.GroupExpression, .ExpressionStatement, .MatchPattern, .MatchSubject, .Block)
+            |n.kind != NodeKind.Block || n.childCount == 1| =
+            return evaluate(ctx, ctx.unit.child(id, 0), inputs, membership);
+        when _ = ctx.program.expression(ctx.body, id);
+    };
+
+    return null |info.results::size != 1 || !info.fallsThrough || info.receiver|;
+    def type := info.first();
+    if (ctx.testing) {
+        return null |!testable(n.kind, info.target)|;
+    } else if (ctx.program.callTarget(ctx.body, id) != null) return null;
+    return null |type.nullable() || ctx.program.projection(ctx.body, id) != 0|;
+
+    return n.kind... {
+        when .FloatLiteral = realValue(ctx.program.floats.parse(n.value, type.width(0)));
+        when .ComparisonSubject = comparisonSubject(ctx, id, inputs, membership);
+        when |(.NameExpression, .ProviderExpression, .MemberExpression, .InferredCase, .TypeReference) =
+            referenceValue(ctx, id, info, inputs, membership);
+        when |(.IfExpression, .MatchExpression) = selectedArm(ctx.forValue(), id, type, inputs);
+        when .IndexExpression = indexValue(ctx, id, inputs);
+        when .CastExpression = conversion(ctx, id, type, inputs);
+        when |(.StructLiteral, .BinaryExpression) |ctx.program.isRange(type)| =
+            rangeValue(ctx.forValue(), id, type, inputs, membership);
+        when |(.BinaryExpression, .TypeCheck) = binary(ctx, id, type, inputs);
+        when .UnaryExpression = unary(ctx, id, type, inputs);
+        when _ = null;
+    };
+}
