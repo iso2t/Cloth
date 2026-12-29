@@ -2,7 +2,7 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
-using Frontend: NodeId, NodeKind, Operator, ResolvedType, SymbolKind;
+using Frontend: NodeId, NodeKind, ResolvedType, SymbolKind;
 using function_abi: FunctionRef;
 using lowering.function: FunctionLowering;
 using lowering.objects.states: statePrologue;
