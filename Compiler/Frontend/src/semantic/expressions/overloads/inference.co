@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Generics.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.expressions.arguments: Argument, Placement;
+using semantic.expressions.call_hints: literalCandidate;
+using semantic.expressions.overloads.candidates: OverloadCandidate;
+using semantic.generics.inference: infer, initialTypes, resultContext;
+using semantic.generics.substitution: memberType, substitute;
+using semantic.types: ResolvedType, genericParameter, resolveType, sameType;
+using token.token: Operator;
+
+// Only evidence within the same inference tier can conflict. A typed
+// argument always wins over a literal or a destination.
+fn<bool> conflict(Body b, usize target, string name, ResolvedType first, ResolvedType second,
+                  NodeId earlier, NodeId later, bool report) {
+    // Distinct function declarations can have the same callback type.
+    if (sameType(first, second) || (first.name == "function" && second.name == "function" && b.accepts(first, second)))
+        return false;
+
+    if (report) {
+        def unit := b.table.unit(target);
+        def decl := b.table.get(target).declaration;
+        for (def i <- 0..unit.node(decl).childCount) {
+            def parameter := unit.child(decl, i);
+
+            continue |unit.node(parameter).kind != NodeKind.TypeParameter || unit.node(parameter).value != name|;
+            b.table.fail(DiagnosticCode.GenericInferenceFailed, #"Conflicting types for '{name}'",
+                         b.node(earlier).span, #"infers {first.name}",
+                         unit.nameSpan(parameter), "type parameter declared here",
+                         "", b.node(later).span, #"infers {second.name}");
+            break;
+        }
+    }
+
+    return true;
+}
+
+pub fn<ResolvedType[]?> inferArguments(Body b, OverloadCandidate candidate, final Argument[] args,
+                                       Placement placement, ResolvedType[] types, ResolvedType? hint, bool report) {
+    def info := candidate.signature;
+
+    // Match typed arguments first. Contextual literals have already
+    // received any compatible width from the expected result.
+    def open := types;
+    NodeId?[] sources = [];
+    for (def i <- 0..types::size) sources.append(null);
+
+    for (def i <- 0..args::size) {
+        // The provisional element type of [] comes from the parameter
+        // itself. It cannot supply evidence for that parameter.
+        continue |args[i].emptyArray || literalCandidate(b, args[i].node)|;
+        def pattern := candidate.parameterType(b, placement, i);
+        def evidence := infer(b, pattern, args[i].type, info, open);
+        for (def j <- 0..types::size) |evidence[j].name != &("", Operator.OUnderscore)| {
+            NodeId? prior := sources[j];
+            if (prior != null) {
+                if (conflict(b, candidate.scope, info.generics[j], types[j], evidence[j], prior, args[i].node, report))
+                    return null;
+                continue;
+            }
+
+            types[j] = evidence[j];
+            sources[j] = args[i].node;
+        }
+    }
+
+    for (def i <- 0..args::size) |literalCandidate(b, args[i].node)| {
+        def pattern := candidate.parameterType(b, placement, i);
+        types = infer(b, pattern, args[i].type, info, types);
+    }
+
+    return initialTypes(b, candidate.scope, info, types, hint);
+}
+
+// Neither null nor [] binds a bare type parameter. Use a default
+// if present, otherwise let completeTypes report missing evidence.
+pub fn<ResolvedType[]?> applyTypeDefaults(Body b, OverloadCandidate candidate, ResolvedType expected,
+                                          ResolvedType[] types) {
+    def info := candidate.signature;
+    for (def j <- 0..info.generics::size) {
+        if (expected.payload().name != info.generics[j] || types[j].name != &("", Operator.OUnderscore)) continue;
+
+        usize target, NodeId? parameter = genericParameter(b.table, candidate.scope, info.generics[j]);
+        continue |parameter == null|;
+        NodeId? fallback := b.table.unit(target).first(parameter, NodeKind.DefaultType);
+        return null |fallback == null|;
+        types[j] = substitute(b.table, resolveType(b.table, target, fallback), info, types);
+    }
+    return types;
+}
+
+// Arguments settle their type parameters first. A destination can supply
+// a type parameter that appears only in the returned values.
+pub fn<ResolvedType[]?> inferDestinations(Body b, OverloadCandidate candidate, final ResolvedType[] destinations,
+                                          ResolvedType[] types, bool report) {
+    def info := candidate.signature;
+    return types |info.generics::size == 0 || info.results::size <= 1 || destinations::size != info.results::size|;
+
+    def open := types;
+    def owner := b.table.get(candidate.target).owner;
+    for (def i <- 0..destinations::size) {
+        ResolvedType target := destinations[i];
+        continue |target.name == ""|;
+        def pattern := memberType(b, info.results[i], candidate.receiver, owner);
+        def context := resultContext(b, candidate.target, pattern, target);
+        def evidence := infer(b, pattern, context, info, open);
+
+        for (def j <- 0..types::size) |evidence[j].name != &("", Operator.OUnderscore)| {
+            if (types[j].name != &("", Operator.OUnderscore) &&
+                conflict(b, candidate.scope, info.generics[j], types[j], evidence[j],
+                         candidate.site, candidate.site, report)) return null;
+            types[j] = evidence[j];
+        }
+    }
+    return types;
+}

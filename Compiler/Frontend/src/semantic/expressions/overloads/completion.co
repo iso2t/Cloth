@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Generics.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using semantic.body_checker: Body;
+using semantic.expressions.arguments: Argument;
+using semantic.expressions.constructors: constructorFor;
+using semantic.expressions.overloads.matching: Match;
+using semantic.generics.inference: satisfies;
+using semantic.generics.substitution: substitute;
+using semantic.types: ResolvedType, baseName, resolveType;
+using token.token: Operator, TokenSpan;
+using token.type_spellings: EQUALITY_BOUND;
+
+fn<bool> checkBounds(Body b, usize target, NodeId parameter, NodeId bound, ResolvedType type, ResolvedType[] types) {
+    def node := b.table.unit(target).node(bound);
+    if (node.kind == NodeKind.ConstructorBound) {
+        bool matches = false;
+        for (def contract <- b.table.constructorsFor(target, parameter)) {
+            if (b.table.get(contract).declaration.index == bound.index
+                && constructorFor(b, contract, type, types) != 0) matches = true;
+        }
+        return matches;
+    }
+    return node.kind != NodeKind.TypeBound || satisfies(b, target, type, node.value, types);
+}
+
+fn<TokenSpan> typeArgumentSpan(Body b, NodeId id, usize callee, Match chosen, final Argument[] args, string name) {
+    for (def index <- 0..args::size) {
+        def parameter := b.program.signature(callee).parameters[chosen.mapping[index]];
+        if (baseName(parameter.type.name) == name) return b.node(args[index].node).span;
+    }
+    return b.node(id).span;
+}
+
+// Defaults and diagnostics refer to the declaration's file. Inferred
+// argument locations belong to the caller, even when a name is re-exported.
+pub fn<ResolvedType[]> completeTypes(Body b, NodeId id, usize target, usize callee, Match chosen,
+                                     usize start, usize offset, Argument[] args) {
+    ResolvedType[] types = chosen.arguments;
+    return types |types::size == 0|;
+    SourceUnit u := b.table.unit(target);
+    NodeId declaration := b.table.get(target).declaration;
+
+    usize i = 0;
+    for (def j <- 0..u.node(declaration).childCount) {
+        NodeId parameter := u.child(declaration, j);
+        Node item := u.node(parameter);
+        continue |item.kind != NodeKind.TypeParameter || i >= types::size|;
+
+        if (types[i].name == |("", Operator.OUnderscore)) {
+            NodeId? fallback := u.first(parameter, NodeKind.DefaultType);
+            if (fallback == null) {
+                b.table.fail(DiagnosticCode.GenericInferenceFailed, #"Cannot infer type argument '{item.value}'",
+                             b.node(id).span, "", u.nameSpan(parameter));
+                return types;
+            }
+            types[i] = substitute(b.table, resolveType(b.table, target, fallback), b.program.signature(target), types);
+        }
+
+        for (def k <- 0..item.childCount) {
+            def boundId := u.child(parameter, k);
+            continue |checkBounds(b, target, parameter, boundId, types[i], types)|;
+
+            def bound := u.node(boundId);
+            TokenSpan where := if (start + i < offset) b.part(id, start + i).span
+                               else typeArgumentSpan(b, id, callee, chosen, args, item.value);
+            b.table.fail(DiagnosticCode.UnsatisfiedGenericBound,
+                         #"{types[i].name} does not satisfy the bounds of '{item.value}'",
+                         where, "type argument here", bound.span,
+                         if (bound.value == EQUALITY_BOUND) "requires built-in equality or an unambiguous public =="
+                         else "unsatisfied bound");
+        }
+        i++;
+    }
+
+    return types;
+}

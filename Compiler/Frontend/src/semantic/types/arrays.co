@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Arrays.rst
+
+using token.numeric_literals: integerWords;
+using token.token: Operator;
+using token.type_spellings: ARRAY_SUFFIX;
+
+// Dimensions inside the generic arguments belong to the argument type.
+fn<usize> dimension(string name) {
+    usize? generic := name.lastIndexOf(Operator.OGreater.spelling);
+    usize start := if (generic == null) 0 else generic + Operator.OGreater.spelling::size;
+    usize? open := name.substring(start, name::size).indexOf(Operator.OBracketOpen.spelling);
+
+    return if (open == null) name::size else start + open;
+}
+
+pub fn<string> arrayExtent(string name) {
+    usize open := dimension(name);
+    return "" |open == name::size|;
+    string suffix := name.substring(open + Operator.OBracketOpen.spelling::size, name::size);
+    usize? end := suffix.indexOf(Operator.OBracketClose.spelling);
+
+    return if (end == null) "" else suffix.substring(0, end);
+}
+
+pub fn<usize?> arrayLength(string name) {
+    return null |!name.endsWith(Operator.OBracketClose.spelling)|;
+    string extent := arrayExtent(name);
+    return null |extent == ""|;
+
+    // Extents are target usize values. Keep both 32-bit words on
+    // a 64-bit host, including the high bit of an unsigned extent.
+    unsigned int<64>[]? words := integerWords(extent);
+    return null |words == null || words::size > 2|;
+    def count := if (words::size == 1) words[0] else words[0] | (words[1] << 32);
+    return null |count > (usize::max -> unsigned int<64>)|;
+    return count -> usize;
+}
+
+pub fn<string> openArrayName(string name) {
+    usize split := dimension(name);
+    string result = name.substring(0, split);
+    string[] parts := name.substring(split, name::size).split(Operator.OBracketClose.spelling);
+    for (def i <- 1..parts::size) {
+        result += ARRAY_SUFFIX;
+        result += Operator.OQuestion.spelling |parts[i].startsWith(Operator.OQuestion.spelling)|;
+    }
+    return result;
+}
+
+pub fn<string> withOuterExtent(string name, string extent) {
+    usize split := dimension(name);
+    return name + extent |split == name::size|;
+
+    // Extents shift one place to the right, but a '?' stays after
+    // the same number of brackets. This is the inverse of elementName().
+    string[] parts := name.substring(split, name::size).split(Operator.OBracketClose.spelling);
+    string result = name.substring(0, split) + extent;
+
+    for (def i <- 1..parts::size) {
+        result += Operator.OQuestion.spelling |parts[i].startsWith(Operator.OQuestion.spelling)|;
+        result += parts[i - 1].removePrefix(Operator.OQuestion.spelling) + Operator.OBracketClose.spelling;
+    }
+
+    return result;
+}
+
+pub fn<string> elementName(string name) {
+    usize open := dimension(name);
+    return name |open == name::size|;
+
+    // Remove the outer extent, keeping each '?' at its original
+    // nesting depth. For example X[3]?[2]?[1] indexes to X[2]?[1]?.
+    string rest := name.substring(open, name::size);
+    string[] parts := rest.split(Operator.OBracketClose.spelling);
+    string result = name.substring(0, open);
+
+    for (def i <- 1..parts::size) {
+        result += Operator.OQuestion.spelling |i > 1, parts[i - 1].startsWith(Operator.OQuestion.spelling)|;
+        if (parts[i] != "")
+            result += parts[i].removePrefix(Operator.OQuestion.spelling) + Operator.OBracketClose.spelling;
+    }
+
+    return result;
+}

@@ -70,6 +70,15 @@ public name and label its selection without changing what the file can
 access. See the `rendered diagnostic
 <../driver/Diagnostics.rst#a-name-missing-from-a-selection>`_.
 
+`TypePath <../../../Compiler/Frontend/src/semantic/types/names.co>`_
+separates the enclosing scopes from the names to look up inside them.
+In ``demo::api::Outer.Inner``, `symbol lookup
+<../../../Compiler/Frontend/src/semantic/types/lookup.co>`_ resolves
+``demo::api`` first, then finds ``Outer`` and its nested type ``Inner``.
+In ``demo::api::lib.Types#Outer.Inner``, the first lookup uses the
+entire file-qualified name ``demo::api::lib.Types#Outer``. Both paths
+retain ``Outer.Inner`` as the short name for diagnostics.
+
 Generic argument lists store type names as text. The
 `type resolver <../../../Compiler/Frontend/src/semantic/types.co>`_ and
 `generic substitution <../../../Compiler/Frontend/src/semantic/generics/substitution.co>`_
@@ -410,8 +419,10 @@ and `linked pointer results
 At a generic call, the `overload checker
 <../../../Compiler/Frontend/src/semantic/expressions/overloads.co>`_ runs
 `type inference <../../../Compiler/Frontend/src/semantic/generics/inference.co>`_
-separately for each candidate. It checks the selected type arguments
-against their bounds. A concrete instance carries its substituted
+separately for each candidate. After selection, `completeTypes
+<../../../Compiler/Frontend/src/semantic/expressions/overloads/completion.co>`_
+applies any remaining defaults and checks the type arguments against
+their bounds. A concrete instance carries its substituted
 signature and body facts. The same syntax node can have different types
 or call targets in different instances. A separately declared state can
 select different members for each class that attaches it. Use the facts
@@ -478,6 +489,32 @@ operation. See the `compile-time condition checks
 <../../../Compiler/Frontend/src/semantic/checked/constants.co>`_ and the
 `body-checking tests <../../../Compiler/Tests/Frontend/Semantic/body-overload.co>`_.
 
+Resolving types
+~~~~~~~~~~~~~~~
+
+`ResolvedType <../../../Compiler/Frontend/src/semantic/types/resolved_type.co>`_
+pairs a compact spelling with the symbol that declares a nominal type.
+Builtins have symbol zero. `sameType
+<../../../Compiler/Frontend/src/semantic/types/compatibility.co>`_ compares
+the spellings. When both types carry a symbol, the symbols must also match.
+
+`resolveType <../../../Compiler/Frontend/src/semantic/types/resolution.co>`_
+resolves each written type argument in the caller's scope. The
+`parameter checker <../../../Compiler/Frontend/src/semantic/types/parameters.co>`_
+uses the declaration to count required and defaulted parameters.
+The `primitive type checker
+<../../../Compiler/Frontend/src/semantic/types/primitives.co>`_ validates
+numeric widths and normalizes ``int<32>`` and ``float<32>`` to ``int`` and
+``float``. See the `maximum width test
+<../../../Compiler/Tests/Frontend/Driver/maximum-float.co>`_.
+
+The `array helpers <../../../Compiler/Frontend/src/semantic/types/arrays.co>`_
+read dimensions from the outside in. In ``int[3]?[2]``, the outer array
+has three rows. Calling ``element()`` gives ``int[2]?``, so the row can
+be absent. Calling ``withOuterArray(3)`` on that row type restores the
+original spelling. See the `nullable array row tests
+<../../../Compiler/Tests/Frontend/Driver/nullable-array-rows.test>`_.
+
 Checking expressions
 ~~~~~~~~~~~~~~~~~~~~
 
@@ -512,6 +549,43 @@ For a `struct literal
 each field's declared type supplies the hint for that position.
 See the `array of structs tests
 <../../../Compiler/Tests/Frontend/Driver/array-of-structs.test>`_.
+
+Resolving overloads
+~~~~~~~~~~~~~~~~~~~
+
+`CallCandidates <../../../Compiler/Frontend/src/semantic/expressions/arguments.co>`_
+holds the declarations under consideration at a call site. Each
+`OverloadCandidate <../../../Compiler/Frontend/src/semantic/expressions/overloads/candidates.co>`_
+describes one declaration. For ``Cell::new(28)``, the constructor
+supplies the parameters and ``Cell`` supplies the generic scope.
+See the `constructor inference test
+<../../../Compiler/Tests/Frontend/Driver/constructor-inference.co>`_.
+
+For an ordinary variadic parameter, the `matcher
+<../../../Compiler/Frontend/src/semantic/expressions/overloads/matching.co>`_
+first tries to bind a single array directly. If it retries by collecting
+the trailing arguments into an array, it starts with fresh type arguments.
+`Argument inference
+<../../../Compiler/Frontend/src/semantic/expressions/overloads/inference.co>`_
+uses typed arguments before literals. For a call such as ``take(read())``,
+the `nested call checker
+<../../../Compiler/Frontend/src/semantic/expressions/overloads/nested_calls.co>`_
+can try each parameter type as the expected result of ``read()`` without
+specializing it. See the `generic inference cases
+<../../../Compiler/Tests/Frontend/Semantic/generic-instances-cases.test>`_.
+
+Each successful ``Match`` records the argument mapping, inferred types,
+variadic collection slot and `conversion score
+<../../../Compiler/Frontend/src/semantic/expressions/overloads/conversions.co>`_.
+`Overload selection
+<../../../Compiler/Frontend/src/semantic/expressions/overloads/selection.co>`_
+prefers direct binding, then ordinary variadic collection, then
+`console formatting
+<../../../Compiler/Frontend/src/semantic/expressions/overloads/console.co>`_.
+Within each group, a lower score wins. Fewer omitted defaults break
+a tie only when the supplied arguments have the same parameter types.
+See the `variadic call test
+<../../../Compiler/Tests/Frontend/Driver/variadic-parameters.test>`_.
 
 Checking binary operators
 ~~~~~~~~~~~~~~~~~~~~~~~~~

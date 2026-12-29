@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: DeclarationInfo;
+using semantic.expressions.arguments: Argument, Placement, place;
+using semantic.expressions.overloads.candidates: OverloadCandidate;
+using semantic.expressions.overloads.matching: matchPlacement;
+using semantic.generics.inference: initialTypes, satisfies;
+using semantic.generics.substitution: substitute;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, genericBound, lookup, sameType;
+
+fn<ResolvedType?> nestedResult(Body b, usize inner, DeclarationInfo info, ResolvedType expected) {
+    def types := initialTypes(b, inner, info, [], expected);
+    bool inferred = true;
+    for (def j <- 0..types::size) {
+        def bound := genericBound(b.table, inner, info.generics[j]);
+        inferred = false |types[j].name == "" || (bound != "" && !satisfies(b, inner, types[j], bound, types))|;
+    }
+    return null |!inferred|;
+    return substitute(b.table, info.results[0], info, types);
+}
+
+// A parameterless generic call can get its only evidence from its
+// destination. Try each parameter type without executing the inner call
+// or recording any specializations for losing candidates.
+pub fn<ResolvedType?> nestedHint(Body b, NodeId site, usize offset, NodeId child, final usize[] choices,
+                                ResolvedType receiver) {
+    def node := b.node(b.unit.ungroup(b.argumentSource(child)));
+    return null |node.kind != NodeKind.CallExpression || node.childCount != 0 || b.local(node.value) != 0|;
+
+    def names := lookup(b.table, b.context, node.value);
+    return null |names::size != 1 || b.table.get(names[0]).kind != SymbolKind.Function|;
+    usize inner := names[0];
+
+    def info := b.program.signature(inner);
+    return null |info.generics::size == 0 || info.parameters::size != 0 || info.results::size != 1|;
+
+    ResolvedType? result = null;
+    int rank = 0;
+    bool tied = false;
+
+    for (def target <- choices) {
+        def outer := b.program.signature(target);
+        Placement? positions := place(b, site, offset, target, outer, false, false);
+        continue |positions == null|;
+
+        def slot := outer.parameters[positions.slots[0]];
+        continue |slot.variadic || slot.type.reference()|;
+
+        OverloadCandidate candidate := {site, target, target, outer, receiver, []};
+        def expected := candidate.parameterType(b, positions, 0);
+        def actual := nestedResult(b, inner, info, expected);
+        continue |actual == null|;
+
+        Argument arg := {child, "", actual, "", "", false};
+        int score := matchPlacement(b, candidate, [arg], null, [], positions, false).score;
+        continue |score < 0|;
+
+        if (result == null || score < rank) {
+            result = expected;
+            rank = score;
+            tied = false;
+        } else if (score == rank && !sameType(result, expected)) tied = true;
+    }
+
+    if (tied) {
+        def method := b.table.get(choices[0]);
+        b.table.fail(DiagnosticCode.AmbiguousCall, #"Ambiguous call to '{method.name}'",
+                     b.node(site).span, "", method.span);
+    }
+
+    return result;
+}

@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using Diagnostics: DiagnosticCode;
+using semantic.body_checker: Body;
+using semantic.expressions.arguments: Argument, CallCandidates;
+using semantic.expressions.overloads.candidates: candidateSignature;
+using semantic.expressions.overloads.console: consoleParts;
+using semantic.expressions.overloads.matching: ARGUMENT_MISMATCH, Match, NO_PLACEMENT, POINTER_MISMATCH, match;
+using semantic.generics.substitution: memberType, substitute;
+using semantic.primitives.primitive_methods: PrimitiveSignature;
+using semantic.types: ResolvedType;
+
+// Direct binding wins regardless of the number of conversions. Formatting
+// console parts comes last, preferring a supplied stream over printing it.
+fn<int> placementRank(Body b, usize target, Match candidate) {
+    return 0 |candidate.collection == null|;
+
+    def info := b.program.signature(target);
+    return 1 |!consoleParts(b, target, info)|;
+
+    return if (info.parameters::size == 2) 2 else 3;
+}
+
+// Rank conversions before omitted defaults. The latter only break a tie
+// when all candidates expect the same types at the supplied positions.
+fn<bool> sameParameters(Body b, CallCandidates group, usize first, Match a, usize second, Match other) {
+    def x := candidateSignature(b, first, group.inferredClass);
+    def y := candidateSignature(b, second, group.inferredClass);
+    def receiver := group.receiver;
+
+    for (def i <- 0..a.mapping::size) {
+        def left := memberType(b, x.parameters[a.mapping[i]].type, receiver, b.table.get(first).owner);
+        def right := memberType(b, y.parameters[other.mapping[i]].type, receiver, b.table.get(second).owner);
+        return false |substitute(b.table, left, x, a.arguments) != substitute(b.table, right, y, other.arguments)|;
+    }
+
+    return true;
+}
+
+fn reportNoMatch(Body b, CallCandidates group, final Argument[] args, PrimitiveSignature? contract,
+                 bool argumentMismatch, usize? pointer) {
+    def method := group.method;
+    def n := b.node(group.site);
+    if (!argumentMismatch && pointer != null) {
+        def arg := args[pointer];
+        b.table.fail(DiagnosticCode.NoMatchingCall,
+                     "A pointer argument requires a parameter accepting " + arg.type.spelling(),
+                     b.node(arg.node).span, "", method.span);
+        return;
+    }
+
+    if (contract != null) {
+        for (def i <- 0..args::size) {
+            def actual := args[i].type;
+            def expected := memberType(b, group.first.parameters[i].type, group.receiver, method.owner);
+            string? required := contract.mismatch(b, expected, actual, group.choices::size > 1);
+            continue |required == null|;
+            b.table.fail(DiagnosticCode.InvalidBuiltinArgument,
+                         #"'{n.value}' requires {required}, got {actual.name}", b.node(args[i].node).span);
+            return;
+        }
+    }
+
+    // The related label names the original group, before filtering by arity.
+    DiagnosticCode code := if (argumentMismatch) DiagnosticCode.NoMatchingCall else DiagnosticCode.CallArity;
+    b.table.fail(code, #"No overload of '{method.name}' accepts these arguments", n.span, "", method.span);
+}
+
+pub fn<usize, Match> selectOverload(Body b, CallCandidates group, Argument[] args, ResolvedType? hint,
+                                    final ResolvedType[] destinations, PrimitiveSignature? contract) {
+    usize best = 0;
+    Match chosen = {NO_PLACEMENT, [], [], null};
+    int rank = 0;
+    bool tied, different = false;
+    usize? pointer = null;
+    bool argumentMismatch = false;
+
+    for (def target <- group.choices) {
+        Match candidate := match(b, group, target, args, hint, destinations);
+        return 0, chosen |b.failed()|;
+
+        // If every placement rejects a pointer, the last surviving
+        // candidate identifies the argument that exhausted the group.
+        if (candidate.score == POINTER_MISMATCH && (pointer == null || candidate.mapping[0] > pointer))
+            pointer = candidate.mapping[0];
+        argumentMismatch ||= candidate.score == ARGUMENT_MISMATCH;
+        continue |candidate.score < 0|;
+
+        int priority := placementRank(b, target, candidate);
+        if (best == 0 || priority < rank || (priority == rank && candidate.score < chosen.score)) {
+            best = target;
+            rank = priority;
+            chosen = candidate;
+            tied, different = false;
+        } else if (priority == rank && candidate.score == chosen.score) {
+            different = true |!sameParameters(b, group, best, chosen, target, candidate)|;
+            usize current := b.program.signature(best).parameters::size;
+            usize count := b.program.signature(target).parameters::size;
+
+            if (different || count == current) tied = true;
+            else if (count < current) {
+                best = target;
+                chosen = candidate;
+                tied = false;
+            }
+        }
+    }
+
+    if (best == 0) reportNoMatch(b, group, args, contract, argumentMismatch, pointer);
+    else if (tied) {
+        def method := group.method;
+        b.table.fail(DiagnosticCode.AmbiguousCall, #"Ambiguous call to '{method.name}'",
+                     b.node(group.site).span, "", method.span);
+    }
+
+    return best, chosen;
+}

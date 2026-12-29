@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using semantic.body_checker: Body;
+using semantic.checked_program: CheckedProgram, DeclarationInfo;
+using semantic.expressions.arguments: Placement;
+using semantic.symbol_table: SymbolKind;
+using token.token: Keyword;
+
+// Only standard console overloads format each variadic argument as
+// text and optionally reserve the last positional argument for a stream.
+pub fn<bool> consoleOverload(CheckedProgram program, usize id) {
+    def s := program.table.get(id);
+    def file := program.table.file(s.file);
+    if (s.kind != SymbolKind.Function || !s.visible || !program.table.libraryFile(s.file, "std/console.co")
+        || program.table.get(s.owner).name != "std" || program.table.get(s.owner).owner != file.globals) return false;
+    def info := program.signature(id);
+    if (info.parameters::size > 0 && info.parameters[0].variadic && info.parameters[0].type.name != Keyword.KString)
+        return false;
+    return s.name == |("print", "println", "eprint", "eprintln", "input");
+}
+
+pub fn<bool> consoleParts(Body b, usize target, DeclarationInfo info) =
+    info.parameters::size > 0 && info.parameters[0].variadic && info.parameters[0].type.name == Keyword.KString
+        && consoleOverload(b.program, target);
+
+pub fn<Placement?> consolePlacement(usize count, bool stream) {
+    return null |stream, count == 0|;
+
+    usize[] slots = [];
+    for (def i <- 0..count) slots.append(if (stream && i + 1 == count) 1 else 0);
+    return {slots, 0};
+}

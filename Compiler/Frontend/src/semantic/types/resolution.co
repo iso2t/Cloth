@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Generics.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using parser.subs.type_parser: primitive;
+using semantic.symbol_table: SymbolTable;
+using semantic.types.compatibility: valueType;
+using semantic.types.lookup: lookupScope, typeAtPath;
+using semantic.types.names: TypePath, argumentName, baseName, typePath;
+using semantic.types.parameters: checkTypeArguments, genericName;
+using semantic.types.primitives: FLOAT_PREFIX, concretePrimitive, resolvePrimitive;
+using semantic.types.resolved_type: CONST_PREFIX, ResolvedType, plain;
+using token.token: Keyword, Operator;
+using token.type_spellings: UNSIGNED_PREFIX;
+
+pub fn<ResolvedType> resolveType(SymbolTable table, usize scope, NodeId id) {
+    ResolvedType result := resolveBaseType(table, scope, id);
+    ResolvedType base = valueType(result).payload();
+
+    return result |table.failed || (!result.reference() && !base.pointer())|;
+
+    while (base.pointer()) base = base.pointed().payload();
+
+    if (!base.numeric() && base.name != &(Keyword.KCharacter, Keyword.KBoolean) &&
+        (base.array() || base.symbol == 0 || table.syntax(base.symbol).kind != NodeKind.ClassDeclaration))
+        table.fail(DiagnosticCode.InvalidStorageReference,
+                   "A storage address requires a scalar, class handle, or pointer slot",
+                   table.unit(scope).node(id).span);
+
+    return result;
+}
+
+fn checkReceiver(SymbolTable table, ResolvedType result, Node n) {
+    if (result.symbol == 0)
+        table.fail(DiagnosticCode.ReceiverOutsideMethod, "The type 'self' requires an enclosing type or state host",
+                   n.span);
+    else if (n.value.contains(Operator.OLess.spelling))
+        table.fail(DiagnosticCode.InvalidGenericArgument, "The receiver type already includes its type arguments",
+                   n.span);
+}
+
+fn unknownQualifiedName(SymbolTable table, usize scope, Node n, TypePath path) {
+    SourceUnit u := table.unit(scope);
+    usize owner := lookupScope(table, scope, path.scopes);
+    usize first := n.firstToken + (if (u.token(n.firstToken).lexeme == Keyword.KConst) 1 else 0);
+    usize last := first + 2 * path.scopes::size;
+    if (owner == 0) {
+        def span = u.token(first).span;
+        span.end = u.token(last - 2).span.end;
+        table.fail(DiagnosticCode.UnknownName, #"Unknown namespace or module in '{n.value}'", span);
+    } else {
+        bool local := table.get(owner).file == table.get(scope).file;
+        table.scopeMembers(owner, u.token(last).lexeme, u.token(last).span, local);
+    }
+}
+
+fn<ResolvedType> resolveArguments(SymbolTable table, usize scope, NodeId id, ResolvedType result,
+                                  string shortName, bool receiver) {
+    SourceUnit u := table.unit(scope);
+    Node n := u.node(id);
+    usize count = 0;
+
+    // Propagate normalized float widths and file selections through nested arguments.
+    bool normalize := n.value.contains(FLOAT_PREFIX) || table.hasTypeSelections();
+    string arguments = "";
+    for (def i <- 0..n.childCount) {
+        NodeId part := u.child(id, i);
+        continue |u.node(part).kind != NodeKind.TypeArgument|;
+        def argument := resolveType(table, scope, part);
+        if (normalize) {
+            arguments += Operator.OComma.spelling |count != 0|;
+            arguments += argumentName(table, argument, u.node(part).value);
+        }
+        count++;
+    }
+
+    if (count > 0 && normalize) {
+        usize? start := result.name.indexOf(Operator.OLess.spelling);
+        usize? end := result.name.lastIndexOf(Operator.OGreater.spelling);
+        if (start != null && end != null)
+            result.name = result.name.substring(0, start + 1) + arguments
+                + result.name.substring(end, result.name::size);
+    }
+
+    if (result.symbol != 0 && !receiver) checkTypeArguments(table, result.symbol, count, shortName, n);
+    return result;
+}
+
+fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
+    Node n := table.unit(scope).node(id);
+    string name := n.value;
+    string base := baseName(name);
+    if (base == Operator.OUnderscore) return plain(Operator.OUnderscore.spelling);
+
+    if (name.removePrefix(CONST_PREFIX).startsWith(UNSIGNED_PREFIX) && base != Keyword.KInteger)
+        table.fail(DiagnosticCode.InvalidUnsigned, "Only int can be unsigned", n.span);
+
+    if (base == Keyword.KVoid && name.contains(Operator.OQuestion.spelling))
+        table.fail(DiagnosticCode.InvalidNullableType, "void has no value and cannot be nullable", n.span);
+
+    if (primitive(base)) return resolvePrimitive(table, n, base);
+
+    bool receiver := base == Keyword.KSelf;
+    return plain(name) |!receiver, genericName(table, scope, base)|;
+
+    TypePath path := typePath(base);
+    ResolvedType result := typeAtPath(table, scope, name, base, path, n.span);
+    return result |table.failed|;
+
+    if (receiver) checkReceiver(table, result, n);
+    else if (result.symbol == 0 && path.scopes::size != 0) unknownQualifiedName(table, scope, n, path);
+    return result |table.failed|;
+
+    if (result.symbol == 0 && base != "Object") {
+        table.fail(DiagnosticCode.UnsupportedType, #"Unknown type '{path.shortName}'", n.span);
+        return result;
+    }
+
+    if (result.symbol != 0 && table.syntax(result.symbol).kind == NodeKind.IntrinsicDeclaration) {
+        if (!receiver) {
+            string family := table.familyName(result.symbol);
+            table.fail(DiagnosticCode.UnsupportedType,
+                       "A primitive family requires a concrete " + family.toLowerCase() + " type here",
+                       n.span, "", table.get(result.symbol).span);
+            return result;
+        }
+        def concrete := concretePrimitive(table, result, false);
+        return concrete |concrete.symbol == 0|;
+    }
+
+    return resolveArguments(table, scope, id, result, path.shortName, receiver);
+}

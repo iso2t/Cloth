@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Visibility.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using parser.subs.type_parser: primitive;
+using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
+using semantic.types.names: TypePath, baseName, typePath;
+using semantic.types.resolved_type: CONST_PREFIX, ResolvedType, plain;
+using token.token: Keyword, Operator, TokenSpan;
+
+pub fn<usize[]> lookup(SymbolTable table, usize scope, string name, bool skipInstance ?: false) {
+    usize owner = scope;
+
+    while (owner != 0) {
+        usize[] group := table.find(owner, name);
+        if (group::size != 0) {
+            return group |!skipInstance || table.get(owner).kind != SymbolKind.Type|;
+            usize[] visible = [];
+            for (def id <- group) {
+                def kind := table.get(id).kind;
+                if (kind != &(.Method, .Field)) visible.append(id);
+            }
+            return visible |visible::size != 0|;
+        }
+        owner = table.get(owner).owner;
+    }
+
+    return [];
+}
+
+pub fn<usize> typeSymbol(SymbolTable table, usize scope, string name) =
+    namedSymbol(table, scope, name, SymbolKind.Type);
+
+// Only the root of a qualified path participates in lexical lookup.
+// A nearer declaration shadows an enclosing namespace of the same name.
+pub fn<usize> lookupScope(SymbolTable table, usize context, final string[] path) {
+    usize scope = 0;
+    for (def i <- 0..path::size) {
+        usize[] group := if (i == 0) lookup(table, context, path[i])
+                         else table.find(scope, path[i], table.get(scope).file != table.get(context).file);
+        return 0 |group::size == 0 || !table.isScope(group[0])|;
+        scope = group[0];
+    }
+    return scope;
+}
+
+fn<usize> selfSymbol(SymbolTable table, usize scope) {
+    usize type := table.enclosing(scope, SymbolKind.Type);
+    return type |type != 0|;
+    usize host := table.enclosing(scope, SymbolKind.State);
+    return 0 |host == 0|;
+
+    def unit := table.unit(host);
+    NodeId? owner := unit.first(table.get(host).declaration, NodeKind.StateOwner);
+    if (owner != null && unit.node(owner).value != Keyword.KSelf)
+        return typeSymbol(table, host, baseName(unit.node(owner).value));
+    return 0;
+}
+
+fn<bool> checkAccess(SymbolTable table, usize scope, usize id, Symbol s, TokenSpan? use) {
+    return true |use == null || table.isScope(s.owner) || table.accessible(scope, id)|;
+    DiagnosticCode code := if (s.kind == SymbolKind.Type) DiagnosticCode.PrivateNestedType
+                           else DiagnosticCode.PrivateClassMember;
+    table.fail(code, #"'{s.name}' is private", use, "", s.span);
+    return false;
+}
+
+fn<usize> findSymbol(SymbolTable table, usize scope, TypePath path, SymbolKind kind, TokenSpan? use) {
+    bool qualified := path.scopes::size != 0;
+    def members := path.members;
+    if (kind == SymbolKind.Type && !qualified && members::size == 1 && members[0] == Keyword.KSelf)
+        return selfSymbol(table, scope);
+
+    usize owner = scope;
+    if (qualified) {
+        owner = lookupScope(table, scope, path.scopes);
+        return 0 |owner == 0|;
+    }
+
+    for (def i <- 0..members::size) {
+        usize target = 0;
+        while (owner != 0 && target == 0) {
+            bool imported := qualified && i == 0 && table.get(owner).file != table.get(scope).file;
+            for (def id <- table.find(owner, members[i], imported)) {
+                Symbol s := table.get(id);
+                bool matches := if (i + 1 < members::size) s.kind == |(.Type, .State) else s.kind == kind;
+                continue |!matches|;
+                return 0 |!checkAccess(table, scope, id, s, use)|;
+                target = id |s.file == table.get(scope).file || s.visible|;
+            }
+
+            break |qualified || i != 0|;
+            owner = table.get(owner).owner;
+        }
+
+        if (target == 0) {
+            if (i != 0 && use != null)
+                table.fail(DiagnosticCode.UnsupportedType, #"Unknown nested type '{path.shortName}'", use);
+            return 0;
+        }
+        owner = target;
+    }
+    return owner;
+}
+
+pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKind kind, TokenSpan? use ?: null) =
+    findSymbol(table, scope, typePath(name), kind, use);
+
+pub fn<ResolvedType> typeAtPath(SymbolTable table, usize scope, string name, string base, TypePath path,
+                               TokenSpan? use) {
+    return plain(name) |name == |("", Keyword.KNull)|;
+    usize id = findSymbol(table, scope, path, SymbolKind.Type, use);
+
+    // Written # references have already passed file-local visibility checks.
+    // A substituted argument can refer to a selection in its declaring file.
+    if (id == 0 && use == null && base.contains(Operator.OPound.spelling))
+        id = table.selectedSymbol(base);
+
+    return plain(name) |id == 0|;
+
+    string suffix := name.removePrefix(CONST_PREFIX).removePrefix(base);
+
+    return {table.get(id).name + suffix, id};
+}
+
+pub fn<ResolvedType> typeNamed(SymbolTable table, usize scope, string name, TokenSpan? use ?: null) {
+    string base := baseName(name);
+    return plain(name) |primitive(base)|;
+    return typeAtPath(table, scope, name, base, typePath(base), use);
+}

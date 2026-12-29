@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Namespaces.rst
+
+using semantic.symbol_table: SymbolTable;
+using semantic.types.primitives: FLOAT_PREFIX;
+using semantic.types.resolved_type: CONST_PREFIX, ResolvedType;
+using token.token: Operator;
+using token.type_spellings: UNSIGNED_PREFIX;
+
+pub fn<string> baseName(string name) {
+    string text := name.removePrefix(CONST_PREFIX).removePrefix(UNSIGNED_PREFIX);
+    usize end := text.indexOf(Operator.OBracketOpen.spelling) ?: text::size;
+    usize i = 0;
+    while (i < end) {
+        char ch := text.charAt(i);
+        break |ch == |(Operator.OLess, Operator.OQuestion, Operator.OMul, Operator.OAmpersand)|;
+        i++;
+    }
+
+    return text.substring(0, i);
+}
+
+// Only the root of a path participates in lexical lookup. Keep the
+// written short name for diagnostics, including any nested type names.
+pub typedef<struct> TypePath {
+    pub string[] scopes, pub string[] members;
+    pub string shortName;
+}
+
+pub fn<TypePath> typePath(string name) {
+    string[] scopes = [];
+    string local = name;
+    usize? separator := name.indexOf(Operator.OPound.spelling);
+
+    // The path through # belongs to the file binding. Only dots after
+    // the selected name can denote nested types or their constants.
+    if (separator != null) local = name.substring(separator + 1, name::size);
+    else if (name.contains(Operator.OColonColon.spelling)) {
+        scopes = name.split(Operator.OColonColon.spelling);
+        local = scopes[scopes::size - 1];
+        scopes.removeAt(scopes::size - 1);
+    }
+
+    string[] members = local.split(Operator.ODot.spelling);
+    if (separator != null) members[0] = name.substring(0, separator + 1) + members[0];
+    return {scopes, members, local};
+}
+
+// A generic argument loses its separate symbol when embedded in a type
+// spelling. Keep the path needed to recover it after substitution.
+pub fn<string> argumentName(SymbolTable table, ResolvedType type, string written) {
+    bool width := written.contains(FLOAT_PREFIX);
+    if (type.symbol == 0) return if (width) type.name else written;
+    string? selected := table.selectedType(type.symbol);
+    return written |selected == null && !width && !type.name.contains(Operator.OPound.spelling)|;
+    string prefix := selected ?: baseName(written);
+
+    return prefix + type.name.removePrefix(table.get(type.symbol).name);
+}

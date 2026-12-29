@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using semantic.body_checker: Body;
+using semantic.expressions.arguments: Argument, CallCandidates, Placement, place;
+using semantic.expressions.overloads.candidates: OverloadCandidate, candidateSignature;
+using semantic.expressions.overloads.console: consoleParts, consolePlacement;
+using semantic.expressions.overloads.conversions: checkPointers, conversionScore;
+using semantic.expressions.overloads.inference: applyTypeDefaults, inferArguments, inferDestinations;
+using semantic.generics.inference: acceptsTypeCount, infer, initialTypes;
+using semantic.generics.substitution: substitute;
+using semantic.types: ResolvedType;
+using token.token: Keyword;
+
+// Nonnegative scores rank conversions. Negative scores retain the reason
+// for rejection until selection can diagnose the whole group.
+pub const int NO_PLACEMENT = -1;
+pub const int ARGUMENT_MISMATCH = -2;
+const int TYPE_ARITY_MISMATCH = -3;
+pub const int POINTER_MISMATCH = -5;
+
+pub typedef<struct> Match {
+    pub int score, pub ResolvedType[] arguments, pub usize[] mapping, pub usize? collection;
+}
+
+fn<Match> rejected(int score) = {score, [], [], null};
+
+// Match each candidate with an independent set of inferred types.
+pub fn<Match> match(Body b, CallCandidates group, usize id, Argument[] args, ResolvedType? hint,
+                    final ResolvedType[] destinations) {
+    def info := candidateSignature(b, id, group.inferredClass);
+    usize scope := if (group.inferredClass != 0) group.inferredClass else id;
+    if (!acceptsTypeCount(b, scope, info, group.explicit::size)) return rejected(TYPE_ARITY_MISMATCH);
+
+    OverloadCandidate candidate := {group.site, id, scope, info, group.receiver, group.explicit};
+    bool onlyChoice := group.choices::size == 1;
+    usize count := info.parameters::size;
+    if (!group.indirect && consoleParts(b, id, info)) {
+        Placement? parts := consolePlacement(args::size, count == 2);
+        return rejected(NO_PLACEMENT) |parts == null|;
+        return matchPlacement(b, candidate, args, hint, destinations, parts, onlyChoice, true);
+    }
+
+    bool tail := !group.indirect && count != 0 && info.parameters[count - 1].variadic;
+    Placement? direct := place(b, group.site, group.offset, id, info, false, onlyChoice && !tail);
+    Match result = rejected(NO_PLACEMENT);
+    if (direct != null)
+        result = matchPlacement(b, candidate, args, hint, destinations, direct, onlyChoice && !tail);
+    return result |result.score >= 0 || !tail || b.failed()|;
+
+    Placement? packed := place(b, group.site, group.offset, id, info, true, onlyChoice);
+    if (packed == null || packed.collection == null) {
+        // The direct attempt deferred its diagnostic while collection was possible.
+        if (onlyChoice && direct != null && result.score == |(ARGUMENT_MISMATCH, POINTER_MISMATCH))
+            return matchPlacement(b, candidate, args, hint, destinations, direct, true);
+        return result;
+    }
+    return matchPlacement(b, candidate, args, hint, destinations, packed, onlyChoice);
+}
+
+pub fn<Match> matchPlacement(Body b, OverloadCandidate candidate, Argument[] args, ResolvedType? hint,
+                             final ResolvedType[] destinations, Placement placement, bool report, bool parts ?: false) {
+    def info := candidate.signature;
+    ResolvedType[] types = initialTypes(b, candidate.scope, info, candidate.explicit, null);
+
+    usize? pointer := checkPointers(b, info, args, placement);
+    if (pointer != null) return {POINTER_MISMATCH, [], [pointer], null};
+
+    int score = if (info.generics::size == 0) 0 else 2;
+    if (info.generics::size != 0) {
+        def inferred := inferArguments(b, candidate, args, placement, types, hint, report);
+        return rejected(ARGUMENT_MISMATCH) |inferred == null|;
+        types = inferred;
+    }
+
+    for (def i <- 0..args::size) {
+        def slot := placement.slots[i];
+        bool collected := placement.collection == slot;
+        continue |collected, parts|;
+
+        def arg := args[i];
+        def pattern := candidate.parameterType(b, placement, i);
+        types = infer(b, pattern, arg.type, info, types) |!arg.emptyArray|;
+        ResolvedType expected = substitute(b.table, pattern, info, types);
+        if ((arg.emptyArray || arg.type.name == Keyword.KNull) && info.generics::size != 0) {
+            def defaults := applyTypeDefaults(b, candidate, expected, types);
+            continue |defaults == null|;
+            types = defaults;
+            expected = substitute(b.table, pattern, info, types);
+        }
+
+        int? cost := conversionScore(b, candidate.target, arg, info.parameters[slot], expected, collected, report);
+        return rejected(ARGUMENT_MISMATCH) |cost == null|;
+        score += cost;
+    }
+
+    def results := inferDestinations(b, candidate, destinations, types, report);
+    return rejected(ARGUMENT_MISMATCH) |results == null|;
+    return {score, results, placement.slots, placement.collection};
+}
