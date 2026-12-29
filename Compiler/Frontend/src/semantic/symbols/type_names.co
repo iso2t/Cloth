@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Namespaces.rst
+
+using semantic.symbol_table: SymbolTable;
+using semantic.symbols.model: SymbolKind;
+using semantic.symbols.namespaces: aliasPath;
+using token.token: Operator;
+using util.unicode_identifier: Identifiers;
+
+typedef<struct> PrimitiveFamily {
+    pub string name, pub usize symbol;
+}
+
+typedef<struct> TypeSelection {
+    pub usize target, pub string name;
+}
+
+pub final typedef<class> TypeNames {
+    def<PrimitiveFamily[]> primitives = [];
+    def<TypeSelection[]> selections = [];
+
+    pub mt registerFamily(string name, usize id) {
+        primitives.append({name, id});
+    }
+
+    pub mt<usize> familySymbol(string name) {
+        for (def family <- primitives) |family.name == name| return family.symbol;
+        return 0;
+    }
+
+    pub mt<string> familyName(usize id) {
+        for (def family <- primitives) |family.symbol == id| return family.name;
+        return "";
+    }
+
+    pub mt<bool> hasTypeSelections() = selections::size != 0;
+
+    // A nested generic argument is stored as text. Keep a consistent
+    // spelling when the same declaration appears in several signatures.
+    pub mt<string?> selectedType(usize target) {
+        for (def item <- selections) |item.target == target| return item.name;
+        return null;
+    }
+
+    // A generic can cross a file boundary. Recover its selected type only
+    // when the spelling is unambiguous across source module mappings.
+    pub mt<usize> selectedSymbol(Identifiers identifiers, string name) {
+        usize target = 0;
+        for (def item <- selections) |identifiers.same(item.name, name)| {
+            return 0 |target != 0 && target != item.target|;
+            target = item.target;
+        }
+
+        return target;
+    }
+
+    pub mt recordBinding(SymbolTable table, usize scope, string name, usize target) {
+        if (name.contains(Operator.OPound.spelling) && table.get(target).kind == SymbolKind.Type)
+            selections.append({target, name});
+        else if (table.get(scope).kind == SymbolKind.Namespace && table.get(target).kind == |(.Namespace, .Type)
+                 && name == table.get(target).name) {
+            string path := aliasPath(table.unit(scope), table.get(scope).declaration);
+            if (path != "") recordAliasTypes(table, target, path, name);
+        }
+    }
+
+    // An alias can select a whole namespace or a type with nested types.
+    // Give their generic arguments the same spelling across importing files.
+    pub mt recordAliasTypes(SymbolTable table, usize target, string path, string name) {
+        if (table.get(target).kind == SymbolKind.Namespace) {
+            // A nested namespace precedes the file in a qualified path.
+            usize? split := path.lastIndexOf(Operator.OColonColon.spelling);
+            usize start := if (split == null) 0 else split + 2;
+            path = path.substring(0, start) + name + Operator.OColonColon.spelling + path.substring(start, path::size);
+            name = "";
+        } else {
+            selections.append({target, path + Operator.OPound.spelling + name});
+            name += Operator.ODot.spelling;
+        }
+
+        usize index = table.head(target);
+
+        while (index != 0) {
+            def item := table.entry(index);
+            if (item.exported && table.get(item.target).kind == |(.Namespace, .Type))
+                recordAliasTypes(table, item.target, path, name + item.name);
+            index = item.next;
+        }
+    }
+}

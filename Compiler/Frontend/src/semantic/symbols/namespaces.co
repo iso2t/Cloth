@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Namespaces.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using semantic.imports.views: bindingSpan;
+using semantic.symbol_table: SymbolTable;
+using semantic.symbols.arena: SymbolArena;
+using semantic.symbols.model: SymbolKind;
+using token.token: TokenSpan;
+
+pub fn<string> aliasPath(SourceUnit source, NodeId id) {
+    def node := source.node(id);
+    return node.value |node.kind == NodeKind.ImportDeclaration, source.first(id, NodeKind.ImportAlias) != null|;
+    return "";
+}
+
+fn copyExports(SymbolTable table, usize source, usize view) {
+    usize index = table.head(source);
+    while (index != 0) {
+        def item := table.entry(index);
+        if (item.exported) table.bind(view, item.name, item.target, false);
+        index = item.next;
+    }
+}
+
+// A selection extends the importing file's view, never the original
+// namespace. If the whole namespace was already selected, retain its
+// public members while adding further names to this file only.
+pub fn<usize> namespaceAt(SymbolTable table, SymbolArena arena, usize owner, NodeId id, string name, TokenSpan span) {
+    usize fileIndex := table.get(owner).file;
+    usize index = table.head(owner);
+    while (index != 0) {
+        def item := table.entry(index);
+        if (item.local && table.identifiers.same(item.name, name)) {
+            def prior := table.get(item.target);
+
+            // Ordinary namespace views can merge across files. An alias
+            // can only be extended by another selection of the same path.
+            if (prior.kind != SymbolKind.Namespace || !table.identifiers.same(
+                aliasPath(table.unit(item.target), prior.declaration), aliasPath(table.unit(owner), id))) {
+                table.fail(DiagnosticCode.ImportNameConflict, #"Conflicting import of '{name}'", span, "",
+                           bindingSpan(table, owner, name, item.target));
+                return 0;
+            }
+
+            return item.target |prior.file == fileIndex|;
+
+            usize view := arena.append({SymbolKind.Namespace, name, span, fileIndex, owner, id,
+                                        false, null, false, 0});
+            arena.retarget(index, view);
+            copyExports(table, item.target, view);
+            return view;
+        }
+        index = item.next;
+    }
+
+    usize view := arena.append({SymbolKind.Namespace, name, span, fileIndex, owner, id, false, null, false, 0});
+    table.bind(owner, name, view, false);
+    return view;
+}

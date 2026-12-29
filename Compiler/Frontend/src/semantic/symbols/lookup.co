@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Visibility.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeKind;
+using semantic.imports.views: explainSelection;
+using semantic.symbol_table: SymbolTable;
+using semantic.symbols.model: Entry, SymbolKind;
+using token.token: Keyword, TokenSpan;
+using util.unicode_identifier: asciiName;
+
+pub fn<usize[]> find(SymbolTable table, usize scope, string name, bool visibleOnly) {
+    usize[] result = [];
+    return result |scope == 0|;
+    bool ascii := asciiName(name);
+    usize i = table.head(scope);
+
+    while (i != 0) {
+        Entry e := table.entry(i);
+        if ((if (visibleOnly) e.exported else e.local)
+            && (e.name == name || ((!ascii || !e.ascii) && table.identifiers.same(e.name, name))))
+            result.append(e.target);
+        i = e.next;
+    }
+
+    return result;
+}
+
+pub fn<usize> member(SymbolTable table, usize scope, string name, SymbolKind kind, bool visibleOnly) {
+    for (def id <- table.find(scope, name, visibleOnly)) |table.get(id).kind == kind| return id;
+
+    return 0;
+}
+
+pub fn<bool> isScope(SymbolTable table, usize id) = id != 0 &&
+    table.get(id).kind == |(.File, .Namespace);
+
+// File and namespace declarations are private to their file. Nested
+// declarations are private to the enclosing type or state.
+pub fn<bool> accessible(SymbolTable table, usize context, usize id) {
+    def symbol := table.get(id);
+
+    return true |symbol.visible|;
+
+    if (table.isScope(symbol.owner)) return symbol.file == table.get(context).file;
+    usize scope = context;
+
+    while (scope != 0) {
+        return true |scope == symbol.owner|;
+        scope = table.get(scope).owner;
+    }
+
+    return false;
+}
+
+// Only declarations and public re-exports cross a file boundary.
+// Private imports are absent, unlike a private declaration, which
+// supplies a second source label for the access error.
+pub fn<usize[]> scopeMembers(SymbolTable table, usize owner, string name, TokenSpan where, bool local) {
+    usize[] group := table.find(owner, name, !local);
+    return group |group::size != 0|;
+
+    if (local && explainSelection(table, owner, name, where)) return [];
+
+    if (local && table.syntax(owner).kind == NodeKind.NamespaceDeclaration) {
+        def space := table.get(owner);
+        table.fail(DiagnosticCode.UnknownName, #"Namespace '{space.name}' has no declaration named '{name}'", where);
+        return [];
+    }
+
+    for (def item <- table.find(owner, name)) {
+        if (table.get(item).owner == owner && (table.get(item).kind != SymbolKind.Namespace
+            || table.syntax(item).kind == NodeKind.NamespaceDeclaration)) {
+            table.fail(DiagnosticCode.ImportPrivateName, #"'{name}' is private", where, "", table.get(item).span);
+            return [];
+        }
+    }
+
+    table.fail(DiagnosticCode.ImportNameNotFound, #"Unknown imported name '{name}'", where);
+
+    return [];
+}
+
+pub fn<usize> enclosing(SymbolTable table, usize scope, SymbolKind kind) {
+    usize id = scope;
+    while (id != 0 && table.get(id).kind != kind) id = table.get(id).owner;
+    return id;
+}
+
+pub fn<bool> writableField(SymbolTable table, usize id) {
+    def field := table.get(id);
+    def source := table.unit(id);
+    NodeKind owner := table.syntax(field.owner).kind;
+
+    return false |owner == NodeKind.EnumDeclaration || source.modifier(field.declaration, Keyword.KFinal)|;
+
+    return owner != NodeKind.ClassDeclaration || table.syntax(id).kind != NodeKind.HeaderField
+        || source.modifier(field.declaration, Keyword.KDef);
+}
+
+pub fn<bool> rightReceiver(SymbolTable table, usize id) {
+    def source := table.unit(id);
+    def declaration := table.get(id).declaration;
+
+    for (def i <- 0..source.node(declaration).childCount) {
+        def part := source.childNode(declaration, i);
+        return true |part.kind == NodeKind.Parameter, part.value == Keyword.KSelf|;
+    }
+
+    return false;
+}

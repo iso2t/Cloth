@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Visibility.rst
+
+using ast.source_unit: NodeId;
+using token.token: TokenSpan;
+
+pub typedef<enum> SymbolKind {
+    pub {
+        File,
+        Namespace,
+        Type,
+        Function,
+        Constant,
+        Field,
+        Method,
+        Operator,
+        Constructor,
+        Destructor,
+        EnumCase,
+        State,
+        StateAttachment,
+        StateMethodContract,
+        StateInitializer;
+    }
+}
+
+pub fn<bool> callable(SymbolKind kind) =
+    kind == |(.Function, .Method, .Operator, .Constructor, .StateMethodContract);
+
+pub typedef<struct> Symbol {
+    pub SymbolKind kind, pub string name, pub TokenSpan span;
+    pub usize file, pub usize owner, pub NodeId declaration;
+    pub bool visible, pub NodeId? publicBlock, pub bool primary;
+    pub usize ordinal;
+}
+
+// Imports add a name to a scope without copying its declaration or members.
+pub typedef<struct> Entry |target != 0| {
+    pub string name, pub usize target;
+    pub bool exported, pub bool local, pub bool ascii;
+    pub usize next;
+}

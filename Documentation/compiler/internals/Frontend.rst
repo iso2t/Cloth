@@ -58,8 +58,17 @@ The parser attaches ``fs`` as an ``ImportAlias`` child of the declaration
 and ``FilePath`` as an ``ImportAlias`` child of the ``Path`` selection.
 The resolver looks up ``Path`` and installs that symbol as ``fs::FilePath``
 in the consuming file. Public selections forward the source spelling.
-The `symbol table <../../../Compiler/Frontend/src/semantic/symbol_table.co>`_
+`TypeNames <../../../Compiler/Frontend/src/semantic/symbols/type_names.co>`_
 records the file-qualified names of types reached through either alias.
+
+When a selection extends a namespace imported from another file,
+`namespaceAt <../../../Compiler/Frontend/src/semantic/symbols/namespaces.co>`_
+creates a local view and copies the public bindings into it. Further
+selections extend that view. Other files still see the original namespace.
+In the `namespace selection tests
+<../../../Compiler/Tests/Frontend/Semantic/namespace-selections.test>`_,
+``Helper.co`` imports ``sub``. Its caller selects only ``add`` from the
+same namespace, so ``program::sub`` remains unavailable there.
 
 After binding imports, the resolver opens namespaces using the members
 already visible to the file. Each `import view
@@ -95,7 +104,10 @@ sequence without newlines. The lexer and its array go out of scope
 before parsing starts. The ``-L`` printer visits the lexer directly
 so it sees the original tokens. Keep the original spelling for
 `diagnostic labels <../../../Compiler/Diagnostics/README.rst>`_ and use
-normalized names for identifier comparisons.
+normalized names for identifier comparisons. The
+`symbol table reporting helpers
+<../../../Compiler/Frontend/src/semantic/symbols/diagnostics.co>`_ pass
+the original byte offsets for each label to the renderer.
 
 The driver owns one `identifier normalizer
 <../../../Compiler/Frontend/src/util/unicode_identifier.co>`_ for the
@@ -318,9 +330,30 @@ the value of a direct field write. It leaves unknown inputs to the
 runtime. See the `type guard parser fixture <../../../Compiler/Tests/Frontend/Parser/type-guards.co>`_
 and `type guard cases <../../../Compiler/Tests/Frontend/Semantic/type-guard-cases.test>`_.
 
-Declaration collection builds a ``SymbolTable`` for each file, including
-the scopes of types and states. Overloads share a name and retain their
-own signatures. The checker follows imports from the entry file. It reuses
+The driver creates one `SymbolTable
+<../../../Compiler/Frontend/src/semantic/symbol_table.co>`_ for the entry
+file and its imports. Each `source file
+<../../../Compiler/Frontend/src/semantic/symbols/files.co>`_ has a
+zero-based index and its own root scope. The `symbol arena
+<../../../Compiler/Frontend/src/semantic/symbols/arena.co>`_ assigns
+symbol and entry IDs starting at one. Zero marks a missing symbol or
+the end of an entry chain.
+
+Each symbol has a ``ScopeInfo`` record with the first and last entries,
+the next field or enum case ordinal and the type guard's symbol ID.
+`Declaration collection
+<../../../Compiler/Frontend/src/semantic/symbols/collection.co>`_ assigns
+ordinals independently in each scope. In the `enum payload fixture
+<../../../Compiler/Tests/Frontend/Driver/enum-case-payloads.co>`_,
+``Theme.Light`` is case zero even though two fields precede it.
+
+Each `entry <../../../Compiler/Frontend/src/semantic/symbols/model.co>`_
+binds a name to a symbol. `Scope lookup
+<../../../Compiler/Frontend/src/semantic/symbols/lookup.co>`_ walks entries
+in insertion order and checks whether each binding is local or exported.
+Overloads share a name and retain their own signatures.
+
+The checker follows imports from the entry file. It reuses
 a source by canonical path and, when a native module supplies generated
 imports, by owning module. This lets two libraries share a source file
 and resolve its generated imports independently. After resolving each
@@ -330,8 +363,7 @@ file has no binding for it. See the
 `prelude lookup rules <../../language/source/Namespaces.rst#standard-library-prelude>`_.
 Resolving signatures across these scopes before checking bodies
 allows a call to a later declaration and mutually recursive functions.
-See `symbol collection <../../../Compiler/Frontend/src/semantic/symbol_table.co>`_
-and `import resolution <../../../Compiler/Frontend/src/semantic/imports/resolution.co>`_.
+See `import resolution <../../../Compiler/Frontend/src/semantic/imports/resolution.co>`_.
 
 Each import pass uses one `CompilerPaths
 <../../../Compiler/Frontend/src/file/compiler_path.co>`_ to resolve the
