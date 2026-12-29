@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.operators.integers: checkIntegerOperation, integerOperand;
+using semantic.operators.operands: BinaryOperands, missingPayload, operatorSpan;
+using semantic.types: ResolvedType, genericName, numericWidthBound, plain, sameType, typeNamed;
+using token.token: Keyword, Operator, isBitwise, isComparison, isShift;
+
+pub fn<bool> numeric(Body b, ResolvedType t) {
+    return true |t.numeric()|;
+    if (t.symbol != 0 && b.table.syntax(t.symbol).kind == NodeKind.IntrinsicDeclaration) {
+        string family := b.table.familyName(t.symbol);
+        return family == |("Integer", "Float") && t.name == b.table.get(t.symbol).name;
+    }
+    return false |t.symbol != 0 || t.array()|;
+    string bound := b.program.parameterBound(b.context, t.name).removeSuffix(Operator.OQuestion.spelling);
+    return numericWidthBound(bound) || (bound != "" && b.program.isNumber(typeNamed(b.table, b.context, bound)));
+}
+
+pub fn<ExpressionInfo> arithmetic(Body b, BinaryOperands pair) {
+    def first, second := pair.site.first, pair.site.second;
+    def left, right := pair.left, pair.right;
+    def op := pair.site.op;
+    def where := operatorSpan(b, pair.site.id);
+    def leftHint := pair.leftHint;
+
+    return value(left) |op == Operator.OPlus, left.name == Keyword.KString, right.name == Keyword.KString|;
+
+    // A shift has two independently typed operands. Other arithmetic
+    // needs a common type and reports a missing payload at the operator.
+    bool shift := isShift(op);
+    if (left.nullable() || right.nullable()) {
+        if (!shift)
+            b.table.fail(DiagnosticCode.NullablePayloadAccess, "This operation requires a present value", where);
+        else if (left.nullable()) missingPayload(b, first, left);
+        else missingPayload(b, second, right);
+        return empty();
+    }
+
+    bool bits := isBitwise(op);
+    bool valid := if (bits) integerOperand(b, left) && integerOperand(b, right)
+                  else numeric(b, left) && numeric(b, right);
+    if (!valid || (!shift && !sameType(left, right)
+        && ((!left.numeric() && genericName(b.table, b.context, left.name))
+            || (!right.numeric() && genericName(b.table, b.context, right.name))))) {
+        if (b.members(left.symbol, op)::size != 0 || b.members(right.symbol, op)::size != 0)
+            b.table.fail(DiagnosticCode.OperatorMatch, #"No matching overload for operator '{op}'", where);
+        else if (bits) b.table.fail(DiagnosticCode.BinaryOperands, #"Operator '{op}' requires integer operands", where);
+        else b.table.fail(DiagnosticCode.BinaryOperands, #"Operator '{op}' requires numeric operands", where);
+        return empty();
+    }
+    if (!shift && pair.mixedIntegers(b))
+        b.table.fail(DiagnosticCode.MixedIntegers, "Integer operand types must match", where);
+    checkIntegerOperation(b, op, left, right, first, second, where);
+    if (isComparison(op)) return value(plain(Keyword.KBoolean));
+
+    ResolvedType result = if (shift) left else left.numericOperationType(right);
+    result = right |!shift, b.node(first).kind == NodeKind.IntegerLiteral, right.integer()|;
+    result = leftHint |leftHint != null, genericName(b.table, b.context, leftHint.name)|;
+    return value(result);
+}

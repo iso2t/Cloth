@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, value;
+using semantic.constants.evaluation: evaluateConstant, operandSpan;
+using semantic.constants.values: ConstantValue;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, plain;
+using std::strings;
+using token.token: Keyword, Operator, TokenSpan, isBitwise, isShift;
+using token.type_spellings: INT_BOUND, UNSIGNED_INT_BOUND;
+
+fn<bool> tooLarge(string digits, string limit, bool inclusive) {
+    if (digits::size != limit::size) return digits::size > limit::size;
+    for (def i <- 0..digits::size) {
+        int a, b := digits.charAt(i).toInt(), limit.charAt(i).toInt();
+        if (a != b) return a > b;
+    }
+    return !inclusive;
+}
+
+fn<bool> fits(string digits, string type, bool negative, usize sizeBits) {
+    bool natural := type.startsWith(Keyword.KUnsigned.spelling) || type == Keyword.KUsize;
+    return false |natural, negative, digits != "0"|;
+    int bits = if (type == |(Keyword.KIsize, Keyword.KUsize)) sizeBits -> int else 32;
+    usize? open := type.indexOf(Operator.OLess.spelling);
+    if (open != null) bits = std::parse<int>(type.substring(open + 1, type::size - 1)) ?: 32;
+    bits-- |!natural|;
+    if (bits >= 64) {
+        if (bits == 64) return !tooLarge(digits, "18446744073709551616", negative);
+        return true;
+    }
+    unsigned int<64> limit = 1;
+    while (bits > 0) {
+        limit *= 2;
+        bits--;
+    }
+    return !tooLarge(digits, limit::str, negative);
+}
+
+// Literal operands can be diagnosed at their source. A computed divisor
+// or shift count is checked by the backend on the path that evaluates it.
+fn<string> signedLiteral(Body b, NodeId id) {
+    def site := b.unit.ungroup(id);
+    def n := b.node(site);
+    return n.value |n.kind == NodeKind.IntegerLiteral|;
+    return "" |n.kind != NodeKind.UnaryExpression || n.value != &(Operator.OPlus, Operator.OMinus)|;
+    return signedLiteral(b, b.child(site, 0))... digits {
+        when |("", "0") = digits;
+        when _ |n.value == Operator.OPlus| = digits;
+        when _ |digits.startsWith("-")| = digits.removePrefix("-");
+        when _ = "-" + digits;
+    };
+}
+
+pub fn<bool> integerOperand(Body b, ResolvedType t) {
+    return true |t.integer()|;
+    return false |t.symbol != 0 || t.numeric() || t.array() || t.nullable()|;
+    def bound := b.program.parameterBound(b.context, t.name);
+    return bound == |(INT_BOUND, UNSIGNED_INT_BOUND);
+}
+
+pub fn checkIntegerOperation(Body b, string op, ResolvedType left, ResolvedType right,
+                             NodeId lhs, NodeId rhs, TokenSpan where) {
+    if (!integerOperand(b, left) || !integerOperand(b, right)) {
+        if (isBitwise(op))
+            b.table.fail(DiagnosticCode.BinaryOperands, #"Operator '{op}' requires integer operands", where);
+        return;
+    }
+    return |!left.integer()|;
+    return |op != &(Operator.ODiv, Operator.OMod, Operator.OMulMul), !isShift(op)|;
+
+    // Initializers are type checked in full. Invalid arithmetic is
+    // diagnosed by the evaluator only along the selected path.
+    return |b.declaration().kind == SymbolKind.Constant|;
+    string count = signedLiteral(b, rhs);
+    if (count == "" && isShift(op)) {
+        ConstantValue? amount := evaluateConstant(b.program, b.body, rhs, false);
+        count = amount.lower.text |amount != null|;
+    }
+    return |count == ""|;
+
+    if (isShift(op)) {
+        usize width := left.width(b.program.sizeBits);
+        if (width != 0 && (count.startsWith("-") || tooLarge(count, width::str, false))) {
+            if (b.numericArgument != null) b.rejectNumericArgument(true);
+            else b.table.fail(DiagnosticCode.ShiftCountOutOfRange,
+                              #"Shift count must be between 0 and {width - 1} for {left.name}",
+                              operandSpan(b.unit, rhs));
+        }
+    } else if (op == Operator.OMulMul) {
+        if (count.startsWith("-")) {
+            if (b.numericArgument != null) b.rejectNumericArgument(true);
+            else b.table.fail(DiagnosticCode.NegativeExponent, "An integer exponent must be nonnegative",
+                              b.node(rhs).span);
+        }
+    } else if (count == "0") {
+        b.table.fail(DiagnosticCode.IntegerZeroDivisor, "Integer divisor is zero", b.node(rhs).span);
+    } else if (count == "-1" && !left.unsignedInteger()) {
+        string a := signedLiteral(b, lhs);
+        def operand := b.node(lhs);
+        bool minimum := operand.kind == NodeKind.ProviderExpression && operand.value == "min"
+            && b.program.callTarget(b.body, lhs) == null;
+        if (minimum || (a.startsWith("-") && !fits(a.removePrefix("-"), left.name, false, b.program.sizeBits))) {
+            if (b.numericArgument != null) b.rejectNumericArgument(true);
+            else b.table.fail(DiagnosticCode.IntegerDivisionOverflow, "Signed division exceeds the result type", where);
+        }
+    }
+}
+
+pub fn<ExpressionInfo> integer(Body b, NodeId id, ResolvedType? hint, bool negative) {
+    Node n := b.node(id);
+    ResolvedType t = plain(Keyword.KInteger);
+    t = hint.payload() |hint != null, hint.payload().integer()|;
+    if (hint != null && hint.symbol == 0 && !hint.payload().integer()) {
+        string bound := b.program.parameterBound(b.context, hint.payload().name);
+        if (bound == |(INT_BOUND, UNSIGNED_INT_BOUND)) return value(hint.payload());
+    }
+    if (!fits(n.value, t.name, negative, b.program.sizeBits)) {
+        if (b.numericArgument != null) b.rejectNumericArgument();
+        else b.table.fail(DiagnosticCode.IntegerRange, #"Integer literal is outside {t.name}", n.span);
+    }
+    return value(t);
+}

@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.constants.evaluation: operandSpan;
+using semantic.operators.hints: comparisonHint, literalHint, localHint, numericLiteral, numericPeer, operand,
+                                takesPrecision;
+using semantic.operators.selection: peerHint;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, baseName, numericWidthBound, sameType;
+using token.token: Keyword, Operator, TokenSpan, isComparison, isEquality, isRangeOperator, isShift, updateOperation;
+
+// Keep the written operands and destination context while checking each side.
+pub typedef<struct> BinarySite {
+    pub NodeId id, pub string op, pub NodeId first, pub NodeId second;
+    pub ResolvedType? hint, pub bool indexedType;
+
+    pub mt<bool> membership() = op == |(Keyword.KIs, Operator.OColon);
+
+    pub mt<bool> arithmetic() = op == |(Operator.OPlus, Operator.OMinus, Operator.OMul,
+                                       Operator.ODiv, Operator.OMod, Operator.OMulMul);
+
+    pub mt<bool> inferredArithmetic() = arithmetic() && (hint == null || !hint.payload().floating());
+}
+
+pub fn<BinarySite> binarySite(Body b, NodeId id, ResolvedType? hint) {
+    Node n := b.node(id);
+    // Compound range steps are checked as the binary expression that
+    // produces the next counter. Keep the step node as the call site.
+    string op := if (n.kind == NodeKind.Assignment) updateOperation(n.value) else n.value;
+    NodeId first, second := b.child(id, 0), b.child(id, 1);
+    def rhs := operand(b, second);
+    bool indexedType := rhs.kind == NodeKind.IndexExpression && rhs.value != "" && b.local(baseName(rhs.value)) == 0;
+    return {id, op, first, second, hint, indexedType};
+}
+
+// Overloads and builtins share the checked types. A projection can change
+// either type while the original operand sites still identify the source.
+pub typedef<struct> BinaryOperands {
+    pub BinarySite site, pub ResolvedType left, pub ResolvedType right, pub ResolvedType? leftHint;
+
+    pub mt<bool> mixedIntegers(Body b) =
+        left.payload().integer() && right.payload().integer() && !sameType(left.payload(), right.payload())
+        && b.node(site.first).kind != NodeKind.IntegerLiteral && b.node(site.second).kind != NodeKind.IntegerLiteral;
+}
+
+pub fn<bool> bounds(Node n) = n.kind == NodeKind.BinaryExpression && isRangeOperator(n.value);
+
+pub fn<TokenSpan> operatorSpan(Body b, NodeId id) {
+    Node left := b.part(id, 0);
+    if (left.kind == NodeKind.ComparisonSubject) return b.part(id, 1).span;
+    TokenSpan span = b.unit.token(left.pastToken).span;
+    if (b.node(id).value == |(Operator.OShiftRight, Operator.OShiftRightEqual))
+        span.end = b.unit.token(left.pastToken + 1).span.end;
+    return span;
+}
+
+pub fn missingPayload(Body b, NodeId id, ResolvedType type) {
+    b.table.fail(DiagnosticCode.NullablePayloadAccess,
+                 #"Access to {type.name} requires proof that its payload is present",
+                 operandSpan(b.unit, id));
+}
+
+pub fn<ResolvedType?> leftHint(Body b, BinarySite site, ResolvedType? rangeHint) {
+    def first, second := site.first, site.second;
+    def op := site.op;
+    bool compare := isComparison(op);
+    ResolvedType? hint = if (compare || site.membership()) rangeHint else site.hint;
+    def kind := operand(b, first).kind;
+
+    if (compare && kind == |(.ArrayLiteral, .StructLiteral, .IfExpression, .MatchExpression)
+        && b.node(second).kind == NodeKind.NameExpression) {
+        usize slot := b.local(b.node(second).value);
+        hint = comparisonHint(b, first, b.locals[slot - 1].type) |slot != 0|;
+    }
+    if (hint == null && !site.membership() && !isShift(op) && kind == NodeKind.CallExpression) {
+        ResolvedType? peer := localHint(b, second);
+        hint = peer |peer != null, peer.numeric()|;
+    }
+    if (numericLiteral(b, first)) {
+        ResolvedType? peer := localHint(b, second);
+        if (peer != null && !isShift(op) && !peer.numeric()
+            && numericWidthBound(b.program.parameterBound(b.context, peer.name))) hint = peer;
+        if (peer != null && peer.symbol != 0) {
+            ResolvedType? parameter := peerHint(b, peer, op, true);
+            hint = parameter |parameter != null|;
+        }
+    }
+    if (compare || site.arithmetic()) {
+        bool integerOnly := kind == NodeKind.IntegerLiteral;
+        if (integerOnly || takesPrecision(b, first)) {
+            ResolvedType? peer := numericPeer(b, second, integerOnly);
+            hint = literalHint(peer, site.inferredArithmetic()) |peer != null, (integerOnly || peer.floating())|;
+        }
+    }
+    return hint;
+}
+
+pub fn<ResolvedType?> rightHint(Body b, BinarySite site, ResolvedType left) {
+    def first, second := site.first, site.second;
+    def op := site.op;
+    def rhs := operand(b, second);
+    def payload := left.payload();
+    bool compare := isComparison(op);
+    ResolvedType? hint = null;
+
+    if (payload.numeric() || payload.array()
+        || (left.symbol == 0 && numericWidthBound(b.program.parameterBound(b.context, payload.name)))
+        || (left.symbol != 0 && b.node(second).kind == NodeKind.StructLiteral)) hint = payload;
+    if (payload.floating() && takesPrecision(b, second)) hint = literalHint(payload, site.inferredArithmetic());
+    if (compare && payload.floating() && rhs.kind == NodeKind.IntegerLiteral)
+        hint = numericPeer(b, first, true);
+    hint = null |isShift(op)|;
+
+    if (compare && (payload.array() || b.program.isRange(payload))) hint = comparisonHint(b, second, left);
+    if (isEquality(op)) {
+        if (b.program.isRange(left) && !bounds(rhs) && b.node(second).kind != NodeKind.StructLiteral)
+            hint = left.endpoint();
+        hint = b.program.rangeOf(left) |left.numeric(), bounds(rhs)|;
+    }
+    if (left.symbol != 0 && !left.array()) {
+        ResolvedType? parameter := peerHint(b, left, op);
+        hint = parameter |parameter != null|;
+    }
+    hint = payload |rhs.kind == NodeKind.InferredCase|;
+    return hint;
+}
+
+// A context operator projects the left operand before evaluating
+// its peer. It can change a field that the right expression reads.
+pub fn projectionEffects(Body b, ResolvedType left, string op) {
+    return |left.symbol == 0 || b.narrowed::size == 0|;
+    for (def candidate <- b.members(left.symbol, op))
+        |b.table.get(candidate).kind == SymbolKind.Operator, b.program.signature(candidate).value.name != ""| {
+        b.unknownEffect();
+        break;
+    }
+}

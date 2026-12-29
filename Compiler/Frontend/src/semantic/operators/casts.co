@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.expressions.expressions: expression, scalar;
+using semantic.operators.arithmetic: numeric;
+using semantic.operators.hints: castHint, takesPrecision;
+using semantic.operators.selection: contextBody;
+using semantic.states.states: missingState, stateHost, stateTarget, transition;
+using semantic.types: ResolvedType, sameType;
+using token.token: Keyword, Operator;
+
+pub fn<ExpressionInfo> cast(Body b, NodeId id) {
+    ResolvedType destination := castHint(b, id);
+    return empty() |b.failed()|;
+    def operand, targetNode := b.child(id, 0), b.child(id, 1);
+    if (destination.name == Keyword.KVoid) return empty(expression(b, operand).fallsThrough);
+
+    // Only a literal takes its precision from the cast. Computed values
+    // have already rounded at their own width.
+    ResolvedType? hint = null;
+    hint = destination.payload() |destination.payload().floating(), takesPrecision(b, b.argumentSource(operand))|;
+    ResolvedType source := scalar(b, operand, hint);
+    string name := b.node(targetNode).value;
+    if (source.symbol != 0 || (b.program.numberState != 0 && name == b.table.get(b.program.numberState).name)) {
+        def host := stateHost(b, operand, source);
+        usize targetState := stateTarget(b, host, name);
+        if (targetState != 0 && b.node(operand).kind == NodeKind.PipelineInput) {
+            b.table.fail(DiagnosticCode.InvalidStateTarget, "A pipeline conversion cannot change an object's state",
+                         b.node(targetNode).span, "", b.node(b.pipeline.source).span, "Pipeline input");
+            return empty();
+        }
+        if (targetState != 0) return transition(b, id, host, targetState, name);
+        missingState(b, operand, targetNode, host, name, true);
+        return empty() |b.failed()|;
+    }
+
+    ResolvedType target := b.resolve(targetNode);
+    return empty(false) |source.name == "never" || b.stopped|;
+    usize conversion := contextBody(b, id, Operator.OPointerRight.spelling, source, target, true);
+    if (conversion != 0) {
+        usize method := b.program.symbolFor(conversion);
+        b.program.recordCall(b.body, id, method, [], conversion, 2);
+        b.unknownEffect();
+        return value(b.program.signature(conversion).results[0], method);
+    }
+    if ((source.nullable() || source.name == Keyword.KNull) && !target.nullable()) {
+        b.table.fail(DiagnosticCode.NullablePayloadAccess, "A nullable value needs a null check before casting",
+                     b.node(id).span);
+        return empty();
+    }
+    def from, to := source.payload(), target.payload();
+    bool tag := from.symbol != 0 && !from.array() && b.table.syntax(from.symbol).kind == NodeKind.EnumDeclaration
+        && (sameType(from, to) || to.name == Keyword.KInteger);
+    return value(target) |tag || b.accepts(target, source) || (numeric(b, from) && numeric(b, to))|;
+    b.table.fail(DiagnosticCode.InvalidCast, #"Cannot cast {source.name} to {target.name}", b.node(id).span);
+    return empty();
+}

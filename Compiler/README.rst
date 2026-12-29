@@ -184,13 +184,16 @@ those proofs to select the type of a read. Reassigning ``x`` discards
 its previous view. The ``x::type`` provider still reports the declared
 type, including the nullable suffix.
 
-The `operator checker <Frontend/src/semantic/operators/selection.co>`_
-considers both receiver positions. For example, ``operator -(int n, self)``
+The `operator checker <Frontend/src/semantic/operators/operators.co>`_
+passes both operand types to `overload selection
+<Frontend/src/semantic/operators/selection.co>`_, which considers either
+operand as the receiver. For example, ``operator -(int n, self)``
 on ``Counter`` handles ``42 - counter``. An exact match wins over a
 conversion. Equally specific matches produce ``C3094``. When no binary
 overload applies, an operand can supply a value through a selector such
 as ``operator<int<auto>> +()``. The checker records that conversion
 separately so the operand can itself be a call. See the
+`binary checker guide <../Documentation/compiler/internals/Frontend.rst#checking-binary-operators>`_ and the
 `operator and equality rules <../Documentation/language/expressions/Operators.rst#operator-overloads-and-equality>`_.
 
 The `constant evaluator <Frontend/src/semantic/constants/evaluation.co>`_ checks

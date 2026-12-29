@@ -458,6 +458,33 @@ operation. See the `compile-time condition checks
 <../../../Compiler/Frontend/src/semantic/checked/constants.co>`_ and the
 `body-checking tests <../../../Compiler/Tests/Frontend/Semantic/body-overload.co>`_.
 
+Checking binary operators
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The `binary checker <../../../Compiler/Frontend/src/semantic/operators/binary.co>`_
+keeps the operator and both operand IDs in a `BinarySite
+<../../../Compiler/Frontend/src/semantic/operators/operands.co>`_. It can
+infer a `type hint <../../../Compiler/Frontend/src/semantic/operators/hints.co>`_
+from the other operand's declaration before checking that operand.
+For example, in ``2 is saved``, a local ``Range<int>`` supplies the type
+of ``2``. If the literal gets its width from a call that returns a range,
+`RangePeer <../../../Compiler/Frontend/src/semantic/operators/ranges.co>`_
+saves the result for the `membership checker
+<../../../Compiler/Frontend/src/semantic/operators/membership.co>`_.
+This keeps the checker from applying the call's effects twice.
+See the `range membership test
+<../../../Compiler/Tests/Frontend/Driver/range-is-membership.co>`_.
+
+For ``&&``, ``||`` and ``?:``, the `short-circuit checks
+<../../../Compiler/Frontend/src/semantic/operators/short_circuit.co>`_
+track which writes and jumps can reach the next expression.
+When both operands are available for ordinary binary dispatch,
+``BinaryOperands`` pairs their types with the source site and the left
+operand's type hint. If overload selection needs a conversion on
+both sides, each selector sees the original type of its peer. The
+`operator context test <../../../Compiler/Tests/Frontend/Driver/operator-context-values.co>`_
+checks conversion order and counts calls to a fallback.
+
 Checking pipelines
 ~~~~~~~~~~~~~~~~~~
 

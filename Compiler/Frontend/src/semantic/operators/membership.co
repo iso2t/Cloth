@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body, DeferredWrite;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.expressions.expressions: scalar;
+using semantic.operators.arithmetic: numeric;
+using semantic.operators.hints: operand;
+using semantic.operators.operands: BinarySite, bounds, operatorSpan;
+using semantic.operators.ranges: checkMember, checkedBounds;
+using semantic.operators.selection: contextBody, selectedBinary;
+using semantic.ownership.storage_borrows: readDeferred;
+using semantic.states.states: checkStateAccess, missingState, qualifiedState, stateHost, stateTarget;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, checkTypeArguments, lookupScope, plain;
+using token.token: Keyword;
+
+// The parser leaves "x is m::T" as a provider path. It can still denote
+// a type, a state definition, or a value such as a range constant.
+pub fn<usize> qualifiedTest(Body b, NodeId use) {
+    NodeId root = b.child(use, 0);
+    string[] path = [];
+    while (b.node(root).kind == NodeKind.ProviderExpression) {
+        path.insert(0, b.node(root).value);
+        root = b.child(root, 0);
+    }
+    def first := b.node(root);
+    return 0 |first.kind != NodeKind.NameExpression || b.local(first.value) != 0|;
+    path.insert(0, first.value);
+    usize scope := lookupScope(b.table, b.context, path);
+    return 0 |scope == 0|;
+    usize stateId = 0;
+    bool local := b.table.get(scope).file == b.declaration().file;
+    for (def target <- b.table.scopeMembers(scope, b.node(use).value, b.unit.nameSpan(use), local)) {
+        def kind := b.table.get(target).kind;
+        if (kind == SymbolKind.Type) {
+            checkTypeArguments(b.table, target, 0, b.node(use).value, b.node(use));
+            return target;
+        }
+        stateId = target |kind == SymbolKind.State|;
+    }
+    return stateId;
+}
+
+pub fn<ExpressionInfo> typeTest(Body b, NodeId id, ResolvedType left, ResolvedType target) {
+    if (left.name == Keyword.KNull) {
+        b.table.fail(DiagnosticCode.ExplicitNullableType, "A type test needs a typed operand", b.part(id, 0).span);
+        return empty();
+    }
+    if (target.name == Keyword.KVoid) {
+        b.table.fail(DiagnosticCode.VoidType, "The target of 'is' must be a value type", b.part(id, 1).span);
+        return empty();
+    }
+    b.program.record(b.body, b.child(id, 1), value(target, 0, true));
+    usize test := contextBody(b, id, b.node(id).value, left, target, true);
+    if (test == 0) return value(plain(Keyword.KBoolean));
+    usize method := b.program.symbolFor(test);
+    b.program.recordCall(b.body, id, method, [], test, 2);
+    b.unknownEffect();
+    return value(plain(Keyword.KBoolean), method);
+}
+
+fn<ResolvedType> localRange(Body b, NodeId second, usize slot) {
+    def binding := b.locals[slot - 1];
+    def right := binding.type;
+    DeferredWrite[]? writes := binding.deferred;
+    if (writes != null) {
+        readDeferred(b, binding.declaration);
+        b.unknownEffect();
+        b.applyWrites(writes);
+    }
+    b.program.recordLocal(b.body, second, binding.declaration, right);
+    b.program.record(b.body, second, value(right));
+    return right;
+}
+
+pub fn<ExpressionInfo> membership(Body b, BinarySite site, ResolvedType left, usize qualified,
+                                   ResolvedType? evaluated) {
+    def id, op := site.id, site.op;
+    def first, second := site.first, site.second;
+    ResolvedType right = plain("");
+    if (qualified != 0) {
+        def symbol := b.table.get(qualified);
+        if (symbol.kind == SymbolKind.Type) return typeTest(b, id, left, {symbol.name, qualified});
+        def known := qualifiedState(b, first, second, stateHost(b, first, left), qualified);
+        return value(plain(Keyword.KBoolean), known);
+    }
+
+    if (evaluated != null) right = evaluated;
+    else if (b.node(second).kind == NodeKind.TypeReference || site.indexedType) {
+        // The parser cannot distinguish "x is r" from a type check
+        // until the name on the right is resolved.
+        string name := b.node(second).value;
+        usize slot := b.local(name);
+        if (slot == 0) {
+            def host := stateHost(b, first, left);
+            usize chosenState := stateTarget(b, host, name);
+            if (chosenState != 0) {
+                checkStateAccess(b, second, first, chosenState);
+                return value(plain(Keyword.KBoolean), chosenState);
+            }
+            missingState(b, first, second, host, name, true);
+            return empty() |b.failed()|;
+            return typeTest(b, id, left, b.resolve(second));
+        }
+        right = localRange(b, second, slot);
+    } else if (bounds(operand(b, second))) {
+        if (!numeric(b, left)) {
+            b.table.fail(DiagnosticCode.InvalidRangeMembership,
+                         "Range membership requires a non-nullable numeric value", b.node(first).span);
+            return empty();
+        }
+        def info := checkedBounds(b, second, left, DiagnosticCode.InvalidRangeMembership);
+        return info |b.failed() || !info.fallsThrough|;
+        right = info.first();
+    } else right = scalar(b, second);
+    return empty() |b.failed()|;
+
+    ExpressionInfo? selected := selectedBinary(b, id, op, left, right);
+    return selected |selected != null|;
+    if (right.nullable() && b.program.isRange(right.payload()))
+        b.table.fail(DiagnosticCode.NullablePayloadAccess, "Range membership requires a present range",
+                     b.node(second).span);
+    else if (b.program.isRange(left) || left.name == Keyword.KNull || !b.program.isRange(right))
+        b.table.fail(DiagnosticCode.InvalidRangeMembership,
+                     #"Operator '{op}' requires a numeric value on the left and a range on the right",
+                     operatorSpan(b, id));
+    else checkMember(b, first, left, right);
+    return value(plain(Keyword.KBoolean));
+}

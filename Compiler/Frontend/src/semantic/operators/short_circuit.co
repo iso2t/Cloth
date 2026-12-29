@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.expressions.expressions: expression, scalar;
+using semantic.operators.operands: BinaryOperands, BinarySite, missingPayload, operatorSpan;
+using semantic.operators.selection: peerHint, project, selectedBinary;
+using semantic.ownership.storage_borrows: optionalWrites, origin, recordOrigins;
+using semantic.types: ResolvedType, plain;
+using token.token: Keyword, Operator;
+
+pub fn<ExpressionInfo> elvis(Body b, BinarySite site, ResolvedType left) {
+    def id, op := site.id, site.op;
+    def first, second := site.first, site.second;
+    def hint := site.hint;
+
+    // A non-returning left operand cannot reach the fallback. Its scalar
+    // hint can be a non-nullable destination, even for a guarded call.
+    if (b.stopped && !b.program.expression(b.body, first).fallsThrough) {
+        def exit := b.saveExit();
+        scalar(b, second, hint);
+        b.restoreExit(exit);
+        return empty(false);
+    }
+    return empty(false) |left.name == "never"|;
+
+    if (left.name == Keyword.KNull) {
+        def result := expression(b, second, hint);
+        if (!b.failed() && result.first().payload().pointer()) recordOrigins(b, id, 0, origin(b, second, false));
+        if (result.first().name == Keyword.KNull) b.table.fail(DiagnosticCode.ExplicitNullableType,
+            "The fallback must supply a nullable payload type", b.node(id).span);
+        return result;
+    }
+
+    ResolvedType? expected = peerHint(b, left, op);
+    expected ?:= left.payload() |left.nullable()|;
+    def incoming := b.narrowed;
+    def pointers := b.borrows;
+    if (left.payload().pointer()) recordOrigins(b, id, 0, origin(b, first, false));
+    ResolvedType other := scalar(b, second, expected);
+    if (!b.failed() && !b.stopped && other.payload().pointer()) recordOrigins(b, id, 0, origin(b, second, false));
+    optionalWrites(b, pointers, !b.stopped);
+
+    // With a terminating fallback only the present edge continues.
+    // The writes in the fallback are confined to the exiting path.
+    if (left.nullable() && b.stopped && !b.failed()) {
+        b.stopped = false;
+        b.narrowed = incoming;
+        b.remember(first);
+        return value(left.payload());
+    }
+
+    ExpressionInfo? selected := selectedBinary(b, id, op, left, other);
+    return selected |selected != null|;
+    ResolvedType fallback := project(b, second, op, other, left);
+    left = project(b, first, op, left, other);
+    if (!left.nullable())
+        b.table.fail(DiagnosticCode.InvalidElvis, "Left operand of ?: must be nullable", operatorSpan(b, id));
+    if (!b.accepts(left, fallback))
+        b.table.fail(DiagnosticCode.InvalidElvis, #"Fallback requires {left.payload().name} or {left.name}",
+                     b.node(second).span);
+    return value(if (fallback.nullable() || fallback.name == Keyword.KNull) left else left.payload());
+}
+
+pub fn<ResolvedType> logicalRight(Body b, BinarySite site, ResolvedType left, ResolvedType? hint) {
+    def first, second := site.first, site.second;
+    def op := site.op;
+    usize before := b.narrowed::size;
+    def savedJumps := b.jumps;
+    def pointers := b.borrows;
+    b.narrow(first, op == Operator.OAnd);
+    usize afterLeft := b.narrowed::size;
+    usize writesBefore := b.sharedWrites;
+
+    ResolvedType right = scalar(b, second, hint);
+    right = b.declaredType(second, right) |left.name == Keyword.KNull|;
+    if (b.inGuard) b.guardEffects(site.id, before, afterLeft, writesBefore);
+    b.restore(before);
+    return right |b.failed()|;
+
+    // Only a known left operand can force evaluation of a transferring right side.
+    bool? truth := b.testTruth(first);
+    if (truth == null || truth != (op == Operator.OAnd))
+        optionalWrites(b, pointers, truth == null && right.name != "never");
+    b.jumps = savedJumps |truth != null, truth == (op == Operator.OOr)|;
+    if (right.name == "never" && (truth == null || truth != (op == Operator.OAnd))) {
+        b.stopped = false;
+        right = plain(Keyword.KBoolean);
+    }
+    return right;
+}
+
+pub fn<ExpressionInfo> logical(Body b, BinaryOperands pair) {
+    def left, right := pair.left, pair.right;
+    def op := pair.site.op;
+    if (left.nullable()) missingPayload(b, pair.site.first, left);
+    else if (right.nullable()) missingPayload(b, pair.site.second, right);
+    else if (left.name != Keyword.KBoolean || right.name != Keyword.KBoolean)
+        b.table.fail(DiagnosticCode.BinaryOperands, #"Operator '{op}' requires bool operands",
+                     operatorSpan(b, pair.site.id));
+    return value(plain(Keyword.KBoolean));
+}

@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty;
+using semantic.expressions.expressions: scalar;
+using semantic.operators.arithmetic: arithmetic;
+using semantic.operators.equality: equality;
+using semantic.operators.hints: operand;
+using semantic.operators.membership: membership, qualifiedTest, typeTest;
+using semantic.operators.operands: BinaryOperands, BinarySite, binarySite, bounds, leftHint, projectionEffects,
+                                   rightHint;
+using semantic.operators.ranges: RangePeer, rangeLiteral, rangeSource;
+using semantic.operators.selection: project, selectedBinary;
+using semantic.operators.short_circuit: elvis, logical, logicalRight;
+using semantic.states.states: stateFor;
+using semantic.types: ResolvedType, sameType;
+using token.token: Keyword, Operator, isEquality, isLogical;
+
+fn<ResolvedType> leftOperand(Body b, BinarySite site, ResolvedType? hint, bool leftMembership) {
+    def first, second := site.first, site.second;
+    bool fieldTest := b.initializing != 0 && b.node(site.id).kind == NodeKind.TypeCheck
+        && b.node(first).kind == NodeKind.NameExpression && b.node(first).value == Keyword.KSelf
+        && stateFor(b, b.ownerType(), b.node(second).value) != 0;
+    b.fieldReceiver = true |fieldTest|;
+    ResolvedType left = if (leftMembership) rangeSource(b, first, hint, DiagnosticCode.InvalidRangeMembership)
+                        else scalar(b, first, hint);
+    b.fieldReceiver = false |fieldTest|;
+    left = b.declaredType(first, left) |site.op == Operator.OElvis || b.node(second).kind == NodeKind.NullLiteral|;
+    return left;
+}
+
+fn<ResolvedType> rightOperand(Body b, BinarySite site, ResolvedType left, ResolvedType? evaluated) {
+    def second := site.second;
+    def hint := rightHint(b, site, left);
+    projectionEffects(b, left, site.op);
+    if (isLogical(site.op)) return logicalRight(b, site, left, hint);
+
+    usize before := b.narrowed::size;
+    ResolvedType right = if (evaluated != null) evaluated
+                         else if (isEquality(site.op) && left.numeric() && bounds(operand(b, second)))
+                             rangeSource(b, second, hint, DiagnosticCode.InvalidRangeMembership)
+                         else scalar(b, second, hint);
+    right = b.declaredType(second, right) |left.name == Keyword.KNull|;
+    b.restore(before);
+    return right;
+}
+
+fn<ExpressionInfo> dispatch(Body b, BinaryOperands pair) {
+    def id, op := pair.site.id, pair.site.op;
+    def first, second := pair.site.first, pair.site.second;
+    def left, right := pair.left, pair.right;
+    bool equalityTest := isEquality(op) || op == Operator.OIdentity;
+
+    if (left.symbol != 0 || right.symbol != 0) {
+        ExpressionInfo? selected := selectedBinary(b, id, op, left, right);
+        return selected |selected != null|;
+        return empty() |b.failed()|;
+
+        // Each selector sees its peer's original type, even when both sides project.
+        bool direct := left.nullable() || right.nullable() || left.name == Keyword.KNull || right.name == Keyword.KNull
+            || (equalityTest && (sameType(left, right) || (b.program.isObject(left) && b.program.isObject(right))));
+        if (!direct) {
+            pair.left = project(b, first, op, left, right);
+            pair.right = project(b, second, op, right, left);
+        }
+        if (b.program.projection(b.body, first) != 0 || b.program.projection(b.body, second) != 0) {
+            ExpressionInfo? projected := selectedBinary(b, id, op, pair.left, pair.right);
+            return projected |projected != null|;
+        }
+    }
+
+    if (isLogical(op)) return logical(b, pair);
+    if (equalityTest) return equality(b, pair);
+    return arithmetic(b, pair);
+}
+
+pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
+    def n := b.node(id);
+    if (bounds(n)) {
+        ResolvedType? endpoint = null;
+        endpoint = hint.payload().endpoint() |hint != null, b.program.isRange(hint.payload())|;
+        return rangeLiteral(b, id, endpoint, DiagnosticCode.InvalidRangeValue);
+    }
+
+    def site := binarySite(b, id, hint);
+    usize qualified = 0;
+    if (n.kind == NodeKind.TypeCheck && b.node(site.second).kind == NodeKind.ProviderExpression) {
+        qualified = qualifiedTest(b, site.second);
+        return empty() |b.failed()|;
+    }
+
+    RangePeer peer = {null, null, false};
+    if (site.membership() || isEquality(site.op)) {
+        ExpressionInfo? exit := peer.prepare(b, site, qualified);
+        return exit |exit != null|;
+    }
+
+    def expected := leftHint(b, site, peer.hint);
+    def left := leftOperand(b, site, expected, peer.leftMembership);
+    return empty() |b.failed()|;
+
+    if (site.op == Operator.OElvis) return elvis(b, site, left);
+    if (left.name == "never") {
+        if (n.kind == NodeKind.TypeCheck && b.node(site.second).kind == NodeKind.TypeReference
+            && b.node(site.second).value.startsWith(Keyword.KVoid.spelling))
+            typeTest(b, id, left, b.resolve(site.second));
+        return empty(false);
+    }
+    if (site.membership()) return membership(b, site, left, qualified, peer.evaluated);
+
+    def right := rightOperand(b, site, left, peer.evaluated);
+    return empty() |b.failed()|;
+    return empty(false) |right.name == "never"|;
+    return dispatch(b, {site, left, right, expected});
+}
