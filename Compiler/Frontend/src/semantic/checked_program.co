@@ -33,6 +33,10 @@ using semantic.states.tables: StateSelection;
 using semantic.symbol_table: SymbolTable;
 using semantic.types: ResolvedType;
 
+pub typedef<enum> BodyCheckState {
+    pub { Unchecked, Checking, Checked; }
+}
+
 // Ordinary body IDs match the symbol arena. Specializations follow it
 // in discovery order, with distinct signatures and facts for the same AST.
 pub final typedef<class> CheckedProgram(pub SymbolTable table) {
@@ -67,7 +71,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub def<CBinding[]> cBindings = [];
 
     // Constants, borrow contracts and inferred operator results are checked on demand.
-    pub def<usize[]> checkState = [];
+    pub def<BodyCheckState[]> checkState = [];
 
     pub def<usize> entryPoint = 0;
     pub def<usize> sizeBits = 64;
@@ -114,7 +118,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt add(DeclarationInfo declaration) {
         hasPreconditions = true |declaration.precondition != 0|;
         declarations.add(declaration);
-        checkState.append(0);
+        checkState.append(BodyCheckState.Unchecked);
     }
 
     pub mt<usize> bodyCount() = declarations.bodyCount();

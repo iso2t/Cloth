@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Declarations.rst
+
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body.enum_payloads: checkPayloadValue;
+using semantic.body_checker: Body;
+using semantic.expressions.calls: call;
+using semantic.expressions.expressions: scalar;
+using semantic.operators.reference_equality: referenceEquality;
+using semantic.symbol_table: Symbol, SymbolKind;
+using semantic.types: ResolvedType;
+using token.token: Operator;
+
+pub fn checkField(Body b, usize target) {
+    Symbol s := b.table.get(target);
+    Node declaration := b.node(s.declaration);
+    NodeId last := b.child(s.declaration, declaration.childCount - 1);
+    return |b.node(last).kind == NodeKind.TypeReference|;
+
+    if (b.table.syntax(s.owner).kind == NodeKind.EnumDeclaration) {
+        checkPayloadValue(b, target, last);
+        return;
+    }
+    ResolvedType t := b.program.specializeType(b.body, b.program.signature(target).value);
+    b.require(t, scalar(b, last, t), b.node(last).span);
+}
+
+pub fn checkInitializer(Body b, Symbol s, NodeId site) {
+    usize primary := b.table.member(s.owner, b.table.get(s.owner).name, SymbolKind.Constructor);
+    b.beforeInitialization = true;
+    if (primary != 0) call(b, site, [primary], 0, b.program.receiver(b.body));
+    b.beforeInitialization = false;
+}
+
+fn checkParents(Body b, Symbol s) {
+    for (def i <- 0..b.node(s.declaration).childCount) {
+        NodeId child := b.child(s.declaration, i);
+        continue |b.node(child).kind != NodeKind.ParentType|;
+        ResolvedType parent := b.resolve(b.child(child, 0));
+        continue |parent.symbol == 0 || b.table.syntax(parent.symbol).kind != NodeKind.ClassDeclaration|;
+
+        b.beforeInitialization = true;
+        call(b, child, b.table.find(parent.symbol, b.table.get(parent.symbol).name), 1, parent);
+        b.beforeInitialization = false;
+        return |b.failed()|;
+    }
+}
+
+fn checkFields(Body b, Symbol s, ResolvedType receiver) {
+    usize index = b.table.head(s.owner);
+    while (index != 0 && !b.failed()) {
+        def entry := b.table.entry(index);
+        index = entry.next;
+        Symbol member := b.table.get(entry.target);
+        if (member.kind == SymbolKind.Destructor && b.body != b.context)
+            b.program.specialize(b.body, member.declaration, entry.target, receiver, []);
+
+        continue |member.kind != SymbolKind.Field || b.node(member.declaration).kind == NodeKind.HeaderField|;
+        b.initializing = entry.target;
+        checkField(b, entry.target);
+    }
+    b.initializing = 0;
+}
+
+// Each attachment has its own host. Its methods can refer to other
+// states of that host, even when the definition names an interface.
+fn specializeStates(Body b, Symbol s, ResolvedType receiver) {
+    for (def chosenState <- b.program.states(receiver)) |chosenState.owner.symbol == s.owner| {
+        if (chosenState.initial) b.program.specialize(b.body, s.declaration, chosenState.symbol, receiver, []);
+        continue |chosenState.symbol == chosenState.definition, b.body == b.context|;
+
+        usize index = b.table.head(chosenState.definition);
+        while (index != 0 && !b.failed()) {
+            def entry := b.table.entry(index);
+            index = entry.next;
+            def kind := b.table.get(entry.target).kind;
+            if (kind == |(.Method, .StateInitializer) && !b.program.generic(entry.target))
+                b.program.specialize(b.body, s.declaration, entry.target, receiver, []);
+        }
+    }
+}
+
+// Parent arguments and field initializers share the primary constructor's
+// header parameters. Record their calls and reads under that same body.
+pub fn checkPrimary(Body b, Symbol s) {
+    def receiver := b.program.receiver(b.body);
+    checkParents(b, s);
+    return |b.failed()|;
+
+    checkFields(b, s, receiver);
+    return |b.failed() || (b.body == b.context && b.program.generic(s.owner))|;
+
+    if (b.program.generic(s.owner)) {
+        b.program.useInvariant(b.body, s.declaration, receiver);
+        for (def op <- [Operator.OEqual.spelling, Operator.ONotEqual.spelling]) {
+            for (def candidate <- referenceEquality(b.program, receiver, op))
+                b.program.specialize(b.body, s.declaration, candidate.method, candidate.owner, []);
+        }
+    }
+    specializeStates(b, s, receiver);
+}

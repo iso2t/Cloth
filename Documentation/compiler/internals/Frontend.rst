@@ -303,9 +303,11 @@ precondition in source order. The checked signature identifies the
 declaration that owns the list. The `guard resolver
 <../../../Compiler/Frontend/src/semantic/checked/guards.co>`_ links an override
 or implementation to that declaration even when it renames a parameter.
-The checker resolves each condition in its original scope and maps facts
-from the true path to the implementation by parameter position. It replays
-invalidations between conditions so a later call can clear an earlier proof.
+The `callable guard checker
+<../../../Compiler/Frontend/src/semantic/body/guards.co>`_ resolves each
+condition in its original scope and maps facts from the true path to the
+implementation by parameter position. It replays invalidations between
+conditions so a later call can clear an earlier proof.
 
 Once all bodies have been checked, the `precondition checker
 <../../../Compiler/Frontend/src/semantic/contracts/preconditions.co>`_ uses each
@@ -394,7 +396,26 @@ source bytes survive later scans and output writes.
 Bodies, defaults, and instances
 -------------------------------
 
-The `body pass <../../../Compiler/Frontend/src/semantic/bodies.co>`_ creates a
+The `body pass <../../../Compiler/Frontend/src/semantic/bodies.co>`_ first
+follows `references to type-qualified constants
+<../../../Compiler/Frontend/src/semantic/body/constants.co>`_ so a cycle
+points to the reference that closes it. It checks operators before other
+declarations because an earlier caller may need an `inferred operator result
+<../../../Compiler/Frontend/src/semantic/body/operators.co>`_. After checking
+declarations and validating generic templates, it processes concrete
+specializations. Checking one specialization can add more to the queue.
+
+`BodyCheckState <../../../Compiler/Frontend/src/semantic/checked_program.co>`_
+tracks each declaration and specialization independently. A body starts
+as ``Unchecked``. While it is ``Checking``, a request for its constant
+value, borrow source or inferred operator result can reveal a cycle.
+If a caller needs a specialization early, the pass skips its queue entry
+once it is ``Checked``. In the `operator tests
+<../../../Compiler/Tests/Frontend/Semantic/operator-cases.test>`_,
+the ``+`` operator on ``Gauge`` has separate bodies for ``int<8>`` and
+``int<16>``. A second call at ``int<8>`` reuses the inferred result type.
+
+`bodyFor <../../../Compiler/Frontend/src/semantic/body/checking.co>`_ creates a
 `Body <../../../Compiler/Frontend/src/semantic/body_checker.co>`_ with two IDs.
 ``context`` identifies the declaration whose scope supplies the names.
 ``body`` selects the `specialized types
@@ -417,10 +438,20 @@ keeps the proof after ``items.removeAt(3)``. It discards the proof after
 ``items.removeAt(0)`` because the indices have shifted. See the
 `array slot test <../../../Compiler/Tests/Frontend/Driver/array-slot-presence.co>`_.
 
-The checker applies the `access rules
-<../../../Compiler/Frontend/src/semantic/body/access.co>`_ to defaults in
-their declaration's scope even when every caller supplies the argument
-explicitly. For a call it records the chosen declaration and the
+The `callable checker <../../../Compiler/Frontend/src/semantic/body/callables.co>`_
+checks each `parameter default
+<../../../Compiler/Frontend/src/semantic/body/parameters.co>`_ before binding
+that parameter. Earlier parameters are already in scope. The declaration's
+`access rules <../../../Compiler/Frontend/src/semantic/body/access.co>`_
+apply even when every caller supplies the argument explicitly.
+`Primary constructors <../../../Compiler/Frontend/src/semantic/body/constructors.co>`_
+keep the header parameters in scope for parent arguments and field
+initializers. For an `enum payload
+<../../../Compiler/Frontend/src/semantic/body/enum_payloads.co>`_, a constant
+expression can request one field without evaluating the other fields of
+the same case.
+
+For a call the checker records the chosen declaration and the
 mapping from actual arguments to parameters. Arguments run in written
 order, even when named arguments appear out of order. A nested call can
 write through a `borrow <../../../Compiler/Frontend/src/semantic/body/borrows.co>`_.

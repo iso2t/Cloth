@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body.constructors: checkInitializer, checkPrimary;
+using semantic.body.guards: checkGuard;
+using semantic.body.operators: checkOperatorNames, inferOperatorResult;
+using semantic.body.parameters: bindParameters;
+using semantic.body_checker: Body;
+using semantic.checked_program: DeclarationInfo;
+using semantic.contracts.invariants: checkInvariant;
+using semantic.declarations.c_interop: checkCBinding;
+using semantic.states.states: checkPayload;
+using semantic.states.tables: StateSelection, initialArgument, initialKeyword;
+using semantic.statements.statements: block, checkReturn;
+using semantic.symbol_table: Symbol, SymbolKind;
+using token.token: Keyword, Operator;
+using token.type_spellings: AUTO_WIDTH;
+
+// Void equals bodies also admit a single statement. A complete
+// conditional with value-producing arms is a result expression.
+fn<bool> valueArm(Body b, NodeId id) {
+    def n := b.node(id);
+    return n.kind... {
+        when .Block |n.childCount != 0| = valueArm(b, b.child(id, n.childCount - 1));
+        when .ExpressionStatement = valueArm(b, b.child(id, 0));
+        when .IfStatement |n.childCount % 2 == 0| = false;
+        when |(.IfStatement, .MatchExpression) = {
+            for (def i <- 0..n.childCount) |n.isArm(i), !valueArm(b, b.child(id, i))|
+                return false;
+            true;
+        };
+        when _ = b.program.expression(b.body, id).results::size != 0;
+    };
+}
+
+fn checkBlock(Body b, Symbol s, NodeId id) {
+    def n := b.node(id);
+    if (block(b, id, false, null, true).fallsThrough && b.results::size > 0)
+        b.table.fail(DiagnosticCode.MissingReturn, "Not every path returns a value", n.span, "", s.span);
+
+    if (!b.failed() && b.results::size == 0 && n.childCount == 1
+        && b.unit.token(n.firstToken).lexeme == Operator.OAssign
+        && b.part(id, 0).kind == |(.IfStatement, .ExpressionStatement) && valueArm(b, b.child(id, 0)))
+        b.table.fail(DiagnosticCode.ValueInVoid, "This callable declares no results", b.part(id, 0).span, "", s.span);
+}
+
+fn checkImplementation(Body b, Symbol s, bool capturedWidth) {
+    for (def i <- 0..b.node(s.declaration).childCount) {
+        NodeId child := b.child(s.declaration, i);
+        def kind := b.node(child).kind;
+        if (capturedWidth && kind == |(.ExpressionBody, .Block)) {
+            checkOperatorNames(b, child);
+            return |b.failed() || !b.program.generic(s.owner)|;
+        }
+
+        if (kind == NodeKind.ExpressionBody) {
+            NodeId expr := b.child(child, 0);
+            if (b.results::size == 1 && b.results[0].name == Keyword.KAuto) inferOperatorResult(b, s, expr);
+            else checkReturn(b, expr);
+        } else if (kind == NodeKind.Block) checkBlock(b, s, child);
+        else if (kind == NodeKind.Initializer) checkInitializer(b, s, child);
+    }
+}
+
+pub fn checkCallable(Body b) {
+    Symbol s := b.declaration();
+    if (b.node(s.declaration).kind == NodeKind.TypeGuard) {
+        checkInvariant(b, s.declaration);
+        return;
+    }
+    if (s.kind == SymbolKind.Destructor) b.program.noteObjectEffect(b.body);
+
+    if (s.kind == |(.State, .StateAttachment)) {
+        StateSelection? selection := b.program.selection(b.program.receiver(b.body), b.context);
+        if (selection != null)
+            checkPayload(b, selection, initialArgument(b.table, b.context), initialKeyword(b.table, b.context));
+        return;
+    }
+    if (b.table.get(s.owner).kind == SymbolKind.State) {
+        def host := b.program.receiver(b.body);
+        StateSelection? selection := b.program.selection(host, s.owner);
+        if (selection != null) b.stateReceiver(host, selection.symbol);
+    }
+
+    DeclarationInfo signature := b.program.signature(b.body);
+    NodeId? implementation := b.unit.first(s.declaration, NodeKind.InteropBody);
+    if (implementation != null) {
+        if (b.body == b.context) checkCBinding(b.program, b.context, implementation);
+        return;
+    }
+
+    for (def t <- signature.results) b.results.append(b.concrete(t));
+    bindParameters(b, signature.parameters, s.kind == SymbolKind.Constructor);
+    return |b.failed()|;
+    checkGuard(b);
+    return |b.failed()|;
+
+    if (s.primary) checkPrimary(b, s);
+    else {
+        bool capturedWidth := s.kind == SymbolKind.Operator && b.body == b.context
+            && signature.value.name.contains(AUTO_WIDTH);
+        checkImplementation(b, s, capturedWidth);
+    }
+}

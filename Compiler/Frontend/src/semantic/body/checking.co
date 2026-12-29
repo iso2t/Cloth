@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeKind;
+using semantic.body.callables: checkCallable;
+using semantic.body.constructors: checkField;
+using semantic.body.enum_payloads: checkCase;
+using semantic.body_checker: Body;
+using semantic.checked_program: BodyCheckState, CheckedProgram;
+using semantic.symbol_table: Symbol;
+using token.token: TokenSpan;
+
+// Resolve names in the original declaration and record facts on this body.
+pub fn<Body> bodyFor(CheckedProgram program, usize body) {
+    usize id := program.symbolFor(body);
+    return Body::new(program, id, program.table.unit(id), program.table, body);
+}
+
+pub fn checkDeclaredBody(CheckedProgram program, usize id, Symbol s) {
+    usize index := id - 1;
+    return |program.checkState[index] != .Unchecked|;
+
+    program.checkState[index] = BodyCheckState.Checking;
+    def b = bodyFor(program, id);
+    s.kind... {
+        // The primary constructor checks class fields with its parameters in scope.
+        when .Field = {
+            if (program.table.syntax(s.owner).kind != NodeKind.ClassDeclaration) checkField(b, id);
+        };
+        when .EnumCase = checkCase(b);
+        when _ = checkCallable(b);
+    }
+    program.checkState[index] = BodyCheckState.Checked;
+}
+
+// A borrowed result's source is part of the public signature. Resolve it
+// before checking a caller, even for later declarations and imported APIs.
+pub fn checkBorrowContract(CheckedProgram program, usize id, TokenSpan use) {
+    // Borrow sources and checkState belong to the declaration. A generic
+    // result that becomes a pointer during substitution has no such source.
+    if (!program.signature(id).borrowedResult()) {
+        program.table.fail(DiagnosticCode.PointerLifetime, "An inferred result has no declared borrow contract",
+                           use, "", program.table.get(id).span);
+        return;
+    }
+    usize index := id - 1;
+    return |program.checkState[index] == .Checked || program.table.failed|;
+    if (program.checkState[index] == .Checking) {
+        program.table.fail(DiagnosticCode.PointerLifetime, "Cannot infer a borrowed result through a recursive call",
+                           use, "", program.table.get(id).span);
+        return;
+    }
+
+    program.checkState[index] = BodyCheckState.Checking;
+    def b = bodyFor(program, id);
+    checkCallable(b);
+    program.checkState[index] = BodyCheckState.Checked;
+}
+
+// A selected operand context can need its inferred result immediately.
+// Keep the checked facts on that instance and skip it when the queue catches up.
+pub fn checkInstance(CheckedProgram program, usize id) {
+    usize index := id - 1;
+    return |program.table.failed || program.checkState[index] == .Checked|;
+    if (program.checkState[index] == .Checking) {
+        program.table.fail(DiagnosticCode.InvalidOperatorDeclaration,
+                           "A recursive operand context needs an explicit result type",
+                           program.table.get(program.symbolFor(id)).span);
+        return;
+    }
+
+    program.checkState[index] = BodyCheckState.Checking;
+    def instance = bodyFor(program, id);
+    checkCallable(instance);
+    if (!program.table.failed) program.checkInstanceSignature(id);
+    program.checkState[index] = BodyCheckState.Checked;
+}

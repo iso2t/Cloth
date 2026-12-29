@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.declarations.public_surface: checkOperatorResult;
+using semantic.expressions.expressions: scalar;
+using semantic.symbol_table: Symbol;
+using semantic.types: ResolvedType, lookup, plain;
+using token.token: Keyword;
+
+fn checkChildren(Body b, NodeId id, usize start) {
+    for (def i <- start..b.node(id).childCount) checkOperatorNames(b, b.child(id, i));
+}
+
+// The result of a captured-width operator depends on the selected
+// operand. Resolve its lexical names now and type-check the selected
+// specialization once the width is known.
+pub fn checkOperatorNames(Body b, NodeId id) {
+    return |b.failed()|;
+    def n := b.node(id);
+    if (n.kind == |(.NameExpression, .CallExpression)) {
+        if (n.value != Keyword.KSelf && b.local(n.value) == 0 && lookup(b.table, b.context, n.value)::size == 0
+            && b.members(b.ownerType(), n.value)::size == 0) b.unknown(id);
+    }
+
+    if (n.kind == NodeKind.BindingDeclaration) {
+        checkChildren(b, id, 0);
+        for (def i <- 0..n.childCount) |b.part(id, i).kind == NodeKind.BindingTarget|
+            b.bind(b.child(id, i), plain(""), false);
+        return;
+    }
+
+    if (n.kind == NodeKind.MatchExpression && b.part(id, 0).kind == NodeKind.MatchSubject) {
+        def subject := b.child(id, 0);
+        checkOperatorNames(b, b.child(subject, 0));
+        def scope := b.enter();
+        b.bind(subject, plain(""), true);
+        checkChildren(b, id, 1);
+        b.leave(scope);
+        return;
+    }
+
+    if (n.kind == NodeKind.ForStatement) {
+        checkOperatorNames(b, b.child(id, 1));
+        def scope := b.enter();
+        b.bind(b.child(id, 0), plain(""), false);
+        checkChildren(b, id, 2);
+        b.leave(scope);
+        return;
+    }
+
+    if (n.kind == NodeKind.Block) {
+        def scope := b.enter();
+        checkChildren(b, id, 0);
+        b.leave(scope);
+        return;
+    }
+
+    checkChildren(b, id, 0);
+}
+
+pub fn inferOperatorResult(Body b, Symbol s, NodeId expr) {
+    ResolvedType inferred := scalar(b, expr);
+    if (inferred.name == |(Keyword.KNull, "never")) {
+        b.table.fail(DiagnosticCode.InvalidOperatorDeclaration, "An operator needs an inferable result type",
+                     b.node(expr).span, "", s.span);
+        return;
+    }
+
+    b.program.inferResult(b.body, inferred);
+    if (b.body == b.context || !b.program.generic(s.owner)) checkOperatorResult(b.table, b.context, inferred);
+}

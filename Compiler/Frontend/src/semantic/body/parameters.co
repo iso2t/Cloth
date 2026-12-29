@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: Parameter;
+using semantic.expressions.expressions: scalar;
+using semantic.ownership.storage_borrows: checkAddressReturn;
+using semantic.types: ResolvedType, valueType;
+
+fn checkDefault(Body b, Parameter p, usize index, NodeId expr, bool constructor) {
+    b.defaultParameter = p.node;
+    b.beforeInitialization = constructor;
+    def expected := p.boundType();
+    b.require(expected, scalar(b, expr, expected), b.node(expr).span);
+    b.defaultParameter = null;
+    b.beforeInitialization = false;
+
+    if (!b.failed() && !b.stopped) b.program.ownership.passOwner(b, b.context, index, b.unit.ungroup(expr), expected);
+    if (!b.failed() && !b.stopped && p.type.payload().pointer()) checkAddressReturn(b, expr, p.type, index);
+
+    // An explicit argument bypasses even a non-returning default.
+    b.stopped = false;
+}
+
+pub fn bindParameters(Body b, final Parameter[] parameters, bool constructor) {
+    for (def i <- 0..parameters::size) {
+        Parameter p := parameters[i];
+        NodeId? fallback := b.unit.first(p.node, NodeKind.DefaultArgument);
+        if (fallback != null) checkDefault(b, p, i, b.child(fallback, 0), constructor);
+
+        ResolvedType bound := p.boundType();
+        ResolvedType type := b.concrete(valueType(bound));
+        b.bind(p.node, type, p.immutable, true);
+        if (bound.reference() || type.payload().pointer())
+            b.borrows.append({p.node.index, bound.reference(), [{0, p.node.index, i + 1, 0}]});
+        return |b.failed()|;
+    }
+}
