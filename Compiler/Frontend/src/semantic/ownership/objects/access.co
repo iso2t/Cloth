@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/objects/Ownership.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: CallTarget, LocalReference;
+using semantic.expressions.overloads: consoleOverload;
+using semantic.ownership.objects.bindings: assign;
+using semantic.ownership.objects.context: ObjectContext;
+using semantic.ownership.objects.handles: Handle, handle, owner, reference;
+using token.token: Keyword, Operator, TokenSpan, isEquality;
+
+pub fn check(ObjectContext context, Handle h, TokenSpan where, bool direct ?: false) {
+    def program := context.program;
+    if (h.identity == context.destroying && !direct) {
+        program.table.fail(DiagnosticCode.DeletedClassAccess,
+                           "This access is invalid while the instance is being destroyed", where, "",
+                           program.table.get(program.symbolFor(context.body)).span, "destructor declared here");
+        return;
+    }
+
+    return |h.deletions::size == 0|;
+    TokenSpan[] sites = [];
+    for (def token <- h.deletions) sites.append(context.unit.token(token).span);
+    program.table.failRelated(DiagnosticCode.DeletedClassAccess, "Access to a deleted class instance", where,
+                              "instance deleted here", sites);
+}
+
+pub fn access(ObjectContext context, final Handle[] handles, NodeId operand) {
+    def id := context.unit.ungroup(operand);
+    Handle? h := handle(context, handles, id);
+    if (h != null) {
+        def n := context.unit.node(id);
+        check(context, h, n.span, n.value == Keyword.KSelf);
+    }
+}
+
+fn checkArguments(ObjectContext context, final Handle[] handles, NodeId id, CallTarget call) {
+    def unit := context.unit;
+    def signature := context.program.signature(call.body);
+    bool console := consoleOverload(context.program, call.target);
+
+    for (def i <- 0..call.parameterForArgument::size) {
+        break |call.firstArgument + i >= unit.node(id).childCount|;
+        def arg := unit.ungroup(context.argumentValue(unit.child(id, call.firstArgument + i)));
+        usize index := call.parameterForArgument[i];
+        if (console && index == 0) access(context, handles, arg);
+        continue |index >= signature.parameters::size || !signature.parameters[index].type.reference()|;
+
+        Handle? h := owner(context, handles, arg);
+        if (h != null) check(context, h, unit.node(arg).span);
+    }
+}
+
+fn checkCall(ObjectContext context, final Handle[] handles, NodeId id, NodeId receiver) {
+    CallTarget? call := context.program.callTarget(context.body, id);
+    return |call == null|;
+
+    checkArguments(context, handles, id, call);
+    def unit := context.unit;
+    receiver = unit.ungroup(unit.child(receiver, 0)) |call.qualifier != 0|;
+    if (unit.node(id).kind == |(.MemberCallExpression, .SafeMemberCallExpression)
+        || context.program.stateMethod(call.target))
+        access(context, handles, receiver);
+}
+
+fn checkWrite(ObjectContext context, final Handle[] handles, NodeId target, bool compound) {
+    def place := context.unit.ungroup(target);
+    if (context.unit.node(place).kind == NodeKind.NameExpression) {
+        LocalReference? binding := context.program.local(context.body, place);
+        return |binding != null, binding.type.payload().pointer(), !reference(context, binding.declaration)|;
+    }
+
+    Handle? h := owner(context, handles, place);
+    if (h != null) check(context, h, context.unit.node(place).span);
+    if (compound) access(context, handles, place);
+}
+
+fn checkEquality(ObjectContext context, final Handle[] handles, NodeId left, NodeId right) {
+    def program := context.program;
+    def unit := context.unit;
+    def a := program.expression(context.body, left).first();
+    def b := program.expression(context.body, right).first();
+    return |!program.isObject(a) || !program.isObject(b)|;
+    return |unit.node(left).kind == NodeKind.NullLiteral || unit.node(right).kind == NodeKind.NullLiteral|;
+
+    access(context, handles, left);
+    access(context, handles, right);
+}
+
+pub fn<Handle[]> visitHandles(ObjectContext context, Handle[] handles, NodeId id) {
+    def unit := context.unit;
+    def program := context.program;
+    def n := unit.node(id);
+    def k := n.kind;
+    return assign(context, handles, id) |k == |(.Parameter, .MatchSubject)|;
+    if (handles::size != 0 && program.projection(context.body, id) != 0) access(context, handles, id);
+    return handles |n.childCount == 0|;
+
+    if (k == |(.Assignment, .Update)) {
+        // A later operand can delete the object that owns a place.
+        for (def i <- 0..n.targetCount()) checkWrite(context, handles, unit.child(id, i), n.value != Operator.OAssign);
+        return assign(context, handles, id) |n.value == Operator.OAssign|;
+        return handles;
+    }
+
+    return handles |handles::size == 0|;
+    NodeId receiver := unit.ungroup(unit.child(id, 0));
+    if (k == |(.MemberExpression, .SafeMemberExpression)) {
+        Handle? h := handle(context, handles, receiver);
+        return handles |h == null|;
+        TokenSpan where = unit.node(receiver).span;
+        where.end = n.span.end;
+        check(context, h, where, unit.node(receiver).value == Keyword.KSelf);
+    } else if (k == |(.CallExpression, .MemberCallExpression, .SafeMemberCallExpression, .ScopedCallExpression)) {
+        checkCall(context, handles, id, receiver);
+    } else if (k == NodeKind.BinaryExpression && isEquality(n.value)) {
+        checkEquality(context, handles, receiver, unit.ungroup(unit.child(id, 1)));
+    } else if (k == |(.BinaryExpression, .ElvisExpression, .CastExpression)) {
+        def target := program.expression(context.body, id).target;
+        if (target != 0)
+            access(context, handles, if (program.table.rightReceiver(target)) unit.child(id, 1) else receiver);
+    } else if (k == NodeKind.UnaryExpression) {
+        if (n.value == Operator.OMul || program.expression(context.body, id).target != 0) {
+            Handle? h := if (n.value == Operator.OMul) owner(context, handles, receiver)
+                         else handle(context, handles, receiver);
+            if (h != null) check(context, h, n.span);
+        }
+    } else if (k == |(.TypeCheck, .StateTransition, .Interpolation, .IndexExpression)
+               || (k == NodeKind.ProviderExpression && n.value == "str")) {
+        access(context, handles, receiver);
+    }
+    return handles;
+}

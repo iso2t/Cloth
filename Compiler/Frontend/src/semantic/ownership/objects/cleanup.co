@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/objects/Ownership.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: CallTarget, CheckedProgram;
+using semantic.ownership.collections: ListOperation, listOperation;
+using semantic.ownership.objects.context: ObjectContext;
+using semantic.ownership.objects.handles: Handle, handle;
+using semantic.ownership.objects.paths: ObjectPath;
+using semantic.ownership.ownership: Consumption;
+using semantic.symbol_table: SymbolKind;
+
+fn<bool> mayRunDestructor(CheckedProgram program, usize symbol) {
+    return true |symbol == 0|;
+    while (symbol != 0) {
+        usize index = program.table.head(symbol);
+        while (index != 0) {
+            def entry := program.table.entry(index);
+            return true |program.table.get(entry.target).kind == SymbolKind.Destructor|;
+            index = entry.next;
+        }
+
+        usize parent = 0;
+        for (def t <- program.signature(symbol).parents)
+            |t.symbol != 0, program.table.syntax(t.symbol).kind == NodeKind.ClassDeclaration|
+            parent = t.symbol;
+        symbol = parent;
+    }
+    return false;
+}
+
+// Cleanup detaches all direct children before a user destructor runs.
+// Nested cleanup is definite only up to the first unknown destructor.
+pub fn<ObjectPath> cleanup(ObjectContext context, ObjectPath path, usize list, usize token) {
+    usize[]? order := path.lists.order(list);
+    return path |order != null, order::size == 0|;
+
+    usize[] pending = [];
+    if (list != 0) pending.append(list);
+    while (pending::size != 0) {
+        usize last := pending::size - 1;
+        usize parent := pending[last];
+        pending.removeAt(last);
+
+        bool children = false;
+        for (def owned <- path.lists.owners) |owned.list == parent| {
+            children = true;
+            path.expire(owned.item, token);
+        }
+
+        usize[]? items := path.lists.order(parent);
+        if (items == null) {
+            break |children || mayRunDestructor(context.program, context.allocations[parent])|;
+            continue;
+        }
+
+        usize i = items::size;
+        while (i != 0) {
+            i--;
+            pending.append(items[i]);
+        }
+    }
+
+    path.lists = {[], []};
+    path.lists.reset(list);
+    return path;
+}
+
+// A move or removal can identify the exact instance being discarded.
+// Other calls may return a visitor to a live owner.
+pub fn<ObjectPath> discard(ObjectContext context, ObjectPath path, NodeId id) {
+    def program := context.program;
+    def unit := context.unit;
+    def site := program.valueSource(context.body, unit, unit.child(id, 0));
+    Handle? h := handle(context, path.handles, site);
+    return path |h == null || h.alias|;
+
+    Consumption? move := program.ownership.consumed(context.body, site);
+    CallTarget? call := program.callTarget(context.body, site);
+    if ((move != null && !move.forward)
+        || (call != null && listOperation(program, call.target) == ListOperation.Remove)) {
+        usize token := unit.node(site).firstToken;
+        path.expire(h.identity, token);
+        return cleanup(context, path, h.identity, token);
+    }
+    return path;
+}

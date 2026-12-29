@@ -497,6 +497,40 @@ See `generic instance checking <../../../Compiler/Frontend/src/semantic/generics
 and the `provider specialization test
 <../../../Compiler/Tests/Frontend/Driver/generic-specialization.test>`_.
 
+Object lifetime
+~~~~~~~~~~~~~~~
+
+The `object lifetime checker
+<../../../Compiler/Frontend/src/semantic/ownership/object_lifetime.co>`_
+shares one `ObjectContext
+<../../../Compiler/Frontend/src/semantic/ownership/objects/context.co>`_
+across the paths through a body. It assigns object identities and tracks
+the implicit receiver. Each `ObjectPath
+<../../../Compiler/Frontend/src/semantic/ownership/objects/paths.co>`_
+keeps its own handles and list ownership facts.
+
+A `handle <../../../Compiler/Frontend/src/semantic/ownership/objects/handles.co>`_
+links a binding to an object identity. During a `parallel assignment
+<../../../Compiler/Frontend/src/semantic/ownership/objects/bindings.co>`_,
+the checker reads all sources before updating any bindings. After
+``a, b = b, a;``, an earlier copy of ``a`` still refers to the object
+now held by ``b``. When branches rejoin, two bindings remain aliases if
+they selected the same pair of objects. A deletion is definite only if
+every path reaching the join deleted the object.
+
+The checker validates `accesses
+<../../../Compiler/Frontend/src/semantic/ownership/objects/access.co>`_
+before applying `expression effects
+<../../../Compiler/Frontend/src/semantic/ownership/objects/effects.co>`_.
+In the `deleted alias test
+<../../../Compiler/Tests/Frontend/Semantic/deleted-alias.co>`_,
+``list.append(std::move(item))`` transfers ownership to an
+`OwningList <../../../Compiler/Frontend/src/semantic/ownership/objects/lists.co>`_.
+Calling ``list.clear()`` triggers `cleanup
+<../../../Compiler/Frontend/src/semantic/ownership/objects/cleanup.co>`_.
+The later read of ``alias.value`` reports ``C3092`` and labels the
+``clear`` call as the deletion site.
+
 The checked program
 -------------------
 

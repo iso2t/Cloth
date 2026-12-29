@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/objects/Ownership.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: LocalReference;
+using semantic.ownership.objects.context: ObjectContext;
+using token.token: Operator;
+
+// Copying a handle preserves its identity, even after deletion. Only
+// dereferencing the object requires a live instance.
+pub typedef<struct> Handle {
+    pub NodeId binding, pub usize identity, pub usize[] deletions;
+
+    // A field borrow refers to its owner, even when the field itself
+    // contains a different class handle.
+    pub bool fieldBorrow;
+
+    // A guarded call on an absent receiver skips even its arguments.
+    pub bool? present;
+
+    // Only definite copies. A call result can be an owner or an alias.
+    pub bool alias;
+}
+
+pub fn<Handle?> lookup(final Handle[] handles, NodeId key) {
+    for (def h <- handles) |h.binding.index == key.index| return h;
+    return null;
+}
+
+pub fn<Handle[]> store(Handle[] handles, Handle h) {
+    for (def i <- 0..handles::size) |handles[i].binding.index == h.binding.index| {
+        handles[i] = h;
+        return handles;
+    }
+    handles.append(h);
+    return handles;
+}
+
+pub fn<Handle?> handle(ObjectContext context, final Handle[] handles, NodeId id) {
+    def unit := context.unit;
+    def program := context.program;
+    id = program.comparisonSource(context.body, id) |unit.node(id).kind == NodeKind.ComparisonSubject|;
+    def source := program.valueSource(context.body, unit, id);
+    def n := unit.node(source);
+
+    if (n.kind == NodeKind.Block && n.childCount > 0)
+        return handle(context, handles, unit.child(source, n.childCount - 1));
+    if (n.kind == NodeKind.ExpressionStatement
+        || (n.kind == NodeKind.CastExpression && program.expression(context.body, source).target == 0))
+        return handle(context, handles, unit.child(source, 0));
+
+    Handle? h := lookup(handles, source);
+    return null |h != null, h.fieldBorrow|;
+    return h;
+}
+
+pub fn<bool> reference(ObjectContext context, NodeId declaration) {
+    NodeId? annotation := context.unit.first(declaration, NodeKind.TypeReference);
+    return annotation != null && context.unit.node(annotation).value.endsWith(Operator.OAmpersand.spelling);
+}
+
+// A borrow of stored data carries the owner's identity through
+// nested struct fields and subscripts. A value copy drops that link.
+pub fn<Handle?> owner(ObjectContext context, final Handle[] handles, NodeId source) {
+    def unit := context.unit;
+    def program := context.program;
+    def place := program.valueSource(context.body, unit, source);
+    def n := unit.node(place);
+
+    return n.kind... {
+        when .UnaryExpression |n.value == |(Operator.OAmpersand, Operator.OMul)| =
+            owner(context, handles, unit.child(place, 0));
+        when |(.MemberExpression, .IndexExpression) = {
+            def base := unit.child(place, 0);
+            if (program.isObject(program.expression(context.body, base).first()))
+                return handle(context, handles, base);
+            owner(context, handles, base);
+        };
+        when .NameExpression = {
+            LocalReference? local := program.local(context.body, place);
+            if (local != null && (local.type.payload().pointer() || reference(context, local.declaration)))
+                return lookup(handles, place);
+            null;
+        };
+        when _ = null;
+    };
+}
+
+pub fn<bool?> presence(ObjectContext context, final Handle[] handles, NodeId source) {
+    def unit := context.unit;
+    def id := context.program.valueSource(context.body, unit, source);
+    def n := unit.node(id);
+
+    return n.kind... {
+        when .NullLiteral = false;
+        when .Block |n.childCount > 0| = presence(context, handles, unit.child(id, n.childCount - 1));
+        when .ExpressionStatement = presence(context, handles, unit.child(id, 0));
+        when _ |!context.program.expression(context.body, id).first().nullable()| = true;
+        when _ = handle(context, handles, id)?.present;
+    };
+}
+
+pub fn<Handle> value(ObjectContext context, final Handle[] handles, NodeId source, NodeId target) {
+    return handle(context, handles, source)... h {
+        when null = context.fresh(target, present = presence(context, handles, source));
+        when _ = {target, h.identity, h.deletions, false, h.present, h.alias};
+    };
+}
