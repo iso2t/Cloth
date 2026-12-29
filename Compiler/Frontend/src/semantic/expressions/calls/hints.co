@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body, CallSite;
+using semantic.expressions.arguments: CallCandidates;
+using semantic.expressions.call_hints: literalCandidate, literalHint, numericArgumentLiteral, parameterHint;
+using semantic.expressions.overloads: nestedHint;
+using semantic.types: ResolvedType, baseName, genericParameter;
+using token.token: Operator;
+
+// The written position and the parameter slot can differ for labelled
+// arguments, variadic parameters and an early pipeline capture.
+pub typedef<struct> ArgumentSite {
+    pub NodeId child, pub usize index, pub usize slot, pub string label;
+}
+
+pub typedef<struct> ArgumentHint {
+    pub ResolvedType? expected, pub CallSite site, pub bool contextual, pub bool emptyArray;
+}
+
+fn<CallSite> numericSite(Body b, final CallCandidates group, final ResolvedType[] initial,
+                         ArgumentSite arg, bool contextual) {
+    CallSite site = {b.node(group.site).span, group.choices[0], null};
+    def first := group.first;
+    return site |arg.slot >= first.parameters::size || !numericArgumentLiteral(b, arg.child)|;
+
+    if (first.generics::size != 0 && !contextual) {
+        string name := baseName(first.parameters[arg.slot].type.name);
+        for (def j <- 0..first.generics::size) {
+            continue |first.generics[j] != name || initial[j].name != &("", Operator.OUnderscore)|;
+            usize owner, NodeId? parameter = genericParameter(b.table, group.scope(), name);
+            site.inference = parameter;
+        }
+    }
+    b.numericArgument = site;
+    return site;
+}
+
+pub fn<ArgumentHint?> argumentHint(Body b, final CallCandidates group, final ResolvedType[] initial,
+                                   ArgumentSite arg, ResolvedType? literalType, usize renderer) {
+    def count := b.node(group.site).childCount;
+    ResolvedType? expected = null;
+    if (group.choices::size > 1 && count == group.offset + 1 && !b.failed()) {
+        expected = nestedHint(b, group.site, group.offset, arg.child, group.choices, group.receiver);
+        return null |b.failed()|;
+    }
+
+    if (group.choices::size == 1 && arg.slot < group.first.parameters::size) {
+        bool formatCall := renderer != 0 && group.explicit::size != 0 && count == group.offset + 2;
+        expected = parameterHint(b, group, initial, arg.slot, arg.child, arg.label != "",
+                                 arg.index + 1 == count, formatCall);
+    }
+
+    def operand := b.node(b.unit.ungroup(b.argumentSource(arg.child)));
+    expected = literalHint(b, group, arg.child, operand, expected);
+    bool contextual := literalType != null && expected != null && b.program.isNumber(expected)
+                       && literalCandidate(b, arg.child);
+    expected = literalType |contextual|;
+
+    def site := numericSite(b, group, initial, arg, contextual);
+    bool emptyArray := operand.kind == NodeKind.ArrayLiteral && operand.childCount == 0;
+    return {expected, site, contextual, emptyArray};
+}

@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/Bindings.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.statements.constraints: checkConstraint;
+using semantic.types: ResolvedType, plain, valueType;
+using token.token: Keyword, Operator;
+
+// Each eager target gets a hint and the annotation that supplied it.
+// A deferred block may instead share one result type across its names.
+pub typedef<struct> BindingPlan {
+    pub NodeId id, pub NodeId initializer, pub usize count;
+    pub bool guarded, pub bool immutable;
+    pub ResolvedType[] declared, pub NodeId[] annotations;
+}
+
+pub fn<ResolvedType> nullableBinding(ResolvedType type) {
+    return type |type.nullable() || type.name == ""|;
+    return {type.name + Operator.OQuestion.spelling, type.symbol};
+}
+
+fn declarationGuard(Body b, NodeId id, final ResolvedType[] declared, bool borrowed, bool deferred) {
+    def guard := b.child(id, 1);
+    if (declared::size == 0 || declared[0].name == "" || borrowed) {
+        b.table.fail(DiagnosticCode.InvalidBindingConstraint,
+                     "A declaration guard requires an explicitly typed numeric local", b.node(guard).span);
+        return;
+    }
+    if (deferred) {
+        b.table.fail(DiagnosticCode.InvalidBindingConstraint,
+                     "A declaration guard requires an eager initializer", b.node(guard).span);
+        return;
+    }
+
+    def target := b.child(id, 0);
+    checkConstraint(b, target, guard, declared[0]);
+    return |b.failed()|;
+    b.constrained.append(target.index);
+}
+
+pub fn<BindingPlan?> bindingPlan(Body b, NodeId id) {
+    def n := b.node(id);
+    NodeId initializer := b.child(id, n.childCount - 1);
+    bool deferred := b.node(initializer).kind == NodeKind.DeferredBlock;
+    bool guarded := n.childCount == 3 && b.part(id, 1).kind == NodeKind.BindingGuard;
+    usize count := if (guarded) 1 else n.childCount - 1;
+    NodeId? voidType, borrowed = null;
+    ResolvedType[] declared = [];
+    NodeId[] annotations = [];
+
+    NodeId current = b.child(id, 0);
+    ResolvedType shared = plain("");
+
+    for (def i <- 0..count) {
+        NodeId child := b.child(id, i);
+        NodeId? annotation := b.unit.first(child, NodeKind.TypeReference);
+        bool infer, optional := b.unit.modifier(child, Keyword.KDef), b.unit.modifier(child, Operator.OQuestion);
+        if (deferred && (optional || infer || (i != 0 && annotation != null && declared::size == 0))) {
+            b.table.fail(DiagnosticCode.ReceptionAnnotations, "A deferred binding requires explicit result types",
+                         b.node(child).span);
+            return null;
+        }
+        bool discard := b.node(child).kind == NodeKind.Discard;
+
+        ResolvedType type = shared;
+        if (annotation != null) {
+            ResolvedType t := b.resolve(annotation);
+            voidType ?:= annotation |t.name == Keyword.KVoid|;
+            borrowed ?:= annotation |t.borrowed()|;
+            type = valueType(t);
+            current = annotation |!discard || i == 0|;
+        } else if (infer || discard) type = plain("");
+
+        // Only explicit annotations contribute to a deferred result signature.
+        continue |deferred, annotation == null|;
+        shared = type |!discard || i == 0|;
+        annotations.append(current);
+        declared.append(if (optional) nullableBinding(type) else type);
+    }
+    return null |b.failed()|;
+
+    if (guarded) {
+        declarationGuard(b, id, declared, borrowed != null, deferred);
+        return null |b.failed()|;
+    }
+
+    if (count > 1 && borrowed != null) {
+        b.table.fail(DiagnosticCode.InvalidStorageReference, "Bind one storage address at a time",
+                     b.node(borrowed).span);
+        return null;
+    }
+
+    if (voidType != null && (!deferred || declared::size != 1)) {
+        b.table.fail(DiagnosticCode.VoidType, "A binding requires a value type", b.node(voidType).span);
+        return null;
+    }
+    return {id, initializer, count, guarded, n.value == Operator.OFinalAssign, declared, annotations};
+}

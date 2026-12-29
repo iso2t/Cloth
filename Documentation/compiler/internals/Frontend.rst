@@ -262,10 +262,20 @@ on either path consumes the source binding for later uses. See the
 <../../../Compiler/Tests/Frontend/Parser/assignment-guards.co>`_ and
 `assignment guard cases <../../../Compiler/Tests/Frontend/Semantic/assignment-guard-cases.test>`_.
 
-For an eager ``BindingDeclaration``, the `binding checker
-<../../../Compiler/Frontend/src/semantic/statements/bindings.co>`_ expands inherited
-types into one hint per position. An empty hint requests independent
-inference. Declarations and assignments share the result count check.
+The `binding checker
+<../../../Compiler/Frontend/src/semantic/statements/bindings.co>`_ builds a
+`BindingPlan <../../../Compiler/Frontend/src/semantic/statements/bindings/annotations.co>`_
+that pairs each eager target's type hint with the annotation that supplied it.
+An empty hint requests independent inference. The `eager binding checker
+<../../../Compiler/Frontend/src/semantic/statements/bindings/eager.co>`_
+shares the result count check with assignments. For a reference, it
+`captures the storage path
+<../../../Compiler/Frontend/src/semantic/statements/bindings/storage.co>`_
+before the new name can shadow its source. A `deferred block
+<../../../Compiler/Frontend/src/semantic/statements/bindings/deferred.co>`_
+uses the declared types as its return signature and saves its writes
+for later reads.
+
 An ``Assignment`` stores its targets before the source, while every child
 of an ``Update`` is a target. The `update checker
 <../../../Compiler/Frontend/src/semantic/statements/updates.co>`_ records the storage
@@ -508,9 +518,22 @@ initializers. For an `enum payload
 expression can request one field without evaluating the other fields of
 the same case.
 
-For a call the checker records the chosen declaration and the
-mapping from actual arguments to parameters. Arguments run in written
-order, even when named arguments appear out of order. A nested call can
+The `member checker
+<../../../Compiler/Frontend/src/semantic/expressions/members.co>`_ resolves the
+`receiver <../../../Compiler/Frontend/src/semantic/expressions/members/receivers.co>`_
+before looking up a field, provider or method. For a state-qualified call,
+`MemberLookup <../../../Compiler/Frontend/src/semantic/expressions/members/lookup.co>`_
+keeps the host type and the state qualifier so the
+`method checker <../../../Compiler/Frontend/src/semantic/expressions/members/methods.co>`_
+can select the right state methods.
+
+The `call checker <../../../Compiler/Frontend/src/semantic/expressions/calls.co>`_
+keeps the chosen declaration and its specialized body together in a
+`SelectedCall <../../../Compiler/Frontend/src/semantic/expressions/calls/specialization.co>`_.
+It `records the mapping
+<../../../Compiler/Frontend/src/semantic/expressions/calls/dispatch.co>`_
+from arguments to parameters. Arguments run in written order, even when
+named arguments appear in a different order from the parameters. A nested call can
 write through a `borrow <../../../Compiler/Frontend/src/semantic/body/borrows.co>`_.
 After checking the arguments, verify that the method's
 `receiver proofs <../../../Compiler/Frontend/src/semantic/body/receivers.co>`_
@@ -524,7 +547,13 @@ An assignment to a known slot replaces its previous targets. A write
 through a conditional address adds the new targets to each possible
 destination because any other slot can keep its old value. Conditional
 arms and result lists capture each returned address before later writes
-can change its source.
+can change its source. The `arm checker
+<../../../Compiler/Frontend/src/semantic/control_flow/branches/arms.co>`_
+checks the `result types and storage lifetime
+<../../../Compiler/Frontend/src/semantic/control_flow/branches/results.co>`_
+even for an arm that a constant test skips.
+`BranchFlow <../../../Compiler/Frontend/src/semantic/control_flow/branches/flow.co>`_
+merges facts only from paths that can reach the next statement.
 
 The checker records pointer reads and writes in loops and deferred
 blocks. It follows each level of indirection and adds possible targets
@@ -810,7 +839,8 @@ inspects the immediate receiver and arguments of a call. It unwraps a
 named argument or a state qualifier to find the placeholder's child
 index. For a match, ``matchOperand`` unwraps an optional ``MatchSubject``.
 
-The `call checker <../../../Compiler/Frontend/src/semantic/expressions/calls.co>`_
+The `argument checker
+<../../../Compiler/Frontend/src/semantic/expressions/calls/operands.co>`_
 can use the destination and parameter types to check the input before
 any arguments written to the left of ``_``. For a method,
 `pipelineHint <../../../Compiler/Frontend/src/semantic/expressions/call_hints.co>`_

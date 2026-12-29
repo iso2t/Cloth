@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.bodies: checkBorrowContract;
+using semantic.body_checker: Body, Origin;
+using semantic.checked_program: DeclarationInfo, value;
+using semantic.expressions.arguments: Argument, BorrowArgument;
+using semantic.expressions.overloads: Match, consoleOverload, consoleParts;
+using semantic.ownership.storage_borrows: callResult, recordOrigins, requireReference;
+using semantic.types: valueType;
+
+pub fn recordBorrowedResult(Body b, NodeId id, usize best, DeclarationInfo info, Match chosen,
+                             final BorrowArgument[] borrows) {
+    checkBorrowContract(b.program, best, b.node(id).span);
+    return |b.failed()|;
+
+    usize? index := b.program.signature(best).borrowResultArgument(chosen.mapping);
+    Origin[] result = [];
+    if (index != null) {
+        def parameter := info.parameters[chosen.mapping[index]].boundType();
+        def arg := borrows[index];
+        result = callResult(b, if (parameter.reference()) arg.addresses else arg.values, parameter, info.results[0]);
+    }
+
+    recordOrigins(b, id, 0, result);
+}
+
+pub fn applyArgumentEffects(Body b, NodeId id, usize best, DeclarationInfo info, Match chosen,
+                            final Argument[] args, bool specialized) {
+    for (def i <- 0..args::size) {
+        def parameter := info.parameters[chosen.mapping[i]];
+        def type := parameter.boundType();
+        b.program.ownership.passOwner(b, best, chosen.mapping[i], b.unit.ungroup(args[i].node), type, id);
+
+        if (args[i].emptyArray && specialized) {
+            // A later argument or a default can settle the element type.
+            def array := if (chosen.collection == chosen.mapping[i]) parameter.type.payload() else type.payload();
+            if (array.array()) {
+                def literal := value(array.element().withOuterArray(0));
+                // Lowering builds the original literal before the placeholder
+                // is read. Both ends of the capture need the concrete type.
+                NodeId node = args[i].node;
+                while (true) {
+                    b.program.record(b.body, node, literal);
+                    if (b.node(node).kind == NodeKind.PipelineInput) node = b.argumentSource(node);
+                    else if (b.node(node).kind == NodeKind.GroupExpression) node = b.child(node, 0);
+                    else break;
+                }
+            }
+        }
+
+        if (type.reference()) requireReference(b, args[i].node, valueType(type), parameter.immutable);
+        if (type.borrowed())
+            b.argumentWrites(type, parameter.immutable, args[i].storage, args[i].pointee, args[i].node);
+    }
+}
+
+pub fn<bool> checkConsoleArguments(Body b, usize best, DeclarationInfo info, Match chosen, final Argument[] args) {
+    return false |!consoleOverload(b.program, best)|;
+    bool parts := chosen.collection != null && consoleParts(b, best, info);
+    def selected := b.table.get(best);
+
+    for (def i <- 0..args::size) |chosen.mapping[i] == 0, info.parameters[0].type.name != "ConsoleStream"| {
+        def type := args[i].type;
+        if (!b.program.printable(type))
+            b.table.fail(DiagnosticCode.InvalidBuiltinArgument,
+                         #"'{selected.name}' requires a printable value, got {type.name}",
+                         b.node(args[i].node).span);
+        if (parts) b.program.useFormatter(b.body, args[i].node, type);
+    }
+
+    return parts;
+}

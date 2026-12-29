@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body, CallSite;
+using semantic.expressions.arguments: Argument, BorrowArgument, CallCandidates, Placement, argumentSlot, place;
+using semantic.expressions.call_hints: argumentTypes;
+using semantic.expressions.calls.hints: ArgumentHint, ArgumentSite, argumentHint;
+using semantic.expressions.expressions: capturePipelineInput, scalar;
+using semantic.expressions.format: formatList;
+using semantic.ownership.storage_borrows: origin;
+using semantic.types: ResolvedType;
+
+pub typedef<struct> CheckedArguments {
+    pub Argument[] args, pub BorrowArgument[] borrows, pub bool placed;
+}
+
+fn<bool, bool> borrowRequirements(Body b, final usize[] choices) {
+    bool mayBorrow, mayReference = false;
+
+    for (def candidate <- choices) {
+        def signature := b.program.signature(candidate);
+        mayBorrow ||= signature.borrowedResult();
+
+        for (def parameter <- signature.parameters) |parameter.type.reference()| {
+            mayReference = true;
+            break;
+        }
+
+        break |mayBorrow, mayReference|;
+    }
+    return mayBorrow, mayReference;
+}
+
+fn<Placement?> variadicPlacement(Body b, final CallCandidates group) {
+    return null |group.choices::size != 1 || group.indirect|;
+    def first := group.first;
+    for (def p <- first.parameters) |p.variadic| {
+        bool tail := first.parameters[first.parameters::size - 1].variadic;
+        return place(b, group.site, group.offset, group.choices[0], first, tail, !tail);
+    }
+    return null;
+}
+
+fn<ArgumentSite> argumentSite(Body b, final CallCandidates group, Placement? positions, usize i,
+                              bool named, final Argument[] args) {
+    NodeId child = b.child(group.site, i);
+    def item := b.node(child);
+    string label = "";
+    if (item.kind == NodeKind.NamedArgument) {
+        label = item.value;
+        child = b.child(child, 0);
+    } else if (named) {
+        b.table.fail(DiagnosticCode.InvalidArgumentBinding, "Positional arguments must precede named arguments",
+                     item.span);
+    }
+
+    usize slot := argumentSlot(b, group, positions, i, label, args);
+    return {child, i, slot, label};
+}
+
+fn<bool> formatArray(Body b, final CallCandidates group, ArgumentSite arg, usize renderer) {
+    return false |renderer == 0 || group.explicit::size != 0 || arg.slot != 1|;
+    return false |b.node(group.site).childCount != group.offset + 2|;
+    def item := b.node(b.unit.ungroup(arg.child));
+    return item.kind == NodeKind.ArrayLiteral && item.childCount != 0;
+}
+
+pub fn<CheckedArguments> checkArguments(Body b, final CallCandidates group, ResolvedType? hint,
+                                        ResolvedType? literalType, usize renderer) {
+    def id, offset := group.site, group.offset;
+    usize count := b.node(id).childCount;
+    def initial := argumentTypes(b, id, offset, group.choices, group.scope(), group.first, group.explicit, hint);
+    def mayBorrow, mayReference := borrowRequirements(b, group.choices);
+    Placement? positions := variadicPlacement(b, group);
+    return {[], [], false} |b.failed()|;
+
+    Argument[] args = [];
+    BorrowArgument[] borrows = [];
+    bool named = false;
+    bool stopped = b.stopped;
+
+    // Use the normal parameter context for a later placeholder first.
+    // Its subsequent read binds the argument in written order, using
+    // the captured type and borrow facts without replaying any effects.
+    bool capture = b.pipeline.operation == id && b.pipeline.argument > offset;
+    usize next = offset;
+
+    while (next < count) {
+        usize i := if (capture) b.pipeline.argument else next;
+        def arg := argumentSite(b, group, positions, i, named, args);
+        def child := arg.child;
+        named = true |!capture, arg.label != ""|;
+
+        CallSite? previous := b.numericArgument;
+        ArgumentHint? context := argumentHint(b, group, initial, arg, literalType, renderer);
+        return {[], [], false} |context == null|;
+        def expected := context.expected;
+
+        if (capture) {
+            capturePipelineInput(b, child, expected);
+            b.numericArgument = previous;
+            return {[], [], false} |b.failed()|;
+            capture = false;
+            continue;
+        }
+
+        // An exit prevents dispatch, but overload resolution still needs
+        // every argument. Check later operands on their own path.
+        b.stopped = false;
+        ResolvedType actual := if (formatArray(b, group, arg, renderer)) formatList(b, child)
+                               else scalar(b, child, expected, context.site);
+        stopped ||= b.stopped;
+        if (context.contextual && expected != null && !b.accepts(expected, actual)) b.rejectNumericArgument();
+
+        b.numericArgument = previous;
+        return {[], [], false} |b.failed()|;
+        next++;
+
+        // Later arguments can redirect a pointer. Save both the slot
+        // and its contents until overload resolution selects the parameter.
+        if (mayBorrow) borrows.append({origin(b, child, true), origin(b, child, false)});
+        args.append({child, arg.label, actual, if (mayReference) b.path(child) else "",
+                     if (actual.payload().pointer()) b.pointerValue(child) else "", context.emptyArray});
+    }
+
+    b.stopped = stopped;
+    return {args, borrows, positions != null};
+}

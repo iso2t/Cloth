@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Builtins.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.declarations.inheritance: classMethods;
+using semantic.states.states: stateHost;
+using semantic.types: ResolvedType, genericBound, plain, typeNamed;
+using std::strings;
+
+// A state-qualified call looks up methods on the host while retaining
+// the state through which the caller selected them.
+pub typedef<struct> MemberLookup {
+    pub ResolvedType type, pub usize owner, pub usize qualifier, pub bool typeReceiver;
+}
+
+pub fn<usize> memberOwner(Body b, ResolvedType t) {
+    // A nominal array keeps its leaf's symbol for type identity. Its
+    // providers still belong to the array, including recursive ::str.
+    usize owner = if (t.hasArrayShape()) 0 else t.symbol;
+    owner = b.program.primitiveOwner(t) |owner == 0, !t.array()|;
+    if (owner == 0 && !t.array() && t.name != "") {
+        string bound := genericBound(b.table, b.context, t.name);
+        if (bound.endsWith("<_>")) owner = b.program.primitiveOwner(plain(bound.removeSuffix("<_>")));
+        else if (bound != "") owner = typeNamed(b.table, b.context, bound).symbol;
+    }
+    return owner;
+}
+
+pub fn<MemberLookup> lookupScope(Body b, NodeId id, ResolvedType t, usize owner, bool typeReceiver) {
+    def n := b.node(id);
+    usize qualifier = 0;
+    if (n.kind == NodeKind.ScopedCallExpression && owner != 0 && b.part(id, 0).kind == NodeKind.ProviderExpression
+        && b.table.get(owner).kind == |(.State, .StateAttachment)) {
+        qualifier = owner;
+        NodeId receiver := b.child(b.child(id, 0), 0);
+        t = stateHost(b, receiver, b.program.expression(b.body, receiver).first());
+        owner = t.symbol;
+    } else if (n.kind == NodeKind.ScopedCallExpression && !typeReceiver) {
+        t = stateHost(b, b.child(id, 0), t);
+        owner = t.symbol |t.symbol != 0|;
+    }
+    return {t, owner, qualifier, typeReceiver};
+}
+
+pub fn<usize[]> memberCandidates(Body b, NodeId id, MemberLookup lookup, bool instanceCall) {
+    def name := b.node(id).value;
+    def owner := lookup.owner;
+    if (lookup.typeReceiver && b.table.isScope(owner)) {
+        bool sameFile := b.table.get(owner).file == b.declaration().file;
+        return b.table.scopeMembers(owner, name, b.unit.nameSpan(id), sameFile);
+    }
+
+    def type := lookup.type;
+    if (instanceCall && !lookup.typeReceiver && type.symbol != 0
+        && b.table.syntax(type.symbol).kind == NodeKind.ClassDeclaration) {
+        def candidates := classMethods(b.program, type, name);
+        return candidates |candidates::size != 0|;
+    }
+    return b.members(owner, name);
+}

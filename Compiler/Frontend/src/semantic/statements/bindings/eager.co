@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/Bindings.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.expressions.expressions: broadcastType;
+using semantic.statements.assignments: assignmentValues;
+using semantic.statements.bindings.annotations: BindingPlan, nullableBinding;
+using semantic.statements.bindings.storage: BindingSource, bindLocal;
+using semantic.statements.constraints: constraintOperand, constraintWrite;
+using semantic.types: ResolvedType, plain;
+using token.token: Operator;
+
+// Unreachable statements still resolve the names introduced here.
+fn bindUnreachable(Body b, final BindingPlan plan) {
+    for (def i <- 0..plan.count) {
+        NodeId target := b.child(plan.id, i);
+        continue |b.node(target).kind == NodeKind.Discard|;
+        ResolvedType type := if (plan.declared[i].name == "") plain("never") else plan.declared[i];
+        b.bind(target, type, plan.immutable);
+    }
+    b.stopped = true;
+}
+
+fn<ResolvedType> bindingType(Body b, final BindingPlan plan, usize i, NodeId target, NodeId site, ResolvedType actual) {
+    def declared := plan.declared[i];
+    if (declared.name == "") {
+        b.checkInferred(actual, b.node(site).span, true);
+        if (b.unit.modifier(target, Operator.OQuestion)) {
+            if (actual.borrowed()) b.table.fail(DiagnosticCode.InvalidStorageReference,
+                "Use an explicit type for nullable borrowed storage", b.node(target).span);
+            return nullableBinding(actual);
+        }
+        return actual;
+    }
+
+    if (!b.accepts(declared, actual) && b.unit.first(target, NodeKind.TypeReference) == null) {
+        b.table.fail(DiagnosticCode.TypeMismatch,
+                     #"Binding '{b.node(target).value}' requires {declared.name}, found {actual.name}",
+                     b.node(site).span, "incompatible initializer", b.node(plan.annotations[i]).span,
+                     "type inherited from here");
+        return declared;
+    }
+
+    b.require(declared, actual, b.node(site).span);
+    if (plan.guarded) {
+        def source := b.unit.ungroup(plan.initializer);
+        constraintWrite(b, target, target, source, declared, constraintOperand(b, source));
+    }
+    return declared;
+}
+
+pub fn bindEager(Body b, final BindingPlan plan) {
+    def initializer := plan.initializer;
+    def info := assignmentValues(b, plan.id, initializer, plan.declared);
+    return |b.failed()|;
+    if (!info.fallsThrough) {
+        bindUnreachable(b, plan);
+        return;
+    }
+
+    bool single := info.results::size == 1;
+    bool list := b.node(initializer).kind == NodeKind.ResultList;
+    for (def i <- 0..plan.count) {
+        NodeId target := b.child(plan.id, i);
+        usize index := if (single) 0 else i;
+        def site := if (list) b.child(initializer, index) else initializer;
+        def declared := plan.declared[i];
+        bool discard := b.node(target).kind == NodeKind.Discard;
+        continue |discard, declared.name == ""|;
+
+        ResolvedType actual = info.results[index];
+        if (single && i != 0) actual = broadcastType(b, initializer, actual, declared);
+        return |b.failed()|;
+        if (discard) {
+            b.require(declared, actual, b.node(site).span);
+            continue;
+        }
+
+        usize? length = null;
+        length = b.arrayLength(site, actual) |actual.array()|;
+        def type := bindingType(b, plan, i, target, site, actual);
+        return |b.failed()|;
+
+        BindingSource source := {site, index, info.results[index], single, single || list};
+        bindLocal(b, plan, target, source, type, length);
+        return |b.failed()|;
+    }
+}

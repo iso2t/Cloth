@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Builtins.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.constants.array_indices: constantIndex;
+using semantic.expressions.arguments: checkPositionalArguments;
+using semantic.expressions.expressions: scalar;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, plain;
+using token.token: Keyword;
+
+pub fn<usize?> arrayArity(string name) = name... {
+    when "clear" = 0;
+    when |("append", "removeAt", "reserve") = 1;
+    when "insert" = 2;
+    when _ = null;
+};
+
+pub fn<ResolvedType> arrayParameter(ResolvedType array, string name, usize position) =
+    if (name == "append" || (name == "insert" && position == 2)) array.element() else plain(Keyword.KUsize);
+
+fn<bool> mutableArray(Body b, NodeId id, ResolvedType array) {
+    def base := b.child(id, 0);
+    b.requireMutable(base);
+    usize field := b.program.expression(b.body, b.unit.ungroup(base)).target;
+    if (field != 0 && b.table.get(field).kind == SymbolKind.Field && !b.table.writableField(field))
+        b.table.fail(DiagnosticCode.ImmutableBinding, #"Cannot modify final field '{b.table.get(field).name}'",
+                     b.node(base).span, "", b.table.get(field).span);
+    if (!array.growable()) {
+        b.table.fail(DiagnosticCode.InvalidArrayMutation, "Changing array storage requires a growable array",
+                     b.unit.nameSpan(id));
+        return false;
+    }
+    if (b.node(id).value != "reserve" && b.part(id, 0).kind == NodeKind.IndexExpression) {
+        b.table.fail(DiagnosticCode.InvalidArrayMutation, "An embedded row must retain its rectangular shape",
+                     b.part(id, 0).span);
+        return false;
+    }
+    return true;
+}
+
+fn<ExpressionInfo> mutationResult(Body b, NodeId id, ResolvedType array, string name) {
+    if (name == "clear") {
+        b.forgetCells(b.child(id, 0));
+        if (b.program.containsObjects(b.body, array)) b.unknownEffect();
+    }
+    if (name == |("insert", "removeAt"))
+        b.forgetCells(b.child(id, 0), constantIndex(b.program, b.body, b.child(id, 1)));
+    if (name != "reserve" && b.part(id, 0).kind == NodeKind.NameExpression) {
+        usize slot := b.local(b.part(id, 0).value);
+        if (slot != 0) b.locals[slot - 1].length = if (name == "clear") 0 else null;
+    }
+    if (name == "removeAt") {
+        if (b.program.containsObjects(b.body, array)) b.unknownEffect();
+        return value(array.element());
+    }
+    return empty();
+}
+
+pub fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
+    Node n := b.node(id);
+    string name := n.value;
+    usize? arity := arrayArity(name);
+    if (arity == null) {
+        b.table.fail(DiagnosticCode.UnknownMember, #"Unknown method '{name}' on {array.name}", b.unit.nameSpan(id));
+        return empty();
+    }
+
+    usize offset = 1;
+    while (offset < n.childCount && b.part(id, offset).kind == NodeKind.TypeArgument) {
+        b.resolve(b.child(id, offset));
+        offset++;
+    }
+    if (offset != 1) {
+        checkPositionalArguments(b, id, 1, offset, arity, false);
+        return empty();
+    }
+
+    return empty() |!mutableArray(b, id, array)|;
+    if (n.childCount != arity + 1) {
+        b.table.fail(DiagnosticCode.CallArity, #"No overload of '{name}' accepts these arguments", n.span);
+        return empty();
+    }
+
+    def base := b.child(id, 0);
+    usize before := b.narrowed::size;
+    def proofs := b.receiverProofs(id);
+    for (def i <- 1..n.childCount) {
+        ResolvedType expected := arrayParameter(array, name, i);
+        ResolvedType actual := scalar(b, b.child(id, i), expected);
+        if (expected.array() && actual.array()) b.checkRow(base, b.child(id, i), actual);
+        if (!b.stopped && !b.accepts(expected, actual))
+            b.table.fail(DiagnosticCode.InvalidBuiltinArgument,
+                         #"'{name}' requires {expected.name}, got {actual.name}", b.part(id, i).span);
+    }
+    b.requireReceiverProofs(proofs);
+    if (n.kind == NodeKind.SafeMemberCallExpression) b.restore(before);
+    return empty(false) |b.failed() || b.stopped|;
+    return mutationResult(b, id, array, name);
+}

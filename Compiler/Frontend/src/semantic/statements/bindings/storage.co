@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/Bindings.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.ownership.storage_borrows: bindAddress, requireReference;
+using semantic.statements.bindings.annotations: BindingPlan;
+using semantic.types: ResolvedType;
+using token.token: Keyword, Operator;
+
+// A scalar can supply several targets. A result list has a separate
+// source expression per slot, while a multi-result call shares one site.
+pub typedef<struct> BindingSource {
+    pub NodeId site, pub usize index, pub ResolvedType actual;
+    pub bool single, pub bool individual;
+}
+
+pub fn bindLocal(Body b, final BindingPlan plan, NodeId target, BindingSource source, ResolvedType t, usize? length) {
+    NodeId initializer := plan.initializer;
+    NodeId? annotation := b.unit.first(target, NodeKind.TypeReference);
+    bool reference := annotation != null && b.node(annotation).value.endsWith(Operator.OAmpersand.spelling);
+    if (reference) {
+        requireReference(b, initializer, t, plan.immutable);
+        return |b.failed()|;
+    }
+
+    // Capture the old binding before a new name can shadow its storage.
+    if (reference || t.payload().pointer()) bindAddress(b, target, initializer, reference, source.index);
+    string alias := if (reference) b.path(initializer) else "";
+    string pointee := if (!reference && t.payload().pointer() && source.single) b.pointerValue(initializer) else "";
+
+    b.bind(target, t, plan.immutable);
+    return |b.failed()|;
+    if (reference) {
+        b.program.noteAddress(b.body, target, b.inDefault());
+        b.locals[b.locals::size - 1].alias = alias;
+    }
+
+    if (source.individual && plan.immutable) {
+        if (t.name == Keyword.KString) b.program.recordText(b.body, target, source.site);
+        if (!reference && t.name == Keyword.KBoolean) b.program.recordCondition(b.body, target, source.site);
+    }
+
+    if (t.nullable() && b.path(target) == target.index::str) b.assigned(target, t, source.actual);
+    if (pointee != "") b.recordPointer(b.path(target), pointee);
+    if (source.individual && (t.symbol != 0 || t.array() || t.name == Keyword.KTypeinfo))
+        b.assignLocal(b.locals::size, source.site, length);
+}

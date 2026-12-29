@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: DeclarationInfo, ExpressionInfo, empty, value;
+using semantic.expressions.calls.effects: applyArgumentEffects, checkConsoleArguments, recordBorrowedResult;
+using semantic.expressions.calls.operands: CheckedArguments;
+using semantic.expressions.calls.preparation: CallPlan;
+using semantic.expressions.calls.specialization: SelectedCall;
+using semantic.expressions.constructors: mayCall, preservesReceiver, simpleDelegation;
+using semantic.generics.substitution: memberType, substitute;
+using semantic.ownership.collections: ListOperation, listOperation;
+using semantic.states.states: checkDispatch;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, valueType;
+using token.token: Operator;
+
+fn stateDispatch(Body b, NodeId id, final SelectedCall selected, DeclarationInfo info, usize count, usize qualifier) {
+    def best, chosen := selected.target, selected.chosen;
+    if (count < info.parameters::size) {
+        for (def i <- 0..info.parameters::size) |info.parameters[i].optional| {
+            bool supplied = false;
+            for (def written <- chosen.mapping) |written == i| supplied = true;
+            if (!supplied && mayCall(b.table.unit(best), info.parameters[i].node)) b.unknownEffect();
+        }
+    }
+    checkDispatch(b, id, best, qualifier);
+}
+
+fn<ExpressionInfo> constructorResult(Body b, NodeId id, final SelectedCall call, bool fresh, bool preserves) {
+    def selected := b.table.get(call.target);
+    // The constructor can preserve other objects (e.g. a new empty
+    // owning list) but a temporary's destructor may invalidate them
+    // before the next statement. Recheck earlier receivers on use.
+    if (!preserves || b.table.member(selected.owner, Operator.OTilde.spelling + selected.name,
+                                    SymbolKind.Destructor) != 0)
+        b.unknownEffect();
+    if (fresh && b.node(id).kind == NodeKind.NewExpression) b.program.recordLive(b.body, id);
+    return value(call.receiver, call.target);
+}
+
+fn<ExpressionInfo> callResult(Body b, final SelectedCall call, DeclarationInfo info) {
+    def owner := b.table.get(call.target).owner;
+    ResolvedType[] results = [];
+    for (ResolvedType result <- info.results) {
+        ResolvedType t := if (call.body != call.target) result
+            else memberType(b, substitute(b.table, result, info, call.types), call.receiver, owner);
+        results.append(valueType(t));
+    }
+
+    bool falls := info.intrinsic != &("system.exit", "system.exit_message");
+    return {results, call.target, false, falls && !b.stopped};
+}
+
+pub fn<ExpressionInfo> finishCall(Body b, final CallPlan plan, final SelectedCall call,
+                                  final CheckedArguments checked, usize qualifier) {
+    def id, best := plan.group.site, call.target;
+    def info := b.program.signature(call.body);
+    if (info.borrowedResult()) {
+        recordBorrowedResult(b, id, best, info, call.chosen, checked.borrows);
+        return empty() |b.failed()|;
+    }
+
+    applyArgumentEffects(b, id, best, info, call.chosen, checked.args, call.types::size != 0);
+    bool parts := checkConsoleArguments(b, best, info, call.chosen, checked.args);
+
+    bool fresh := plan.constructing && call.receiver.symbol != 0 && preservesReceiver(b, best);
+    ListOperation operation := listOperation(b.program, best);
+    if (operation == |(.Append, .Clear)) b.program.noteObjectEffect(b.body);
+    bool preserves := if (plan.constructing)
+                      fresh && checked.args::size == info.parameters::size && simpleDelegation(b, best)
+                      else operation != &(.Ordinary, .Clear, .Remove);
+
+    b.program.recordCall(b.body, id, best, call.chosen.mapping, call.body, plan.group.offset, parts,
+                         qualifier, call.defaults, preserves, call.chosen.collection);
+
+    // A reference result still identifies the storage targeted by an
+    // assignment, even if evaluating its arguments never reaches the write.
+    return empty(false) |b.stopped, (call.stateMethod || plan.console || checked.placed || plan.constructing)|;
+
+    if (call.stateMethod) stateDispatch(b, id, call, info, checked.args::size, qualifier);
+    if (plan.constructing) return constructorResult(b, id, call, fresh, preserves);
+    if (!preserves) b.unknownEffect();
+    return callResult(b, call, info);
+}
