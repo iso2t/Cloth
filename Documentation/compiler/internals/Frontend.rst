@@ -259,11 +259,12 @@ skipped path. See the `conditional assignment cases
 The `callable parser <../../../Compiler/Frontend/src/parser/subs/function_parser.co>`_
 places a ``CallableGuard`` after the parameters, with one child per
 precondition in source order. The checked signature identifies the
-declaration that owns the list. An override or implementation inherits
-that declaration even when it renames a parameter. The checker resolves
-each condition in its original scope and maps facts from the true path
-to the implementation by parameter position. It replays invalidations
-between conditions so a later call can clear an earlier proof.
+declaration that owns the list. The `guard resolver
+<../../../Compiler/Frontend/src/semantic/checked/guards.co>`_ links an override
+or implementation to that declaration even when it renames a parameter.
+The checker resolves each condition in its original scope and maps facts
+from the true path to the implementation by parameter position. It replays
+invalidations between conditions so a later call can clear an earlier proof.
 
 Once all bodies have been checked, the `precondition checker
 <../../../Compiler/Frontend/src/semantic/contracts/preconditions.co>`_ uses each
@@ -378,11 +379,23 @@ and the `provider specialization test
 The checked program
 -------------------
 
-``CheckedProgram`` holds the symbol table, resolved signatures, body
-contexts and generic instances. A ``Fact`` identifies an expression by its
-``NodeId`` and context so different instantiations can share the syntax.
-Keep the source units alive through lowering. The program also records
-the target pointer width and the entry point when checking an executable.
+`CheckedProgram <../../../Compiler/Frontend/src/semantic/checked_program.co>`_
+runs the semantic passes and exposes their results to lowering. It holds
+the symbol table, target pointer width and, for an executable, the
+`entry point <../../../Compiler/Frontend/src/semantic/checked/entry.co>`_.
+Keep the source units alive through lowering.
+
+Ordinary bodies use their symbol IDs. The `instance table
+<../../../Compiler/Frontend/src/semantic/checked/instances.co>`_ assigns later
+IDs to specializations in discovery order. Each body has its own
+`signature <../../../Compiler/Frontend/src/semantic/checked/declarations.co>`_.
+
+The `dispatch code <../../../Compiler/Frontend/src/semantic/checked/dispatch.co>`_
+tracks both virtual calls and concrete receivers so either can appear
+first. It uses the receiver's `type hierarchy
+<../../../Compiler/Frontend/src/semantic/checked/types.co>`_ and
+`state selections <../../../Compiler/Frontend/src/semantic/checked/states.co>`_
+to find the implementation to specialize.
 
 Each program owns a `floating-point evaluator
 <../../../Compiler/Frontend/src/semantic/constants/floats.co>`_. Checking and
@@ -397,11 +410,13 @@ overwrites the buffer. The `compiler contract test
 <../../../Compiler/Tests/Frontend/Driver/compiler-contracts.co>`_ reads a
 saved sum after a resize, a failed conversion and evaluator destruction.
 
-The checker indexes each site by body context and node ID. A repeated
-check updates the expression result for that site. Calls and local uses
-retain their first resolution. The index also records whether the object
-was known to be live at that read. The underlying arrays keep discovery
-order for passes that visit all records. The
+The `fact table <../../../Compiler/Frontend/src/semantic/checked/facts.co>`_
+indexes each ``Fact`` by body context and ``NodeId`` so different instances
+can share the same syntax. A repeated check updates the expression result
+for that site. Calls and local uses retain their first resolution.
+The index also records whether the object was known to be live at that
+read. The underlying arrays keep discovery order for passes that visit
+all records. The
 `body facts test <../../../Compiler/Tests/Frontend/Driver/body-facts.co>`_
 exercises a shared call and a narrowed read at several concrete types.
 
@@ -412,8 +427,8 @@ from the intrinsic on the selected declaration. Body facts also record the targe
 a loop jump, the operation chosen for a ``for``, and any receiver checks
 needed after evaluating arguments or an assignment's right-hand side.
 These distinctions determine which side effects can reach the next
-operation. See the `checked program definitions
-<../../../Compiler/Frontend/src/semantic/checked_program.co>`_ and the
+operation. See the `compile-time condition checks
+<../../../Compiler/Frontend/src/semantic/checked/constants.co>`_ and the
 `body-checking tests <../../../Compiler/Tests/Frontend/Semantic/body-overload.co>`_.
 
 Checking pipelines
@@ -497,8 +512,10 @@ have different integer types. No ``Range<T>`` is needed. An invalid
 endpoint, reversed pair or ``..=`` selector gives ``C3039``. See the
 `diagnostic spans <../../../Compiler/Tests/Diagnostics/bit-slicing.test>`_.
 
-The checker records a ``BitSlice`` for the current body and node. It
-holds the base node, effective source width, low bit and result width.
+The checker records a `BitSlice
+<../../../Compiler/Frontend/src/semantic/checked/operators.co>`_ for the current
+body and node. It holds the base node, effective source width, low bit
+and result width.
 The result type is ``unsigned int<K>``, where ``K = hi - lo + 1``. An open
 numeric generic has ``sourceWidth`` zero. Each concrete instance checks the
 indices again against its own width. The
@@ -525,9 +542,8 @@ as ``= intrinsic "text.utf8.decode"``. Registration checks the component
 path under the configured standard library root, the enclosing ``std``
 namespace, and the declaration's kind and signature.
 Copying the spelling into an application does not register a new intrinsic.
-The `program boundary checks <../../../Compiler/Frontend/src/semantic/checked_program.co>`_
-also select the entry point for executable checking. For what the selected
-program can emit, see `Lowering a checked program <Backend.rst>`_.
+See `Lowering a checked program <Backend.rst>`_ for the operations the
+backend emits.
 
 The checker loads ``std/numeric.co`` and ``std/primitive.co``
 independently when they exist under the selected standard-library root. The

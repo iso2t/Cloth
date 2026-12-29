@@ -476,8 +476,8 @@ upper-bound inclusion and guard location with the declaration in its
 body context. This keeps the correct bounds for each generic instance.
 A known out-of-range write produces ``C3144``. When a write still needs a
 runtime check, lowering retrieves the bounds for the destination.
-See the `checked facts
-<../../../Compiler/Frontend/src/semantic/checked_program.co>`_ and the
+See the `recorded bounds
+<../../../Compiler/Frontend/src/semantic/checked/constants.co>`_ and the
 `constraint checker <../../../Compiler/Frontend/src/semantic/statements/constraints.co>`_.
 
 For a `constrained declaration
@@ -858,7 +858,7 @@ type instance supplies field types, base types, and primary constructor
 initializer facts. Constructor guarantees store a separate checked
 signature on the enclosing instance so their defaults can reference
 the guarantee's own parameters. See the `frontend specialization records
-<../../../Compiler/Frontend/src/semantic/checked_program.co>`_.
+<../../../Compiler/Frontend/src/semantic/checked/instances.co>`_.
 
 For each `call <../../../Compiler/Backend/src/lowering/calls.co>`_,
 the `call plan <../../../Compiler/Backend/src/lowering/calls/plan.co>`_

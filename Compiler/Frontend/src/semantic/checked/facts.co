@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using semantic.checked.operators: BitSlice;
+using semantic.checked_program: CheckedProgram;
+using semantic.types: ResolvedType, plain;
+using token.token: Keyword;
+
+pub typedef<struct> ExpressionInfo {
+    pub ResolvedType[] results, pub usize target, pub bool receiver, pub bool fallsThrough;
+
+    pub mt<ResolvedType> first() = if (results::size == 0) plain(Keyword.KVoid) else results[0];
+}
+
+pub fn<ExpressionInfo> value(ResolvedType type, usize target ?: 0, bool receiver ?: false) =
+    {[type], target, receiver, true};
+
+pub fn<ExpressionInfo> empty(bool fallsThrough ?: true) = {[], 0, false, fallsThrough};
+
+pub typedef<struct> CallTarget {
+    pub usize context, pub NodeId expression, pub usize target, pub usize[] parameterForArgument,
+    pub usize body, pub usize firstArgument, pub bool formatParts, pub usize qualifier, pub usize defaults;
+    pub bool preservesObjects;
+    // Only the selected trailing collection (or console parts) needs packing.
+    pub usize? collection;
+}
+
+// Keep source order even for a named pattern written after the values.
+// A stored array uses a single renderer for all of its elements.
+pub typedef<struct> FormatCall |pattern < operands::size, renderers::size < operands::size| {
+    pub usize context, pub NodeId site, pub NodeId[] operands, pub usize pattern, pub usize[] renderers;
+    pub bool spread;
+}
+
+pub typedef<struct> BodySite { pub usize context, pub NodeId node; }
+
+pub typedef<struct> Fact {
+    pub usize context, pub NodeId expression, pub ExpressionInfo info, pub ResolvedType? storage;
+}
+
+// A node can be checked in more than one specialization. Keep the records
+// in discovery order, but index the hot lookups by (body, node). Zero is
+// the empty site and a missing one-based index into each record array.
+typedef<struct> Site {
+    pub usize context, pub NodeId node, pub usize next,
+    pub usize fact, pub usize call, pub usize binding, pub usize slice, pub bool live;
+}
+
+pub typedef<struct> LoopFlow {
+    pub usize context, pub NodeId loop, pub bool fallsThrough, pub bool reachesContinuation;
+}
+
+// A local use refers to its parameter or binding even after its lexical
+// scope has been popped. Node IDs are unique within the caller's unit.
+pub typedef<struct> LocalReference {
+    pub usize context, pub NodeId use, pub NodeId declaration, pub ResolvedType type;
+}
+
+// Primary constructor defaults belong to
+// the callable. Its field initializers and parent calls belong to the type.
+typedef<struct> AddressUse { pub usize context, pub NodeId declaration, pub bool primaryDefault; }
+
+pub final typedef<class> ProgramFacts {
+    pub def<Fact[]> records = [];
+    def<usize[]> buckets = [0];
+    def<Site[]> sites = [{0, {0}, 0, 0, 0, 0, 0, false}];
+    def<BitSlice[]> slices = [];
+    def<LoopFlow[]> loops = [];
+    def<LocalReference[]> locals = [];
+    def<AddressUse[]> addressed = [];
+
+    // Adjacent bodies often reuse node numbers. Spread their starting
+    // buckets apart, then compare both parts of the key along the chain.
+    mt<usize> bucket(usize context, NodeId id) = (context * 2654435761 + id.index) % buckets::size;
+
+    mt growSites() {
+        usize count := buckets::size * 2;
+        buckets.clear();
+        buckets.reserve(count);
+        for (def i <- 0..count) buckets.append(0);
+        for (def i <- 1..sites::size) {
+            usize key := bucket(sites[i].context, sites[i].node);
+            sites[i].next = buckets[key];
+            buckets[key] = i;
+        }
+    }
+
+    mt<usize> siteIndex(usize context, NodeId id, bool create ?: false) {
+        usize key = bucket(context, id);
+        usize i = buckets[key];
+        while (i != 0) {
+            return i |sites[i].context == context, sites[i].node.index == id.index|;
+            i = sites[i].next;
+        }
+        return 0 |!create|;
+        if (sites::size > buckets::size) {
+            growSites();
+            key = bucket(context, id);
+        }
+        usize index := sites::size;
+        sites.append({context, id, buckets[key], 0, 0, 0, 0, false});
+        buckets[key] = index;
+        return index;
+    }
+
+    // Rechecking replaces the read type, but calls and locals keep the
+    // first resolution recorded for the site.
+    pub mt record(usize context, NodeId id, ExpressionInfo info, ResolvedType? storage) {
+        records.append({context, id, info, storage});
+        usize index := siteIndex(context, id, true);
+        sites[index].fact = records::size;
+    }
+
+    // A presence proof changes the read type. The same place still
+    // stores a tag and payload when it is assigned to or addressed.
+    pub mt<ExpressionInfo> expression(usize context, NodeId id, bool storage) {
+        usize index := siteIndex(context, id);
+        usize entry := sites[index].fact;
+        return empty() |entry == 0|;
+        usize i := entry - 1;
+        ExpressionInfo result = records[i].info;
+        if (storage) {
+            ResolvedType? declared := records[i].storage;
+            result.results[0] = declared |declared != null|;
+        }
+        return result;
+    }
+
+    pub mt<usize> factCount() = records::size;
+
+    pub mt<Fact> fact(usize index) = records[index];
+
+    pub mt recordLoop(usize context, NodeId id, bool fallsThrough, bool reachesContinuation) {
+        loops.append({context, id, fallsThrough, reachesContinuation});
+    }
+
+    pub mt<LoopFlow?> loopFlow(usize context, NodeId id) {
+        for (def item <- loops) |item.context == context, item.loop.index == id.index| return item;
+        return null;
+    }
+
+    pub mt recordBitSlice(usize context, NodeId id, BitSlice slice) {
+        usize index := siteIndex(context, id, true);
+        slices.append(slice);
+        sites[index].slice = slices::size;
+    }
+
+    pub mt<BitSlice?> bitSlice(usize context, NodeId id) {
+        usize entry := sites[siteIndex(context, id)].slice;
+        return if (entry == 0) null else slices[entry - 1];
+    }
+
+    pub mt recordCall(CheckedProgram program, CallTarget call) {
+        program.calls.append(call);
+        usize index := siteIndex(call.context, call.expression, true);
+        sites[index].call = program.calls::size |sites[index].call == 0|;
+    }
+
+    pub mt<CallTarget?> callTarget(CheckedProgram program, usize context, NodeId id) {
+        usize index := siteIndex(context, id);
+        usize entry := sites[index].call;
+        return null |entry == 0|;
+        usize offset := entry - 1;
+        return program.calls[offset];
+    }
+
+    pub mt<FormatCall?> formatCall(CheckedProgram program, usize context, NodeId id) {
+        for (def call <- program.formats) |call.context == context, call.site.index == id.index| return call;
+        return null;
+    }
+
+    pub mt noteAddress(usize context, NodeId id, bool primaryDefault) {
+        LocalReference? binding := local(context, id);
+        if (binding != null && !needsSlot(context, binding.declaration, primaryDefault))
+            addressed.append({context, binding.declaration, primaryDefault});
+    }
+
+    pub mt<bool> needsSlot(usize context, NodeId declaration, bool primaryDefault) {
+        for (def item <- addressed) |item.context == context, item.declaration.index == declaration.index,
+                                     item.primaryDefault == primaryDefault| return true;
+        return false;
+    }
+
+    pub mt recordLocal(usize context, NodeId use, NodeId declaration, ResolvedType type) {
+        locals.append({context, use, declaration, type});
+        usize index := siteIndex(context, use, true);
+        sites[index].binding = locals::size |sites[index].binding == 0|;
+    }
+
+    pub mt<LocalReference?> local(usize context, NodeId id) {
+        usize index := siteIndex(context, id);
+        usize entry := sites[index].binding;
+        return null |entry == 0|;
+        usize offset := entry - 1;
+        return locals[offset];
+    }
+
+    // The source expression is the declaration of the implicit temporary.
+    // Follow this link for provenance only. A read must not rerun the source.
+    pub mt<NodeId> comparisonSource(usize context, NodeId use) {
+        LocalReference? binding := local(context, use);
+        return if (binding == null) use else binding.declaration;
+    }
+
+    // Follow the producer only for identity and ownership. Evaluating
+    // either end of a pipeline must still go through the capture.
+    pub mt<NodeId> valueSource(usize context, SourceUnit unit, NodeId id) {
+        id = unit.ungroup(id);
+        if (unit.node(id).kind == NodeKind.PipelineInput) {
+            LocalReference? read := local(context, id);
+            if (read != null) id = unit.ungroup(read.declaration);
+        }
+        return if (unit.node(id).kind == NodeKind.PipelineExpression) unit.child(id, 1) else id;
+    }
+
+    // Only a fresh, unescaped instance can omit the runtime receiver
+    // checks. Remember that fact at each read, before later side effects.
+    pub mt recordLive(usize context, NodeId node) {
+        usize index := siteIndex(context, node, true);
+        sites[index].live = true;
+    }
+
+    pub mt<bool> liveObject(usize context, NodeId node) {
+        usize index := siteIndex(context, node);
+        return sites[index].live;
+    }
+}

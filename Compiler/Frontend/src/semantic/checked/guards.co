@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId;
+using semantic.checked.declarations: ProgramDeclarations;
+using semantic.checked.facts: BodySite, ProgramFacts;
+using semantic.checked.instances: ProgramInstances;
+using semantic.checked_program: CheckedProgram;
+using semantic.contracts.invariants: checkConstruction, checkFieldWrite;
+using semantic.symbol_table: SymbolTable;
+using semantic.types: ResolvedType;
+
+typedef<struct> GuardLink { pub usize method, pub usize contract, pub bool inherit; }
+
+pub typedef<struct> GuardEffect {
+    pub usize body, pub NodeId expression, pub usize item, pub usize[] invalidated, pub bool states;
+}
+
+pub final typedef<class> ProgramGuards(ProgramDeclarations declarations, ProgramInstances instances) {
+    def<GuardLink[]> guardLinks = [];
+    def<BodySite[]> provenStores = [];
+    def<BodySite[]> fieldWrites = [];
+
+    // Parent declarations may follow their implementations in the file.
+    // Resolve all links after collecting the complete inheritance graph.
+    pub mt linkGuard(CheckedProgram program, usize method, usize contract, bool inherit) {
+        return |!program.hasPreconditions || method == contract|;
+
+        def table := program.table;
+        if (inherit && declarations.guardBody(method) != 0) {
+            def item := table.get(method);
+            table.fail(DiagnosticCode.InvalidCallableGuard, "Declare the guard on the original method contract",
+                       item.span, "implementation adds a guard", table.get(contract).span, "original contract");
+            return;
+        }
+
+        guardLinks.append({method, contract, inherit});
+    }
+
+    pub mt resolveGuards(SymbolTable table) {
+        bool changed = true;
+
+        while (changed) {
+            changed = false;
+
+            for (def link <- guardLinks) |link.inherit, declarations.guardBody(link.method) == 0,
+                                          declarations.guardBody(link.contract) != 0| {
+                declarations.setGuard(link.method, declarations.guardBody(link.contract));
+                changed = true;
+            }
+        }
+
+        for (def link <- guardLinks) |declarations.guardBody(link.method) != declarations.guardBody(link.contract)| {
+            def method := table.get(link.method);
+            table.fail(DiagnosticCode.InvalidCallableGuard, #"Conflicting preconditions for '{method.name}'",
+                       method.span, "method contract", table.get(link.contract).span, "incompatible contract");
+            return;
+        }
+    }
+
+    // Check and lower an inherited guard in its declaring scope, with
+    // the same concrete type arguments as the implementation.
+    pub mt<usize> specializeGuard(CheckedProgram program, usize body, usize origin) {
+        usize symbol := program.symbolFor(body);
+        if (origin == symbol) origin = body;
+        else if (origin != 0) {
+            def site := program.table.get(symbol).declaration;
+            origin = program.specialize(body, site, origin, program.receiver(body), instances.arguments(body));
+        }
+        declarations.setGuard(body, origin);
+        return origin;
+    }
+
+    pub mt useInvariant(CheckedProgram program, usize body, NodeId site, ResolvedType type) {
+        usize guard := program.table.invariant(type.symbol);
+        if (guard != 0 && program.generic(type.symbol)) program.specialize(body, site, guard, type, []);
+    }
+
+    pub mt<usize> invariantBody(CheckedProgram program, ResolvedType type) {
+        usize guard := program.table.invariant(type.symbol);
+        return guard |guard == 0 || !program.generic(type.symbol)|;
+        return program.findBody(guard, type, []);
+    }
+
+    pub mt noteFieldWrite(usize body, NodeId site) = fieldWrites.append({body, site});
+
+    pub mt checkInvariants(CheckedProgram program, ProgramFacts facts) {
+        checkConstruction(program, facts.records);
+        for (def site <- fieldWrites) {
+            break |program.table.failed|;
+            checkFieldWrite(program, site.context, site.node);
+        }
+    }
+
+    pub mt proveStore(usize context, NodeId node) = provenStores.append({context, node});
+
+    pub mt<bool> provenStore(usize context, NodeId node) {
+        for (def site <- provenStores) |site.context == context, site.node.index == node.index| return true;
+        return false;
+    }
+}

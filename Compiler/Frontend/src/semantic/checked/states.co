@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using semantic.checked.instances: ProgramInstances;
+using semantic.checked_program: CheckedProgram;
+using semantic.states.tables: StateSelection, classStates, collectContracts, stateDefinition, stateImplementation;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, plain;
+
+typedef<struct> StateContracts { pub usize host, pub usize[] methods; }
+
+pub final typedef<class> ProgramStates(ProgramInstances instances) {
+    def<StateContracts[]> contracts = [];
+
+    // A public attachment exposes the same state to Number and class
+    // receivers. Private attachments keep their own tag.
+    pub mt<usize> stateIdentity(CheckedProgram program, usize target) {
+        return target |program.numberState == 0 || target == 0|;
+        def selection := program.table.get(target);
+        if (selection.kind == SymbolKind.StateAttachment && selection.visible
+            && stateDefinition(program.table, target) == program.numberState) return program.numberState;
+        return target;
+    }
+
+    pub mt<bool> stateMethod(CheckedProgram program, usize target) {
+        def symbol := program.table.get(target);
+        return symbol.kind == SymbolKind.StateMethodContract
+            || (symbol.kind == SymbolKind.Method && program.table.get(symbol.owner).kind == SymbolKind.State);
+    }
+
+    pub mt<usize[]> stateContracts(CheckedProgram program, usize host) {
+        for (def entry <- contracts) |entry.host == host| return entry.methods;
+        usize index := contracts::size;
+        contracts.append({host, []});
+        def methods := collectContracts(program, host);
+        contracts[index].methods = methods;
+        return methods;
+    }
+
+    pub mt<StateSelection[]> states(CheckedProgram program, ResolvedType type) = classStates(program, type);
+
+    pub mt<StateSelection?> selection(CheckedProgram program, ResolvedType host, usize symbol) {
+        for (def chosenState <- states(program, host))
+            |chosenState.symbol == symbol || chosenState.definition == symbol|
+            return chosenState;
+        return null;
+    }
+
+    pub mt<usize> stateBody(CheckedProgram program, usize symbol, ResolvedType host, usize contract) {
+        def arguments := instances.arguments(contract);
+        usize body := program.findBody(symbol, host, arguments);
+        return body |body != symbol || arguments::size == 0|;
+        return program.findBody(symbol, plain(""), arguments);
+    }
+
+    pub mt<usize> stateTarget(CheckedProgram program, StateSelection chosenState, usize contract) {
+        usize target := stateImplementation(program, chosenState.definition, program.symbolFor(contract));
+        return 0 |target == 0|;
+        return stateBody(program, target, chosenState.owner, contract);
+    }
+}

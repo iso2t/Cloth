@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: CheckedProgram;
+using semantic.generics.substitution: argumentsOf, specializeMember;
+using semantic.symbol_table: SymbolKind, SymbolTable;
+using semantic.types: ResolvedType, genericBound, plain, typeNamed;
+using token.token: Keyword, Operator;
+using token.type_spellings: RANGE_PREFIX;
+
+typedef<struct> ObjectFields { pub ResolvedType type, pub bool present, pub bool ready; }
+
+pub final typedef<class> ProgramTypes(SymbolTable table) {
+    def<ObjectFields[]> objectFields = [];
+
+    pub mt<usize> primitiveOwner(ResolvedType type) {
+        string family := type.primitiveFamily();
+        return if (family == "") 0 else table.familySymbol(family);
+    }
+
+    pub mt<bool> isNumber(ResolvedType type) =
+        type.name == "Number" && type.symbol != 0 && type.symbol == table.numberInterface;
+
+    // The range operators always construct std::Range, even if a user
+    // declaration with the same name is visible at the call site.
+    pub mt<ResolvedType> rangeOf(ResolvedType endpoint) =
+        {RANGE_PREFIX + endpoint.name + Operator.OGreater.spelling, table.rangeStruct};
+
+    pub mt<bool> isRange(ResolvedType type) =
+        table.rangeStruct != 0 && type.symbol == table.rangeStruct && type.range();
+
+    pub mt<bool> isStruct(ResolvedType type) = type.symbol != 0 && !type.array() && !type.nullable()
+        && !type.pointer() && !type.reference() && table.syntax(type.symbol).kind == NodeKind.StructDeclaration;
+
+    pub mt<bool> isAggregate(ResolvedType type) {
+        def payload := type.payload();
+        return payload.array() || (isStruct(payload) && !isRange(payload));
+    }
+
+    pub mt<bool> isObject(ResolvedType type) {
+        return true |type.name == "Object"|;
+        return false |type.symbol == 0 || type.array() || type.nullable() || type.pointer() || type.reference()|;
+        def kind := table.syntax(type.symbol).kind;
+        return kind == |(.ClassDeclaration, .InterfaceDeclaration);
+    }
+
+    // Destruction can call user code through inline structs and arrays.
+    // Cache each specialization and stop at class handles. Storage checking
+    // diagnoses recursive layouts after the body pass.
+    pub mt<bool> containsObjects(CheckedProgram program, usize context, ResolvedType type) {
+        def payload := type.payload();
+        if (payload.array()) return containsObjects(program, context, payload.element());
+        if (!isStruct(payload) || isRange(payload)) return isObject(payload);
+        for (def item <- objectFields) |item.type.symbol == payload.symbol| {
+            return item.present |item.type.name == payload.name|;
+            return true |!item.ready, item.type.name::size <= payload.name::size|;
+        }
+        usize index := objectFields::size;
+        objectFields.append({payload, false, false});
+        for (def field <- structFields(program, context, payload)) |containsObjects(program, context, field)| {
+            objectFields[index].present = true;
+            break;
+        }
+        objectFields[index].ready = true;
+        return objectFields[index].present;
+    }
+
+    // The bound determines the overload and its defaults. A concrete
+    // specialization can override it or add unrelated overloads.
+    pub mt<ResolvedType> methodView(CheckedProgram program, usize body, NodeId receiver, ResolvedType type) {
+        return type |body <= table.size() || !isObject(type)|;
+        usize scope := program.symbolFor(body);
+        def open := program.expression(scope, receiver).first().payload();
+        return type |open.symbol != 0|;
+        string bound := genericBound(table, scope, open.name);
+        return type |bound == ""|;
+        def view := typeNamed(table, scope, bound);
+        return if (view.symbol != 0 && isObject(view)) view else type;
+    }
+
+    // Parent clauses retain their type arguments. Walk each edge with
+    // the current substitution, e.g. Derived<int> -> Base<int> -> I<int>.
+    pub mt<ResolvedType[]> parentsOf(CheckedProgram program, ResolvedType type) {
+        ResolvedType[] result = [];
+        return result |type.symbol == 0|;
+        def info := program.signature(type.symbol);
+        return info.parents |info.generics::size == 0|;
+        for (def base <- info.parents)
+            result.append(specializeMember(program, type.symbol, base, type, type.symbol));
+        return result;
+    }
+
+    pub mt<ResolvedType> nominalView(CheckedProgram program, ResolvedType type, usize owner, usize depth) {
+        return type |type.symbol == owner|;
+        return plain("") |type.symbol == 0 || depth > table.size()|;
+        for (def parent <- parentsOf(program, type)) {
+            def inherited := nominalView(program, parent, owner, depth + 1);
+            return inherited |inherited.symbol != 0|;
+        }
+        return plain("");
+    }
+
+    pub mt<ResolvedType?> classBase(CheckedProgram program, ResolvedType type) {
+        for (def parent <- parentsOf(program, type)) |table.syntax(parent.symbol).kind == NodeKind.ClassDeclaration|
+            return parent;
+        return null;
+    }
+
+    // Field ordinals are shared by positional literals and field accesses.
+    // Resolve generic arguments in the scope of this concrete use.
+    pub mt<ResolvedType[]> structArguments(CheckedProgram program, usize context, ResolvedType type) {
+        ResolvedType[] args = [];
+        for (string name <- argumentsOf(type.name))
+            args.append(typeNamed(table, program.applicationScope(context), name));
+        return args;
+    }
+
+    pub mt<ResolvedType[]> structFields(CheckedProgram program, usize context, ResolvedType type) {
+        ResolvedType[] fields = [];
+        usize item = table.head(type.symbol);
+        while (item != 0) {
+            def entry := table.entry(item);
+            item = entry.next;
+            continue |table.get(entry.target).kind != SymbolKind.Field|;
+            def field := program.signature(entry.target).value;
+            fields.append(specializeMember(program, program.applicationScope(context), field, type, type.symbol));
+        }
+        return fields;
+    }
+
+    // Resolve the formatter on the present leaf, including for arrays.
+    // Primitive families only have the operators supplied by the library.
+    pub mt<bool> printable(ResolvedType type) {
+        ResolvedType leaf = type.payload();
+        while (leaf.array()) leaf = leaf.element().payload();
+        string family := leaf.primitiveFamily();
+        if (family != "") return table.member(table.familySymbol(family), "str", SymbolKind.Operator) != 0;
+        if (leaf.symbol == 0) return !leaf.borrowed() && leaf.name != Keyword.KVoid;
+        return isObject(leaf) || table.syntax(leaf.symbol).kind == NodeKind.EnumDeclaration
+            || table.member(leaf.symbol, "str", SymbolKind.Operator) != 0;
+    }
+
+    pub mt useFormatter(CheckedProgram program, usize caller, NodeId site, ResolvedType type) {
+        return |type.symbol == 0 || !program.generic(type.symbol)|;
+        ResolvedType leaf = type.payload();
+        while (leaf.array()) leaf = leaf.element().payload();
+        return |!isStruct(leaf), !isObject(leaf)|;
+        usize provider := table.member(leaf.symbol, "str", SymbolKind.Operator);
+        if (provider != 0) program.specialize(caller, site, provider, leaf, []);
+    }
+}

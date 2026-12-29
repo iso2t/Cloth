@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked.declarations: DeclarationInfo;
+using semantic.checked_program: CheckedProgram;
+using semantic.generics.instances: GenericInstance, TemplateUse, applicationSpan, checkDependencies, newReceiver;
+using semantic.signatures: checkSignatureTypes;
+using semantic.symbol_table: SymbolKind, SymbolTable;
+using semantic.types: ResolvedType, plain;
+
+pub final typedef<class> ProgramInstances(SymbolTable table) {
+    def<GenericInstance[]> instances = [];
+    def<TemplateUse[]> uses = [];
+    def<usize> charged = 0;
+
+    pub mt<ResolvedType[]> arguments(usize body) {
+        return [] |body <= table.size()|;
+        return instances[body - table.size() - 1].arguments;
+    }
+
+    pub mt<usize> symbolFor(usize body) =
+        if (body <= table.size()) body else instances[body - table.size() - 1].symbol;
+
+    // A type argument of an imported generic can be private to its caller.
+    pub mt<usize> applicationScope(usize body) =
+        if (body <= table.size()) body else instances[body - table.size() - 1].scope;
+
+    pub mt<ResolvedType> receiver(CheckedProgram program, usize body) {
+        if (body > table.size()) {
+            def type := instances[body - table.size() - 1].receiver;
+            return type |type.symbol != 0 || type.numeric()|;
+        }
+        usize parent := table.get(symbolFor(body)).owner;
+        if (table.get(parent).kind == SymbolKind.State) {
+            usize host := table.get(parent).owner;
+            if (table.get(host).kind == SymbolKind.Type) return program.signature(host).value;
+            if (program.signature(parent).parents::size != 0) return program.signature(parent).parents[0];
+        }
+        return program.signature(parent).value;
+    }
+
+    pub mt<ResolvedType> specializeType(CheckedProgram program, usize body, ResolvedType type) {
+        return type |body <= table.size()|;
+        return instances[body - table.size() - 1].apply(program, type);
+    }
+
+    pub mt templateType(CheckedProgram program, usize origin, NodeId site, ResolvedType type) {
+        return |type.symbol == 0 || table.get(type.symbol).kind != SymbolKind.Type || !program.generic(type.symbol)|;
+        def nested := program.structArguments(origin, type);
+        if (nested::size != 0) uses.append({origin, site, type.symbol, plain(""), nested});
+    }
+
+    pub mt checkTemplates(CheckedProgram program) = checkDependencies(program, uses);
+
+    // Diagnose a failing body expression before a bound on its substituted signature.
+    pub mt checkInstanceSignature(CheckedProgram program, usize body) {
+        def instance := instances[body - table.size() - 1];
+        checkSignatureTypes(program, instance.symbol, program.signature(body), instance.site);
+    }
+
+    pub mt<usize> findBody(CheckedProgram program, usize target, ResolvedType owner, ResolvedType[] types) {
+        for (def i <- 0..instances::size) |instances[i].matches(program, target, owner, types)|
+            return table.size() + i + 1;
+        return target;
+    }
+
+    // An open template is checked again when its arguments are known.
+    // Register each concrete signature before checking its body so a
+    // recursive call can reference the instance currently being checked.
+    pub mt<usize> specialize(CheckedProgram program, usize caller, NodeId site, usize target,
+                             ResolvedType owner, ResolvedType[] types) {
+        usize parent = table.get(target).owner;
+        bool attached = false;
+        if (parent != 0 && table.get(parent).kind == SymbolKind.State) {
+            parent = table.get(parent).owner;
+            attached = table.get(parent).kind != SymbolKind.Type;
+            parent = owner.symbol |attached|;
+        }
+        bool member := parent != 0 && table.get(parent).kind == SymbolKind.Type;
+
+        // A numeric method's self type includes the width and signedness.
+        // Check its body with the same type used to select the overload.
+        bool numeric := member && owner.numeric() && table.syntax(parent).kind == NodeKind.IntrinsicDeclaration;
+
+        // A captured width is an implicit type argument even for an enum.
+        bool capture := types::size == 1 && table.get(target).kind == SymbolKind.Operator;
+        if (member && !numeric && !capture
+            && table.syntax(parent).kind != &(.StructDeclaration, .ClassDeclaration, .InterfaceDeclaration))
+            return target;
+        bool genericOwner := member && (attached || program.generic(parent));
+        return target |!numeric, !genericOwner, types::size == 0|;
+
+        usize origin := symbolFor(caller);
+        usize scope := table.get(origin).owner;
+        ResolvedType concrete = if (numeric) owner else plain("");
+        if (genericOwner) {
+            concrete = if (owner.symbol == 0 && scope == parent) receiver(program, caller) else owner;
+            concrete = program.nominalView(concrete, parent) |concrete.symbol != parent|;
+            return target |concrete.symbol == 0|;
+        }
+
+        // A width on a non-generic receiver is already concrete inside a template.
+        if (caller == origin && (!capture || genericOwner)
+            && (program.generic(origin) || (scope != 0 && program.generic(scope)))) {
+            // Explicit generic types are instantiated before the call
+            // that uses them, each at its own source range.
+            def unit := table.unit(origin);
+            usize index = 0;
+            for (def i <- 0..unit.node(site).childCount) {
+                break |index == types::size|;
+                def argument := unit.child(site, i);
+                continue |unit.node(argument).kind != NodeKind.TypeArgument|;
+                def type := types[index];
+                index++;
+                templateType(program, origin, argument, type);
+            }
+            uses.append({origin, site, target, concrete, types});
+            return target;
+        }
+        usize existing := findBody(program, target, concrete, types);
+        return existing |existing != target|;
+
+        bool charge := !numeric && (types::size != 0 || newReceiver(instances, concrete));
+        usize depth = if (caller == origin) 0 else instances[caller - table.size() - 1].depth;
+        depth++ |charge|;
+        // A receiver's type arguments can name declarations that are only
+        // visible at the application site (for example OwningList<Item>).
+        usize lookup := applicationScope(caller);
+        def span := applicationSpan(table, origin, site);
+        GenericInstance instance := {target, concrete, types, depth, lookup, span, 0, false};
+        instance.checkLimit(table, if (charge) charged else 0);
+        return target |table.failed|;
+
+        charged++ |charge|;
+        instances.append(instance);
+        usize body := table.size() + instances::size;
+        DeclarationInfo info = program.signature(target);
+        info.generics = [];
+        info.value = instance.apply(program, info.value);
+        for (def i <- 0..info.parameters::size)
+            info.parameters[i].type = instance.apply(program, info.parameters[i].type);
+        for (def i <- 0..info.results::size)
+            info.results[i] = instance.apply(program, info.results[i]);
+        program.add(info);
+        return body;
+    }
+}

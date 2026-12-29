@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeKind;
+using semantic.checked_program: CheckedProgram;
+using semantic.symbol_table: SymbolKind;
+using token.type_spellings: STRING_ARRAY;
+
+pub fn checkEntry(CheckedProgram program) {
+    def table := program.table;
+    def file := table.file(0);
+
+    for (def id <- table.find(file.globals, "main")) {
+        def symbol := table.get(id);
+        continue |symbol.kind != SymbolKind.Function || symbol.owner != file.globals|;
+        if (program.entryPoint != 0) {
+            table.fail(DiagnosticCode.DuplicateMain, "Executable program must have exactly one main function",
+                       table.get(program.entryPoint).span, "main declared here", symbol.span, "main declared here");
+            return;
+        }
+        program.entryPoint = id;
+    }
+
+    if (program.entryPoint == 0) {
+        table.fail(DiagnosticCode.MissingMain, "Executable program requires a main function", file.unit.end().span,
+                   "no main was declared in this source");
+        return;
+    }
+
+    def info := program.signature(program.entryPoint);
+    def where := table.get(program.entryPoint).span;
+
+    if (info.generics::size != 0) {
+        table.fail(DiagnosticCode.InvalidMainParameters, "Main cannot declare type parameters", where);
+        return;
+    }
+
+    if (info.parameters::size != 0 && (info.parameters::size != 1 ||
+        info.parameters[0].type.payload().name != STRING_ARRAY)) {
+        table.fail(DiagnosticCode.InvalidMainParameters,
+                   "Main must take no parameters or one string[] or string[]? parameter",
+                   where, "invalid entry-point parameter list");
+        return;
+    }
+
+    return |info.results::size == 0|;
+
+    def result := info.results[0];
+
+    return |info.results::size == 1, result.integer(), !result.unsignedInteger()|;
+
+    def declaration := table.get(program.entryPoint).declaration;
+    def span = where;
+    bool first = true;
+
+    for (def i <- 0..file.unit.node(declaration).childCount) {
+        def part := file.unit.childNode(declaration, i);
+        continue |part.kind != NodeKind.ReturnType|;
+        span.start = part.span.start |first|;
+        span.end = part.span.end;
+        first = false;
+    }
+
+    table.fail(DiagnosticCode.InvalidMainReturn,
+               "Main must return void, isize, or a signed int at a supported width",
+               span, "invalid entry-point return type");
+}

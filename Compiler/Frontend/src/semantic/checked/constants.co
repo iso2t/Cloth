@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked.facts: BodySite, LocalReference;
+using semantic.checked_program: CheckedProgram;
+using semantic.constants.evaluation: evaluateConstant;
+using semantic.constants.values: ConstantBinding, ConstantValue;
+using semantic.symbol_table: SymbolKind;
+using token.token: Keyword, Operator, isLogical;
+
+typedef<struct> BindingRange { pub usize context, pub NodeId declaration, pub ConstantValue bounds, pub NodeId guard; }
+
+typedef<struct> TextBinding { pub usize context, pub NodeId declaration, pub string text; }
+
+typedef<struct> ConditionBinding { pub usize context, pub NodeId declaration, pub bool truth; }
+
+pub final typedef<class> ProgramConstants {
+    def<TextBinding[]> strings = [];
+    def<ConditionBinding[]> conditions = [];
+    def<ConstantBinding[]> constants = [];
+    def<BindingRange[]> constraints = [];
+    def<BodySite[]> activePayloads = [];
+
+    // Case arguments omit modifiers. Missing trailing values belong to
+    // the header field's body, with its own checked expression facts.
+    pub mt<usize, NodeId> enumArgument(CheckedProgram program, usize field, usize item) {
+        def table := program.table;
+        def unit := table.unit(item);
+        def declaration := table.get(item).declaration;
+        usize index = 0;
+        usize count := unit.node(declaration).childCount;
+        while (index < count && unit.childNode(declaration, index).kind == NodeKind.Modifier) index++;
+        usize entry = table.head(table.get(field).owner);
+        while (entry != 0) {
+            usize target := table.entry(entry).target;
+            break |target == field|;
+            index++ |table.get(target).kind == SymbolKind.Field, table.syntax(target).kind == NodeKind.HeaderField|;
+            entry = table.entry(entry).next;
+        }
+        if (index < count) return item, unit.child(declaration, index);
+        def header := table.get(field).declaration;
+        return field, unit.child(header, unit.node(header).childCount - 1);
+    }
+
+    pub mt<bool> enterPayload(usize source, NodeId site) {
+        for (def item <- activePayloads) |item.context == source, item.node.index == site.index|
+            return false;
+        activePayloads.append({source, site});
+        return true;
+    }
+
+    pub mt leavePayload() |activePayloads::size != 0| {
+        activePayloads.removeAt(activePayloads::size - 1);
+    }
+
+    pub mt recordConstraint(usize context, NodeId declaration, ConstantValue bounds, NodeId guard) =
+        constraints.append({context, declaration, bounds, guard});
+
+    pub mt<NodeId?> constraintSite(usize context, NodeId declaration) {
+        for (def item <- constraints) |item.context == context, item.declaration.index == declaration.index|
+            return item.guard;
+        return null;
+    }
+
+    pub mt<ConstantValue?> constraint(usize context, NodeId declaration) {
+        for (def item <- constraints) |item.context == context, item.declaration.index == declaration.index|
+            return item.bounds;
+        return null;
+    }
+
+    pub mt recordConstant(usize id, ConstantValue result) = constants.append({id, result});
+
+    pub mt<ConstantValue?> constant(usize id) {
+        for (def item <- constants) |item.symbol == id| return item.value;
+        return null;
+    }
+
+    // Keep compile-time text separate from the value of a local. Reading
+    // a local still emits its load and any operations that computed it.
+    pub mt recordText(CheckedProgram program, usize context, NodeId declaration, NodeId initializer) {
+        string? text := constantText(program, context, initializer);
+        if (text != null) strings.append({context, declaration, text});
+    }
+
+    pub mt rememberText(usize context, NodeId id, string text) = strings.append({context, id, text});
+
+    // Later shadowing cannot change a condition bound to an immutable declaration.
+    pub mt recordCondition(CheckedProgram program, usize context, NodeId declaration, NodeId initializer) {
+        bool? truth := knownCondition(program, context, initializer);
+        if (truth != null) conditions.append({context, declaration, truth});
+    }
+
+    pub mt<bool?> localTruth(CheckedProgram program, usize context, NodeId id) {
+        return null |conditions::size == 0|;
+        LocalReference? binding := program.local(context, id);
+        return null |binding == null|;
+        for (def item <- conditions) |item.context == context, item.declaration.index == binding.declaration.index|
+            return item.truth;
+        return null;
+    }
+
+    pub mt<bool?> knownCondition(CheckedProgram program, usize context, NodeId id) {
+        ConstantValue? result := evaluateConstant(program, context, id, false, testing = true);
+        return if (result != null) result.truth() else null;
+    }
+
+    // Body checking and lifetime analysis must follow the same short-circuit paths.
+    pub mt<bool?> testTruth(CheckedProgram program, usize body, NodeId id) {
+        return null |program.table.failed|;
+        def unit := program.table.unit(program.symbolFor(body));
+        def test := unit.ungroup(id);
+        def n := unit.node(test);
+        if (n.kind == NodeKind.BooleanLiteral) return n.value == Keyword.KTrue;
+        if (n.kind == NodeKind.QuantifiedComparison) return testTruth(program, body, unit.child(test, 1));
+        if ((n.kind == NodeKind.UnaryExpression && n.value == Operator.ONot) ||
+            (n.kind == NodeKind.BinaryExpression && isLogical(n.value))) {
+            return null |program.expression(body, test).target != 0 || program.projection(body, test) != 0|;
+            bool? left := testTruth(program, body, unit.child(test, 0));
+            if (n.value == Operator.ONot) return if (left != null) !left else null;
+            bool skip := n.value == Operator.OOr;
+            return skip |left != null, left == skip|;
+            def rhs := unit.child(test, 1);
+            return skip |!program.expression(body, rhs).fallsThrough|;
+            bool? right := testTruth(program, body, rhs);
+            return right |left != null || (right != null && right == skip)|;
+            return null;
+        }
+        return knownCondition(program, body, test);
+    }
+
+    pub mt<string?> constantText(CheckedProgram program, usize context, NodeId id) {
+        def unit := program.table.unit(program.symbolFor(context));
+        def n := unit.node(id);
+        return n.kind... {
+            when .StringLiteral = n.value;
+            when .PipelineInput = {
+                LocalReference? read := program.local(context, id);
+                return null |read == null|;
+                constantText(program, context, read.declaration);
+            };
+            when .PipelineExpression = constantText(program, context, unit.child(id, 1));
+            when |(.GroupExpression, .ExpressionStatement) = constantText(program, context, unit.child(id, 0));
+            when .CastExpression |program.callTarget(context, id) == null| =
+                constantText(program, context, unit.child(id, 0));
+            when .Block |n.childCount != 0| = constantText(program, context, unit.child(id, n.childCount - 1));
+            when .BinaryExpression |n.value == Operator.OPlus, program.callTarget(context, id) == null| = {
+                string? left := constantText(program, context, unit.child(id, 0));
+                return null |left == null|;
+                string? right := constantText(program, context, unit.child(id, 1));
+                return null |right == null|;
+                left + right;
+            };
+            when |(.IfExpression, .MatchExpression) = {
+                for (def item <- strings) |item.context == context, item.declaration.index == id.index|
+                    return item.text;
+                usize i = n.firstTest();
+                while (i + 1 < n.childCount) {
+                    bool? condition := knownCondition(program, context, unit.child(id, i));
+                    return null |condition == null|;
+                    if (condition) return constantText(program, context, unit.child(id, i + 1));
+                    i += 2;
+                }
+                if (i < n.childCount) return constantText(program, context, unit.child(id, i));
+                null;
+            };
+            when |(.NameExpression, .ProviderExpression, .MemberExpression) = {
+                if (n.kind == NodeKind.ProviderExpression && n.value == "name") {
+                    ConstantValue? result := evaluateConstant(program, context, id, false);
+                    return result.lower.text |result != null|;
+                }
+                namedText(program, context, id);
+            };
+            when _ = null;
+        };
+    }
+
+    mt<string?> namedText(CheckedProgram program, usize context, NodeId id) {
+        usize target := program.expression(context, id).target;
+        if (target != 0 && program.table.get(target).kind == SymbolKind.Constant) {
+            ConstantValue? result := constant(target);
+            return result.lower.text |result != null, program.signature(target).value.name == Keyword.KString|;
+        } else {
+            LocalReference? binding := program.local(context, id);
+            return null |binding == null|;
+            for (def item <- strings) |item.context == context, item.declaration.index == binding.declaration.index|
+                return item.text;
+        }
+        return null;
+    }
+}
