@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Access.rst
+
+using ast.source_unit: NodeKind;
+using parser.cursor: Mark, Parser;
+using parser.subs.expressions.infix: parseExpression;
+using parser.subs.expressions.lists: parseCallArguments;
+using parser.subs.expressions.matches: parseMatch;
+using parser.subs.type_parser: callArgumentsAhead, filePrefix, parseArguments;
+using token.token: Keyword, Operator, TokenType;
+
+pub fn postfix(Parser p, Mark start) {
+    while (p.isToken(TokenType.Operator)) {
+        p.peek().op... {
+            when .OEllipsis = {
+                p.advance();
+                parseMatch(p, start);
+            };
+            when .OBracketOpen = {
+                p.advance();
+                parseExpression(p);
+                p.expect(Operator.OBracketClose);
+                p.finish(start, NodeKind.IndexExpression);
+            };
+            when .OColonColon = {
+                string op := p.advance().lexeme;
+                if (p.take(Keyword.KNew)) {
+                    if (p.at(Operator.OParenOpen)) parseCallArguments(p);
+                    p.finish(start, NodeKind.NewExpression, op + Keyword.KNew.spelling);
+                } else member(p, start, op);
+            };
+            when .OSafeDot = {
+                member(p, start, p.advance().lexeme);
+                postfix(p, start);
+                p.finish(start, NodeKind.GuardedAccessExpression);
+                return;
+            };
+            when .ODot = member(p, start, p.advance().lexeme);
+            when _ = return;
+        }
+    }
+}
+
+pub fn member(Parser p, Mark start, string op) {
+    bool qualified := op == "" && filePrefix(p);
+    bool generic := callArgumentsAhead(p);
+    string description := if (op == Operator.OColonColon) "a provider, state method, or imported declaration name"
+                          else "a member name";
+    string name = p.identifier(description);
+    name = p.spelling(start) |qualified|;
+    if (generic) parseArguments(p);
+
+    bool call := p.at(Operator.OParenOpen);
+    if (call) parseCallArguments(p);
+    NodeKind kind := op... {
+        when Operator.ODot.spelling = if (call) NodeKind.MemberCallExpression else NodeKind.MemberExpression;
+        when Operator.OSafeDot.spelling =
+            if (call) NodeKind.SafeMemberCallExpression else NodeKind.SafeMemberExpression;
+        when Operator.OColonColon.spelling = if (call) NodeKind.ScopedCallExpression else NodeKind.ProviderExpression;
+        when _ = if (call) NodeKind.CallExpression else NodeKind.NameExpression;
+    };
+    p.finish(start, kind, name);
+}
+
+// Both "x is Row[2]" and "Row[2]::type" can refer to an indexed
+// local. Keep the index expression and the candidate type spelling.
+pub fn indexedName(Parser p, Mark start, string annotation) {
+    p.rewind(start);
+    p.leaf(NodeKind.NameExpression);
+    while (!p.failed && p.take(Operator.OColonColon)) member(p, start, Operator.OColonColon.spelling);
+    while (!p.failed && p.take(Operator.OBracketOpen)) {
+        parseExpression(p);
+        p.expect(Operator.OBracketClose);
+        p.finish(start, NodeKind.IndexExpression, if (p.at(Operator.OBracketOpen)) "" else annotation);
+    }
+}

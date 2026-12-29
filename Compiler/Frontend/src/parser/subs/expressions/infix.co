@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeKind;
+using parser.cursor: Mark, Parser;
+using parser.subs.expressions.lookahead: guardDelimiter, stateGuardAhead;
+using parser.subs.expressions.patterns: comparisonGroup, groupAhead, inferredCase;
+using parser.subs.expressions.postfix: postfix;
+using parser.subs.expressions.prefix: unary;
+using parser.subs.expressions.type_tests: arrow, typeCheck;
+using parser.subs.pipeline_parser: parsePipeline;
+using token.token: Keyword, Operator, TokenType, isComparison, isConditionalAssignment, isRangeOperator,
+                   updateOperation;
+
+pub fn<bool> assignment(string op) =
+    op == |(Operator.OAssign, Operator.OFinalAssign) || isConditionalAssignment(op) || updateOperation(op) != "";
+
+pub fn<int> precedence(string op) = op... {
+    when Operator.OElvis.spelling = 0;
+    when Operator.OPipeline.spelling = 1;
+    when Operator.OOr.spelling = 2;
+    when Operator.OAnd.spelling = 3;
+    when Operator.OPipe.spelling = 4;
+    when Operator.OCaret.spelling = 5;
+    when Operator.OAmpersand.spelling = 6;
+    when |(Operator.OEqual.spelling, Operator.ONotEqual.spelling, Operator.OIdentity.spelling) = 7;
+    when |(Operator.OLess.spelling, Operator.OGreater.spelling, Operator.OLessEqual.spelling,
+           Operator.OGreaterEqual.spelling, Operator.OColon.spelling, Keyword.KIs.spelling) = 8;
+    when |(Operator.ORange.spelling, Operator.ORangeInclusive.spelling) = 9;
+    when |(Operator.OShiftLeft.spelling, Operator.OShiftRight.spelling) = 10;
+    when |(Operator.OPointerRight.spelling, Operator.OPointerLeft.spelling) = 11;
+    when |(Operator.OPlus.spelling, Operator.OMinus.spelling) = 12;
+    when |(Operator.OMul.spelling, Operator.ODiv.spelling, Operator.OMod.spelling) = 20;
+    when Operator.OMulMul.spelling = 30;
+    when _ = -1;
+};
+
+pub fn parseExpression(Parser p, int minimum ?: 0, bool stopAssignment ?: false, bool stopRange ?: false) {
+    return |p.failed|;
+    Mark start := p.mark();
+    unary(p, stopRange);
+    infix(p, start, minimum, stopAssignment, stopRange);
+}
+
+pub fn continueExpression(Parser p, Mark start) {
+    postfix(p, start);
+    infix(p, start, 0, false, false);
+}
+
+pub fn infix(Parser p, Mark start, int minimum, bool stopAssignment, bool stopRange) {
+    while (p.isToken(TokenType.Operator) || p.at(Keyword.KIs)) {
+        // Only "{ |>" continues the input. Other braces still delimit guard bodies.
+        bool braced := p.at(Operator.OBraceOpen) && p.at(Operator.OPipeline, 1);
+        string op := if (braced) Operator.OPipeline.spelling else p.peekOperator();
+        if (op == |(Operator.OParenClose, Operator.OBracketClose, Operator.OBraceClose,
+                    Operator.OComma, Operator.OSemicolon)
+            || (p.guardHead != usize::max && guardDelimiter(p, op))
+            || (stopAssignment && (assignment(op) || stateGuardAhead(p, op)))
+            || (stopRange && isRangeOperator(op))) return;
+
+        int rank := precedence(op)... level {
+            when < 0 = {
+                p.fail(DiagnosticCode.UnsupportedOperator, #"Unsupported operator '{op}'", p.peek().span);
+                return;
+            };
+            when < minimum = return;
+            when _ = level;
+        };
+        if (braced) p.advance();
+        p.consumeOperator(op);
+
+        if ((isComparison(op) || op == |(Keyword.KIs, Operator.OColon)) && groupAhead(p)
+            && comparisonGroup(p, op, p.last())) {
+            p.finish(start, NodeKind.QuantifiedComparison, op);
+            continue;
+        }
+
+        op... {
+            when Operator.OPipeline.spelling = {
+                parsePipeline(p, start, rank + 1, stopRange, braced);
+                if (braced) postfix(p, start);
+            };
+            when |(Operator.OPointerRight.spelling, Operator.OPointerLeft.spelling) = arrow(p, start, op);
+            when Keyword.KIs.spelling = typeCheck(p, start, stopRange);
+            when _ = {
+                int right := if (op == |(Operator.OMulMul, Operator.OElvis)) rank else rank + 1;
+                if (!inferredCase(p, op)) parseExpression(p, right, false, stopRange);
+                p.finish(start, if (op == Operator.OElvis) NodeKind.ElvisExpression else NodeKind.BinaryExpression, op);
+            };
+        }
+    }
+}

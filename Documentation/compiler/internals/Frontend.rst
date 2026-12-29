@@ -104,8 +104,22 @@ checks that a saved key survives reuse and cleanup. The
 `module name test <../../../Compiler/Tests/Frontend/Driver/unicode-module-name.co>`_
 links separately compiled files that spell the same name differently.
 
-A ``QuantifiedComparison`` stores the source expression once. Its second
-child combines ordinary comparison sites with short-circuit ``||`` or
+The `expression parser <../../../Compiler/Frontend/src/parser/subs/expression_parser.co>`_
+starts with a `prefix or primary expression
+<../../../Compiler/Frontend/src/parser/subs/expressions/prefix.co>`_.
+The `postfix parser <../../../Compiler/Frontend/src/parser/subs/expressions/postfix.co>`_
+attaches member access, indexing and matches before the
+`infix parser <../../../Compiler/Frontend/src/parser/subs/expressions/infix.co>`_
+applies operator precedence. For ``n is low + 1..=high << 1``, the
+`type test parser <../../../Compiler/Frontend/src/parser/subs/expressions/type_tests.co>`_
+parses the right side of ``is`` at range precedence. If the outermost
+operator is not a range, it rewinds to the start of the operand.
+See the `precedence test
+<../../../Compiler/Tests/Frontend/Parser/precedence.co>`_.
+
+A ``QuantifiedComparison`` stores the source expression once. The
+`pattern parser <../../../Compiler/Frontend/src/parser/subs/expressions/patterns.co>`_
+builds the second child by joining comparisons with short-circuit ``||`` or
 ``&&`` nodes. Each site reads a ``ComparisonSubject`` linked to the original
 expression in the local reference table. This gives each comparison its own
 overload and operand contexts. Lowering saves the value before the first
@@ -115,7 +129,8 @@ slot while leaving the captured value unchanged. See the
 `parser fixture <../../../Compiler/Tests/Frontend/Parser/quantified-comparisons.co>`_
 and `checking examples <../../../Compiler/Tests/Frontend/Semantic/quantified-comparisons.test>`_.
 
-A ``MatchExpression`` keeps its subject first, followed by test and body
+The `match parser <../../../Compiler/Frontend/src/parser/subs/expressions/matches.co>`_
+puts the subject first in a ``MatchExpression``, followed by test and body
 pairs and an optional unguarded ``when _`` body. ``firstTest()`` and ``isArm()`` let
 conditional visitors skip the subject and distinguish tests from results.
 For a named match, ``MatchSubject`` wraps the operand and carries the
@@ -147,9 +162,10 @@ The parser uses the same pipe delimiters for match guards,
 `state guards <../../language/objects/States.rst#state-guards>`_ and
 `declaration guards <../../language/statements/Bindings.rst#numeric-binding-constraints>`_.
 
-The `expression parser <../../../Compiler/Frontend/src/parser/subs/expression_parser.co>`_
-uses the following separator or statement terminator to recognize a
-trailing guard. Lookahead skips nested groups and comparison prefixes,
+The parser uses `lookahead
+<../../../Compiler/Frontend/src/parser/subs/expressions/lookahead.co>`_
+to recognize a trailing guard by the separator or statement terminator
+that follows it. It skips nested groups and comparison prefixes,
 so the preceding value can still include bitwise OR. For an unbraced
 loop the parser can tentatively parse the following statement. The
 lexer still reports ``|=`` as one token. The syntax tree keeps separate
@@ -158,8 +174,10 @@ rejoins adjacent tokens for a compound assignment. See `guard spacing
 <../../language/expressions/Operators.rst#guard-pipes-and-bitwise-or>`_.
 
 Each top-level comma inside a boolean guard starts another expression.
-The expression parser consumes nested commas in calls, type arguments
-and comparison groups. For a statement or match filter, ``parseGuard``
+The `list parser <../../../Compiler/Frontend/src/parser/subs/expressions/lists.co>`_
+consumes commas inside calls. Type arguments and comparison groups
+also consume their own commas. For a statement or match filter,
+`parseGuard <../../../Compiler/Frontend/src/parser/subs/expressions/guards.co>`_
 wraps each item of a list in a ``GroupExpression`` marked ``,`` for an
 independent boolean check. It joins the groups with short-circuit ``&&``.
 This keeps one test per branch and lets each successful check narrow the

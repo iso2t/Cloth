@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/ControlFlow.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeKind;
+using parser.cursor: GuardPart, Mark, Parser;
+using parser.subs.expressions.guards: parseGuard;
+using parser.subs.expressions.lists: parseResults;
+using parser.subs.expressions.lookahead: armBlock;
+using parser.subs.expressions.patterns: pattern;
+using parser.subs.statement_parser: parseBlock, parseStatement;
+using token.token: Keyword, Operator, TokenType;
+
+fn matchGuard(Parser p, Mark start) {
+    parseGuard(p, NodeKind.MatchExpression);
+    p.finish(start, NodeKind.GroupExpression, Operator.OPipe.spelling);
+}
+
+fn matchTest(Parser p, Node subject) {
+    Mark test := p.mark();
+    if (p.at(Operator.OAssign) || p.at(Operator.OBraceClose)) {
+        p.expected("a match pattern after 'when'");
+        return;
+    }
+
+    usize saved := p.guardHead;
+    def part := p.guardPart;
+    p.guardHead = test.token;
+    p.guardPart = GuardPart.Value;
+    pattern(p, subject);
+    p.guardHead = saved;
+    p.guardPart = part;
+    return |!p.at(Operator.OPipe)|;
+
+    matchGuard(p, p.mark());
+    p.finish(test, NodeKind.BinaryExpression, Operator.OAnd.spelling);
+}
+
+pub fn parseMatch(Parser p, Mark start) {
+    if (p.isToken(TokenType.Identifier)) {
+        string name := p.advance().lexeme;
+        p.finish(start, NodeKind.MatchSubject, name);
+    }
+    def subject := p.last();
+    p.expect(Operator.OBraceOpen);
+    if (p.at(Operator.OBraceClose)) p.expected("at least one match arm");
+
+    bool fallback = false;
+    while (!p.failed && !p.at(Operator.OBraceClose)) {
+        if (fallback) {
+            p.expected("'}' after the final 'when _' arm");
+            return;
+        }
+        if (p.at(Keyword.KElse)) {
+            p.fail(DiagnosticCode.ExpectedToken, "Expected 'when' to start a match arm", p.peek().span,
+                   "Use 'when _' for the catch-all arm.");
+            return;
+        }
+
+        p.expect(Keyword.KWhen);
+        Mark test := p.mark();
+        fallback = p.take(Operator.OUnderscore);
+        if (!fallback) matchTest(p, subject);
+        else if (p.at(Operator.OPipe)) {
+            // A wildcard always matches. Its guard is the entire test.
+            matchGuard(p, test);
+            fallback = false;
+        }
+
+        p.expect(Operator.OAssign);
+        if (p.at(Keyword.KReturn) || p.at(Keyword.KBreak) || p.at(Keyword.KContinue)) {
+            parseStatement(p);
+            continue;
+        }
+        if (p.at(Operator.OBraceOpen) && armBlock(p)) parseBlock(p);
+        else parseResults(p);
+        p.semicolon("match arm");
+    }
+    p.expect(Operator.OBraceClose);
+    p.finish(start, NodeKind.MatchExpression);
+}
