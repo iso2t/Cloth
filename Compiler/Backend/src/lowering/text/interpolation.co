@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: Keyword, NodeId, NodeKind;
+using lowering.arrays.storage: snapshot;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.structs.receiver: memberReceiver;
+using lowering.text.format: formatValue;
+using lowering.text.string_value: joinText;
+using value_types: ValueRef;
+
+// Console parts are evaluated as values. Interpolation can instead
+// borrow a struct receiver directly, and renders a missing value as "null".
+pub fn<ValueRef> consoleText(FunctionLowering f, NodeId site) {
+    def value := expression(f, site);
+    return {0, 0} |!f.active()|;
+    return formatValue(f, site, f.typeOf(site), value, false, "");
+}
+
+pub fn<ValueRef> formatExpression(FunctionLowering f, NodeId site) {
+    def type := f.typeOf(site);
+    bool structure := !type.nullable() && !type.array() && f.owner.program.isStruct(type);
+    ValueRef value = if (structure) memberReceiver(f, site) else expression(f, site);
+    return {0, 0} |!f.active()|;
+
+    value = snapshot(f, site, type, value) |type.name == Keyword.KString|;
+    return formatValue(f, site, type, value, structure);
+}
+
+pub fn<ValueRef> interpolate(FunctionLowering f, NodeId site) {
+    ValueRef[] parts = [];
+
+    for (def i <- 0..f.unit.node(site).childCount) {
+        def part := f.unit.child(site, i);
+
+        // A lone interpolation can return its retained value directly.
+        continue |f.unit.node(part).kind == NodeKind.StringSegment, f.unit.node(part).value == ""|;
+
+        def value := if (f.unit.node(part).kind == NodeKind.Interpolation)
+                     formatExpression(f, f.unit.child(part, 0)) else expression(f, part);
+        return {0, 0} |!f.active()|;
+        parts.append(snapshot(f, part, {Keyword.KString.spelling, 0}, value));
+    }
+
+    return joinText(f, site, parts);
+}

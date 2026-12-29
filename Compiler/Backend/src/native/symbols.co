@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: BYTE_ARRAY, CheckedProgram, ResolvedType, SymbolKind;
+using native.encoding: borrow, borrowSource, component, scalar;
+using native.structs: structResult;
+using program_lowering: ProgramLowering;
+
+pub const string PRIVATE_BINDING_PREFIX = "cloth_private_v1";
+
+fn<string> functionName(CheckedProgram program, usize id) {
+    def table := program.table;
+    def symbol := table.get(id);
+    string name = if (symbol.visible) "cloth_v1" else PRIVATE_BINDING_PREFIX;
+    name += component(program, table.file(symbol.file).nativeModule);
+    usize scope = symbol.owner;
+
+    while (scope != 0 && table.get(scope).kind == SymbolKind.Namespace) {
+        name += "_ns" + component(program, table.get(scope).name);
+        scope = table.get(scope).owner;
+    }
+    return name + component(program, symbol.name);
+}
+
+fn<string> parameterSignature(ResolvedType type, bool immutable) {
+    return "_bytes" |immutable, type.name == BYTE_ARRAY|;
+
+    string part = if (type.borrowed()) borrow(type) else scalar(type);
+    return "" |part == ""|;
+    part += "_ro" |type.reference(), immutable|;
+    return part;
+}
+
+fn<string> resultSignature(ProgramLowering owner, usize id, ResolvedType type, usize? source) {
+    if (type.borrowed()) {
+        string part := borrow(type);
+        return "" |part == ""|;
+        return part + borrowSource(source);
+    }
+
+    string part := scalar(type);
+    if (part != "") return part;
+    return structResult(owner, id, type);
+}
+
+pub fn<string> exportName(ProgramLowering owner, usize id) {
+    def info := owner.program.signature(id);
+    string name = functionName(owner.program, id);
+
+    for (def p <- info.parameters) {
+        string part := parameterSignature(p.boundType(), p.immutable);
+        return "" |part == ""|;
+        name += part;
+    }
+
+    name += "_r";
+    for (def result <- info.results) {
+        string part := resultSignature(owner, id, result, info.borrowResultSource);
+        return "" |part == ""|;
+        name += part;
+    }
+
+    return name;
+}

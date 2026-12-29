@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: Keyword, NodeId, Operator, ResolvedType, SymbolKind;
+using lowering.arrays.storage: word;
+using lowering.function: FunctionLowering;
+using lowering.ownership.results: adoptValue;
+using lowering.ownership.scope: cleanup;
+using lowering.text.string_value: output;
+using value_types: Scalar, ValueRef;
+
+pub fn appendText(FunctionLowering f, ValueRef buffer, ValueRef value) {
+    def m := f.module;
+    m.runtime("format_append", m.scalar(Scalar.Void), [buffer, m.spill(m.textType(), value)]);
+}
+
+pub fn<ValueRef> finishText(FunctionLowering f, NodeId site, ValueRef buffer) {
+    def text := output(f, "format_finish", f.module.textType(), [buffer]);
+    return adoptValue(f, site, {Keyword.KString.spelling, 0}, text);
+}
+
+pub fn<bool> builtinScalar(FunctionLowering f, ResolvedType type) {
+    if (!type.numeric() && type.name != Keyword.KCharacter) return false;
+    def program := f.owner.program;
+    def owner := program.primitiveOwner(type);
+    if (owner == 0) return false;
+
+    def provider := program.table.member(owner, "str", SymbolKind.Operator);
+    return provider != 0 && program.signature(provider).intrinsic == |("char.format", "integer.format", "float.format");
+}
+
+// A null spec selects the primitive's ordinary ::str spelling. Explicit
+// fields also carry their source type and position for runtime diagnostics.
+pub fn appendScalar(FunctionLowering f, NodeId site, ValueRef buffer, ResolvedType type, ValueRef value,
+                    ValueRef spec, ValueRef index) {
+    def m := f.module;
+    def name := m.spill(m.textType(), m.textLiteral(type.spelling()));
+    def voidType := m.scalar(Scalar.Void);
+    if (type.name == Keyword.KCharacter) {
+        m.runtime("append_char", voidType, [buffer, spec, index, name, value]);
+        return;
+    }
+
+    def width := m.constant(m.integer(), type.width(f.owner.program.sizeBits) -> int<64>);
+    if (type.integer()) {
+        def source := m.spill(f.owner.valueType(f.context, site, type), value);
+        def sign := m.constant(m.integer(8), if (type.unsignedInteger()) 0 else 1);
+        m.runtime("append_integer", voidType, [buffer, spec, index, name, source, width, sign]);
+    } else if (type.softwareFloat()) {
+        def source := m.spill(m.integer(type.width(0)), value);
+        m.runtime("append_float_bits", voidType, [buffer, spec, index, name, source, width]);
+    } else {
+        def wide := m.numericCast(value, m.floating(64), true);
+        m.runtime("append_float", voidType, [buffer, spec, index, name, wide, width]);
+    }
+}
+
+pub typedef<struct> PatternWriter {
+    pub ValueRef buffer, pub ValueRef pattern, pub ValueRef cursor, pub ValueRef spec;
+
+    pub fn<self> start(FunctionLowering f, ValueRef buffer, ValueRef pattern, ValueRef count) {
+        def m := f.module;
+        def source := m.spill(m.textType(), pattern);
+        def offset := m.spill(m.scalar(Scalar.Size), word(f, 0));
+        m.runtime("format_check", m.scalar(Scalar.Void), [source, count]);
+        return {buffer, source, offset, m.allocate(m.textType())};
+    }
+
+    // Emit the preceding literal, including escaped percent signs. The
+    // last call emits the tail after the final field.
+    pub mt<ValueRef> next(FunctionLowering f) {
+        return f.module.runtime("format_next", f.module.integer(8), [spec, buffer, pattern, cursor]);
+    }
+
+    pub mt field(FunctionLowering f, NodeId site, usize renderer, ValueRef index, ValueRef value) {
+        def m := f.module;
+        def isText := m.compare(Operator.ONotEqual, next(f), m.constant(m.integer(8), 0), false);
+        def original := m.load(spec);
+        def type := f.owner.program.signature(renderer).parameters[2].type;
+        def done := m.block("format.next");
+
+        if (type.numeric() || type.name == Keyword.KCharacter) {
+            def render, scalar := m.block("format.string"), m.block("format.scalar");
+
+            // An intrinsic provider can emit a bare %s directly. Text
+            // precision and alignment apply after the ordinary conversion.
+            ValueRef useProvider = isText;
+            ValueRef field = spec;
+            if (builtinScalar(f, type)) {
+                def bare := m.compare(Operator.OEqual, m.extract(original, 1), word(f, 2), false);
+                useProvider = m.select(bare, m.initial(m.integer(1)), isText);
+                field = m.select(isText, m.initial(m.pointer()), spec);
+            }
+
+            m.branch(useProvider, render, scalar);
+            m.position(scalar);
+            appendScalar(f, site, buffer, type, value, field, index);
+            m.jump(done);
+            m.position(render);
+        }
+
+        // Invoke a user provider once. Its result only has to survive the append.
+        def scope := f.ownership.mark();
+        def helper := f.owner.declare(renderer);
+
+        // Keep mismatched fields intact for the helper's type diagnostic.
+        def conversion := m.select(isText, m.textLiteral("%s"), original);
+        def result := m.invoke(helper, [conversion, index, value]);
+        def text := adoptValue(f, site, {Keyword.KString.spelling, 0}, result);
+        m.runtime("append_text_field", m.scalar(Scalar.Void), [buffer, spec, m.spill(m.textType(), text)]);
+        cleanup(f, scope);
+        m.jump(done);
+        m.position(done);
+    }
+}

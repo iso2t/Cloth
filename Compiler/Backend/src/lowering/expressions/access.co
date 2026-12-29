@@ -3,7 +3,8 @@
 // See Documentation/compiler/internals/Backend.rst
 
 using Frontend: BitSlice, IndexedAccess, NodeId, NodeKind;
-using lowering.arrays.access: mutate, readIndex;
+using lowering.arrays.access: readIndex;
+using lowering.arrays.mutations: mutate;
 using lowering.calls: call;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;

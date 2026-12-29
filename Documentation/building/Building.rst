@@ -3,7 +3,7 @@
 How To Build
 ============
 
-Run GNU Make from the repository root. Building this checkout requires
+Run GNU Make from the repository root. Building Cloth 0.1.6 requires
 the ``cloth-0.1.5`` seed or newer. If you have an older seed, run ``make seed``
 to update it before rebuilding.
 

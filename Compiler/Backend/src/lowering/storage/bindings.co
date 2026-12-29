@@ -5,7 +5,7 @@
 using Frontend: CheckedProgram, Keyword, LocalReference, NodeId, NodeKind, ResolvedType;
 using lowering.function: FunctionLowering;
 using lowering.objects.access: classField;
-using lowering.objects.value: readObjectField;
+using lowering.objects.fields: readObjectField;
 using lowering.ownership.aggregates: MemberAction, Transfer, members, visitor;
 using lowering.ownership.transfers: valueSlot;
 using lowering.returns: readDeferred;

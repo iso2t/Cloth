@@ -4,7 +4,7 @@
 
 using Frontend: CallTarget, Keyword, NodeId, NodeKind, Operator, isEquality, isLogical, isOrdering,
                 isRangeOperator, isShift;
-using lowering.arrays.iteration: arrayComparison;
+using lowering.arrays.equality: arrayComparison;
 using lowering.arrays.storage: snapshot;
 using lowering.calls: call;
 using lowering.control_flow: logical;
@@ -13,7 +13,7 @@ using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using lowering.nullable.equality: liftedEquality, nullableEquality;
 using lowering.numerics.scalars: operandType, operation;
-using lowering.objects.value: objectComparison;
+using lowering.objects.equality: objectComparison;
 using lowering.operators.operators: reverseOperator;
 using lowering.ranges.value: rangeComparison, rangeValue;
 using lowering.structs.equality: compareStruct;

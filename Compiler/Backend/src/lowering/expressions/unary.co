@@ -2,7 +2,7 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
-using Frontend: CallTarget, Keyword, NodeId, NodeKind, Operator, SymbolKind;
+using Frontend: CallTarget, Keyword, NodeId, NodeKind, Operator;
 using lowering.conversions: lowerAs;
 using lowering.expressions: expression, unsupported;
 using lowering.expressions.binary: binary;

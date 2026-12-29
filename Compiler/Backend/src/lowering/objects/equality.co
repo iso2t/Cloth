@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, Operator, ResolvedType, classEqualityMayCall;
+using class_objects: objectData;
+using lowered_module: BlockRef;
+using lowering.arrays.storage: snapshot;
+using lowering.conversions: convert;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.nullable.equality: compareOptional;
+using lowering.numerics.number_box: equalNumbers;
+using lowering.objects.value: directSelf, handleOf;
+using value_types: ValueRef;
+
+// Identity (===) never accesses the instance. Equality only needs to
+// validate the handles when both operands are present.
+pub fn<ValueRef> equalObjects(FunctionLowering f, ValueRef x, ValueRef y, bool leftNullable, bool rightNullable,
+                              bool check, bool leftSelf ?: false, bool rightSelf ?: false) {
+    def m := f.module;
+    def right, left := handleOf(f, y, rightNullable), handleOf(f, x, leftNullable);
+
+    if (check) {
+        BlockRef done = {0, 0};
+        if (leftNullable || rightNullable) {
+            def present := m.block("objects.present");
+            done = m.block("objects.compared");
+
+            def zero := m.constant(m.integer(64), 0);
+            def rhs := m.compare(Operator.ONotEqual, right, zero, false);
+            def lhs := m.compare(Operator.ONotEqual, left, zero, false);
+            m.branch(m.binary(Operator.OAmpersand, lhs, rhs, false), present, done);
+            m.position(present);
+        }
+
+        objectData(f, left, leftSelf);
+        objectData(f, right, rightSelf);
+        if (done.handle != 0) {
+            m.jump(done);
+            m.position(done);
+        }
+    }
+
+    return m.compare(Operator.OEqual, left, right, false);
+}
+
+pub fn<ValueRef> objectComparison(FunctionLowering f, NodeId a, NodeId b, string op) {
+    ValueRef left = expression(f, a);
+    return {0, 0} |!f.active()|;
+
+    // The right operand can replace a box or delete a previously live object.
+    def x := f.typeOf(a);
+    if (f.owner.canHoldBox(x.payload())) left = snapshot(f, a, x, left);
+    usize before := f.effects;
+
+    ValueRef right = expression(f, b);
+    return {0, 0} |!f.active()|;
+    def y := f.typeOf(b);
+
+    def program := f.owner.program;
+    bool number := program.isNumber(x.payload()) || program.isNumber(y.payload());
+    def type := if (program.isNumber(y.payload())) y.payload() else x.payload();
+    if (number) {
+        ResolvedType optional := {type.name + Operator.OQuestion.spelling, type.symbol};
+        if (x.payload().numeric()) left = convert(f, a, left, if (x.nullable()) optional else type);
+        if (y.payload().numeric()) right = convert(f, b, right, if (y.nullable()) optional else type);
+        return {0, 0} |!f.active()|;
+    }
+
+    bool leftSelf, rightSelf := directSelf(f, a), directSelf(f, b);
+    bool negate := op == Operator.ONotEqual;
+    if (!x.payload().numeric() && !y.payload().numeric() && classEqualityMayCall(program, type, op)) {
+        def same := compareOptional(f, a, type, left, right, negate, x.nullable(), y.nullable(),
+                                    0, null, leftSelf, rightSelf, x.payload());
+        return f.module.integerCast(same, f.module.integer(8), false);
+    }
+
+    bool check := op != Operator.OIdentity && (before != f.effects || !program.liveObject(f.context, a)
+        || !program.liveObject(f.context, b));
+    def same := if (number) equalNumbers(f, left, right, x.nullable(), y.nullable(), leftSelf, rightSelf)
+                else equalObjects(f, left, right, x.nullable(), y.nullable(), check, leftSelf, rightSelf);
+    def test := if (negate) f.module.unary(Operator.OTilde, same) else same;
+    return f.module.integerCast(test, f.module.integer(8), false);
+}

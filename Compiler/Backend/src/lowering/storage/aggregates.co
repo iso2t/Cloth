@@ -4,7 +4,7 @@ using Frontend: NodeId, NodeKind, Operator, ResolvedType;
 using lowered_module: BlockRef;
 using lowering.arrays.shape: capacityIndex, childBounds, fixedBounds, fixedShape, sharedShape, storeFixedWitness, tracksShape;
 using lowering.arrays.storage: word;
-using lowering.ownership.buffers: cloneBuffers, replaceBuffers;
+using lowering.ownership.buffers: replaceBuffers;
 using lowering.function: FunctionLowering;
 using lowering.ownership.scope: ownStruct;
 using lowering.nullable.value: packNullable;

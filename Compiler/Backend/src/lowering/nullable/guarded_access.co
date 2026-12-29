@@ -3,7 +3,7 @@
 using Frontend: Keyword, NodeId, NodeKind;
 using lowered_module: BlockRef;
 using lowering.storage.aggregates: allocateLocal, fieldData, readSlot;
-using lowering.arrays.access: mutate;
+using lowering.arrays.mutations: mutate;
 using lowering.arrays.place: Destination, destination, guardedDestination, refresh;
 using lowering.arrays.shape: SlotAddress;
 using lowering.calls: call;
@@ -12,8 +12,8 @@ using lowering.contracts.invariants: rememberParent;
 using lowering.function: FunctionLowering;
 using lowering.conversions: convert;
 using lowering.objects.access: checkReceiverAccess, classField;
+using lowering.objects.fields: fieldSlot, readObjectField;
 using lowering.storage.addresses: mutableLocal;
-using lowering.objects.value: fieldSlot, readObjectField;
 using lowering.structs.receiver: StructPlace, pack, structPlace;
 using lowering.structs.value: fieldIndex;
 using lowering.arrays.rectangular: RowWrite, rowAddress;

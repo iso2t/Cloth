@@ -212,8 +212,8 @@ It also reads payloads from case arguments and header defaults.
 Emit a program
 --------------
 
-Use Cloth 0.1.5 to generate objects for this runtime. Objects from the
-0.1.4 release remain compatible. See
+Use Cloth 0.1.6 to generate objects for this runtime. Objects from the
+0.1.4 and 0.1.5 releases remain compatible. See
 `runtime compatibility <../Documentation/compiler/driver/Objects.rst#runtime-compatibility>`_
 before reusing prebuilt libraries.
 
@@ -428,7 +428,7 @@ strings, struct fields and array elements. The ``::size`` provider counts
 Unicode scalars. For example, ``"é\0😀"::size`` is 3.
 
 Use ``+`` or ``+=`` to concatenate strings and ``==`` or ``!=`` to compare
-their contents. `Interpolation <Backend/src/lowering/text/format.co>`_
+their contents. `Interpolation <Backend/src/lowering/text/interpolation.co>`_
 uses the receiver's ``::str`` operator and formats array elements
 recursively. If a `partial standard library <Tests/Frontend/Driver/primitive-text.test>`_
 omits the boolean formatter, ``print(true)`` reports ``C3049`` even when
@@ -542,13 +542,14 @@ The `class lowering pass <Backend/src/class_objects.co>`_ represents
 each instance by a 64-bit runtime handle on both target widths.
 ``Box<int>::new(42)`` evaluates the arguments and any defaults before
 allocating the instance. The
-`constructor <Backend/src/lowering/objects/value.co>`_ initializes the
+`constructor <Backend/src/lowering/objects/construction.co>`_ initializes the
 base class first, then the fields in declaration order. A secondary
 constructor delegates to the primary constructor on the same handle.
 
-The `receiver access check <Backend/src/lowering/objects/access.co>`_ keeps
-the handle used to select a field. In ``bag.rows[i].n = change(bag);`` the
-call can delete ``bag`` or replace its rows. Before storing, the
+The `field lookup <Backend/src/lowering/objects/fields.co>`_ saves the
+receiver handle for the `access check <Backend/src/lowering/objects/access.co>`_.
+In ``bag.rows[i].n = change(bag);`` the call can delete ``bag`` or replace
+its rows. Before storing, the
 `array lowering pass <Backend/src/lowering/arrays/place.co>`_ checks the
 captured owner and locates the cell again using the original index.
 The `fixed array test <Tests/Frontend/Driver/fixed-array-owner-checks.co>`_
@@ -565,7 +566,9 @@ own implementation with ``override``. In the
 neither interface replaces the other's ``choose`` method. The checker
 reports ``C3124`` at ``Both`` and marks both method declarations.
 
-When a base class or interface hides a concrete equality operator,
+The `object comparison pass <Backend/src/lowering/objects/equality.co>`_
+compares handles directly for ``===``. When a base class or interface
+hides a concrete ``==`` or ``!=`` operator,
 `reference equality <Backend/src/lowering/operators/reference_equality.co>`_
 checks the runtime types of both operands. It selects the most specific
 applicable overload and falls back to handle identity. Two absent
@@ -642,11 +645,12 @@ Both the whole array and individual cells can be nullable.
 For example, ``int?[2]`` has two nullable cells and ``int[2]?`` can be
 absent as a whole. The `array storage pass <Backend/src/lowering/arrays/storage.co>`_
 keeps ``def a = [1, 2]`` inline as ``int[2]``. Write ``int[] a = [1, 2]``
-for a growable array. Both forms support ``::size``, checked indexing,
-indexed updates, equality, iteration, arguments and return values.
-The `array access pass <Backend/src/lowering/arrays/access.co>`_ also
-handles ``reserve``, ``append``, ``insert``, ``removeAt`` and ``clear``
-on growable arrays.
+for a growable array. Both forms support ``::size``, `checked indexing
+<Backend/src/lowering/arrays/access.co>`_, indexed updates, `array equality
+<Backend/src/lowering/arrays/equality.co>`_, iteration, arguments and
+return values. Growable arrays also support
+`mutations <Backend/src/lowering/arrays/mutations.co>`_ through
+``reserve``, ``append``, ``insert``, ``removeAt`` and ``clear``.
 
 `Rectangular arrays <Backend/src/lowering/arrays/rectangular.co>`_ can mix fixed
 and growable dimensions. For example, ``int[][2]`` can grow by adding
@@ -926,16 +930,17 @@ returns 42.
    cc build/client.o build/arithmetic.o -o build/client
    build/client
 
-The `native module pass <Backend/src/native_module.co>`_ encodes the module,
-overload and target layout in the exported symbol. Use
-``--record-extern-interfaces`` to include the interface records Shuttle
-uses for prebuilt objects. Supported signatures include scalar, string
-and read-only byte buffer parameters and scalar, string and scalar-field
-struct results.
+The `symbol encoder <Backend/src/native/symbols.co>`_ includes the module,
+overload and target layout in the exported name. Supported signatures
+include scalar, string and read-only byte buffer parameters and scalar,
+string and scalar-field struct results.
 
-The interface includes public constants and their values. A change to
-an exported constant can affect a caller even when the library's function
-signatures stay the same. The `module tests <Tests/Frontend/Driver/Inputs/bootstrap_modules.py>`_
+Use ``--record-extern-interfaces`` to include the `interface records
+<Backend/src/native_module.co>`_ Shuttle uses for prebuilt objects.
+Each record includes `public constants and their values
+<Backend/src/native/constants.co>`_. A change to an exported constant
+can affect a caller even when the library's function signatures stay
+the same. The `module tests <Tests/Frontend/Driver/Inputs/bootstrap_modules.py>`_
 compare the emitted library and client objects for
 `Build <Tests/Frontend/Driver/Inputs/constants/Build.co>`_ and
 `Bounds <Tests/Frontend/Driver/Inputs/constants/Bounds.co>`_
@@ -1073,7 +1078,7 @@ directly to exercise the `LLVM bindings
 Install the first seed
 ----------------------
 
-This checkout requires the `cloth-0.1.5 seed
+To build Cloth 0.1.6, start with the `cloth-0.1.5 seed
 <https://github.com/iso2t/Cloth/releases/tag/cloth-0.1.5>`_ or newer.
 On a fresh checkout, ``make`` installs the seed from the `latest full release
 <https://github.com/iso2t/Cloth/releases>`_. Run ``make seed`` to

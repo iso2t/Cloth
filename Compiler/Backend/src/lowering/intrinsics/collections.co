@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId;
+using lowering.function: FunctionLowering;
+using lowering.returns: finishVoid;
+using value_types: Scalar;
+
+// Only the owning list can delete its child. The runtime takes the child
+// first for delete and the list first for acquire and release.
+pub fn ownershipIntrinsic(FunctionLowering f, NodeId id, string key) {
+    def m := f.module;
+    def owner := m.parameter(0);
+    def result := m.scalar(Scalar.Void);
+
+    key... {
+        when "collections.ownership.acquire" = m.runtime("object_acquire", result, [owner, m.parameter(1)]);
+        when "collections.ownership.release" = m.runtime("object_release", result, [owner, m.parameter(1)]);
+        when "collections.ownership.delete" = m.runtime("object_delete", result, [m.parameter(1), owner]);
+        when "collections.ownership.check_mutation" = m.runtime("object_check_mutation", result, [owner]);
+        when "collections.ownership.set_cleanup" = m.runtime("object_set_cleanup", result, [owner, m.parameter(1)]);
+        when _ = {
+            f.fail(id, #"Unknown collection ownership intrinsic {f.unit.node(id).value}");
+            return;
+        };
+    }
+
+    finishVoid(f);
+}

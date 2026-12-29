@@ -2,7 +2,7 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
-using Frontend: NodeId, NodeKind;
+using Frontend: NodeId;
 using lowering.arrays.storage: literal;
 using lowering.calls: call;
 using lowering.control_flow: conditional, patternTest;
@@ -19,7 +19,7 @@ using lowering.operators.operators: projectOperand;
 using lowering.ranges.value: rangeValue;
 using lowering.results: resultList;
 using lowering.structs.value: structLiteral;
-using lowering.text.format: interpolate;
+using lowering.text.interpolation: interpolate;
 using value_types: ValueRef;
 
 pub fn<ValueRef> unsupported(FunctionLowering f, NodeId id) {

@@ -4,16 +4,16 @@
 
 using Frontend: Keyword, NodeId, Operator, ResolvedType;
 using lowering.storage.aggregates: allocateLocal, fieldData, readSlot;
-using lowering.arrays.access: Buffer, elements, valueBuffer;
+using lowering.arrays.buffers: Buffer, elements, valueBuffer;
+using lowering.arrays.equality: compareBuffers;
 using lowering.arrays.shape: tracksShape;
-using lowering.arrays.iteration: compareBuffers;
 using lowering.arrays.storage: snapshot, word;
 using lowering.function: FunctionLowering;
 using lowering.ownership.scope: cleanup;
 using lowering.parameters: unpackReceiver;
 using lowering.text.string_value: equalText;
 using lowering.nullable.equality: compareNullable, nestedComparison;
-using lowering.objects.value: equalObjects;
+using lowering.objects.equality: equalObjects;
 using lowering.ranges.value: equal, unpack;
 using lowering.numerics.scalars: operation;
 using lowering.structs.receiver: StructPlace, checkReceiver, pack, rightReceiver;

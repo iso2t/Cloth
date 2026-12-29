@@ -108,15 +108,15 @@ previous file required more space.
 Separate compilation
 --------------------
 
-The `native module pass <../../../Compiler/Backend/src/native_module.co>`_
-reads the names of library entry units from the checked program.
-An exported function is identified
-by its declaring unit, its checked signature and its public visibility.
-A named library seeds the lowering queue with its concrete public
-top-level functions and their default argument thunks. Private helpers
-and ordinary source imports enter the queue when reached. A call to
-another native library creates an external LLVM declaration. Generic
-instances continue to use the requesting object's specialization cache.
+The `export selection pass
+<../../../Compiler/Backend/src/native/exports.co>`_ reads the library
+entry units from the checked program. A named library seeds the lowering
+queue with its concrete public functions at file or namespace scope and
+their default argument thunks. Functions enter the queue in qualified
+name order. Overloads keep their declaration order. Private helpers and
+ordinary source imports enter the queue when reached. A call to another
+native library creates an external LLVM declaration. Generic instances
+continue to use the requesting object's specialization cache.
 
 The consumer also lowers methods and destructors of imported classes.
 Only the provider compiles their C preamble. When a concrete member of
@@ -127,20 +127,31 @@ callers cannot import the binding. The `NativeBuffer test
 <../../../Compiler/Tests/Frontend/Driver/native-buffer.co>`_ links a
 separate consumer and checks that all three raw imports fail.
 
-The ``cloth_v1`` link name encodes the normalized module and function
-names as UTF-8 hex components. Parameter and result types
-record the checked base name, integer or floating width and nullability.
-For a struct result the link name also records the concrete type arguments,
-the target size and alignment, and each field's normalized name, type and
-byte offset in declaration order. The same encoding appears in the object's
-native interface record, so Shuttle can detect a field swap even when the
-total size and alignment stay the same.
-A default thunk adds its parameter index. This makes the same overload
-addressable after source relocation, declaration reordering or a
-parameter rename. Changes
-to that signature or to the calling convention require rebuilding
-consumers. ABI changes to encoding or value representation require a new
-version of the link name. The `separate-compilation regression
+The `symbol encoder <../../../Compiler/Backend/src/native/symbols.co>`_
+builds the ``cloth_v1`` link name from the module, namespaces, function
+name and checked signature. The `shared encoding routines
+<../../../Compiler/Backend/src/native/encoding.co>`_ write normalized
+identifiers as UTF-8 hex components. Parameter and result types record
+the checked base name, integer or floating width and nullability.
+A `struct result <../../../Compiler/Backend/src/native/structs.co>`_
+also records the concrete type arguments, target size and alignment,
+and each field's normalized name, type and byte offset in declaration
+order. Shuttle can detect a field swap even when the total size and
+alignment stay the same.
+
+A default thunk adds its parameter index to the link name. The same
+overload stays addressable after source relocation, declaration
+reordering or a parameter rename. The `native module pass
+<../../../Compiler/Backend/src/native_module.co>`_ adds parameter names,
+optional markers and default pointer sources to the link name for the
+interface record. It sorts these entries together with the `constant
+signatures <../../../Compiler/Backend/src/native/constants.co>`_ in each
+module, then sorts the module records. String constants keep their
+original UTF-8 bytes.
+
+Changes to the checked signature or calling convention require rebuilding
+consumers. ABI changes to encoding or value representation require a
+new version of the link name. The `separate-compilation regression
 <../../../Compiler/Tests/Frontend/Driver/native-library.test>`_ checks symbol
 bindings and relinks an existing consumer object with a changed provider.
 
@@ -348,15 +359,25 @@ For a checked ``FormatCall``, `format lowering
 <../../../Compiler/Backend/src/lowering/text/format.co>`_ evaluates the
 arguments in source order and validates the pattern before rendering.
 A private byte array holds the growing result, including room for the
-string owner. The writer copies literals, collapses ``%%`` and writes
-numeric fields into that storage. Text width and precision count Unicode
-scalars. A custom ``::str`` runs once per field. Its result stays live
-through the append. Finishing transfers the allocation to the returned
-string and clears the array so its cleanup cannot free the result.
+string owner. The `pattern writer
+<../../../Compiler/Backend/src/lowering/text/writer.co>`_ copies literals,
+collapses ``%%`` and writes numeric fields into that storage.
+Text width and precision count Unicode scalars. A custom ``::str`` runs
+once per field. Its result stays live through the append. Finishing
+transfers the allocation to the returned string and clears the array so
+its cleanup cannot free the result.
 
-Array interpolation uses the same writer. Built-in numeric and character
-formatters can read the original array. A custom formatter can modify
-later elements through an alias, so lowering takes a snapshot first.
+The `interpolation pass
+<../../../Compiler/Backend/src/lowering/text/interpolation.co>`_ evaluates
+each part in source order and retains its text until the join. It can
+borrow a struct receiver for ``::str``. Console arguments are evaluated
+as values. A null value contributes an empty string to console output
+and ``"null"`` to an interpolated string.
+
+Array interpolation uses the same output buffer operations as
+``std::format``. Built-in numeric and character formatters can read the
+original array. A custom formatter can modify later elements through an
+alias, so lowering takes a snapshot first.
 The `compiled output checks
 <../../../Compiler/Tests/Frontend/Driver/runtime-output.co>`_ count
 allocations for formatting, printing, splitting and encoding. The
@@ -403,9 +424,11 @@ indices to give each struct element its own cells. See the `buffer copy
 implementation <../../../Compiler/Backend/src/lowering/arrays/storage.co>`_ and
 `array of structs tests <../../../Compiler/Tests/Frontend/Driver/array-of-structs.test>`_.
 
-For ``rows[r][c]``, lowering checks ``r`` against the row count before
-evaluating ``c`` and checking it against the column count. A read from an
-immutable local can address the element directly. If a subscript can
+For ``rows[r][c]``, `readIndex
+<../../../Compiler/Backend/src/lowering/arrays/access.co>`_
+checks ``r`` against the row count before evaluating ``c`` and checking it
+against the column count. A read from an immutable local can address
+the element directly. If a subscript can
 reassign a mutable local, lowering captures the receiver's value before
 evaluating that subscript. The `rectangular array driver test
 <../../../Compiler/Tests/Frontend/Driver/rectangular-array.test>`_ exercises both
@@ -415,9 +438,10 @@ For a nullable fixed-size array, both the physical slot and the SSA
 value carry a presence flag alongside their respective buffers. Whole-local
 assignment copies the presence byte and the cells. When the frontend
 proves the local present, lowering projects the payload to locate
-the buffer for an indexed read or write. Array iteration and structural
-comparison of present arrays use the same projection when borrowing a
-slot. The `nullable array driver test
+the buffer for an indexed read or write. For iteration and structural
+comparison, the `buffer helpers
+<../../../Compiler/Backend/src/lowering/arrays/buffers.co>`_ keep the
+presence flag alongside the borrowed or captured cells. The `nullable array driver test
 <../../../Compiler/Tests/Frontend/Driver/nullable-fixed-array.test>`_ covers
 copying, clearing the source during iteration, and indexed side effects.
 
@@ -431,9 +455,10 @@ and fixed shape table, see `array storage
 For a built-in write such as ``cells[i] = value`` on a fixed-size array,
 `destination selection <../../../Compiler/Backend/src/lowering/arrays/place.co>`_
 locates the buffer and owner. The `indexing helpers
-<../../../Compiler/Backend/src/lowering/arrays/access.co>`_ check the subscript
-and project the cell address. A compound update reads that cell
-before evaluating the right-hand side. A fixed-size local keeps its
+<../../../Compiler/Backend/src/lowering/arrays/indices.co>`_ check the full
+subscript before converting it to a target-sized offset. A compound
+update reads the cell before evaluating the right-hand side.
+A fixed-size local keeps its
 address across reassignment. For a fixed-size field inside a growable
 array element, the selection carries a reload operation. Before the
 store, it uses the saved indices to find the cell in the current buffer
@@ -516,7 +541,10 @@ Growable array locals
 ---------------------
 
 The checked mutation selects the runtime call for a growable
-local. Lowering evaluates the receiver and each argument in source order.
+local. `Array mutation lowering
+<../../../Compiler/Backend/src/lowering/arrays/mutations.co>`_ evaluates the
+receiver and each argument in source order. If an argument can move the
+buffer, lowering uses the saved destination to refresh the address.
 ``insert`` passes the captured value in a typed slot. ``removeAt`` supplies
 an output slot of the element's LLVM type and loads it after the call.
 Both pass a target-sized index and the checked cell stride and alignment.
@@ -539,6 +567,14 @@ in source order. After the right-hand side runs, it resolves those
 coordinates against the current buffers before storing. The `rectangular
 growable array test <../../../Compiler/Tests/Frontend/Driver/growable-rectangular-array.test>`_
 checks copy independence, shape and bounds errors, and allocation balance.
+
+An embedded row can reserve capacity while keeping its shape.
+`reserveRow <../../../Compiler/Backend/src/lowering/arrays/rectangular.co>`_
+evaluates the capacity first, then uses the saved indices to locate the
+row in the current buffer. For ``rows[i]?.reserve(capacity)``, an absent
+row skips the capacity expression. The `guarded array mutation test
+<../../../Compiler/Tests/Frontend/Driver/guarded-array-mutations.test>`_
+counts both index and capacity evaluations.
 
 Indexing, removal and iteration use the element type selected during
 checking. A nullable cell carries its presence byte through these operations.
@@ -566,15 +602,23 @@ checks the live allocation count at scope boundaries. See `lifetime lowering
 Class reference storage
 -----------------------
 
-Class and interface values use an LLVM 64-bit integer on both targets. An array copy
-therefore retains each instance's identity while its destination gets
-independent cells. Raw ``===`` compares handles and accounts for nullable
-operands. Array equality consults the checked element operator selection.
+LLVM represents each class or interface reference as an ``i64`` handle on
+both targets. An array copy therefore retains each instance's identity
+while its destination gets independent cells. The `handle lookup
+<../../../Compiler/Backend/src/lowering/objects/value.co>`_ returns zero
+for an absent reference. The `object comparison pass
+<../../../Compiler/Backend/src/lowering/objects/equality.co>`_ compares
+handles for ``===`` without accessing either instance. Array equality
+consults the checked element operator selection.
 
 Construction evaluates the checked arguments and defaults, allocates one
 instance, and passes its handle as a hidden parameter through constructor
 delegation. The concrete base occupies the prefix of the instance's
-storage. Each class's remaining fields follow their declared order.
+storage. The `class constructor
+<../../../Compiler/Backend/src/lowering/objects/construction.co>`_ calls
+the parent constructor first and initializes the remaining fields in
+declaration order. Once the fields are ready, it evaluates the initial
+state's payload and runs its entry hook, if present.
 Lowering checks the combined field sizes and
 alignment padding against the target's addressable size before emitting
 the allocation. Fixed array backing storage inside a stored
@@ -614,8 +658,8 @@ See the `parameter move tests
 `temporary argument tests
 <../../../Compiler/Tests/Frontend/Driver/temporary-parameters.test>`_.
 
-For a field or element, the `object lowerer
-<../../../Compiler/Backend/src/lowering/objects/value.co>`_ captures the
+For a field or element, the `member move
+<../../../Compiler/Backend/src/lowering/objects/moves.co>`_ captures the
 destination as it would for assignment. After evaluating a replacement
 it resolves the saved indices against the current buffers.
 ``clothRtObjectMoveMember`` checks the owning address and transfers the
@@ -640,10 +684,11 @@ the registry records the parent handle and the field's cleanup slot.
 Cycle checks follow parent handles through fields, aggregate members,
 state payloads and owning lists. A visitor creates no parent link.
 
-The `field store <../../../Compiler/Backend/src/lowering/objects/value.co>`_
-installs the new value and ownership before running the old child's
-destructor. A reference or pointer to a direct object field carries a
-distinct access mode so an indirect store can find the cleanup slot.
+Lowering writes the new value first. The `field ownership update
+<../../../Compiler/Backend/src/lowering/objects/fields.co>`_ registers
+any new child before the old child's destructor runs. A reference or
+pointer to a direct object field carries a distinct access mode so an
+indirect store can find the cleanup slot.
 Array elements and struct fields use the value address itself as the
 binding. See the `field ownership tests
 <../../../Compiler/Tests/Frontend/Driver/class-fields.test>`_.
@@ -705,8 +750,10 @@ using the same parameter index as a method call. See the
 <../../../Compiler/Tests/Frontend/Driver/collection-owners.test>`_.
 
 ``OwningList.append`` saves a visitor and uses ``std::move`` on its value
-parameter. This checks the exact cleanup slot before ``clothRtObjectAcquire``
-can attach the instance to the list. The array stores only the visitor.
+parameter. This checks the exact cleanup slot before the `acquire
+intrinsic <../../../Compiler/Backend/src/lowering/intrinsics/collections.co>`_
+calls ``clothRtObjectAcquire`` to attach the instance to the list.
+The array stores only the visitor.
 ``clothRtObjectRelease`` puts ownership in transit for the return from
 ``removeAt``. During ``clear``, the list detaches its array before invoking
 destructors and rejects reentrant mutation. See the `owning list tests
@@ -1221,7 +1268,7 @@ check presence, individual field differences, operand effects, and early
 returns.
 
 For built-in array equality, the frontend checks rank and cell type.
-`arrayComparison <../../../Compiler/Backend/src/lowering/arrays/iteration.co>`_
+`arrayComparison <../../../Compiler/Backend/src/lowering/arrays/equality.co>`_
 evaluates both operands once in source order.
 When a computed right operand can reassign a mutable left local, lowering
 captures the left presence and any cells the comparison needs.

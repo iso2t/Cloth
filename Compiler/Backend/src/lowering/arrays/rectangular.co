@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using Frontend: NodeId, NodeKind, Operator, ResolvedType;
-using lowering.storage.aggregates: writeSlot;
-using lowering.ownership.aggregates: MemberAction, Replacement, beforeStore, afterStore,
-                                     installMembers, members, pendingMembers, finishMembers, visitor;
-using lowering.arrays.access: captureIndex, checkedIndex, elements;
+using lowering.arrays.buffers: elements;
+using lowering.arrays.indices: checkedIndex, needsIndexCapture;
 using lowering.arrays.place: Destination, afterArguments, refresh;
 using lowering.arrays.shape: SlotAddress, updateGrowableWitness;
 using lowering.arrays.storage: word;
+using lowering.conversions: convert, convertValue;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
-using lowering.conversions: convert, convertValue;
 using lowering.objects.access: checkObjectAccess, checkReceiverAccess;
+using lowering.ownership.aggregates: MemberAction, Replacement, afterStore, beforeStore, finishMembers,
+                                     installMembers, members, pendingMembers, shiftMembers, visitor;
 using lowering.ownership.scope: ownArray;
+using lowering.storage.aggregates: writeSlot;
 using lowering.structs.receiver: ReceiverBorrow;
 using value_types: ValueRef;
 
@@ -103,7 +104,7 @@ pub fn<RowWrite?> selectRow(FunctionLowering f, NodeId target, Destination base)
         def index := indices[i];
         def raw := expression(f, index);
         return null |!f.active()|;
-        if (path.cell.handle == 0 || captureIndex(f, index)) {
+        if (path.cell.handle == 0 || needsIndexCapture(f, index)) {
             path.place = refresh(f, base);
             path.cell = rowAddress(f, path);
         }
@@ -116,6 +117,34 @@ pub fn<RowWrite?> selectRow(FunctionLowering f, NodeId target, Destination base)
         path.cell = f.module.cell(element, cells.data, offset, true);
     }
     return path;
+}
+
+// Only reserve can mutate an embedded row without changing its shape.
+// Evaluating the capacity may replace the enclosing array.
+pub fn reserveRow(FunctionLowering f, NodeId id, ResolvedType array, Destination dest, RowWrite row) {
+    def capacity := expression(f, f.unit.child(id, 1));
+    return |!f.active()|;
+
+    def m := f.module;
+    def receiver := f.unit.child(id, 0);
+    row.place = refresh(f, dest) |dest.path::size != 0|;
+    ValueRef address = rowAddress(f, row);
+    def stored := f.declaredType(receiver).openArray();
+    if (stored.nullable()) address = m.field(f.owner.slotType(f.context, receiver, stored), address, 1);
+
+    def type := array.element();
+    if (type.hasArrayShape()) {
+        m.rowsCall("reserve", [address, capacity], f.owner.arrays.rowLayout(f, id, array));
+        return;
+    }
+
+    ValueRef old = {0, 0};
+    if (f.containsObjects(array)) old = m.pointerWord(m.loadBuffer(m.pointer(), address));
+    m.arrayCall("reserve", [address, capacity], f.owner.slotType(f.context, id, type));
+    if (old.handle != 0) {
+        def length := m.extract(m.loadBuffer(m.descriptor(), address), 1);
+        shiftMembers(f, receiver, type, address, old, length);
+    }
 }
 
 pub fn writeRow(FunctionLowering f, NodeId target, RowWrite path, ValueRef value) {

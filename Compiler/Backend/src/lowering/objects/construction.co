@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, NodeKind, ResolvedType, SymbolKind;
+using class_objects: objectField;
+using lowering.arrays.storage: assignArray;
+using lowering.calls: call;
+using lowering.conversions: lowerAs;
+using lowering.function: FunctionLowering;
+using lowering.objects.fields: storeFieldOwner;
+using lowering.objects.states: initializeState;
+using lowering.ownership.aggregates: MemberAction, members, visitor;
+using lowering.ownership.transfers: exposeHeader;
+using lowering.returns: finishVoid;
+using lowering.storage.aggregates: initializeField;
+using lowering.storage.bindings: parameterValue;
+using value_types: ValueRef;
+
+fn initializeClassField(FunctionLowering f, NodeId id, usize symbol, ResolvedType type) {
+    def node := f.unit.node(id);
+    bool header := node.kind == NodeKind.HeaderField;
+    ValueRef value := if (header) parameterValue(f, id, type)
+                      else lowerAs(f, f.unit.child(id, node.childCount - 1), type);
+    return |!f.active()|;
+
+    def slot := objectField(f, id, symbol, f.objectSelf, true);
+    if (type.payload().dynamicArray()) assignArray(f, id, slot, type, value);
+    else initializeField(f, id, type, slot, value);
+
+    if (f.active() && header) exposeHeader(f, id, type);
+    return |!f.active()|;
+
+    if (f.owner.program.isObject(type.payload()))
+        storeFieldOwner(f, id, type, f.objectSelf, slot, value);
+    else if (f.containsObjects(type))
+        members(f, slot, visitor(f, id, type), MemberAction.Install, parent = f.objectSelf);
+}
+
+// Parent constructors receive the same handle. Initialize the header
+// fields from the bound parameters, then evaluate fields in source order.
+pub fn initializeClass(FunctionLowering f, NodeId declaration) {
+    def program := f.owner.program;
+    def type := program.receiver(f.context);
+
+    for (def i <- 0..f.unit.node(declaration).childCount) {
+        def child := f.unit.child(declaration, i);
+        if (f.unit.node(child).kind == NodeKind.ParentType && program.callTarget(f.context, child) != null)
+            call(f, child);
+        return |!f.active()|;
+    }
+
+    def fields := program.structFields(f.context, type);
+    usize index = program.table.head(type.symbol);
+    while (index != 0 && f.active()) {
+        def entry := program.table.entry(index);
+        index = entry.next;
+        def member := program.table.get(entry.target);
+        continue |member.kind != SymbolKind.Field|;
+
+        initializeClassField(f, member.declaration, entry.target, fields[member.ordinal]);
+    }
+
+    if (f.active()) initializeState(f, type);
+    if (f.active()) finishVoid(f);
+}

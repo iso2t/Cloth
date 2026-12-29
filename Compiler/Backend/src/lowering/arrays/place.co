@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using Frontend: NodeId, NodeKind, Operator;
-using lowering.arrays.access: Buffer, checkedIndex, elements, fixedOffset;
+using lowering.arrays.buffers: Buffer, elements;
+using lowering.arrays.indices: checkedIndex, fixedOffset;
 using lowering.arrays.shape: SlotAddress, tracksShape;
 using lowering.expressions: expression;
 using lowering.contracts.invariants: rememberParent;

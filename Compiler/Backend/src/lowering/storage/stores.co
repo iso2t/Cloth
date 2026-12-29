@@ -10,7 +10,7 @@ using lowering.arrays.storage: assignArray;
 using lowering.conversions: convertValue;
 using lowering.function: FunctionLowering;
 using lowering.objects.access: checkReceiverAccess;
-using lowering.objects.value: updateFieldOwner;
+using lowering.objects.fields: updateFieldOwner;
 using lowering.ownership.aggregates: Replacement, Transfer, afterStore, beforeStore;
 using lowering.ownership.transfers: assignObject;
 using lowering.storage.aggregates: readSlot, writeSlot;

@@ -4,10 +4,10 @@
 
 using Frontend: NodeId, Operator;
 using lowering.function: FunctionLowering;
+using lowering.intrinsics.collections: ownershipIntrinsic;
 using lowering.intrinsics.files: fileIntrinsic;
 using lowering.intrinsics.system_exit: exitIntrinsic;
 using lowering.numerics.scalars: numericIntrinsic;
-using lowering.objects.value: ownershipIntrinsic;
 using lowering.text.intrinsics: textIntrinsic;
 
 pub fn lowerIntrinsic(FunctionLowering f, NodeId intrinsic) {

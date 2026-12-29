@@ -9,7 +9,7 @@ using lowering.calls: call;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using lowering.objects.access: checkReceiverAccess, classField;
-using lowering.objects.value: fieldSlot;
+using lowering.objects.fields: fieldSlot;
 using lowering.storage.aggregates: fieldData;
 using lowering.storage.bindings: Binding, independent, lookupBinding;
 using lowering.storage.references: borrowedSlot;

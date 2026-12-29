@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: CheckedProgram, NodeKind, SymbolKind;
+
+// Consumers lower concrete members of public types, but only the provider
+// compiles the C preamble. Link the private bindings those members call
+// without making them visible to Cloth imports. Ignore specializations
+// introduced by a consumer so both objects agree on the interface.
+fn<bool> memberBinding(CheckedProgram program, usize id) {
+    def table := program.table;
+    return false |table.unit(id).first(table.get(id).declaration, NodeKind.InteropBody) == null|;
+
+    for (def i <- 0..program.calls::size) |program.calls[i].body == id| {
+        usize context := program.calls[i].context;
+        continue |context > table.size()|;
+        usize owner := table.enclosing(context, SymbolKind.Type);
+        if (owner != 0 && table.get(owner).visible) return true;
+    }
+    return false;
+}
+
+pub fn<bool> exported(CheckedProgram program, usize id) {
+    return false |id != program.symbolFor(id)|;
+    def symbol := program.table.get(id);
+
+    // Static functions inside a type are instantiated by the importing
+    // unit. Only file and namespace functions have an exported ABI.
+    return false |symbol.kind != SymbolKind.Function|;
+
+    def scope := program.table.get(symbol.owner).kind;
+    return scope == |(.File, .Namespace) && program.table.file(symbol.file).nativeModule != ""
+        && program.table.syntax(id).kind == NodeKind.FunctionDeclaration && !program.generic(id)
+        && (symbol.visible || memberBinding(program, id));
+}
+
+fn<bool> before(string left, string right) {
+    for (def i <- 0..left::size) {
+        return false |i == right::size|;
+
+        int a, b := left.charAt(i).toInt(), right.charAt(i).toInt();
+        if (a != b) return a < b;
+    }
+    return left::size < right::size;
+}
+
+// Insert after equal keys so overloads keep their declaration order.
+pub fn<usize> insertionPoint(final string[] names, string name) {
+    usize i = names::size;
+    while (i != 0 && before(name, names[i - 1])) i--;
+    return i;
+}
+
+fn<string> exportKey(CheckedProgram program, usize id) {
+    def table := program.table;
+    def symbol := table.get(id);
+    string key = table.identifiers.key(symbol.name);
+    usize scope = symbol.owner;
+
+    while (scope != 0 && table.get(scope).kind == SymbolKind.Namespace) {
+        key = table.identifiers.key(table.get(scope).name) + "\0" + key;
+        scope = table.get(scope).owner;
+    }
+
+    return key;
+}
+
+// Order the lowering queue by qualified name. The interface record
+// sorts the fully encoded signatures separately.
+pub fn<usize[]> exports(CheckedProgram program, usize file) {
+    string[] keys = [];
+    usize[] ids = [];
+    def table := program.table;
+
+    for (def id <- 1..=table.size()) {
+        continue |table.get(id).file != file || !exported(program, id)|;
+
+        def key := exportKey(program, id);
+        usize index := insertionPoint(keys, key);
+        keys.insert(index, key);
+        ids.insert(index, id);
+    }
+
+    return ids;
+}

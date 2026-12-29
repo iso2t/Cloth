@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Arrays.rst
+
+using Frontend: NodeId, Operator, ResolvedType;
+using lowering.arrays.storage: snapshot, word;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.storage.addresses: localSlot;
+using lowering.storage.bindings: namedLocal;
+using value_types: TypeRef, ValueRef;
+
+pub typedef<struct> Buffer {
+    pub ValueRef data,
+    pub ValueRef length,
+    pub TypeRef storage,
+    pub ValueRef present,
+    pub ValueRef descriptor;
+}
+
+pub fn<Buffer> elements(FunctionLowering f, ValueRef value, TypeRef element) {
+    def m := f.module;
+    return {m.extract(value, 0), m.extract(value, 1), m.array(element, 0), m.constant(m.integer(1), 1), value};
+}
+
+// A nullable field's cells and tag can live in different places. A
+// captured operand always supplies its own value before the peer runs.
+pub fn<Buffer> valueBuffer(FunctionLowering f, NodeId id, ResolvedType source, ValueRef value, bool needCells) {
+    def m := f.module;
+    def type := source.payload();
+    ValueRef present = m.constant(m.integer(1), 1);
+    if (source.nullable())
+        present = m.compare(Operator.ONotEqual, m.extract(value, 0), m.constant(m.integer(8), 0), false);
+
+    if (type.dynamicArray()) {
+        def payload := if (source.nullable()) m.extract(value, 1) else value;
+        Buffer buffer = elements(f, payload, f.owner.slotType(f.context, id, type.element().openArray()));
+        buffer.present = present;
+        return buffer;
+    }
+
+    def storage := f.owner.valueType(f.context, id, type);
+    ValueRef address = {0, 0};
+    if (needCells) address = m.spill(storage, if (source.nullable()) m.extract(value, 1) else value);
+    return {address, word(f, type.length() ?: 0), storage, present, {0, 0}};
+}
+
+// If the following expression can replace the buffer, only borrow an
+// immutable local. Everything else must keep its value from this point.
+pub fn<Buffer> arrayBuffer(FunctionLowering f, NodeId id, bool capture, bool needCells ?: true) {
+    def m := f.module;
+    def source := f.typeOf(id);
+    def type := source.payload();
+    ValueRef present = m.constant(m.integer(1), 1);
+    Buffer invalid := {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}};
+
+    if (type.dynamicArray()) {
+        ValueRef value = expression(f, id);
+
+        // Inspect the binding without emitting a second payload address
+        // when a nullable array has already been narrowed by a guard.
+        value = snapshot(f, id, source, value) |capture, needCells, !namedLocal(f, id, true)|;
+        return invalid |!f.active()|;
+        return valueBuffer(f, id, source, value, needCells);
+    }
+
+    // Traversal always sees value cells, even if the original fixed
+    // buffer contains descriptors for embedded fields.
+    def storage := f.owner.valueType(f.context, id, type);
+    bool direct := f.owner.slotType(f.context, id, type).handle == storage.handle;
+    ValueRef? slot := if (direct || !needCells) localSlot(f, id, capture && needCells, true) else null;
+    return invalid |!f.active()|;
+
+    if (slot == null) {
+        ValueRef value = expression(f, id);
+        value = snapshot(f, id, source, value) |capture, needCells|;
+        return invalid |!f.active()|;
+        return valueBuffer(f, id, source, value, needCells);
+    }
+
+    ValueRef address = {0, 0};
+    if (source.nullable()) {
+        address = m.field(f.storageType(id), slot, 1) |needCells|;
+        def byte := m.integer(8);
+        present = m.compare(Operator.ONotEqual, m.loadBuffer(byte, slot), m.constant(byte, 0), false);
+    } else address = slot;
+
+    return {address, word(f, type.length() ?: 0), storage, present, {0, 0}};
+}

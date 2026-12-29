@@ -7,7 +7,7 @@ using std::console;
 using std::format;
 
 const string NAME = "Cloth Compiler";
-const string VERSION = "0.1.5";
+const string VERSION = "0.1.6";
 
 pub fn<isize> main(string[] args) {
     def identifiers := Identifiers::new;

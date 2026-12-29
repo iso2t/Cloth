@@ -2,7 +2,8 @@
 
 using Frontend: NodeId, NodeKind, ResolvedType;
 using lowering.storage.aggregates: allocateLocal, fieldData;
-using lowering.arrays.access: checkedIndex, elements, fixedOffset;
+using lowering.arrays.buffers: elements;
+using lowering.arrays.indices: checkedIndex, fixedOffset;
 using lowering.expressions: expression;
 using lowering.contracts.invariants: owners;
 using lowering.function: FunctionLowering;

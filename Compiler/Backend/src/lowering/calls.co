@@ -9,7 +9,7 @@ using lowering.calls.dispatch: dispatch;
 using lowering.calls.plan: CallPlan, prepareCall;
 using lowering.calls.receiver: CallReceiver, prepareReceiver;
 using lowering.function: FunctionLowering;
-using lowering.objects.value: moveMember;
+using lowering.objects.moves: moveMember;
 using lowering.ownership.results: adoptValue;
 using lowering.ownership.transfers: moveInstance, takeAggregate;
 using lowering.storage.bindings: readBinding;
