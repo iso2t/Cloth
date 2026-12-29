@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: CheckedProgram, Keyword, LocalReference, NodeId, NodeKind, ResolvedType;
+using lowering.function: FunctionLowering;
+using lowering.objects.access: classField;
+using lowering.objects.fields: readObjectField;
+using lowering.ownership.aggregates: MemberAction, Transfer, members, visitor;
+using lowering.ownership.transfers: valueSlot;
+using lowering.returns: readDeferred;
+using lowering.storage.addresses: selfSlot;
+using lowering.storage.aggregates: readSlot;
+using lowering.storage.borrows: BorrowedSlot, checkElement;
+using value_types: ValueRef;
+
+pub typedef<struct> Deferred { pub NodeId block, pub usize index; }
+
+pub typedef<struct> ConstrainedSlot {
+    pub ValueRef address, pub ValueRef bounds, pub ValueRef range;
+}
+
+pub typedef<struct> Binding {
+    pub NodeId declaration, pub ValueRef value, pub bool immutable, pub bool direct, pub BorrowedSlot? borrow,
+    pub Deferred? deferred, pub ValueRef address;
+}
+
+// Each use already points at its declaration. The storage for an inherited
+// precondition is the implementation's, but its names belong to the contract.
+pub final typedef<class> BindingTable {
+    def<Binding[]> entries = [];
+    def<ConstrainedSlot[]> constrained = [];
+
+    pub mt<usize> mark() = entries::size;
+
+    pub mt restore(usize start) {
+        while (entries::size > start) entries.removeAt(entries::size - 1);
+    }
+
+    pub mt add(Binding item) = entries.append(item);
+
+    pub mt<Binding> at(usize index) = entries[index];
+
+    pub mt<Binding?> find(NodeId declaration) {
+        for (def item <- entries) |item.declaration.index == declaration.index| return item;
+
+        return null;
+    }
+
+    pub mt inherit(BindingTable source, CheckedProgram program, usize contract) {
+        def parameters := program.signature(contract).parameters;
+        entries = source.entries;
+
+        for (def i <- 0..parameters::size) entries[i].declaration = parameters[i].node;
+    }
+
+    pub mt constrain(ValueRef address, ValueRef bounds, ValueRef range) =
+        constrained.append({address, bounds, range});
+
+    pub mt<ConstrainedSlot?> constraint(ValueRef address, bool requireBounds ?: false) {
+        for (def cell <- constrained) |cell.address.handle == address.handle| {
+            if (!requireBounds || cell.bounds.handle != 0) return cell;
+        }
+
+        return null;
+    }
+}
+
+pub fn<Binding?> lookupBinding(FunctionLowering f, NodeId id) {
+    LocalReference? local := f.owner.program.local(f.context, id);
+    if (local != null) {
+        Binding? item := f.bindings.find(local.declaration);
+        return item |item != null|;
+    }
+
+    f.fail(id, "Expected a checked local variable or parameter");
+    return null;
+}
+
+pub fn<bool> independent(FunctionLowering f, Binding item) =
+    item.immutable && f.bindings.constraint(item.value) == null;
+
+// Deferred names run their initializer at every read. They can
+// replace the buffer being indexed, just like a call can.
+pub fn<bool> namedLocal(FunctionLowering f, NodeId id, bool immutableOnly ?: false) {
+    return false |f.unit.node(id).kind != NodeKind.NameExpression || f.owner.program.local(f.context, id) == null|;
+
+    Binding? item := lookupBinding(f, id);
+    return item != null && item.deferred == null && (!immutableOnly || independent(f, item));
+}
+
+pub fn<ValueRef> parameterValue(FunctionLowering f, NodeId id, ResolvedType type) {
+    return lookupBinding(f, id)... item {
+        when null = {0, 0};
+        when _ |item.direct| = item.value;
+        when _ = readSlot(f, id, type, item.value);
+    };
+}
+
+pub fn<ValueRef> readBinding(FunctionLowering f, NodeId id) {
+    return f.objectSelf |f.objectSelf.handle != 0, f.unit.node(id).value == Keyword.KSelf|;
+    if (classField(f, id)) return readObjectField(f, id);
+
+    if (f.receiverRoot(id)) {
+        def slot := selfSlot(f, id);
+        if (f.unit.node(id).value != Keyword.KSelf) f.module.checkBorrow(f.handle, f.permission);
+        return readSlot(f, id, f.declaredType(id), slot.operand, slot.witness.handle != 0);
+    }
+
+    if (f.unit.node(id).value == Keyword.KSelf && f.primitive != null)
+        return f.module.parameter(0);
+
+    Binding? item := lookupBinding(f, id);
+    return {0, 0} |item == null|;
+
+    Deferred? lazy := item.deferred;
+    return readDeferred(f, lazy) |lazy != null|;
+
+    checkElement(f, item.borrow);
+    return if (item.direct) item.value else readSlot(f, id, f.declaredType(id), item.value);
+}
+
+pub fn bindDeferred(FunctionLowering f, NodeId id, NodeId source, usize index) {
+    Deferred lazy := {source, index};
+    f.bindings.add({id, {0, 0}, true, true, null, lazy, {0, 0}});
+}
+
+// Return the chosen value or slot so a constraint can attach to the same storage.
+pub fn<ValueRef> bind(FunctionLowering f, NodeId id, ResolvedType type, ValueRef value, bool immutable ?: false,
+                      bool temporary ?: false, usize? parameter ?: null, Transfer transfer ?: Transfer.Copy) {
+    return {0, 0} |!f.valid()|;
+    f.owner.valueType(f.context, id, type);
+    return {0, 0} |!f.valid()|;
+
+    bool aggregate := f.containsObjects(type) && !f.owner.program.isObject(type.payload());
+    if (immutable && !aggregate && !f.owner.program.needsSlot(f.context, id, f.isDefault())
+        && !type.payload().array() && !f.owner.ownsBuffers(type)) {
+        f.bindings.add({id, value, true, true, null, null, {0, 0}});
+        return value;
+    }
+
+    def slot := valueSlot(f, id, type, value, temporary, transfer);
+    if (aggregate && transfer == Transfer.Copy) {
+        if (parameter == null) members(f, slot, visitor(f, id, type), MemberAction.Install);
+        else if (!f.isDefault() && f.owner.program.ownership.claimsParameter(f.owner.program, f.context, parameter))
+            members(f, slot, visitor(f, id, type), MemberAction.Claim,
+                    parent = f.module.constant(f.module.integer(64), parameter -> int<64> + 1));
+    }
+
+    f.bindings.add({id, slot, immutable, false, null, null, {0, 0}});
+
+    return slot;
+}

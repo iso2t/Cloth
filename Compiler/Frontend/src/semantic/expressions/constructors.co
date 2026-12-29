@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using semantic.body_checker: Body;
+using semantic.generics.substitution: memberType, substitute;
+using semantic.states.tables: initialArgument;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, genericParameter, plain, sameType;
+using token.token: Keyword;
+
+pub fn<bool> mayCall(SourceUnit unit, NodeId id) {
+    def n := unit.node(id);
+    if (n.kind == |(.CallExpression, .MemberCallExpression, .ScopedCallExpression,
+                    .SafeMemberCallExpression, .NewExpression)) return true;
+    for (def i <- 0..n.childCount) |mayCall(unit, unit.child(id, i))| return true;
+
+    return false;
+}
+
+// A base constructor, field initializer or user constructor can publish
+// the handle or destroy its owner. Check this even when the
+// constructor's declaration follows its first call.
+pub fn<bool> preservesReceiver(Body b, usize target) {
+    def s := b.table.get(target);
+    def unit := b.table.unit(target);
+    for (def parent <- b.program.signature(s.owner).parents)
+        |b.table.syntax(parent.symbol).kind == NodeKind.ClassDeclaration| return false;
+
+    // A delegating constructor evaluates the primary arguments before
+    // self is available. Only the body can publish this new receiver.
+    if (!s.primary) {
+        NodeId? block := unit.first(s.declaration, NodeKind.Block);
+        return false |block == null || mayCall(unit, block)|;
+    }
+
+    usize index = b.table.head(s.owner);
+    while (index != 0) {
+        def entry := b.table.entry(index);
+        index = entry.next;
+        def member := b.table.get(entry.target);
+
+        // Header defaults run at the call site before the receiver
+        // exists. A field initializer can instead publish self.
+        if (member.kind == SymbolKind.Field && unit.node(member.declaration).kind != NodeKind.HeaderField
+            && mayCall(unit, member.declaration)) return false;
+        if (member.kind == |(.State, .StateAttachment)
+            && unit.modifier(member.declaration, Keyword.KDefault)) {
+            NodeId? argument := initialArgument(b.table, entry.target);
+            return false |argument != null, mayCall(unit, argument)|;
+        }
+    }
+
+    return true;
+}
+
+// Delegation can affect older objects even when the new receiver is
+// known live. Omitted defaults can also run user code.
+pub fn<bool> simpleDelegation(Body b, usize target) {
+    def symbol := b.table.get(target);
+    return true |symbol.primary|;
+
+    def unit := b.table.unit(target);
+    NodeId? args := unit.first(symbol.declaration, NodeKind.Initializer);
+    return false |args == null || mayCall(unit, args)|;
+
+    usize primary := b.table.member(symbol.owner, symbol.name, SymbolKind.Constructor);
+    return primary != 0 && unit.node(args).childCount == b.program.signature(primary).parameters::size;
+}
+
+// An instance may forward a constructor guarantee it received from
+// its own caller. The guarantee is for one type and parameter list.
+fn<usize> constructorProof(Body b, ResolvedType receiver, final ResolvedType[] required) {
+    usize scope = b.context;
+
+    while (scope != 0 && b.table.get(scope).kind != SymbolKind.File) {
+        for (def name <- b.program.signature(scope).generics)
+            |sameType(b.program.specializeType(b.body, plain(name)), receiver)| {
+            usize owner, NodeId? parameter = genericParameter(b.table, scope, name);
+            continue |parameter == null|;
+
+            for (def proof <- b.table.constructorsFor(owner, parameter)) {
+                def parameters := b.program.signature(proof).parameters;
+                continue |parameters::size != required::size|;
+
+                bool exact = true;
+                for (def i <- 0..parameters::size)
+                    if (!sameType(b.program.specializeType(b.body, parameters[i].boundType()), required[i])) exact = false;
+
+                return proof |exact|;
+            }
+        }
+        scope = b.table.get(scope).owner;
+    }
+
+    return 0;
+}
+
+// Check visibility where the type argument is supplied. Once the bound
+// is established, T::new uses its labels and defaults even if the concrete
+// implementation is private or uses different parameter names.
+pub fn<usize> constructorFor(Body b, usize contract, ResolvedType receiver, ResolvedType[] arguments ?: []) {
+    return 0 |receiver.nullable() || receiver.array()|;
+
+    bool checking := arguments::size != 0;
+    ResolvedType[] required = [];
+
+    for (def parameter <- b.program.signature(contract).parameters) {
+        def pattern := parameter.boundType();
+        required.append(if (checking) substitute(b.table, pattern, b.program.signature(b.table.get(contract).owner), arguments)
+                        else b.program.specializeType(b.body, pattern));
+    }
+
+    if (receiver.symbol != 0 && b.table.syntax(receiver.symbol).kind == NodeKind.ClassDeclaration) {
+        for (def target <- b.table.find(receiver.symbol, b.table.get(receiver.symbol).name)) {
+            def symbol := b.table.get(target);
+            continue |symbol.kind != SymbolKind.Constructor|;
+            continue |checking, !b.accessible(target), !(symbol.primary && symbol.file == b.declaration().file)|;
+
+            def params := b.program.signature(target).parameters;
+            continue |params::size != required::size|;
+            bool exact = true;
+            for (def i <- 0..params::size) {
+                def actual := memberType(b, params[i].boundType(), receiver, receiver.symbol);
+                exact = false |!sameType(actual, required[i])|;
+            }
+            return target |exact|;
+        }
+    }
+
+    return if (checking) constructorProof(b, receiver, required) else 0;
+}

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.expressions.calls.dispatch: finishCall;
+using semantic.expressions.calls.operands: checkArguments;
+using semantic.expressions.calls.preparation: CallPlan, prepareCall;
+using semantic.expressions.calls.specialization: SelectedCall, specializeCall;
+using semantic.expressions.constructors: constructorFor;
+using semantic.expressions.format: checkFormat;
+using semantic.expressions.overloads: Match, selectOverload;
+using semantic.ownership.ownership: consumeOwner, memoryOperation;
+using semantic.types: ResolvedType, plain;
+using token.token: Keyword;
+
+pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, ResolvedType receiver,
+                            ResolvedType? hint ?: null, final ResolvedType[] destinations ?: [], usize qualifier ?: 0,
+                            ResolvedType? literalType ?: null, bool indirect ?: false) {
+    CallPlan? plan := prepareCall(b, id, candidates, start, receiver, indirect);
+    return empty() |plan == null|;
+    def group := plan.group;
+
+    if (group.choices::size == 1 && b.node(id).childCount == group.offset + group.first.parameters::size
+        && group.explicit::size <= 1) {
+        string operation := memoryOperation(group.first.intrinsic);
+        if (operation != "") return consumeOwner(b, id, group.offset, group.choices[0], operation, group.explicit);
+    }
+
+    def checked := checkArguments(b, group, hint, literalType, plan.renderer);
+    return empty() |b.failed()|;
+
+    if (plan.renderer != 0 && group.explicit::size == 0) {
+        if (checkFormat(b, id, group.offset, plan.renderer))
+            return if (b.stopped) empty(false) else value(plain(Keyword.KString));
+        return empty() |b.failed()|;
+    }
+
+    usize best, Match chosen = selectOverload(b, group, checked.args, hint, destinations,
+                                              if (plan.canonical) plan.contract else null);
+    return empty() |best == 0|;
+
+    usize defaults = 0;
+    if (plan.constructing && b.table.syntax(best).kind == NodeKind.ConstructorBound) {
+        return value(group.receiver) |group.receiver.symbol == 0|;
+        defaults = best;
+        best = constructorFor(b, defaults, group.receiver);
+        if (best == 0) {
+            b.table.fail(DiagnosticCode.UnsatisfiedGenericBound, #"No matching constructor on '{group.receiver.name}'",
+                         b.node(id).span, "", b.table.get(defaults).span);
+            return empty();
+        }
+    }
+
+    SelectedCall? selected := specializeCall(b, plan, best, defaults, chosen, checked.args);
+    return empty() |selected == null|;
+    return finishCall(b, plan, selected, checked, qualifier);
+}

@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+pub using semantic.constants.evaluation.context: ConstantArgument, operandSpan;
+pub using semantic.constants.evaluation.numeric: converted, numericOperation;
+pub using semantic.constants.evaluation.ranges: checkFiniteRangeBound, nonFiniteOperand;
+
+using ast.source_unit: NodeId;
+using semantic.body_checker: Body;
+using semantic.checked_program: CheckedProgram;
+using semantic.constants.evaluation.context: ConstantContext;
+using semantic.constants.evaluation.dispatch: evaluate;
+using semantic.constants.values: ConstantValue;
+
+// The same walk is used for mandatory initializers and speculative
+// storage-path proofs. A failed proof leaves ordinary evaluation intact.
+pub fn<ConstantValue?> evaluateConstant(CheckedProgram program, usize body, NodeId id, bool required,
+                                        bool membership ?: false, Body? flow ?: null, bool testing ?: false,
+                                        final ConstantArgument[] inputs ?: []) {
+    return null |program.table.failed|;
+    def unit := program.table.unit(program.symbolFor(body));
+    ConstantContext ctx := {program, body, unit, required, flow, testing};
+    return evaluate(ctx, id, inputs, membership);
+}

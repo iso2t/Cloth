@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Namespaces.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: SourceUnit;
+using file.compiler_path: CompilerPaths;
+using file.module_directory: ModuleDirectories;
+using file.source_file: sameFile;
+using semantic.imports.model: ImportEdge, SourceModule;
+using semantic.imports.paths: directory;
+using semantic.imports.sources: externalMapping, loadExternal, loadSource;
+using semantic.symbol_table: SourceScope, SymbolTable;
+using token.token: Operator, TokenSpan;
+
+const string AMBIGUOUS_NAME = "Multiple filesystem entries have the same normalized module name";
+
+pub final typedef<class> ModuleLocator(SymbolTable table, CompilerPaths paths, string library,
+                                       string[] modules, SourceModule[] mappings) {
+    def<ModuleDirectories> directories = ModuleDirectories::new(table.identifiers, paths);
+
+    mt<string> registeredSource(string? owner, string module) {
+        string registered = "";
+        for (def mapping <- mappings) |owner == mapping.owner, table.identifiers.same(mapping.name, module)|
+            registered = mapping.path;
+        return registered;
+    }
+
+    mt<bool> conflicts(string module, string path, string registered, TokenSpan span) {
+        return false |registered == "" || sameFile(paths, registered, path)|;
+        table.fail(DiagnosticCode.AmbiguousImportSource,
+                   #"Module '{module}' matches both '{path}' and '{registered}'", span);
+        return true;
+    }
+
+    mt<usize> externalModule(string module, string registered, TokenSpan span) {
+        for (def mapping <- modules) {
+            def name, path := externalMapping(mapping);
+            continue |!table.identifiers.same(name, module)|;
+            return 0 |conflicts(module, path, registered, span)|;
+            return loadExternal(table, paths, name, path, mappings);
+        }
+        return 0;
+    }
+
+    // A bare entry filename and ./file.co have the same source root.
+    // If it is also the library root, search it once as a library.
+    mt<bool> libraryRoot(string root) {
+        return false |library == ""|;
+        root = "." |root == ""|;
+        return root == library || directory(paths.resolve(root)) == library;
+    }
+
+    // The entry file can have an empty directory. Use null when lookup fails.
+    mt<string?> findDirectory(string parent, final string[] parts, SourceUnit unit, ImportEdge edge) {
+        for (def i <- 0..parts::size - 1) {
+            string folder, bool conflict = directories.find(parent, parts[i], true);
+            if (conflict) {
+                table.fail(DiagnosticCode.AmbiguousImportSource, AMBIGUOUS_NAME,
+                           unit.token(edge.directoryToken(i)).span);
+                return null;
+            }
+            return null |folder == ""|;
+            parent = directory(folder);
+        }
+        return parent;
+    }
+
+    mt<string, string> findSource(string parent, string stem, TokenSpan span) {
+        string object, bool duplicateObject = directories.find(parent, stem + ".co", false);
+        string archive, bool duplicateArchive = directories.find(parent, stem + ".clib", false);
+        if (duplicateObject || duplicateArchive)
+            table.fail(DiagnosticCode.AmbiguousImportSource, AMBIGUOUS_NAME, span);
+        else if (object != "" && archive != "")
+            table.fail(DiagnosticCode.AmbiguousImportSource, "Both .co and .clib match this import", span);
+
+        return object, ".co" |object != ""|;
+        return archive, ".clib" |archive != ""|;
+        return "", "";
+    }
+
+    pub mt<usize> locate(SourceScope file, ImportEdge edge, string module) {
+        TokenSpan span = file.unit.token(edge.path.first).span;
+        span.end = file.unit.token(edge.path.past - 1).span.end;
+
+        string registered = "";
+        if (!edge.component && !file.standard) {
+            registered = registeredSource(file.sourceOwner, module);
+            usize external := externalModule(module, registered, span);
+            return external |external != 0 || table.failed|;
+        }
+
+        string relative = module.replace(Operator.ODot.spelling, "/");
+        relative = "std/" + relative |edge.component|;
+        string[] parts := relative.split("/");
+        bool libraryOnly := edge.component || libraryRoot(file.directory);
+        for (def fromLibrary <- [false, true]) {
+            continue |!fromLibrary, libraryOnly|;
+            continue |fromLibrary, (library == "" || edge.path.value == "std")|;
+            string root := if (fromLibrary) library else file.directory;
+            string? parent := findDirectory(root, parts, file.unit, edge);
+            return 0 |table.failed|;
+            continue |parent == null|;
+
+            def path, suffix := findSource(parent, parts[parts::size - 1], span);
+            return 0 |table.failed|;
+            continue |path == ""|;
+            return 0 |conflicts(module, path, registered, span)|;
+            if (fromLibrary) return loadSource(table, paths, path, library, relative + suffix);
+            return loadSource(table, paths, path, file.directory, "", file.sourceOwner);
+        }
+
+        // A mapping supplies a missing file only after ruling out competing sources.
+        if (registered != "") return loadSource(table, paths, registered, file.directory, "", file.sourceOwner);
+        string message := if (edge.path.value == "std") "Import a standard library component such as 'using std::math;'"
+                          else #"Cannot find source for '{edge.path.value}'";
+        table.fail(DiagnosticCode.ImportedSourceNotFound, message, span);
+        return 0;
+    }
+}

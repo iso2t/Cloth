@@ -46,7 +46,7 @@ enum ClothBorrowAccess {
 	ClothBorrowLocal         = 32  // owner points at the local's cleanup slot
 };
 
-// Keep in sync with lowering.aggregate_ownership.
+// Keep in sync with lowering.ownership.aggregates.
 enum ClothMemberAction {
 	ClothCollect, ClothInstall, ClothOffer, ClothProtect, ClothReceive, ClothExtract,
 	ClothPass, ClothClaim, ClothLocate, ClothExpose, ClothReserve, ClothSelect,

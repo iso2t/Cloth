@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/Bindings.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.generics.substitution: memberType;
+using semantic.checked_program: LocalReference, UpdateTarget;
+using semantic.statements.conditional_updates: checkConditional;
+using semantic.constants.evaluation: numericOperation;
+using semantic.constants.values: ConstantScalar, ConstantValue, scalarValue, textValue;
+using semantic.expressions.expressions: broadcastType;
+using semantic.operators.selection: binaryTarget, contextBody, hasReceiver, peerHint;
+using semantic.operators.operators: checkIntegerOperation, integerOperand;
+using semantic.statements.assignments: assignmentValues, writable;
+using semantic.statements.constraints: constraintResults, constraintWrite;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, genericName, plain, sameType;
+using token.token: Keyword, Operator, TokenSpan, isConditionalAssignment, isShift, updateOperation;
+
+// A reference-returning call can have effects even when its return
+// address is known. Only compare stable names, fields and array cells.
+fn<string> stablePath(Body b, NodeId site) {
+    NodeId root = site;
+    while (b.node(root).kind == |(.MemberExpression, .IndexExpression))
+        root = b.unit.ungroup(b.child(root, 0));
+    return if (b.node(root).kind == NodeKind.NameExpression) b.path(site) else "";
+}
+
+fn<ResolvedType> operandHint(Body b, ResolvedType type, string op) {
+    def binary := updateOperation(op);
+    return plain("") |isShift(binary)|;
+    return type |!hasReceiver(type)|;
+    def hint = peerHint(b, type, op);
+    hint ?:= peerHint(b, type, binary);
+    return hint ?: plain("");
+}
+
+fn<usize> postfix(Body b, NodeId id, NodeId site, ResolvedType type, TokenSpan where) {
+    def op := b.node(id).value;
+    if (hasReceiver(type)) {
+        for (def candidate <- b.members(type.symbol, op))
+            |b.table.get(candidate).kind == SymbolKind.Operator,
+             b.program.signature(candidate).parameters::size == 0| {
+            if (!b.access(candidate, site)) return 0;
+            b.unknownEffect();
+            return b.program.specialize(b.body, site, candidate, type, []);
+        }
+    }
+    if (!type.numeric() && !genericName(b.table, b.context, type.name)) {
+        string message := if (b.node(site).kind == NodeKind.NameExpression) "Update needs a numeric binding or a matching operator"
+                          else "Update needs a numeric target";
+        b.table.fail(DiagnosticCode.UnaryOperand, message, where);
+    }
+    return 0;
+}
+
+fn<UpdateTarget> compound(Body b, NodeId id, UpdateTarget target, ResolvedType left, NodeId rhs, TokenSpan where) {
+    def op := b.node(id).value;
+    def binary := updateOperation(op);
+    ResolvedType actual = target.operand;
+    if (hasReceiver(left) || hasReceiver(actual)) {
+        usize method := binaryTarget(b, target.site, op, left, actual);
+        if (method != 0) {
+            target.method = b.program.specialize(b.body, target.site, method, left, []);
+            b.unknownEffect();
+            return target;
+        }
+        usize fallback := binaryTarget(b, target.site, binary, left, actual);
+        if (fallback != 0) {
+            bool reverse := b.table.rightReceiver(fallback);
+            def receiver := if (reverse) actual else left;
+            b.checkValidator(id, if (reverse) rhs else target.site);
+            target.method = b.program.specialize(b.body, target.site, fallback, receiver, []);
+            def signature := b.program.signature(target.method);
+            if (signature.results::size != 0)
+                b.require(left, memberType(b, signature.results[0], receiver, b.table.get(fallback).owner), where);
+            b.unknownEffect();
+            return target;
+        }
+        target.projection = contextBody(b, rhs, binary, actual, left);
+        if (target.projection != 0) {
+            def body := target.projection;
+            actual = memberType(b, b.program.signature(body).results[0], actual, b.table.get(b.program.symbolFor(body)).owner);
+            b.unknownEffect();
+        }
+    }
+    return target |b.failed()|;
+    return target |left.name == Keyword.KString, actual.name == Keyword.KString, binary == Operator.OPlus|;
+    checkIntegerOperation(b, binary, left, actual, target.site, rhs, where);
+    return target |left.floating(), actual.numeric()|;
+    return target |isShift(binary), integerOperand(b, left), integerOperand(b, actual)|;
+    if (left.integer() && actual.integer() && !sameType(left, actual))
+        b.table.fail(DiagnosticCode.MixedIntegers, "Integer operand types must match", where);
+    else if (!left.numeric() && !genericName(b.table, b.context, left.name))
+        b.table.fail(DiagnosticCode.BinaryOperands, #"Operator '{binary}' requires numeric operands", where);
+    else b.require(left, actual, where);
+    return target;
+}
+
+// Capture the same original values as the generated code. An operand
+// can write a constrained local before its replacement is computed.
+fn<ConstantScalar?[]> originalValues(Body b, final UpdateTarget[] targets) {
+    ConstantScalar?[] values = [];
+    return values |b.constrained::size == 0|;
+    for (def target <- targets) {
+        LocalReference? local := b.program.local(b.body, target.site);
+        values.append(if (local == null) null else b.constrainedValue(b.storageKey(local.declaration)));
+    }
+    return values;
+}
+
+fn checkConstraints(Body b, NodeId id, final UpdateTarget[] targets, final ConstantScalar?[] originals,
+                    NodeId rhs, final ResolvedType[] results) {
+    return |originals::size == 0|;
+    def n := b.node(id);
+    ConstantValue?[] operands := constraintResults(b, rhs, results);
+    for (def i <- 0..targets::size) {
+        def target := targets[i];
+        continue |!target.storage.numeric()|;
+        b.assigned(target.site, target.storage, target.storage);
+        LocalReference? local := b.program.local(b.body, target.site);
+        ConstantScalar? prior := originals[i];
+        continue |local == null || prior == null || target.method != 0 || target.projection != 0|;
+        ConstantValue? right = null;
+        usize index := if (results::size == 1) 0 else i;
+        if (n.kind == NodeKind.Update) right = textValue("1");
+        else if (operands::size != 0 && sameType(target.operand, results[index])) right = operands[index];
+        if (right != null) {
+            ConstantValue? candidate := numericOperation(b.program, b.body, id, target.storage,
+                updateOperation(n.value), scalarValue(prior), right, false);
+            constraintWrite(b, local.declaration, target.site, id, target.storage, candidate);
+        }
+    }
+}
+
+pub fn checkUpdates(Body b, NodeId id) {
+    def n := b.node(id);
+    usize count := n.targetCount();
+    bool step := n.kind == NodeKind.Update;
+    UpdateTarget[] targets = [];
+    ResolvedType[] hints = [];
+    string[] paths = [];
+    bool named = false;
+    for (def i <- 0..count) {
+        def site := b.unit.ungroup(b.child(id, i));
+        if (b.node(site).kind == NodeKind.Discard) {
+            if (step) {
+                b.table.fail(DiagnosticCode.ExpectedBinding, "A postfix update requires a writable target", b.node(site).span);
+                return;
+            }
+        } else named = true;
+        def storage := writable(b, site, n.value);
+        targets.append({site, storage, plain(""), 0, 0, b.node(site).kind == NodeKind.Discard});
+        return |b.failed()|;
+        if (b.stopped) {
+            if (count > 1 || isConditionalAssignment(n.value)) b.program.recordUpdates(b.body, id, targets);
+            return;
+        }
+        if (count > 1) {
+            string path := stablePath(b, site);
+            for (def j <- 0..i) |path != "", paths[j] == path| {
+                b.table.fail(DiagnosticCode.DuplicateBinding, "Duplicate update destination", b.node(site).span,
+                             "updated again here", b.node(targets[j].site).span, "first updated here");
+                return;
+            }
+            paths.append(path);
+        }
+    }
+    if (!named) {
+        b.table.fail(DiagnosticCode.ExpectedBinding, "A compound assignment requires a writable target", n.span);
+        return;
+    }
+    NodeId rhs := b.child(id, n.childCount - 1);
+    if (isConditionalAssignment(n.value)) {
+        checkConditional(b, id, rhs, targets);
+        return;
+    }
+    ConstantScalar?[] originals := originalValues(b, targets);
+    ResolvedType[] left = [];
+    ResolvedType[] results = [];
+    for (def target <- targets) {
+        def type := if (b.present(target.site)) target.storage.payload() else target.storage;
+        left.append(type);
+        if (!step) hints.append(operandHint(b, type, n.value));
+    }
+    if (!step) {
+        def result := assignmentValues(b, id, rhs, hints);
+        return |b.failed()|;
+        if (!result.fallsThrough) {
+            if (count > 1) b.program.recordUpdates(b.body, id, targets);
+            b.stopped = true;
+            return;
+        }
+        results = result.results;
+    }
+    TokenSpan op = b.unit.token(b.part(id, count - 1).pastToken).span;
+    op.end = b.unit.token(b.part(id, count - 1).pastToken + 1).span.end |n.value == Operator.OShiftRightEqual|;
+    for (def i <- 0..count) {
+        UpdateTarget target = targets[i];
+        continue |target.storage.name == ""|;
+        TokenSpan where := if (count == 1) op else b.node(target.site).span;
+        if (step) target.method = postfix(b, id, target.site, left[i], where);
+        else {
+            def source := if (b.node(rhs).kind == NodeKind.ResultList) b.child(rhs, i) else rhs;
+            target.operand = if (results::size == 1) results[0] else results[i];
+            if (results::size == 1 && count > 1) target.operand = broadcastType(b, rhs, target.operand, hints[i]);
+            target = compound(b, id, target, left[i], source, where);
+        }
+        return |b.failed()|;
+        targets[i] = target;
+        if (count == 1) {
+            if (target.projection != 0) b.program.recordProjection(b.body, rhs, target.projection);
+            if (target.method != 0) {
+                usize[] mapping = [];
+                if (!step) mapping.append(0);
+                b.program.recordCall(b.body, id, b.program.symbolFor(target.method), mapping, target.method);
+            }
+        }
+    }
+    if (count > 1 || targets[0].method != 0) b.program.recordUpdates(b.body, id, targets);
+    checkConstraints(b, id, targets, originals, rhs, results);
+}

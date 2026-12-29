@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, NodeKind, ResolvedType;
+using lowering.function: FunctionLowering;
+using lowering.objects.access: classField;
+using lowering.objects.value: handleOf;
+using lowering.ownership.aggregates: MemberAction, members, pendingMembers, visitor;
+using lowering.ownership.scope: bindObject, objectSlot, ownArray, ownStruct;
+using lowering.results: selectResult;
+using value_types: StoragePlace, ValueRef;
+
+fn<bool> classProjection(FunctionLowering f, NodeId source) {
+    NodeId id = f.unit.ungroup(source);
+    while (true) {
+        if (classField(f, id)) return true;
+        def kind := f.unit.node(id).kind;
+        if (kind == NodeKind.IndexExpression) {
+            NodeId base := f.unit.child(id, 0);
+            return false |!f.typeOf(base).payload().array()|;
+            id = f.unit.ungroup(base);
+        } else if (kind == NodeKind.MemberExpression) id = f.unit.ungroup(f.unit.child(id, 0));
+        else return false;
+    }
+}
+
+// Protect the matching owners before any cleanup can call user code.
+// A result may be a single field of a local or a whole aggregate, and
+// the same handle can occur more than once in the result.
+pub fn<ValueRef> protectMembers(FunctionLowering f, NodeId site, final ResolvedType[] types, final ValueRef[] values,
+                                usize start) {
+    bool returned, aggregate = false;
+
+    for (def type <- types) |f.containsObjects(type)| {
+        returned = true;
+        aggregate ||= !f.owner.program.isObject(type.payload());
+    }
+
+    return {0, 0} |!returned|;
+    return {0, 0} |!aggregate && !f.ownership.hasMembers(start)|;
+
+    def pending := pendingMembers(f);
+    for (def i <- start..f.ownership.mark()) {
+        def item := f.ownership.at(i);
+        if (item.visit.handle != 0) members(f, item.slot, item.visit, MemberAction.Offer, pending);
+        else if (item.instance != null)
+            members(f, item.slot, f.module.initial(f.module.pointer()), MemberAction.Offer, pending);
+    }
+
+    ValueRef[] addresses = [];
+    ValueRef[] walks = [];
+    for (def i <- 0..types::size) {
+        if (f.containsObjects(types[i])) {
+            addresses.append(f.module.spill(f.owner.valueType(f.context, site, types[i]), values[i]));
+            walks.append(visitor(f, site, types[i], StoragePlace.Value));
+        } else {
+            addresses.append({0, 0});
+            walks.append({0, 0});
+        }
+    }
+
+    for (def i <- 0..types::size) |addresses[i].handle != 0|
+        members(f, addresses[i], walks[i], MemberAction.MarkReturn, pending);
+
+    for (def i <- 0..types::size) |addresses[i].handle != 0| {
+        NodeId source := if (f.unit.node(site).kind == NodeKind.ResultList) f.unit.child(site, i) else site;
+        def action := if (classProjection(f, source)) MemberAction.ProtectProjection else MemberAction.Protect;
+        members(f, addresses[i], walks[i], action, pending);
+    }
+
+    for (def i <- 0..types::size) |addresses[i].handle != 0|
+        members(f, addresses[i], walks[i], MemberAction.ClearReturn, pending);
+
+    return pending;
+}
+
+// An earlier result may be a copy of a later moved aggregate. Keep
+// the owning index through return cleanup and parallel assignment.
+pub fn<bool> separateResults(FunctionLowering f, final ResolvedType[] types) {
+    return false |types::size < 2|;
+    usize count = 0;
+    bool aggregate = false;
+
+    for (def type <- types) |f.containsObjects(type)| {
+        count++;
+        aggregate = true |f.owner.program.isAggregate(type)|;
+    }
+
+    return aggregate && count > 1;
+}
+
+pub fn resultOwners(FunctionLowering f, usize start, usize end, usize index, MemberAction action) {
+    def ordinal := f.module.constant(f.module.integer(64), index -> int<64> + 1);
+
+    for (def i <- start..end) {
+        def item := f.ownership.at(i);
+        continue |!item.temporary|;
+        if (item.visit.handle != 0) members(f, item.slot, item.visit, action, parent = ordinal);
+        else if (item.instance != null)
+            members(f, item.slot, f.module.initial(f.module.pointer()), action, parent = ordinal);
+    }
+}
+
+pub fn selectReturned(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, usize index) {
+    def slot := f.module.spill(f.owner.valueType(f.context, site, type), value);
+    members(f, slot, visitor(f, site, type, StoragePlace.Value), MemberAction.Select,
+            parent = f.module.constant(f.module.integer(64), index -> int<64> + 1));
+}
+
+pub fn<ValueRef> adopt(FunctionLowering f, NodeId site, ValueRef value) {
+    // A reference result carries a borrowed address descriptor.
+    return value |!f.active() || f.returnsReference(site)|;
+
+    def types := f.owner.program.expression(f.context, site).results;
+    bool separate := separateResults(f, types);
+
+    // The callee transfers ownership even for discarded results.
+    for (def i <- 0..types::size) {
+        def type := types[i];
+        if (type.payload().dynamicArray() || f.owner.ownsBuffers(type) || f.containsObjects(type)) {
+            def part := selectResult(f, value, types::size, i);
+            usize start := f.ownership.mark();
+            if (separate && f.containsObjects(type)) selectReturned(f, site, type, part, i);
+            adoptValue(f, site, type, part);
+            if (separate) resultOwners(f, start, f.ownership.mark(), i, MemberAction.Reserve);
+        }
+    }
+
+    return value;
+}
+
+pub fn<ValueRef> adoptValue(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value) {
+    return value |!f.active()|;
+
+    if (f.owner.program.isObject(type.payload())) {
+        if (f.owner.canHoldBox(type.payload())) f.module.store(value, ownStruct(f, site, type, true));
+        bindObject(f, objectSlot(f, site, true), handleOf(f, value, type.nullable()));
+    } else if (type.payload().dynamicArray() || f.owner.ownsBuffers(type) || f.containsObjects(type)) {
+        def slot := if (type.payload().dynamicArray()) ownArray(f, site, type, true) else ownStruct(f, site, type, true);
+        f.module.store(value, slot);
+        f.ownership.rememberResult(value);
+        if (f.containsObjects(type))
+            members(f, slot, visitor(f, site, type, StoragePlace.Value), MemberAction.Receive);
+    }
+
+    return value;
+}

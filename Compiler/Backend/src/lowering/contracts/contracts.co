@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Diagnostics: DiagnosticCode;
+using Frontend: NodeId, NodeKind;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.intrinsics.system_exit: diagnosticSite;
+using lowering.ownership.scope: cleanup;
+using value_types: Scalar, ValueRef;
+
+// Every failure reports the same operation and the particular
+// condition that failed. Only the pass edge enters the next test.
+pub fn checkContract(FunctionLowering f, NodeId guard, string name, ValueRef caller) {
+    def list := f.unit.node(guard);
+    bool entry := list.kind == NodeKind.CallableGuard;
+    def kind := if (entry) "Precondition" else "Invariant";
+    def code := if (entry) DiagnosticCode.RuntimePreconditionViolation else DiagnosticCode.RuntimeInvariantViolation;
+    def report := if (entry) "precondition_failed_at" else "invariant_failed_at";
+
+    for (def i <- 0..list.childCount) {
+        def test := f.unit.child(guard, i);
+        usize before := f.ownership.mark();
+        def valid := expression(f, test);
+        cleanup(f, before, entry);
+        return |!f.active()|;
+        continue |f.module.constantValueOf(valid), !f.module.isZero(valid)|;
+
+        def pass, violation := f.module.block("guard.pass"), f.module.block("guard.fail");
+        f.module.branch(valid, pass, violation);
+        f.module.position(violation);
+
+        def label := if (list.childCount == 1) kind else #"{kind} {i + 1} of {list.childCount}";
+        def message := #"{label} violated in '{name}'";
+        f.module.runtime(report, f.module.scalar(Scalar.Void),
+                         [f.module.exitLabel(code.code, false), f.module.exitLabel(message, false),
+                          caller, diagnosticSite(f, f.unit.node(test).span)]);
+        f.module.unreachable();
+        f.module.position(pass);
+    }
+}
+
+pub fn checkPrecondition(FunctionLowering f, usize source) {
+    def program := f.owner.program;
+    usize origin := program.symbolFor(source);
+    def symbol := program.table.get(origin);
+    def syntax := program.table.unit(origin);
+    NodeId? guard := syntax.first(symbol.declaration, NodeKind.CallableGuard);
+
+    if (guard == null) {
+        f.fail(program.table.get(program.symbolFor(f.context)).declaration, "Missing callable guard");
+        return;
+    }
+
+    def caller := f.module.runtime("precondition_site", f.module.pointer(), [f.module.initial(f.module.pointer())]);
+    if (source == f.context) {
+        checkContract(f, guard, symbol.name, caller);
+        return;
+    }
+
+    // Resolve inherited names in the original file, sharing the
+    // selected receiver and the implementation's parameter slots.
+    def view := FunctionLowering::new(f.owner, source, syntax, f.module);
+    view.objectSelf = f.objectSelf;
+    view.bindings.inherit(f.bindings, program, source);
+
+    checkContract(view, guard, symbol.name, caller);
+    cleanup(view, 0);
+    f.effects += view.effects;
+}

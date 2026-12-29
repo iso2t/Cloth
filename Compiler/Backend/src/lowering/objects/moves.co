@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: MemberMove, NodeId, NodeKind, ResolvedType;
+using class_objects: fieldOwner;
+using lowering.arrays.place: destination, payloadAddress, refresh;
+using lowering.arrays.rectangular: RowWrite, rowAddress, writeRow;
+using lowering.arrays.shape: SlotAddress;
+using lowering.arrays.storage: snapshot;
+using lowering.contracts.invariants: mutated;
+using lowering.conversions: convertValue, lowerAs;
+using lowering.function: FunctionLowering;
+using lowering.objects.access: checkReceiverAccess, classField;
+using lowering.objects.value: handleOf;
+using lowering.ownership.aggregates: MemberAction, members, visitor;
+using lowering.ownership.results: adoptValue;
+using lowering.ownership.scope: objectSlot;
+using lowering.storage.aggregates: readSlot, writeSlot;
+using lowering.storage.stores: store;
+using value_types: Scalar, StoragePlace, ValueRef;
+
+fn<ValueRef> movePayload(FunctionLowering f, ValueRef value, bool nullable) {
+    return value |!nullable|;
+
+    def m := f.module;
+    def empty, present := m.block("move.empty"), m.block("move.present");
+    m.branch(m.extract(value, 0), present, empty);
+
+    m.position(empty);
+    m.runtime("error", m.scalar(Scalar.Void), [m.errorLabel("cannot move from an empty field or array element")]);
+    m.unreachable();
+
+    m.position(present);
+    return m.extract(value, 1);
+}
+
+// Clear expires borrows without freeing the moved data. Reset the
+// descriptor so the replacement cannot reuse that capacity.
+fn detachBuffer(FunctionLowering f, NodeId id, SlotAddress place, ResolvedType payload) {
+    def m := f.module;
+    def slot := payloadAddress(f, id, place);
+    def storage := f.owner.slotType(f.context, id, payload);
+    m.arrayCall("clear", [slot]);
+    m.storeBuffer(storage, slot, m.initial(storage));
+}
+
+// A member stays addressable after the exchange. A flat array can
+// detach its buffer. Snapshot rows and nested storage so that replacing
+// the member invalidates all the old element references.
+fn<ValueRef> exchangeAggregate(FunctionLowering f, MemberMove move, ResolvedType type, SlotAddress place,
+                                RowWrite? row, ValueRef next) {
+    def id := move.source;
+    def stored := if (row != null) type.openArray() else type;
+    bool embedded := row == null && type.nullable() && type.payload().array() && !type.payload().dynamicArray()
+        && (place.witness.handle != 0 || f.unit.node(id).kind == NodeKind.IndexExpression);
+
+    def value := readSlot(f, id, stored, place.operand, embedded);
+    def payload := type.payload();
+    def item := movePayload(f, value, type.nullable());
+    def prior := convertValue(f, id, item, stored.payload(), payload);
+    bool detach := row == null && payload.dynamicArray() && f.owner.arrays.flatCell(f, id, payload.element());
+    def result := if (detach) prior else snapshot(f, id, payload, prior, true);
+
+    if (f.containsObjects(type)) {
+        def visit := visitor(f, id, stored, if (embedded) StoragePlace.Embedded else StoragePlace.Slot);
+        members(f, place.operand, visit, MemberAction.Pass);
+    }
+    if (detach) detachBuffer(f, id, place, payload);
+
+    if (row != null) writeRow(f, id, row, next);
+    else store(f, id, type, place, next);
+
+    def taken := adoptValue(f, move.site, payload, result);
+    mutated(f, id);
+    return taken;
+}
+
+fn<ValueRef> exchangeObject(FunctionLowering f, MemberMove move, ResolvedType type, ValueRef address, ValueRef next) {
+    def id := move.source;
+    def m := f.module;
+    def handle := handleOf(f, readSlot(f, id, type, address), type.nullable());
+
+    // Class fields have a separate cleanup slot. Aggregate ownership is
+    // keyed by the address of the handle, past any nullable tag.
+    ValueRef owner = address;
+    if (classField(f, id)) owner = fieldOwner(f, id, type, address);
+    else if (type.nullable()) owner = m.field(f.owner.slotType(f.context, id, type), address, 1);
+
+    m.runtime("object_move_member", m.scalar(Scalar.Void),
+              [owner, handle, handleOf(f, next, type.nullable()), objectSlot(f, move.site, true)]);
+    writeSlot(f, id, type, address, next);
+    f.effects++;
+    mutated(f, id);
+    return handle;
+}
+
+pub fn<ValueRef> moveMember(FunctionLowering f, MemberMove move) {
+    def id := move.source;
+    def m := f.module;
+
+    // Capture the receiver and indices once. A replacement expression can
+    // delete the receiver or move the element buffer before the exchange.
+    def dest := destination(f, id, true);
+    return {0, 0} |!f.active()|;
+
+    def type := f.declaredType(id);
+    NodeId? replacement := move.replacement;
+    def next := if (replacement == null) m.initial(f.owner.valueType(f.context, id, type))
+                else lowerAs(f, replacement, type);
+    return {0, 0} |!f.active()|;
+
+    checkReceiverAccess(f, id);
+    SlotAddress place = dest.place;
+    RowWrite? row = dest.row;
+    if (replacement != null) {
+        if (row != null) {
+            row.place = refresh(f, dest) |dest.path::size != 0|;
+            place.operand = rowAddress(f, row);
+        } else place = refresh(f, dest);
+    }
+
+    if (f.owner.program.isAggregate(type)) return exchangeAggregate(f, move, type, place, row, next);
+    return exchangeObject(f, move, type, place.operand, next);
+}

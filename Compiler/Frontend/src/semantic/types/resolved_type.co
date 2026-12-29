@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Types.rst
+
+using semantic.types.arrays: arrayExtent, arrayLength, elementName, openArrayName, withOuterExtent;
+using semantic.types.primitives: MAX_NUMERIC_BITS, floatingName, integerName, numericWidth, primitiveFamilyName;
+using token.token: Keyword, Operator;
+using token.type_spellings: ARRAY_SUFFIX, AUTO_WIDTH, RANGE_PREFIX, UNSIGNED_INT, arraySuffix;
+
+pub const string CONST_PREFIX = Keyword.KConst.spelling + " ";
+const string CONST_POINTER    = Keyword.KConst.spelling + Operator.OMul.spelling;
+
+// Nominal types retain the declaring symbol even when a caller uses a
+// different import path. Builtins have no declaration.
+pub typedef<struct> ResolvedType {
+    pub string name, pub usize symbol;
+
+    // Keep compact names for lookup. Display names separate
+    // type arguments with a comma and space.
+    pub mt<string> spelling() = name.replace(Operator.OComma.spelling, Operator.OComma.spelling + " ");
+
+    // An open class must validate a captured-width operator before any
+    // concrete receiver exists. Use the widest width in its selector family.
+    pub mt<ResolvedType> widestCapture() {
+        string width := MAX_NUMERIC_BITS::str;
+        return {name.replace(AUTO_WIDTH, Operator.OLess.spelling + width + Operator.OGreater.spelling), symbol};
+    }
+
+    pub mt<usize> argumentDepth() {
+        usize depth, maximum = 0;
+        for (def i <- 0..name::size) {
+            char ch := name.charAt(i);
+            if (ch == Operator.OLess) {
+                depth++;
+                maximum = depth |depth > maximum|;
+            } else if (ch == Operator.OGreater && depth > 0) depth--;
+        }
+        return maximum;
+    }
+
+    pub mt<bool> pointer() = name.endsWith(Operator.OMul.spelling);
+
+    pub mt<bool> reference() = name.endsWith(Operator.OAmpersand.spelling);
+
+    pub mt<bool> borrowed() = reference() || pointer() || (nullable() && payload().pointer());
+
+    // A const qualifier applies to a single address layer. In const int**
+    // the outer pointer still permits changing which const int* is stored.
+    pub mt<bool> readOnlyPointer() {
+        return false |!pointer()|;
+        return true |name.endsWith(CONST_POINTER)|;
+        string inner := name.removeSuffix(Operator.OMul.spelling).removeSuffix(Operator.OQuestion.spelling);
+        return name.startsWith(CONST_PREFIX) && !inner.endsWith(Operator.OMul.spelling);
+    }
+
+    pub mt<ResolvedType> pointed() {
+        string inner := name.removeSuffix(Operator.OMul.spelling);
+        if (inner.endsWith(Keyword.KConst.spelling)) return {inner.removeSuffix(Keyword.KConst.spelling), symbol};
+        return {if (readOnlyPointer()) inner.removePrefix(CONST_PREFIX) else inner, symbol};
+    }
+
+    pub mt<ResolvedType> address(bool writable) {
+        return {name + Operator.OMul.spelling, symbol} |writable|;
+        return {name + CONST_POINTER, symbol} |payload().pointer()|;
+        return {CONST_PREFIX + name + Operator.OMul.spelling, symbol};
+    }
+
+    pub mt<bool> nullable() = name.endsWith(Operator.OQuestion.spelling);
+
+    pub mt<bool> array() = name.endsWith(Operator.OBracketClose.spelling);
+
+    pub mt<bool> hasArrayShape() = array() || (nullable() && payload().array());
+
+    pub mt<bool> growable() = array() && extent() == "";
+
+    // Outer length controls mutation. Any open dimension requires the
+    // rectangular runtime representation, even with a fixed outer length.
+    pub mt<bool> dynamicArray() {
+        ResolvedType row = self;
+        while (row.array()) {
+            return true |row.growable()|;
+            row = row.element().payload();
+        }
+        return false;
+    }
+
+    pub mt<ResolvedType> openArray() {
+        return self |!hasArrayShape()|;
+        return {openArrayName(name), symbol};
+    }
+
+    pub mt<usize?> length() = arrayLength(name);
+
+    pub mt<string> extent() = arrayExtent(name);
+
+    pub mt<ResolvedType> element() = {elementName(name), symbol};
+
+    // Array dimensions run from outside in. In int[3]?[2] it is
+    // the row int[2] that is nullable.
+    pub mt<ResolvedType> withOuterArray() = withOuterArray(ARRAY_SUFFIX);
+
+    pub mt<ResolvedType> withOuterArray(usize count) = withOuterArray(arraySuffix(count::str));
+
+    pub mt<ResolvedType> withOuterArray(string extent) = {withOuterExtent(name, extent), symbol};
+
+    pub mt<bool> range() = name.startsWith(RANGE_PREFIX) && name.endsWith(Operator.OGreater.spelling);
+
+    pub mt<ResolvedType> endpoint() = if (range())
+        plain(name.removePrefix(RANGE_PREFIX).removeSuffix(Operator.OGreater.spelling)) else plain("");
+
+    pub mt<ResolvedType> payload() = {name.removeSuffix(Operator.OQuestion.spelling), symbol};
+
+    pub mt<bool> integer() = integerName(name);
+
+    pub mt<bool> floating() = floatingName(name);
+
+    pub mt<bool> softwareFloat() = floating() && width(0) != &(0, 16, 32, 64);
+
+    pub mt<bool> numeric() = integer() || floating();
+
+    pub mt<bool> unsignedInteger() = name == Keyword.KUsize || name.startsWith(UNSIGNED_INT);
+
+    pub mt<string> primitiveFamily() = primitiveFamilyName(name);
+
+    // An integer contributes float precision to mixed arithmetic.
+    pub mt<ResolvedType> numericOperationType(ResolvedType right) {
+        return self |name == right.name || (!floating() && !right.floating())|;
+        if (floating() && right.floating()) return if (width(0) >= right.width(0)) self else right;
+        def real := if (floating()) self else right;
+
+        return if (real.width(0) > 32) real else plain(Keyword.KFloat);
+    }
+
+    pub mt<usize> width(usize sizeBits) = numericWidth(name, sizeBits);
+}
+
+pub fn<ResolvedType> plain(string name) = {name, 0};
+
+pub fn<ResolvedType> plain(Keyword word) = {word.spelling, 0};

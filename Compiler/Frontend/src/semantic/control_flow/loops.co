@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/ControlFlow.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body, Scope;
+using semantic.checked_program: ExpressionInfo, empty;
+using semantic.constants.evaluation: nonFiniteOperand, operandSpan;
+using semantic.control_flow.branches: condition;
+using semantic.control_flow.loop_writes: literalTest, loopPresence;
+using semantic.expressions.expressions: scalar;
+using semantic.generics.substitution: memberType;
+using semantic.operators.operators: binary, rangeSource;
+using semantic.ownership.storage_borrows: applyBorrows;
+using semantic.statements.statements: statement;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, plain, sameType, typeNamed;
+using token.token: Keyword, Operator;
+using token.type_spellings: ARRAY_SUFFIX, SNAPSHOT_PREFIX;
+
+// Only the result of a compound step must match the counter.
+// Its right operand can supply an overload.
+fn rangeStep(Body b, NodeId id, ResolvedType counter) {
+    return |b.failed()|;
+
+    def step := b.node(id);
+    if (step.kind == NodeKind.Update || step.value == Operator.OAssign) {
+        scalar(b, b.child(id, 0));
+        return |step.kind == NodeKind.Update|;
+        b.require(counter, scalar(b, b.child(id, 1), counter), step.span);
+    } else {
+        def result := binary(b, id, counter);
+        if (result.fallsThrough && !b.stopped) b.require(counter, result.first(), step.span);
+        if (!b.failed()) b.program.record(b.body, id, if (b.stopped) empty(false) else result);
+    }
+    // A terminating step still allows the loop to execute zero times.
+    if (b.stopped) {
+        b.stopped = false;
+        return;
+    }
+    return |b.failed() || !counter.floating()|;
+    def rhs := b.child(id, 1);
+    if (nonFiniteOperand(b.program, b.body, rhs))
+        b.table.fail(DiagnosticCode.InvalidForLoop, "A floating range requires finite values", operandSpan(b.unit, rhs));
+}
+
+fn<ResolvedType> collectionElement(Body b, NodeId id, ResolvedType source) {
+    return b.table.member(source.symbol, Operator.OForeach.spelling, SymbolKind.Operator)... op {
+        when 0 = {
+            b.table.fail(DiagnosticCode.InvalidForLoop,
+                         "Expected a range, array, or collection with an iteration operator", b.part(id, 1).span);
+            plain("");
+        };
+        when _ = {
+            usize body := b.program.specialize(b.body, id, op, source, []);
+            def results := b.program.signature(op).results;
+
+            return plain("") |results::size == 0|;
+            string result := results[0].name;
+            return plain("") |!result.startsWith(SNAPSHOT_PREFIX) || !result.endsWith(Operator.OGreater.spelling)|;
+
+            // Resolve the declared element in the operator's scope, then
+            // substitute the receiver's arguments in their application scope.
+            // A private caller type may be invisible from the library.
+            string name := result.removePrefix(SNAPSHOT_PREFIX).removeSuffix(Operator.OGreater.spelling);
+            def element := memberType(b, typeNamed(b.table, op, name), source, source.symbol);
+            b.program.recordCall(b.body, id, op, [], body, 2);
+
+            element;
+        };
+    };
+}
+
+pub fn<ExpressionInfo> loop(Body b, NodeId id) {
+    Node n := b.node(id);
+
+    // A for source runs just once, before the first back edge. Keep its
+    // liveness facts until the source has been checked.
+    bool checkedTest = false;
+    bool? repeat = null;
+
+    if (n.kind != NodeKind.ForStatement) {
+        b.unknownEffect();
+
+        // If a do loop cannot repeat, its own writes cannot invalidate a
+        // proof on entry. Only check a closed test early, and only once.
+        if (n.kind == NodeKind.DoWhileStatement && literalTest(b, b.child(id, 1))) {
+            condition(b, b.child(id, 1), n.kind);
+            repeat = b.testTruth(b.child(id, 1));
+            checkedTest = true;
+        }
+
+        if (repeat == null || repeat) loopPresence(b, id);
+        b.forgetArrayLengths();
+    }
+
+    if (repeat == null || repeat) b.forgetMutableMetadata();
+
+    Scope saved := b.enter();
+    usize before := b.narrowed::size;
+    def savedJumps = b.jumps;
+    b.jumps = {false, false};
+    bool capturing := b.captureBorrows;
+
+    b.captureBorrows = true;
+    b.loops++;
+    bool sourceExited = false;
+    bool reachesContinuation = false;
+
+    if (n.kind == NodeKind.ForStatement) {
+        NodeId target := b.child(id, 0);
+        NodeId? type := b.unit.first(target, NodeKind.TypeReference);
+        ResolvedType? expected = null;
+        ResolvedType? hint = null;
+
+        if (type != null) {
+            ResolvedType annotation := b.resolve(type);
+            if (annotation.name == Keyword.KVoid)
+                b.table.fail(DiagnosticCode.InvalidForLoop, "An iteration binding requires a value type", b.node(target).span);
+            if (annotation.borrowed())
+                b.table.fail(DiagnosticCode.InvalidStorageReference, "Iteration binds an element value", b.node(target).span);
+            expected = annotation;
+            if (b.part(id, 1).kind == NodeKind.ArrayLiteral) hint = {annotation.name + ARRAY_SUFFIX, annotation.symbol};
+            else hint = b.program.rangeOf(annotation);
+        }
+
+        ResolvedType source := rangeSource(b, b.child(id, 1), hint, DiagnosticCode.InvalidForLoop);
+        sourceExited = b.stopped || source.name == "never";
+        b.unknownEffect();
+        b.forgetArrayLengths();
+        b.stopped = false;
+
+        ResolvedType element = plain("");
+        if (sourceExited) element = plain("never");
+        else if (b.program.isRange(source.payload())) {
+            element = source.payload().endpoint();
+            if (source.nullable())
+                b.table.fail(DiagnosticCode.NullablePayloadAccess,
+                             #"Access to {source.name} requires proof that its payload is present", b.part(id, 1).span);
+            else if (type != null && expected != null && !sameType(expected, element))
+                b.table.fail(DiagnosticCode.InvalidForLoop,
+                             #"Range counter must match endpoint type {element.name}, found {expected.name}", b.node(type).span);
+        } else if (n.childCount == 4)
+            b.table.fail(DiagnosticCode.InvalidForLoop, "An explicit loop step requires a numeric range source", b.part(id, 2).span);
+        else if (source.array()) element = source.element();
+        else element = collectionElement(b, id, source);
+
+        if (expected != null) {
+            if (!b.accepts(expected, element))
+                b.table.fail(DiagnosticCode.InvalidForLoop, #"Expected {expected.name}, found {element.name}", b.node(target).span);
+            element = expected;
+        }
+
+        if (type == null) b.checkInferred(element, b.part(id, 1).span);
+        b.bind(target, element, false);
+
+        loopPresence(b, id);
+        if (n.childCount == 4) rangeStep(b, b.child(id, 2), element);
+        reachesContinuation = statement(b, b.child(id, n.childCount - 1)).fallsThrough || b.jumps.continues;
+    } else if (n.kind == NodeKind.WhileStatement) {
+        condition(b, b.child(id, 0), n.kind);
+        b.narrow(b.child(id, 0), true);
+        reachesContinuation = statement(b, b.child(id, 1)).fallsThrough || b.jumps.continues;
+    } else {
+        reachesContinuation = statement(b, b.child(id, 0)).fallsThrough || b.jumps.continues;
+        sourceExited = true |!reachesContinuation, !b.jumps.breaks|;
+
+        if (!checkedTest) {
+            // An explicit continue can reach the test without the proofs
+            // established on the guard or body's fallthrough path.
+            if (b.jumps.continues) b.restore(before);
+            // A jump in the trailing condition belongs to the enclosing
+            // loop. Only jumps in the body target this do-while.
+            def inner := b.jumps;
+            b.jumps = savedJumps;
+            b.loops--;
+            condition(b, b.child(id, 1), n.kind);
+            b.loops++;
+            savedJumps = b.jumps;
+            b.jumps = inner;
+        }
+    }
+
+    b.loops--;
+    if (!capturing) {
+        b.captureBorrows = false;
+        applyBorrows(b, b.borrowEffects);
+        b.borrowEffects = [];
+    }
+
+    bool forever = false;
+    if (n.kind != NodeKind.ForStatement) {
+        NodeId test := b.child(id, if (n.kind == NodeKind.WhileStatement) 0 else 1);
+        repeat = b.testTruth(test) |!checkedTest|;
+        forever = repeat != null && repeat && !b.jumps.breaks;
+    }
+
+    b.jumps = savedJumps;
+    b.leave(saved);
+    b.unknownEffect();
+    b.forgetArrayLengths();
+    b.restore(before);
+
+    bool falls := !b.stopped && !forever && !sourceExited;
+    b.stopped = false;
+    if (!b.failed()) b.program.recordLoop(b.body, id, falls, reachesContinuation);
+    return empty(falls);
+}

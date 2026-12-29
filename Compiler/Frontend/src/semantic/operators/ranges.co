@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.bodies: checkConstant;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.constants.evaluation: checkFiniteRangeBound, nonFiniteOperand, operandSpan;
+using semantic.expressions.expressions: scalar;
+using semantic.operators.arithmetic: numeric;
+using semantic.operators.hints: localHint, numericLiteral, numericPeer, operand;
+using semantic.operators.operands: BinarySite, bounds, operatorSpan;
+using semantic.operators.selection: peerHint, project, selectedBinary;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, namedSymbol, plain, sameType;
+
+pub fn<ExpressionInfo> rangeLiteral(Body b, NodeId id, ResolvedType? endpoint, DiagnosticCode code) {
+    // A leading literal has no effects and can take its type from a
+    // computed upper bound, for example the usize in 0..items::size.
+    bool inferEnd := endpoint == null && numericLiteral(b, b.child(id, 0)) && !numericLiteral(b, b.child(id, 1));
+    NodeId first := b.child(id, if (inferEnd) 1 else 0);
+    NodeId second := b.child(id, if (inferEnd) 0 else 1);
+    ResolvedType t = scalar(b, first, endpoint);
+    return empty() |b.failed()|;
+    if (b.stopped || t.name == "never") {
+        // An unreachable bound still has to type-check.
+        scalar(b, second, endpoint);
+        return empty(false);
+    }
+    ResolvedType? expected = if (t.symbol != 0) endpoint else t;
+    if (t.symbol != 0 && !inferEnd) expected = peerHint(b, t, b.node(id).value) ?: endpoint;
+    ResolvedType other = scalar(b, second, expected);
+    return empty() |b.failed()|;
+    return empty(false) |b.stopped || other.name == "never"|;
+    if (t.symbol != 0 || other.symbol != 0) {
+        string op := b.node(id).value;
+        ExpressionInfo? custom := selectedBinary(b, id, op, if (inferEnd) other else t, if (inferEnd) t else other);
+        return custom |custom != null|;
+        def original := t;
+        t = project(b, first, op, t, other);
+        other = project(b, second, op, other, original);
+    }
+    bool badFirst := !numeric(b, t) || (endpoint != null && !sameType(t, endpoint));
+    bool loop := code == DiagnosticCode.InvalidForLoop;
+    if (badFirst || !sameType(t, other) || (loop && t.floating()
+        && (nonFiniteOperand(b.program, b.body, first) || nonFiniteOperand(b.program, b.body, second)))) {
+        if (loop) {
+            // The loop diagnostic covers the written range, independent
+            // of which endpoint supplied the type hint.
+            b.table.fail(code, "A range loop requires endpoints of one numeric type", operandSpan(b.unit, id));
+        } else b.table.fail(code, "Range endpoints require one exact numeric type",
+                            b.node(if (badFirst) first else second).span);
+        return empty();
+    }
+    if (!loop && t.floating()) {
+        checkFiniteRangeBound(b, b.child(id, 0), code);
+        checkFiniteRangeBound(b, b.child(id, 1), code);
+        return empty() |b.failed()|;
+    }
+    if (b.table.rangeStruct == 0) {
+        b.table.fail(DiagnosticCode.UnsupportedType, "Numeric ranges require std::Range from std/range.co",
+                     operatorSpan(b, id));
+        return empty();
+    }
+    return value(b.program.rangeOf(t));
+}
+
+pub fn checkMember(Body b, NodeId id, ResolvedType actual, ResolvedType range) {
+    ResolvedType t := range.endpoint();
+    if (t.numeric() && !sameType(t, actual))
+        b.table.fail(DiagnosticCode.InvalidRangeMembership,
+                     #"Range membership requires {t.name}, got {actual.name}", b.node(id).span);
+}
+
+pub fn<ExpressionInfo> checkedBounds(Body b, NodeId id, ResolvedType? endpoint, DiagnosticCode code) {
+    ExpressionInfo info := if (b.node(id).kind == NodeKind.GroupExpression)
+        checkedBounds(b, b.child(id, 0), endpoint, code)
+        else rangeLiteral(b, id, endpoint, code);
+    if (!b.failed()) b.program.record(b.body, id, info);
+    return info;
+}
+
+// A literal inherits the diagnostic of the operation consuming its bounds.
+// A stored range is checked like any other value expression.
+pub fn<ResolvedType> rangeSource(Body b, NodeId id, ResolvedType? hint, DiagnosticCode code) {
+    if (!bounds(operand(b, id))) return scalar(b, id, hint);
+    ResolvedType? endpoint = null;
+    endpoint = hint.endpoint() |hint != null, b.program.isRange(hint)|;
+    def info := checkedBounds(b, id, endpoint, code);
+    return if (info.fallsThrough) info.first() else plain("never");
+}
+
+// Equality and membership can both use a range to type the other operand.
+// A checked right operand must be reused when the left side is complete.
+pub typedef<struct> RangePeer {
+    pub ResolvedType? hint, pub ResolvedType? evaluated, pub bool leftMembership;
+
+    pub mt<ExpressionInfo?> prepare(Body b, BinarySite site, usize qualified) {
+        def first, second := site.first, site.second;
+        def rhs := operand(b, second);
+        ResolvedType? peer = localHint(b, second);
+        if (peer == null && rhs.kind == |(.TypeReference, .NameExpression)) {
+            usize constant := namedSymbol(b.table, b.context, rhs.value, SymbolKind.Constant);
+            if (constant != 0) {
+                peer = b.program.signature(constant).value;
+                if (rhs.kind == NodeKind.TypeReference) {
+                    checkConstant(b.program, constant, rhs.span);
+                    evaluated = peer;
+                    b.program.record(b.body, second, value(b.program.signature(constant).value, constant));
+                }
+            }
+        }
+
+        // Equality against a number is membership in either operand order.
+        leftMembership = !site.membership() && bounds(operand(b, first))
+            && (numericLiteral(b, second) || (peer != null && peer.numeric()));
+        // A typed bound constrains the literal member even if the other
+        // bound later turns out to have an incompatible type.
+        if (leftMembership && numericLiteral(b, second)) {
+            ResolvedType? endpoint := numericPeer(b, first, false);
+            if (endpoint != null) {
+                evaluated = scalar(b, second, endpoint);
+                return empty() |b.failed()|;
+            }
+        }
+
+        // A literal member can take its width from a computed range.
+        // Retain the checked operand so calls and indices are visited once.
+        bool index := rhs.kind == NodeKind.IndexExpression && !site.indexedType;
+        if (qualified == 0 && numericLiteral(b, first) && (bounds(rhs) || index
+            || rhs.kind == |(.CallExpression, .MemberExpression, .ProviderExpression))) {
+            def checked := if (bounds(rhs)) {
+                def info := checkedBounds(b, second, null, DiagnosticCode.InvalidRangeMembership);
+                return info |b.failed() || !info.fallsThrough|;
+                info.first();
+            } else scalar(b, second);
+            return empty() |b.failed()|;
+            evaluated = checked;
+            hint = checked.endpoint() |b.program.isRange(checked)|;
+        } else if (peer != null && b.program.isRange(peer)) {
+            hint = if (bounds(operand(b, first))) peer else peer.endpoint();
+        } else if (peer != null && peer.numeric() && bounds(operand(b, first))) {
+            hint = b.program.rangeOf(peer);
+        }
+        return null;
+    }
+}

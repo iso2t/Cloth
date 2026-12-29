@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: CheckedProgram;
+using semantic.constants.array_indices: resolveExtents;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType;
+
+pub typedef<struct> Parameter {
+    pub string name, pub ResolvedType type, pub NodeId node,
+    pub bool immutable, pub bool optional, pub bool variadic;
+    pub usize? pointerDefaultSource;
+
+    pub mt<ResolvedType> boundType() = if (variadic) type.withOuterArray() else type;
+}
+
+pub typedef<struct> DeclarationInfo {
+    pub ResolvedType value, pub Parameter[] parameters, pub ResolvedType[] results,
+    pub string[] generics, pub ResolvedType[] parents;
+    pub usize? borrowResultSource;
+    pub string intrinsic;
+
+    // Body that owns the entry predicate. Zero means unconditional entry.
+    // This is deliberately absent from overload and function type identity.
+    pub usize precondition;
+
+    pub mt<bool> borrowedResult() = results::size == 1 && results[0].borrowed();
+
+    // Sources are zero-based parameter positions. Named arguments can be
+    // reordered, and a missing pointer may default to an earlier parameter.
+    pub mt<usize?> borrowResultArgument(final usize[] mapping) {
+        usize? source = borrowResultSource;
+        while (source != null) {
+            for (def i <- 0..mapping::size) |mapping[i] == source| return i;
+            source = parameters[source].pointerDefaultSource;
+        }
+
+        return null;
+    }
+}
+
+fn<string> parameterKey(DeclarationInfo info, string name) {
+    for (def i <- 0..info.generics::size) |name == info.generics[i]| return #"{i}";
+
+    return name;
+}
+
+pub fn<bool> sameSignature(DeclarationInfo a, DeclarationInfo b) {
+    return false |a.parameters::size != b.parameters::size || a.generics::size != b.generics::size|;
+
+    for (def i <- 0..a.parameters::size) {
+        Parameter x, y := a.parameters[i], b.parameters[i];
+        return false |parameterKey(a, x.boundType().name) != parameterKey(b, y.boundType().name)|;
+        return false |x.type.symbol != y.type.symbol|;
+    }
+
+    return true;
+}
+
+pub fn<bool> matchingResults(DeclarationInfo a, DeclarationInfo b) {
+    return false |a.results::size != b.results::size|;
+
+    for (def i <- 0..a.results::size) {
+        if (parameterKey(a, a.results[i].name) != parameterKey(b, b.results[i].name)
+            || a.results[i].symbol != b.results[i].symbol) return false;
+    }
+
+    return true;
+}
+
+pub final typedef<class> ProgramDeclarations {
+    def<DeclarationInfo[]> declarations = [];
+    def<usize[]> dimensionState = [];
+
+    pub mt add(DeclarationInfo declaration) {
+        declarations.append(declaration);
+        dimensionState.append(0);
+    }
+
+    pub mt<usize> bodyCount() = declarations::size;
+
+    pub mt<bool> generic(usize id) {
+        usize index := id - 1;
+        return declarations[index].generics::size != 0;
+    }
+
+    pub mt<DeclarationInfo> signature(usize id) {
+        usize index := id - 1;
+        return declarations[index];
+    }
+
+    // Function values keep the source declaration for calls. Their
+    // type, including when used as a generic argument, is structural.
+    pub mt<bool> sameFunctionType(CheckedProgram program, usize left, usize right) {
+        def table := program.table;
+        if (left == 0 || right == 0 || table.get(program.symbolFor(left)).kind != SymbolKind.Function
+            || table.get(program.symbolFor(right)).kind != SymbolKind.Function) return false;
+        def a, b := signature(left), signature(right);
+        return sameSignature(a, b) && matchingResults(a, b);
+    }
+
+    // Resolve dimensions after all declarations have a signature. A
+    // later constant or an imported one can supply a parameter length.
+    pub mt resolveDimensions(CheckedProgram program, usize id) {
+        def table := program.table;
+        return |id > table.size() || dimensionState[id - 1] == 2 || table.failed|;
+        if (dimensionState[id - 1] == 1) {
+            def item := table.get(id);
+            table.fail(DiagnosticCode.ConstantCycle,
+                       #"Cyclic dependency on the signature of '{item.name}' in a constant initializer", item.span);
+            return;
+        }
+        dimensionState[id - 1] = 1;
+        def info = signature(id);
+        info.value = resolveExtents(program, id, info.value);
+        for (def i <- 0..info.parameters::size)
+            info.parameters[i].type = resolveExtents(program, id, info.parameters[i].type, info.parameters[i].node);
+        for (def i <- 0..info.results::size)
+            info.results[i] = resolveExtents(program, id, info.results[i]);
+        declarations[id - 1] = info;
+        dimensionState[id - 1] = 2;
+    }
+
+    pub mt recordBorrowSource(usize id, usize? parameter, usize source) {
+        if (parameter == null) declarations[id - 1].borrowResultSource = source;
+        else declarations[id - 1].parameters[parameter].pointerDefaultSource = source;
+    }
+
+    pub mt inferResult(usize id, ResolvedType t) {
+        declarations[id - 1].results[0] = t;
+    }
+
+    pub mt<usize> guardBody(usize body) {
+        usize i := body - 1;
+        return declarations[i].precondition;
+    }
+
+    pub mt setGuard(usize body, usize origin) {
+        declarations[body - 1].precondition = origin;
+    }
+
+    pub mt<bool> terminatingDefault(CheckedProgram program, usize context, usize index) {
+        def unit := program.table.unit(program.symbolFor(context));
+        // A computed subscript copies every signature, including its parameter arrays.
+        usize offset := context - 1;
+        NodeId? fallback := unit.first(declarations[offset].parameters[index].node, NodeKind.DefaultArgument);
+        return fallback != null && !program.expression(context, unit.child(fallback, 0)).fallsThrough;
+    }
+
+    pub mt<bool> inherits(usize type, usize parent, usize depth) {
+        return false |type == 0 || parent == 0 || depth > declarations::size|;
+        return true |type == parent|;
+        usize index := type - 1;
+        for (def base <- declarations[index].parents) |inherits(base.symbol, parent, depth + 1)| return true;
+        return false;
+    }
+}

@@ -34,7 +34,7 @@ C interoperability
 
 Use the public C headers for runtime declarations. For example, keep
 the `array layout <../../Compiler/Runtime/include/cloth/array.h>`_ and its
-`LLVM binding <../../Compiler/Backend/src/api.co>`_ in sync. Include
+`LLVM binding <../../Compiler/Backend/src/llvm/arrays.co>`_ in sync. Include
 project headers as ``#include <cloth/array.h>``. Use tabs in standalone
 C files and follow the repository's `formatting rules <../../.clang-format>`_.
 

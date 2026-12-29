@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.constants.evaluation.context: ConstantArgument, ConstantContext, parameterFact;
+using semantic.constants.evaluation.dispatch: evaluate;
+using semantic.constants.evaluation.numeric: numericOperation;
+using semantic.constants.providers: representedType;
+using semantic.constants.values: ConstantValue, booleanValue, compare, rangeMatch, textValue;
+using semantic.types: ResolvedType, sameType;
+using token.token: Keyword, Operator, isEquality, isLogical, isOrdering;
+
+fn<ConstantValue?> nullComparison(ConstantContext ctx, NodeId operand, string op, final ConstantArgument[] inputs) {
+    ConstantArgument? input := parameterFact(ctx, operand, inputs);
+    return null |input == null || input.present == null|;
+    return booleanValue(input.present == (op == Operator.ONotEqual));
+}
+
+// checkNumeric records numeric comparisons and integer truth equality.
+// Logical operators split paths, but do not produce a constant binding.
+fn<bool> testable(string op, ResolvedType type, ResolvedType left, ResolvedType right) {
+    return false |isLogical(op) || (op == Operator.OMulMul && type.floating())|;
+    return true |type.name != Keyword.KBoolean || (left.numeric() && right.numeric())|;
+    return (left.integer() || left.name == Keyword.KBoolean) && (right.integer() || right.name == Keyword.KBoolean);
+}
+
+fn<ConstantValue?> typeEquality(ConstantContext ctx, NodeId a, NodeId b, string op) {
+    ResolvedType? first := representedType(ctx.program, ctx.body, a, ctx.required);
+    ResolvedType? second := representedType(ctx.program, ctx.body, b, ctx.required);
+    return null |first == null || second == null|;
+    return booleanValue(sameType(first, second) == (op == Operator.OEqual));
+}
+
+pub fn<ConstantValue?> binary(ConstantContext ctx, NodeId id, ResolvedType type, final ConstantArgument[] inputs) {
+    def program := ctx.program;
+    string op := ctx.unit.node(id).value;
+    def a, b := ctx.unit.child(id, 0), ctx.unit.child(id, 1);
+    def left, right := program.expression(ctx.body, a).first(), program.expression(ctx.body, b).first();
+
+    if (inputs::size != 0 && isEquality(op)) {
+        if (ctx.unit.node(a).kind == NodeKind.NullLiteral) return nullComparison(ctx, b, op, inputs);
+        if (ctx.unit.node(b).kind == NodeKind.NullLiteral) return nullComparison(ctx, a, op, inputs);
+    }
+    return null |ctx.testing, !testable(op, type, left, right)|;
+    if (left.name == Keyword.KTypeinfo && right.name == Keyword.KTypeinfo && isEquality(op))
+        return typeEquality(ctx, a, b, op);
+
+    bool membership := program.isRange(left) != program.isRange(right);
+    ConstantValue? x := evaluate(ctx, a, inputs, membership);
+    return null |x == null|;
+    return booleanValue(false) |op == Operator.OAnd, !x.truth()|;
+    return booleanValue(true) |op == Operator.OOr, x.truth()|;
+    if (op == Keyword.KIs && program.expression(ctx.body, b).receiver) {
+        def target := right.payload();
+        bool primitive := left.numeric() && program.isNumber(target);
+        return booleanValue(primitive || sameType(left, target));
+    }
+
+    ConstantValue? y := evaluate(ctx, b, inputs, membership);
+    return null |y == null|;
+    if (isLogical(op)) return booleanValue(y.truth());
+    if (program.isRange(left) || program.isRange(right))
+        return booleanValue(rangeMatch(program.floats, x, y, left, right) != (op == Operator.ONotEqual));
+    if (op == Operator.OPlus && type.name == Keyword.KString) return textValue(x.lower.text + y.lower.text);
+    if (isEquality(op) || isOrdering(op)) {
+        if (left.name == Keyword.KBoolean || right.name == Keyword.KBoolean)
+            return booleanValue((x.truth() == y.truth()) == (op == Operator.OEqual));
+        return booleanValue(compare(program.floats, op, x.lower, y.lower, left.numericOperationType(right)));
+    }
+    return numericOperation(program, ctx.body, id, type, op, x, y, ctx.required);
+}

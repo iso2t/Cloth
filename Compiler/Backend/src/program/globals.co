@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: ResolvedType;
+using value_types: ValueRef;
+
+pub typedef<struct> EnumField { pub usize symbol, pub ValueRef table, pub bool initialized; }
+typedef<struct> Metadata { pub ResolvedType type, pub ValueRef address; }
+typedef<struct> NumberType { pub string name, pub ValueRef descriptor; }
+
+pub final typedef<class> ModuleGlobals {
+    def<EnumField[]> enumFields = [];
+    def<Metadata[]> metadata = [];
+    def<NumberType[]> numberTypes = [];
+
+    pub mt<EnumField?> enumField(usize symbol) {
+        for (def field <- enumFields) |field.symbol == symbol| return field;
+        return null;
+    }
+
+    pub mt addEnumField(EnumField field) = enumFields.append(field);
+
+    pub mt<ValueRef?> typeMetadata(ResolvedType type) {
+        for (def item <- metadata) |item.type.symbol == type.symbol, item.type.name == type.name| return item.address;
+        return null;
+    }
+
+    pub mt addMetadata(ResolvedType type, ValueRef address) = metadata.append({type, address});
+
+    pub mt<ValueRef?> numberType(string name) {
+        for (def item <- numberTypes) |item.name == name| return item.descriptor;
+        return null;
+    }
+
+    pub mt addNumberType(string name, ValueRef descriptor) = numberTypes.append({name, descriptor});
+}

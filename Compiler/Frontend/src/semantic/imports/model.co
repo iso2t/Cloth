@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Namespaces.rst
+
+using ast.source_unit: ModulePath;
+using token.token: Operator;
+
+pub typedef<struct> SourceModule {
+    pub string owner, pub string name, pub string path;
+}
+
+// The file index identifies the importer. The target is the root scope
+// in which to resolve the namespace prefix of the path.
+pub typedef<struct> ImportEdge {
+    pub usize file, pub usize target, pub ModulePath path;
+    pub usize depth, pub bool component, pub bool opening;
+
+    pub mt<bool> rooted() = path.value.startsWith(Operator.OColonColon.spelling);
+
+    pub mt<bool> headerImport() = path.header != null && !opening;
+
+    pub mt<usize> namespaceToken(usize index) = (path.groupPrefix ?: path.first) + 2 * index;
+
+    // Only a standard library component includes its namespace on disk.
+    // For grouped imports that prefix lives outside the file's token range.
+    pub mt<usize> directoryToken(usize index) {
+        return path.groupPrefix ?: path.first |component, index == 0|;
+        usize start := if (path.groupPrefix != null) path.first else path.first + 2 * depth;
+        return start + 2 * (if (component) index - 1 else index);
+    }
+}
+
+pub typedef<struct> ImportScope {
+    pub usize source, pub usize destination;
+    // A standard library component can also forward public selections
+    // from its file root alongside the members of its std namespace.
+    pub usize forwards, pub bool privateAccess;
+}
+
+pub typedef<enum> ImportPass {
+    pub { Publish, Local; }
+}

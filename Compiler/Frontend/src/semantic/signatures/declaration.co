@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: DeclarationInfo;
+using semantic.signatures.callables: checkResults, parameter, primaryParameters, returnType;
+using semantic.signatures.operators: operatorSignature;
+using semantic.signatures.parents: parentType;
+using semantic.signatures.type_parameters: typeParameter;
+using semantic.symbol_table: SymbolKind, SymbolTable;
+using semantic.types: ResolvedType, plain, resolveType;
+using token.token: Keyword, Operator;
+
+fn<ResolvedType> valueTypeReference(SymbolTable table, usize id, NodeId child, SymbolKind kind) {
+    def type := resolveType(table, id, child);
+    if (type.name == Keyword.KVoid && kind != &(.State, .Operator))
+        table.fail(DiagnosticCode.VoidType, "A value needs a non-void type", table.unit(id).node(child).span);
+    return type;
+}
+
+fn checkConstantType(SymbolTable table, usize id, ResolvedType type) {
+    bool enumeration := type.symbol != 0 && !type.array() && !type.borrowed()
+        && table.syntax(type.symbol).kind == NodeKind.EnumDeclaration;
+    bool range := type.symbol != 0 && type.symbol == table.rangeStruct && type.range() && type.endpoint().numeric();
+    if (!type.nullable() && (type.numeric() || type.name == |(Keyword.KBoolean, Keyword.KCharacter, Keyword.KString)
+        || enumeration || range)) return;
+
+    def symbol := table.get(id);
+    def unit := table.unit(id);
+    NodeId? site := unit.first(symbol.declaration, NodeKind.TypeReference);
+    table.fail(DiagnosticCode.InvalidConstant,
+               "A constant requires a concrete integer, float, bool, char, string, enum, or numeric range type",
+               if (site != null) unit.node(site).span else symbol.span);
+}
+
+pub fn<DeclarationInfo> signature(SymbolTable table, usize id) {
+    def symbol := table.get(id);
+    def unit := table.unit(id);
+    def declaration := unit.node(symbol.declaration);
+    DeclarationInfo info = {plain(""), [], [], [], [], null, "", 0};
+    return info |symbol.kind == |(.File, .Namespace)|;
+
+    if (symbol.kind == SymbolKind.Type) {
+        if (symbol.name == "Object")
+            table.fail(DiagnosticCode.InvalidClassMember, "Object is the built-in class root", symbol.span);
+        info.value = {symbol.name, id};
+    }
+    if (symbol.kind == SymbolKind.EnumCase) info.value = {table.get(symbol.owner).name, symbol.owner};
+
+    if (symbol.primary) {
+        info.parameters = primaryParameters(table, id);
+        return info;
+    }
+
+    for (def i <- 0..declaration.childCount) {
+        NodeId child := unit.child(symbol.declaration, i);
+        def n := unit.node(child);
+        def kind = n.kind;
+        kind = NodeKind.ReturnType |kind == NodeKind.TypeReference, symbol.kind == SymbolKind.StateMethodContract|;
+
+        kind... {
+            when .CallableGuard = { info.precondition = id; };
+            when .Parameter |symbol.kind != SymbolKind.Operator || n.value != Keyword.KSelf| = {
+                def p := parameter(table, id, child, info.parameters);
+                info.parameters.append(p);
+            };
+            when .ReturnType = info.results.append(returnType(table, id, child, info.results::size));
+            when .TypeParameter = {
+                def name := typeParameter(table, id, child, info.generics);
+                info.generics.append(name);
+            };
+            when .TypeReference |symbol.kind == |(.Field, .Constant, .State, .Operator)| = {
+                info.value = valueTypeReference(table, id, child, symbol.kind);
+            };
+            when |(.ParentType, .StateOwner) = {
+                def parent := parentType(table, id, child);
+                if (parent.symbol != 0) info.parents.append(parent);
+            };
+            when _ = {};
+        }
+        return info |table.failed|;
+    }
+
+    if (declaration.kind == NodeKind.HeaderField && unit.modifier(symbol.declaration, Operator.OEllipsis))
+        info.value = info.value.withOuterArray();
+    if (symbol.kind == SymbolKind.Constant) checkConstantType(table, id, info.value);
+    if (symbol.kind == SymbolKind.Operator) info = operatorSignature(table, id, info);
+    info.results = checkResults(table, id, info.results, info.generics::size != 0);
+    return info;
+}

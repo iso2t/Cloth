@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/ControlFlow.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body, ReadProof, Scope;
+using semantic.checked_program: ExpressionInfo, empty;
+using semantic.control_flow.branches.flow: BranchFlow;
+using semantic.control_flow.branches.results: branchResult, checkBranchStorage, mergeResult;
+using semantic.expressions.expressions: expression, scalar;
+using semantic.statements.statements: block, statement;
+using semantic.types: ResolvedType;
+using token.token: Keyword;
+
+pub fn condition(Body b, NodeId id, NodeKind owner) {
+    ResolvedType t := scalar(b, id);
+    return |t.name == |(Keyword.KBoolean, "never")|;
+
+    string message := owner... {
+        when .LoopGuard = "A loop guard must have type bool";
+        when .JumpGuard = "A jump guard must have type bool";
+        when .StateGuard = "A state guard must have type bool";
+        when .AssignmentGuard = "An assignment guard must have type bool";
+        when _ = "A condition must have type bool";
+    };
+
+    b.table.fail(DiagnosticCode.NonBooleanCondition, message, b.node(id).span);
+}
+
+fn<ExpressionInfo> branch(Body b, NodeId id, bool required, ResolvedType? hint, final ResolvedType[] expected) {
+    NodeKind kind := b.node(id).kind;
+
+    // The conditional owns the arm's scope and merges presence facts
+    // from each reachable exit, with or without braces.
+    if (kind == NodeKind.Block) return block(b, id, required, hint, true, expected);
+    if (!required || b.node(id).isJump() || kind == |(.Assignment, .AssignmentGuard, .BindingDeclaration))
+        return statement(b, id);
+
+    return expression(b, id, hint, expected);
+}
+
+pub fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint,
+                                final ResolvedType[] expected) {
+    Node n := b.node(id);
+    bool named := n.kind == NodeKind.MatchExpression && b.part(id, 0).kind == NodeKind.MatchSubject;
+    bool otherwise := n.kind == NodeKind.MatchExpression || n.childCount % 2 != 0;
+
+    if (required && !otherwise) {
+        b.table.fail(DiagnosticCode.MissingElse, "A conditional value requires else", n.span);
+        return empty();
+    }
+
+    def flow := BranchFlow::new(b);
+    ExpressionInfo result = empty(false);
+    usize i = n.firstTest();
+    while (i < n.childCount && !b.failed()) {
+        bool test := i + 1 < n.childCount;
+        NodeId conditionId := b.child(id, i);
+        bool possible = flow.reachable;
+        bool enclosingGuard := b.inGuard;
+
+        if (test) {
+            // A later filter may write through an earlier test's operand.
+            b.inGuard = true |n.kind != &(.IfStatement, .IfExpression)|;
+            condition(b, conditionId, n.kind);
+            possible = flow.afterTest(conditionId);
+            i++;
+        }
+
+        NodeId arm := b.child(id, i);
+        Scope saved := b.enter();
+        ReadProof[] before := b.narrowed;
+        if (test) b.narrow(conditionId, true);
+        b.inGuard = enclosingGuard;
+        def savedJumps := b.jumps;
+
+        ExpressionInfo current := branch(b, arm, required, hint, expected);
+
+        // A terminating block has no tail address. Save its flow just
+        // as expression() does for a direct call that never returns.
+        if (required && !current.fallsThrough && (b.node(arm).kind == NodeKind.Block || b.node(arm).isJump()))
+            b.program.record(b.body, arm, current);
+
+        if (required && current.fallsThrough && !b.failed()) {
+            usize limit := if (named) saved.start else saved.size;
+            checkBranchStorage(b, id, arm, current, expected, limit, possible);
+        }
+
+        bool exits := possible && current.fallsThrough;
+        b.jumps = savedJumps |!possible|;
+        flow.captureArm(arm, exits, required && current.first().name == Keyword.KTypeinfo);
+
+        b.narrowed = before;
+        b.leave(saved);
+        flow.restoreLocals(exits, test && !flow.reachable && i == 1);
+        if (test) b.narrow(conditionId, false);
+
+        if (exits) flow.recordExit(arm, required && current.first().name == Keyword.KString);
+        if (required && current.fallsThrough) result = mergeResult(b, arm, result, current, hint, expected);
+        i++;
+    }
+
+    flow.merge(otherwise);
+    if (!required) return empty(flow.falls);
+
+    flow.recordValue(id);
+    return branchResult(b, result, hint, flow.falls);
+}

@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body.checking: bodyFor;
+using semantic.checked_program: BodyCheckState, CheckedProgram;
+using semantic.constants.evaluation: converted, evaluateConstant;
+using semantic.constants.values: ConstantValue;
+using semantic.expressions.expressions: scalar;
+using semantic.symbol_table: Symbol, SymbolKind;
+using semantic.types: ResolvedType, baseName, typeSymbol;
+using token.token: TokenSpan;
+
+pub fn checkConstant(CheckedProgram program, usize id, TokenSpan? use ?: null) {
+    usize index := id - 1;
+    return |program.checkState[index] == .Checked || program.table.failed|;
+
+    Symbol s := program.table.get(id);
+    if (program.checkState[index] == .Checking) {
+        program.table.fail(DiagnosticCode.ConstantCycle, #"Cyclic initializer for constant '{s.name}'",
+                           use ?: s.span, "", s.span);
+        return;
+    }
+
+    program.checkState[index] = BodyCheckState.Checking;
+    def b = bodyFor(program, id);
+    NodeId initializer := b.child(s.declaration, b.node(s.declaration).childCount - 1);
+    ResolvedType type := program.signature(id).value;
+    b.require(type, scalar(b, initializer, type), b.node(initializer).span);
+    if (!b.failed()) {
+        ConstantValue? result := evaluateConstant(program, id, initializer, true);
+        if (result != null) program.recordConstant(id, converted(program, result, type));
+    }
+    program.checkState[index] = BodyCheckState.Checked;
+}
+
+// Binding a type-qualified constant reads its value during name
+// resolution. Follow those dependencies before evaluating initializers
+// in source order so a cycle points at the use that closes it.
+fn bindConstantMembers(CheckedProgram program, usize context, NodeId id) {
+    def table := program.table;
+    def unit := table.unit(context);
+    def node := unit.node(id);
+    if (node.kind == NodeKind.MemberExpression) {
+        def base := unit.node(unit.ungroup(unit.child(id, 0)));
+        if (base.kind == |(.NameExpression, .TypeExpression)) {
+            usize owner := typeSymbol(table, context, baseName(base.value));
+            if (owner != 0) {
+                usize member := table.member(owner, node.value, SymbolKind.Constant);
+                if (member != 0 && table.accessible(context, member))
+                    checkConstant(program, member, unit.nameSpan(id));
+            }
+        }
+    }
+    for (def i <- 0..node.childCount) {
+        return |table.failed|;
+        bindConstantMembers(program, context, unit.child(id, i));
+    }
+}
+
+pub fn bindConstantDependencies(CheckedProgram program) {
+    def table := program.table;
+    for (def index <- 0..table.size()) {
+        usize symbol := index + 1;
+        def item := table.get(symbol);
+        continue |item.kind != SymbolKind.Constant|;
+
+        def unit := table.unit(symbol);
+        NodeId initializer := unit.child(item.declaration, unit.node(item.declaration).childCount - 1);
+        bindConstantMembers(program, symbol, initializer);
+        return |table.failed|;
+    }
+}

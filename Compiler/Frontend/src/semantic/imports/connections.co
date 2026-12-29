@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Namespaces.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using semantic.imports.bindings: install, selectAll, selectName;
+using semantic.imports.model: ImportEdge, ImportPass, ImportScope;
+using semantic.symbol_table: SourceScope, SymbolKind, SymbolTable;
+using token.token: Operator, Token;
+
+fn<ImportScope?> resolveScope(SymbolTable table, SourceScope file, ImportEdge edge, ImportPass pass, NodeId? alias) {
+    def unit := file.unit;
+    def header := edge.path.header;
+    bool privateAccess = (edge.rooted() && !edge.path.published) || edge.opening;
+    usize source, destination = edge.target, file.globals;
+
+    for (def i <- 0..edge.depth) {
+        Token part := unit.token(edge.namespaceToken(i));
+        usize next = table.member(source, part.lexeme, SymbolKind.Namespace, !privateAccess);
+        next = table.member(source, part.lexeme, SymbolKind.File) |edge.opening, i == 0, next == 0|;
+        if (next == 0 && !edge.component) {
+            return null |pass == ImportPass.Publish|;
+            if (edge.opening && i == 0 && part.lexeme == "std" && table.find(source, "std")::size == 0)
+                table.fail(DiagnosticCode.UnknownName,
+                           "Opening 'std' requires a component import such as 'using std::math;'", part.span);
+            else table.fail(DiagnosticCode.UnknownName, #"Unknown namespace '{part.lexeme}'", part.span);
+            return null;
+        }
+
+        source = next;
+        privateAccess &&= table.get(source).file == edge.file;
+        if (header != null && !edge.opening && pass == ImportPass.Local && alias == null)
+            destination = table.namespaceAt(destination, header, part.lexeme, part.span);
+        return null |table.failed|;
+    }
+
+    // An alias replaces the entire local qualifier, even for a nested namespace.
+    if (alias != null && header != null) {
+        def qualifier := unit.node(alias);
+        destination = table.namespaceAt(file.globals, header, qualifier.value, qualifier.span);
+        return null |table.failed|;
+    }
+
+    usize forwards := if (edge.component) edge.target else 0;
+    return {source, destination, forwards, privateAccess};
+}
+
+fn<bool> bindQualified(SymbolTable table, SourceUnit unit, ImportEdge edge, ImportScope scope) {
+    // Only the complete spelling can find this binding. Neither locals
+    // nor a namespace view installed by "using" can redirect it.
+    def name := unit.token(edge.path.past + 1);
+    Token binding = name;
+    binding.lexeme = edge.path.value + Operator.OPound.spelling + name.lexeme;
+    scope.privateAccess = false;
+    return selectName(table, scope, name, binding, ImportPass.Local);
+}
+
+fn<bool> selectNames(SymbolTable table, SourceUnit unit, NodeId header, ImportScope scope,
+                     ImportPass pass, string path) {
+    bool changed = false;
+    for (def i <- 0..unit.node(header).childCount) {
+        Node item := unit.childNode(header, i);
+        continue |item.kind != NodeKind.ImportSelection|;
+        Token original := unit.token(item.pastToken - 1);
+        Token binding := if (pass == ImportPass.Publish) original else unit.token(item.firstToken);
+        if (selectName(table, scope, original, binding, pass, path)) changed = true;
+    }
+    return changed;
+}
+
+pub fn<bool> connect(SymbolTable table, ImportEdge edge, ImportPass pass) {
+    SourceScope file := table.file(edge.file);
+    def unit := file.unit;
+    def header := edge.path.header;
+    NodeId? alias = null;
+    alias = unit.first(header, NodeKind.ImportAlias) |header != null, pass == ImportPass.Local|;
+
+    ImportScope? scope := resolveScope(table, file, edge, pass, alias);
+    return false |scope == null|;
+    if (header == null) return bindQualified(table, unit, edge, scope);
+
+    if (pass == ImportPass.Local)
+        table.importViews.append({scope.destination, scope.source, scope.forwards, header,
+                                  edge.path.groupPrefix != null, edge.path.published});
+
+    def n := unit.node(header);
+    NodeId? first := unit.first(header, NodeKind.ImportSelection);
+    if (alias == null && first == null && edge.depth == 0) {
+        Token qualifier := unit.token(n.pastToken - 2);
+        return install(table, scope.destination, qualifier.lexeme, scope.source, ImportPass.Local, qualifier.span);
+    }
+    if (first == null || unit.node(first).value == Operator.OMul)
+        return selectAll(table, scope, unit.token(n.firstToken).span, pass);
+
+    return selectNames(table, unit, header, scope, pass, if (edge.opening) "" else edge.path.value);
+}

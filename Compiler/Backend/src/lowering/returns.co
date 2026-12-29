@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, ResolvedType;
+using lowering.arrays.storage: snapshot;
+using lowering.function: FunctionLowering;
+using lowering.objects.value: handleOf;
+using lowering.ownership.aggregates: MemberAction, Transfer, finishMembers, members, visitor;
+using lowering.ownership.results: protectMembers, resultOwners, separateResults;
+using lowering.ownership.scope: cleanup, transferObject;
+using lowering.ownership.transfers: takeAggregate;
+using lowering.results: ResultExit, lowerValues, packResults, resultExit, selectResult, yieldResults;
+using lowering.statements: block;
+using lowering.storage.bindings: Deferred;
+using value_types: Scalar, StoragePlace, ValueRef;
+
+// Each read evaluates the whole block afresh. Restore the enclosing
+// return destination and discard this evaluation's local bindings.
+pub fn<ValueRef> readDeferred(FunctionLowering f, Deferred lazy) {
+    def types := f.owner.program.expression(f.context, lazy.block).results;
+    usize first := f.ownership.mark();
+    def exit := resultExit(f, lazy.block, types, f.module.block("deferred.end"));
+    return {0, 0} |!f.valid()|;
+
+    ResultExit? outer := f.deferredExit;
+    f.deferredExit = exit;
+    block(f, lazy.block);
+    f.deferredExit = outer;
+    return {0, 0} |!f.valid()|;
+
+    if (types::size == 0 && f.active()) f.module.jump(exit.end);
+    f.module.position(exit.end);
+    return {0, 0} |types::size == 0|;
+
+    if (separateResults(f, types)) resultOwners(f, first, exit.mark, lazy.index, MemberAction.Select);
+    return selectResult(f, exit.phi, types::size, lazy.index);
+}
+
+fn cleanupReturn(FunctionLowering f) {
+    cleanup(f, 0, false, false);
+}
+
+pub fn finishVoid(FunctionLowering f) {
+    ResultExit? exit := f.deferredExit;
+
+    if (exit != null) {
+        cleanup(f, exit.mark, false, false);
+        if (f.active()) f.module.jump(exit.end);
+        return;
+    }
+
+    cleanupReturn(f);
+    if (f.active()) f.module.ret();
+}
+
+// Anchor a moved aggregate while the other destructors run. Repeated
+// handles must keep the same owning positions in the returned value.
+fn returnMoved(FunctionLowering f, NodeId id, NodeId moved, ResolvedType type) {
+    def value, transfer := takeAggregate(f, moved, type, true);
+    def visit := visitor(f, id, type, StoragePlace.Value);
+    ValueRef slot = {0, 0};
+
+    if (visit.handle != 0) {
+        slot = f.module.spill(f.owner.valueType(f.context, id, type), value);
+        if (transfer == Transfer.Rebind) members(f, slot, visit, MemberAction.Claim);
+    }
+
+    cleanupReturn(f);
+    return |!f.active()|;
+    if (visit.handle != 0) members(f, slot, visit, MemberAction.Pass);
+    f.module.ret(value);
+}
+
+pub fn finish(FunctionLowering f, NodeId id, ResolvedType? expected ?: null) {
+    ResultExit? exit := f.deferredExit;
+    ResolvedType[] types = f.owner.program.signature(f.context).results;
+    if (exit != null) types = exit.types;
+    else if (expected != null) types = [expected];
+    else if (f.primitive != null && types::size == 1) types = [f.owner.resultType(f.context, f.primitive)];
+
+    if (exit == null && types::size == 1 && f.owner.program.isAggregate(types[0])) {
+        def program := f.owner.program;
+        NodeId? moved := program.ownership.aggregateMove(program, f.context, f.unit.ungroup(id), types[0]);
+        if (moved != null) {
+            returnMoved(f, id, moved, types[0]);
+            return;
+        }
+    }
+
+    ValueRef[] values = lowerValues(f, id, types);
+    return |!f.active()|;
+
+    if (exit != null) {
+        yieldResults(f, id, exit, values);
+        return;
+    }
+    if (types::size == 0) {
+        finishVoid(f);
+        return;
+    }
+
+    // Protect returned instances until all the other destructors
+    // finish. A nested call returning an alias must not take one.
+    def pending := protectMembers(f, id, types, values, 0);
+    ValueRef[] outgoing = [];
+
+    for (def i <- 0..types::size) {
+        if (f.owner.program.isObject(types[i].payload())) {
+            if (f.owner.canHoldBox(types[i].payload())) values[i] = snapshot(f, id, types[i], values[i], true);
+            continue |pending.handle != 0|;
+            def slot := f.module.allocate(f.module.integer(64), true);
+            transferObject(f, handleOf(f, values[i], types[i].nullable()), slot, 0);
+            outgoing.append(slot);
+        } else values[i] = snapshot(f, id, types[i], values[i], true);
+    }
+
+    cleanupReturn(f);
+    if (pending.handle != 0 && f.active()) finishMembers(f, pending, true);
+
+    def m := f.module;
+    for (def slot <- outgoing) |f.active()|
+        m.runtime("object_transfer", m.scalar(Scalar.Void), [slot, m.load(slot), m.initial(m.pointer())]);
+
+    if (f.active()) m.ret(packResults(f, id, types, values));
+}

@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: BitSlice, CallTarget, IndexedAccess, NodeId, NodeKind, Operator, isConditionalAssignment;
+using lowering.assignments.declarations: declareConstrained, declareLocal;
+using lowering.assignments.distribution: receive;
+using lowering.assignments.single: assignSingle;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.operators.indexing: indexed, updateOperator;
+using lowering.structs.receiver: memberReceiver;
+using lowering.structs.value: fieldRoot;
+using lowering.updates.grouped: groupedUpdate;
+
+fn mutateReceiver(FunctionLowering f, NodeId id, NodeId target, CallTarget custom) {
+    def type := f.typeOf(target);
+    bool structure := f.owner.program.isStruct(type);
+
+    // The grouped path keeps the receiver borrow for an indexed struct.
+    if (structure && f.unit.node(fieldRoot(f, target)).kind == NodeKind.IndexExpression) {
+        groupedUpdate(f, id);
+        return;
+    }
+
+    def receiver := if (structure) memberReceiver(f, target) else expression(f, target);
+    if (f.active()) updateOperator(f, id, custom, type, receiver);
+}
+
+fn assignTarget(FunctionLowering f, NodeId id, NodeId target) {
+    def program := f.owner.program;
+    IndexedAccess? access := program.indexed(f.context, target);
+    if (access != null) {
+        indexed(f, access, id);
+        return;
+    }
+
+    // A terminating receiver skips the index and right-hand side.
+    if (f.unit.node(target).kind == |(.IndexExpression, .MemberExpression)) {
+        def base := f.unit.child(target, 0);
+        if (!program.expression(f.context, base).fallsThrough) {
+            expression(f, base);
+            return;
+        }
+    }
+
+    BitSlice? slice := program.bitSlice(f.context, target);
+    CallTarget? custom := if (slice == null) program.callTarget(f.context, id) else null;
+
+    if (custom != null && program.table.get(custom.target).name == f.unit.node(id).value)
+        mutateReceiver(f, id, target, custom);
+    else assignSingle(f, id, target, slice, custom);
+}
+
+pub fn assign(FunctionLowering f, NodeId id) {
+    def n := f.unit.node(id);
+    bool declaring := n.kind == NodeKind.BindingDeclaration;
+    bool update := n.kind == NodeKind.Update;
+
+    if (!declaring && (isConditionalAssignment(n.value) || (n.value != Operator.OAssign && n.targetCount() > 1))) {
+        groupedUpdate(f, id);
+        return;
+    }
+
+    if (declaring && n.childCount == 3 && f.unit.childNode(id, 1).kind == NodeKind.BindingGuard) {
+        declareConstrained(f, id);
+        return;
+    }
+
+    if (!update && (n.childCount > 2 || (declaring && f.unit.childNode(id, 1).kind == NodeKind.DeferredBlock))) {
+        receive(f, id, declaring);
+        return;
+    }
+
+    // A parenthesized target shares the underlying dereference or call's
+    // captured borrow descriptor.
+    def target := f.unit.ungroup(f.unit.child(id, 0));
+    if (!update && f.unit.node(target).kind == NodeKind.Discard) expression(f, f.unit.child(id, 1));
+    else if (declaring) declareLocal(f, id, target);
+    else assignTarget(f, id, target);
+}

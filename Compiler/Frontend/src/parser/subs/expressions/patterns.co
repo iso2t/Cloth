@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using ast.source_unit: Node, NodeKind;
+using parser.cursor: Mark, Parser;
+using parser.subs.expressions.infix: parseExpression;
+using parser.subs.expressions.type_tests: typeCheck;
+using token.token: Keyword, Operator, isComparison, isEquality;
+
+pub fn<bool> inferredCase(Parser p, string op) {
+    return false |!p.at(Operator.ODot) || !isEquality(op)|;
+    Mark start := p.mark();
+    p.advance();
+    string name := p.identifier("an enum case after '.'");
+    p.finish(start, NodeKind.InferredCase, name);
+    return true;
+}
+
+pub fn<bool> groupAhead(Parser p) =
+    (p.at(Operator.OPipe) || p.at(Operator.OAmpersand)) && p.at(Operator.OParenOpen, 1);
+
+// Give each comparison its own operator site and a read of the captured
+// operand. Ordinary logical nodes keep the same short-circuit control flow
+// for checking, constant evaluation, lifetime analysis and native code.
+pub fn<bool> comparisonGroup(Parser p, string op, Node subject) {
+    Mark start := p.mark();
+    bool all := p.advance().op == Operator.OAmpersand;
+    p.advance();
+    bool first = true;
+    while (!p.failed) {
+        if (p.at(Operator.OParenClose)) {
+            p.expected("a comparison alternative");
+            return true;
+        }
+
+        if (!groupAhead(p) || !comparisonGroup(p, op, subject)) {
+            Mark item := p.mark();
+            p.unit.reduce(NodeKind.ComparisonSubject, "", subject.firstToken, subject.pastToken, item.base);
+            if (op == Keyword.KIs) typeCheck(p, item, false);
+            else {
+                if (!inferredCase(p, op)) parseExpression(p);
+                p.finish(item, NodeKind.BinaryExpression, op);
+            }
+        }
+        return true |p.failed|;
+
+        bool last := p.at(Operator.OParenClose);
+        if (first && last) {
+            // A single parenthesized operand after '&' is still address-of.
+            if (all) {
+                p.rewind(start);
+                return false;
+            }
+            p.expected("at least two comparison alternatives");
+            return true;
+        }
+        if (last) p.advance();
+        if (!first)
+            p.finish(start, NodeKind.BinaryExpression, if (all) Operator.OAnd.spelling else Operator.OOr.spelling);
+        return true |last|;
+        p.expect(Operator.OComma);
+        first = false;
+    }
+    return true;
+}
+
+// A pattern keeps the comparison's own operator site. The implicit read
+// refers to the subject's original span, just like a quantified comparison.
+// A leading operator outside a group applies to each of its alternatives.
+pub fn pattern(Parser p, Node subject, string inherited ?: "") {
+    Mark start := p.mark();
+    string op = inherited;
+    op = p.advance().lexeme |op == "", (p.at(Keyword.KIs) || isComparison(p.peekOperator()))|;
+    if (p.at(Operator.OParenClose) || p.at(Operator.OComma) || p.at(Operator.OAssign) || p.at(Operator.OBraceOpen)) {
+        p.expected("a match pattern");
+        return;
+    }
+
+    if (groupAhead(p)) {
+        bool all := p.advance().op == Operator.OAmpersand;
+        p.advance();
+        if (p.at(Operator.OParenClose)) p.expected("a match pattern");
+        pattern(p, subject, op);
+        if (p.at(Operator.OParenClose)) p.expected("at least two pattern alternatives");
+        while (p.take(Operator.OComma)) {
+            pattern(p, subject, op);
+            bool last := p.take(Operator.OParenClose);
+            p.finish(start, NodeKind.BinaryExpression, if (all) Operator.OAnd.spelling else Operator.OOr.spelling);
+            return |last|;
+        }
+        p.expected("',' or ')' in a pattern group");
+        return;
+    }
+    return |p.failed|;
+
+    p.unit.reduce(NodeKind.ComparisonSubject, Operator.OEllipsis.spelling,
+                  subject.firstToken, subject.pastToken, start.base);
+    if (op == Keyword.KIs) typeCheck(p, start, false);
+    else {
+        string comparison := if (op == "") Operator.OEqual.spelling else op;
+        if (!inferredCase(p, comparison)) parseExpression(p);
+        p.finish(start, NodeKind.BinaryExpression, comparison);
+    }
+    p.finish(start, NodeKind.MatchPattern, op);
+}

@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+// See Documentation/language/objects/Ownership.rst
+
+pub using semantic.ownership.objects.handles: Handle;
+pub using semantic.ownership.objects.paths: ObjectPath;
+
+using ast.source_unit: NodeId, SourceUnit;
+using semantic.checked_program: CheckedProgram;
+using semantic.ownership.objects.context: ObjectContext;
+
+using access = semantic.ownership.objects.access: visitHandles;
+using bindings = semantic.ownership.objects.bindings: assign, implicit, moveInstance, read, result;
+using effects = semantic.ownership.objects.effects: apply;
+using lists = semantic.ownership.objects.lists: iteration;
+using paths = semantic.ownership.objects.paths: common;
+using values = semantic.ownership.objects.handles: presence;
+
+pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, SourceUnit unit) {
+    def<ObjectContext> context = ObjectContext::new(program, body, unit);
+
+    pub mt<Handle[]> initial(NodeId declaration) = context.initial(declaration);
+
+    pub mt<Handle[]> implicit(Handle[] handles, NodeId id) = bindings::implicit(context, handles, id);
+
+    pub mt<ObjectPath> common(ObjectPath left, ObjectPath right) = paths::common(context, left, right);
+
+    pub mt<Handle[]> read(Handle[] handles, NodeId use, NodeId declaration) =
+        bindings::read(context, handles, use, declaration);
+
+    pub mt<bool?> presence(final Handle[] handles, NodeId source) = values::presence(context, handles, source);
+
+    pub mt<Handle[]> result(Handle[] handles, NodeId id, NodeId source, usize index ?: 0) =
+        bindings::result(context, handles, id, source, index);
+
+    pub mt<Handle[]> assign(Handle[] handles, NodeId id) = bindings::assign(context, handles, id);
+
+    pub mt<ObjectPath> moveInstance(ObjectPath path, NodeId site, NodeId operand, NodeId declaration) =
+        bindings::moveInstance(context, path, site, operand, declaration);
+
+    pub mt<ObjectPath, usize?> iteration(ObjectPath path, NodeId loop) = lists::iteration(context, path, loop);
+
+    // Check operands before a call or assignment changes the known ownership.
+    pub mt<ObjectPath> visit(ObjectPath path, NodeId id) {
+        path.handles = access::visitHandles(context, path.handles, id);
+        return path |program.table.failed|;
+        return effects::apply(context, path, id);
+    }
+}

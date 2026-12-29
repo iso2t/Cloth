@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: Keyword, NodeId, NodeKind, ResolvedType;
+using lowering.function: FunctionLowering;
+using value_types: TypeRef, ValueRef;
+
+// A shared literal can be rounded directly to each destination's precision.
+pub fn<ValueRef> floatLiteral(FunctionLowering f, NodeId site, ResolvedType type) {
+    def storage := f.owner.valueType(f.context, site, type);
+    return {0, 0} |!f.valid()|;
+
+    def text := f.unit.node(site).value;
+    if (type.softwareFloat()) return f.module.realValue(storage, f.owner.program.floats.parse(text, type.width(0)));
+    return f.module.real(storage, text);
+}
+
+pub fn<ValueRef> literalValue(FunctionLowering f, NodeId id) {
+    def n := f.unit.node(id);
+    if (n.kind == |(.StringLiteral, .StringSegment)) return f.module.textLiteral(n.value);
+    if (n.kind == NodeKind.NullLiteral) return f.module.initial(f.llvmType(id));
+    if (n.kind == NodeKind.FloatLiteral) return floatLiteral(f, id, f.typeOf(id));
+
+    TypeRef type := f.llvmType(id);
+    return {0, 0} |!f.valid()|;
+
+    if (n.kind == NodeKind.BooleanLiteral) return f.module.constant(type, if (n.value == Keyword.KTrue) 1 else 0);
+    return f.module.decimal(type, n.value);
+}

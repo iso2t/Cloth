@@ -40,7 +40,7 @@ The parser records module paths for both header imports and
 `fully qualified names <../../language/source/Namespaces.rst#fully-qualified-names>`_
 on the source unit. Rewinding a speculative parse also discards its paths.
 Before signature checking, the `import resolver
-<../../../Compiler/Frontend/src/semantic/imports.co>`_ follows these paths
+<../../../Compiler/Frontend/src/semantic/imports/resolution.co>`_ follows these paths
 and binds each ``#`` selection under its complete spelling in the consuming
 file. For example, ``std::console#input()`` is a ``CallExpression`` named
 ``std::console#input``. The usual call checker sees the public overloads.
@@ -56,23 +56,47 @@ are separated. Each path records whether the directive was public.
 
 The parser attaches ``fs`` as an ``ImportAlias`` child of the declaration
 and ``FilePath`` as an ``ImportAlias`` child of the ``Path`` selection.
-The resolver looks up ``Path`` and installs that symbol as ``fs::FilePath``
-in the consuming file. Public selections forward the source spelling.
-The `symbol table <../../../Compiler/Frontend/src/semantic/symbol_table.co>`_
+The resolver `walks the namespace path
+<../../../Compiler/Frontend/src/semantic/imports/connections.co>`_ to build
+an `ImportScope <../../../Compiler/Frontend/src/semantic/imports/model.co>`_.
+It records the source and destination scopes, where to look for forwarded
+names and whether the import can see private declarations.
+`selectName <../../../Compiler/Frontend/src/semantic/imports/bindings.co>`_ looks up
+``Path`` and installs it as ``fs::FilePath`` in the consuming file.
+Public selections forward the source spelling.
+`TypeNames <../../../Compiler/Frontend/src/semantic/symbols/type_names.co>`_
 records the file-qualified names of types reached through either alias.
+
+When a selection extends a namespace imported from another file,
+`namespaceAt <../../../Compiler/Frontend/src/semantic/symbols/namespaces.co>`_
+creates a local view and copies the public bindings into it. Further
+selections extend that view. Other files still see the original namespace.
+In the `namespace selection tests
+<../../../Compiler/Tests/Frontend/Semantic/namespace-selections.test>`_,
+``Helper.co`` imports ``sub``. Its caller selects only ``add`` from the
+same namespace, so ``program::sub`` remains unavailable there.
 
 After binding imports, the resolver opens namespaces using the members
 already visible to the file. Each `import view
-<../../../Compiler/Frontend/src/semantic/import_views.co>`_ records the
+<../../../Compiler/Frontend/src/semantic/imports/views.co>`_ records the
 source, destination and header separately from the bindings. On a failed
 qualified lookup, these records let the checker identify an omitted
 public name and label its selection without changing what the file can
 access. See the `rendered diagnostic
 <../driver/Diagnostics.rst#a-name-missing-from-a-selection>`_.
 
+`TypePath <../../../Compiler/Frontend/src/semantic/types/names.co>`_
+separates the enclosing scopes from the names to look up inside them.
+In ``demo::api::Outer.Inner``, `symbol lookup
+<../../../Compiler/Frontend/src/semantic/types/lookup.co>`_ resolves
+``demo::api`` first, then finds ``Outer`` and its nested type ``Inner``.
+In ``demo::api::lib.Types#Outer.Inner``, the first lookup uses the
+entire file-qualified name ``demo::api::lib.Types#Outer``. Both paths
+retain ``Outer.Inner`` as the short name for diagnostics.
+
 Generic argument lists store type names as text. The
 `type resolver <../../../Compiler/Frontend/src/semantic/types.co>`_ and
-`generic substitution <../../../Compiler/Frontend/src/semantic/calls.co>`_
+`generic substitution <../../../Compiler/Frontend/src/semantic/generics/substitution.co>`_
 use the same qualified spelling for a selected type. This preserves its
 identity when a caller and a callee use different spellings. The
 `qualified name tests <../../../Compiler/Tests/Frontend/Semantic/qualified-names.test>`_
@@ -86,7 +110,10 @@ sequence without newlines. The lexer and its array go out of scope
 before parsing starts. The ``-L`` printer visits the lexer directly
 so it sees the original tokens. Keep the original spelling for
 `diagnostic labels <../../../Compiler/Diagnostics/README.rst>`_ and use
-normalized names for identifier comparisons.
+normalized names for identifier comparisons. The
+`symbol table reporting helpers
+<../../../Compiler/Frontend/src/semantic/symbols/diagnostics.co>`_ pass
+the original byte offsets for each label to the renderer.
 
 The driver owns one `identifier normalizer
 <../../../Compiler/Frontend/src/util/unicode_identifier.co>`_ for the
@@ -104,10 +131,26 @@ checks that a saved key survives reuse and cleanup. The
 `module name test <../../../Compiler/Tests/Frontend/Driver/unicode-module-name.co>`_
 links separately compiled files that spell the same name differently.
 
-A ``QuantifiedComparison`` stores the source expression once. Its second
-child combines ordinary comparison sites with short-circuit ``||`` or
-``&&`` nodes. Each site reads a ``ComparisonSubject`` linked to the original
-expression in the local reference table. This gives each comparison its own
+The `expression parser <../../../Compiler/Frontend/src/parser/subs/expression_parser.co>`_
+starts with a `prefix or primary expression
+<../../../Compiler/Frontend/src/parser/subs/expressions/prefix.co>`_.
+The `postfix parser <../../../Compiler/Frontend/src/parser/subs/expressions/postfix.co>`_
+attaches member access, indexing and matches before the
+`infix parser <../../../Compiler/Frontend/src/parser/subs/expressions/infix.co>`_
+applies operator precedence. For ``n is low + 1..=high << 1``, the
+`type test parser <../../../Compiler/Frontend/src/parser/subs/expressions/type_tests.co>`_
+parses the right side of ``is`` at range precedence. If the outermost
+operator is not a range, it rewinds to the start of the operand.
+See the `precedence test
+<../../../Compiler/Tests/Frontend/Parser/precedence.co>`_.
+
+A ``QuantifiedComparison`` stores the source expression once. The
+`pattern parser <../../../Compiler/Frontend/src/parser/subs/expressions/patterns.co>`_
+builds the second child by joining comparisons with short-circuit ``||`` or
+``&&`` nodes. The `comparison checker
+<../../../Compiler/Frontend/src/semantic/expressions/conditions.co>`_
+links each ``ComparisonSubject`` to the original expression in the
+local reference table. This gives each comparison its own
 overload and operand contexts. Lowering saves the value before the first
 test and restores the enclosing subject after a nested comparison.
 A write to the original slot can invalidate a presence proof about that
@@ -115,7 +158,8 @@ slot while leaving the captured value unchanged. See the
 `parser fixture <../../../Compiler/Tests/Frontend/Parser/quantified-comparisons.co>`_
 and `checking examples <../../../Compiler/Tests/Frontend/Semantic/quantified-comparisons.test>`_.
 
-A ``MatchExpression`` keeps its subject first, followed by test and body
+The `match parser <../../../Compiler/Frontend/src/parser/subs/expressions/matches.co>`_
+puts the subject first in a ``MatchExpression``, followed by test and body
 pairs and an optional unguarded ``when _`` body. ``firstTest()`` and ``isArm()`` let
 conditional visitors skip the subject and distinguish tests from results.
 For a named match, ``MatchSubject`` wraps the operand and carries the
@@ -130,7 +174,7 @@ the entire test. A direct jump uses the ordinary statement node as
 the arm body. See the `match parser fixture
 <../../../Compiler/Tests/Frontend/Parser/match-expressions.co>`_.
 
-The `coverage checker <../../../Compiler/Frontend/src/semantic/match_patterns.co>`_
+The `coverage checker <../../../Compiler/Frontend/src/semantic/control_flow/match_patterns.co>`_
 tracks which values each pattern certainly accepts and which it might
 accept. A guard contributes no guaranteed coverage. If earlier arms
 already cover every possible input to a later arm, that arm is
@@ -147,9 +191,10 @@ The parser uses the same pipe delimiters for match guards,
 `state guards <../../language/objects/States.rst#state-guards>`_ and
 `declaration guards <../../language/statements/Bindings.rst#numeric-binding-constraints>`_.
 
-The `expression parser <../../../Compiler/Frontend/src/parser/subs/expression_parser.co>`_
-uses the following separator or statement terminator to recognize a
-trailing guard. Lookahead skips nested groups and comparison prefixes,
+The parser uses `lookahead
+<../../../Compiler/Frontend/src/parser/subs/expressions/lookahead.co>`_
+to recognize a trailing guard by the separator or statement terminator
+that follows it. It skips nested groups and comparison prefixes,
 so the preceding value can still include bitwise OR. For an unbraced
 loop the parser can tentatively parse the following statement. The
 lexer still reports ``|=`` as one token. The syntax tree keeps separate
@@ -158,8 +203,10 @@ rejoins adjacent tokens for a compound assignment. See `guard spacing
 <../../language/expressions/Operators.rst#guard-pipes-and-bitwise-or>`_.
 
 Each top-level comma inside a boolean guard starts another expression.
-The expression parser consumes nested commas in calls, type arguments
-and comparison groups. For a statement or match filter, ``parseGuard``
+The `list parser <../../../Compiler/Frontend/src/parser/subs/expressions/lists.co>`_
+consumes commas inside calls. Type arguments and comparison groups
+also consume their own commas. For a statement or match filter,
+`parseGuard <../../../Compiler/Frontend/src/parser/subs/expressions/guards.co>`_
 wraps each item of a list in a ``GroupExpression`` marked ``,`` for an
 independent boolean check. It joins the groups with short-circuit ``&&``.
 This keeps one test per branch and lets each successful check narrow the
@@ -178,9 +225,13 @@ writes. See the `declaration guard parser fixture
 In a guarded loop, a ``LoopGuard`` occupies the loop's body slot. Its
 children are the condition and the original body. This keeps the optional
 ``for`` step and the trailing ``while`` test in their usual positions.
-The checker handles the pair like a statement ``if`` with no ``else``.
-The true branch can use facts established by the guard. The false branch
-can reach the next iteration even when the body always returns. See the
+The `statement checker <../../../Compiler/Frontend/src/semantic/statements/statements.co>`_
+uses the same `branch checks
+<../../../Compiler/Frontend/src/semantic/control_flow/branches.co>`_ as an
+``if`` with no ``else``. The true branch can use facts established by the
+guard. The `loop checker <../../../Compiler/Frontend/src/semantic/control_flow/loops.co>`_
+records that the false branch can reach the next iteration even when the
+body always returns. See the
 `loop parser fixture <../../../Compiler/Tests/Frontend/Parser/loop-guards.co>`_
 and `loop guard cases <../../../Compiler/Tests/Frontend/Semantic/loop-guard-cases.test>`_.
 
@@ -211,13 +262,23 @@ on either path consumes the source binding for later uses. See the
 <../../../Compiler/Tests/Frontend/Parser/assignment-guards.co>`_ and
 `assignment guard cases <../../../Compiler/Tests/Frontend/Semantic/assignment-guard-cases.test>`_.
 
-For an eager ``BindingDeclaration``, the `statement checker
-<../../../Compiler/Frontend/src/semantic/statements.co>`_ expands inherited
-types into one hint per position. An empty hint requests independent
-inference. Declarations and assignments share the result count check.
+The `binding checker
+<../../../Compiler/Frontend/src/semantic/statements/bindings.co>`_ builds a
+`BindingPlan <../../../Compiler/Frontend/src/semantic/statements/bindings/annotations.co>`_
+that pairs each eager target's type hint with the annotation that supplied it.
+An empty hint requests independent inference. The `eager binding checker
+<../../../Compiler/Frontend/src/semantic/statements/bindings/eager.co>`_
+shares the result count check with assignments. For a reference, it
+`captures the storage path
+<../../../Compiler/Frontend/src/semantic/statements/bindings/storage.co>`_
+before the new name can shadow its source. A `deferred block
+<../../../Compiler/Frontend/src/semantic/statements/bindings/deferred.co>`_
+uses the declared types as its return signature and saves its writes
+for later reads.
+
 An ``Assignment`` stores its targets before the source, while every child
 of an ``Update`` is a target. The `update checker
-<../../../Compiler/Frontend/src/semantic/updates.co>`_ records the storage
+<../../../Compiler/Frontend/src/semantic/statements/updates.co>`_ records the storage
 type, operand type, operator body and operand projection per target and
 specialization. This keeps operator selection separate from any call
 used to obtain a destination or produce several results.
@@ -243,11 +304,11 @@ See the `update cases
 <../../../Compiler/Tests/Frontend/Semantic/grouped-updates-cases.test>`_.
 
 The `conditional assignment checker
-<../../../Compiler/Frontend/src/semantic/conditional_updates.co>`_ uses
+<../../../Compiler/Frontend/src/semantic/statements/conditional_updates.co>`_ uses
 the declared storage type even when a read would see the payload.
 Check each optional operand against its skipped path. Track the original
 nullable slots through intervening writes and merge borrow targets.
-The `lifetime pass <../../../Compiler/Frontend/src/semantic/move_lifetime.co>`_
+The `lifetime pass <../../../Compiler/Frontend/src/semantic/ownership/move_lifetime.co>`_
 visits a shared operand once and merges each possible move with the
 skipped path. See the `conditional assignment cases
 <../../../Compiler/Tests/Frontend/Semantic/conditional-updates-cases.test>`_.
@@ -255,14 +316,17 @@ skipped path. See the `conditional assignment cases
 The `callable parser <../../../Compiler/Frontend/src/parser/subs/function_parser.co>`_
 places a ``CallableGuard`` after the parameters, with one child per
 precondition in source order. The checked signature identifies the
-declaration that owns the list. An override or implementation inherits
-that declaration even when it renames a parameter. The checker resolves
-each condition in its original scope and maps facts from the true path
-to the implementation by parameter position. It replays invalidations
-between conditions so a later call can clear an earlier proof.
+declaration that owns the list. The `guard resolver
+<../../../Compiler/Frontend/src/semantic/checked/guards.co>`_ links an override
+or implementation to that declaration even when it renames a parameter.
+The `callable guard checker
+<../../../Compiler/Frontend/src/semantic/body/guards.co>`_ resolves each
+condition in its original scope and maps facts from the true path to the
+implementation by parameter position. It replays invalidations between
+conditions so a later call can clear an earlier proof.
 
 Once all bodies have been checked, the `precondition checker
-<../../../Compiler/Frontend/src/semantic/preconditions.co>`_ uses each
+<../../../Compiler/Frontend/src/semantic/contracts/preconditions.co>`_ uses each
 direct call's argument mapping to evaluate the guard with known values,
 presence and lengths. It includes omitted defaults and the number of
 variadic arguments. A known false result gives ``C3157``. A dynamic
@@ -276,7 +340,7 @@ The parser places a ``TypeGuard`` after the header and before members.
 Each invariant is a separate child. The symbol table gives the guard a
 private receiver scope outside member lookup. This lets it see fields
 declared later and specialize with a generic receiver. The `invariant
-checker <../../../Compiler/Frontend/src/semantic/invariants.co>`_ rejects
+checker <../../../Compiler/Frontend/src/semantic/contracts/invariants.co>`_ rejects
 explicit effects before binding and implicit calls after resolving
 operators. After body checking it tries the predicate with known struct
 fields, simple primary constructor arguments and field initializers, or
@@ -284,20 +348,54 @@ the value of a direct field write. It leaves unknown inputs to the
 runtime. See the `type guard parser fixture <../../../Compiler/Tests/Frontend/Parser/type-guards.co>`_
 and `type guard cases <../../../Compiler/Tests/Frontend/Semantic/type-guard-cases.test>`_.
 
-Declaration collection builds a ``SymbolTable`` for each file, including
-the scopes of types and states. Overloads share a name and retain their
-own signatures. The checker follows imports from the entry file. It reuses
-a source by canonical path and, when a native module supplies generated
-imports, by owning module. This lets two libraries share a source file
-and resolve its generated imports independently. After resolving each
-file's declarations and explicit imports, the checker adds each public
-name from the selected library's ``std/prelude.co`` wherever the
-file has no binding for it. See the
+The driver creates one `SymbolTable
+<../../../Compiler/Frontend/src/semantic/symbol_table.co>`_ for the entry
+file and its imports. Each `source file
+<../../../Compiler/Frontend/src/semantic/symbols/files.co>`_ has a
+zero-based index and its own root scope. The `symbol arena
+<../../../Compiler/Frontend/src/semantic/symbols/arena.co>`_ assigns
+symbol and entry IDs starting at one. Zero marks a missing symbol or
+the end of an entry chain.
+
+Each symbol has a ``ScopeInfo`` record with the first and last entries,
+the next field or enum case ordinal and the type guard's symbol ID.
+`Declaration collection
+<../../../Compiler/Frontend/src/semantic/symbols/collection.co>`_ assigns
+ordinals independently in each scope. In the `enum payload fixture
+<../../../Compiler/Tests/Frontend/Driver/enum-case-payloads.co>`_,
+``Theme.Light`` is case zero even though two fields precede it.
+
+Each `entry <../../../Compiler/Frontend/src/semantic/symbols/model.co>`_
+binds a name to a symbol. `Scope lookup
+<../../../Compiler/Frontend/src/semantic/symbols/lookup.co>`_ walks entries
+in insertion order and checks whether each binding is local or exported.
+Overloads share a name and retain their own signatures.
+
+During `import discovery
+<../../../Compiler/Frontend/src/semantic/imports/discovery.co>`_, the checker
+follows imports from the entry file. One `ModuleLocator
+<../../../Compiler/Frontend/src/semantic/imports/lookup.co>`_ caches directory
+entries for the duration of discovery. It checks module mappings and searches
+the source directory and the selected `standard library directory
+<../../../Compiler/Frontend/src/semantic/imports/paths.co>`_.
+The `source loader <../../../Compiler/Frontend/src/semantic/imports/sources.co>`_
+reuses a source by canonical path and, when a native module supplies
+generated imports, by owning module. This lets two libraries share a
+source file and resolve its generated imports independently.
+
+The resolver repeats public selections until no file gains another
+export. In the `public import tests
+<../../../Compiler/Tests/Frontend/Semantic/public-imports.test>`_,
+``Left`` and ``Right`` import each other. Both paths to ``Item`` lead to
+the same declaration. The resolver then binds local imports in order
+of namespace depth before opening namespaces and resolving ``#`` names.
+Finally, the `prelude pass
+<../../../Compiler/Frontend/src/semantic/imports/prelude.co>`_ adds names from
+``std/prelude.co`` wherever the file has no binding for them. See the
 `prelude lookup rules <../../language/source/Namespaces.rst#standard-library-prelude>`_.
 Resolving signatures across these scopes before checking bodies
 allows a call to a later declaration and mutually recursive functions.
-See `symbol collection <../../../Compiler/Frontend/src/semantic/symbol_table.co>`_
-and `import resolution <../../../Compiler/Frontend/src/semantic/imports.co>`_.
+See `import resolution <../../../Compiler/Frontend/src/semantic/imports/resolution.co>`_.
 
 Each import pass uses one `CompilerPaths
 <../../../Compiler/Frontend/src/file/compiler_path.co>`_ to resolve the
@@ -325,25 +423,137 @@ The `file buffer test <../../../Compiler/Tests/Frontend/Driver/compiler-contract
 checks that repeated scans release their handles and that names and
 source bytes survive later scans and output writes.
 
+Resolving signatures
+--------------------
+
+The `signature pass <../../../Compiler/Frontend/src/semantic/signatures.co>`_
+`builds a signature
+<../../../Compiler/Frontend/src/semantic/signatures/declaration.co>`_
+for each symbol and stores it in a ``DeclarationInfo`` record.
+It collects `parameters and results
+<../../../Compiler/Frontend/src/semantic/signatures/callables.co>`_,
+`parent types <../../../Compiler/Frontend/src/semantic/signatures/parents.co>`_
+and `type parameters
+<../../../Compiler/Frontend/src/semantic/signatures/type_parameters.co>`_
+in declaration order. In the `constructor bound tests
+<../../../Compiler/Tests/Frontend/Semantic/checked-program-cases.test>`_,
+the bound in ``construct<T: new(int value)>`` adds a function symbol for
+the constructor. The pass keeps reading the symbol table as it grows
+so that this function gets its own signature.
+
+For an operator, `OperatorForm
+<../../../Compiler/Frontend/src/semantic/signatures/operators.co>`_
+records the spelling, type selector, operand count, provider syntax and
+receiver position. The checker uses these facts to validate the operands
+and determine the result. It leaves an inferred result as ``auto`` until
+the body pass checks the expression.
+
+Once all signatures are available, the checker can resolve array lengths
+that depend on later constants. It verifies the `standard library Range layout
+<../../../Compiler/Frontend/src/semantic/signatures/library_layouts.co>`_
+before checking `applied types
+<../../../Compiler/Frontend/src/semantic/signatures/applied_types.co>`_
+and `overload declarations
+<../../../Compiler/Frontend/src/semantic/signatures/overloads.co>`_.
+In the `index validator test
+<../../../Compiler/Tests/Frontend/Semantic/index-validator.co>`_,
+``Slots`` declares an index setter with a ``usize`` index. The checker reports
+``C3093`` because the same type must declare a matching ``[]?`` validator.
+
 Bodies, defaults, and instances
 -------------------------------
 
-The checker resolves names throughout a body, including code after an
-unconditional transfer. It checks defaults in their declaration's
-scope even when every caller supplies the argument explicitly. For
-a call it records the chosen declaration and the mapping from actual
-arguments to parameters. The mapping preserves the caller's written
-evaluation order, including when named arguments appear out of order.
+The `body pass <../../../Compiler/Frontend/src/semantic/bodies.co>`_ first
+follows `references to type-qualified constants
+<../../../Compiler/Frontend/src/semantic/body/constants.co>`_ so a cycle
+points to the reference that closes it. It checks operators before other
+declarations because an earlier caller may need an `inferred operator result
+<../../../Compiler/Frontend/src/semantic/body/operators.co>`_. After checking
+declarations and validating generic templates, it processes concrete
+specializations. Checking one specialization can add more to the queue.
+
+`BodyCheckState <../../../Compiler/Frontend/src/semantic/checked_program.co>`_
+tracks each declaration and specialization independently. A body starts
+as ``Unchecked``. While it is ``Checking``, a request for its constant
+value, borrow source or inferred operator result can reveal a cycle.
+If a caller needs a specialization early, the pass skips its queue entry
+once it is ``Checked``. In the `operator tests
+<../../../Compiler/Tests/Frontend/Semantic/operator-cases.test>`_,
+the ``+`` operator on ``Gauge`` has separate bodies for ``int<8>`` and
+``int<16>``. A second call at ``int<8>`` reuses the inferred result type.
+
+`bodyFor <../../../Compiler/Frontend/src/semantic/body/checking.co>`_ creates a
+`Body <../../../Compiler/Frontend/src/semantic/body_checker.co>`_ with two IDs.
+``context`` identifies the declaration whose scope supplies the names.
+``body`` selects the `specialized types
+<../../../Compiler/Frontend/src/semantic/body/types.co>`_ and expression facts.
+The checker resolves names even after an unconditional transfer. It can
+save the `exit flow <../../../Compiler/Frontend/src/semantic/body/flow.co>`_
+before checking an unreachable operand and restore it afterward so the
+operand's writes and jumps cannot change the exit.
+
+`Local bindings <../../../Compiler/Frontend/src/semantic/body/bindings.co>`_
+carry identity and lifetime information. The checker also tracks
+`array dimensions and type metadata
+<../../../Compiler/Frontend/src/semantic/body/values.co>`_ when known.
+The `narrowing rules <../../../Compiler/Frontend/src/semantic/body/narrowing.co>`_
+associate each proof with a `storage path
+<../../../Compiler/Frontend/src/semantic/body/paths.co>`_. For example, if
+``items[2] != null`` holds for a local array, the
+`write checker <../../../Compiler/Frontend/src/semantic/body/writes.co>`_
+keeps the proof after ``items.removeAt(3)``. It discards the proof after
+``items.removeAt(0)`` because the indices have shifted. See the
+`array slot test <../../../Compiler/Tests/Frontend/Driver/array-slot-presence.co>`_.
+
+The `callable checker <../../../Compiler/Frontend/src/semantic/body/callables.co>`_
+checks each `parameter default
+<../../../Compiler/Frontend/src/semantic/body/parameters.co>`_ before binding
+that parameter. Earlier parameters are already in scope. The declaration's
+`access rules <../../../Compiler/Frontend/src/semantic/body/access.co>`_
+apply even when every caller supplies the argument explicitly.
+`Primary constructors <../../../Compiler/Frontend/src/semantic/body/constructors.co>`_
+keep the header parameters in scope for parent arguments and field
+initializers. For an `enum payload
+<../../../Compiler/Frontend/src/semantic/body/enum_payloads.co>`_, a constant
+expression can request one field without evaluating the other fields of
+the same case.
+
+The `member checker
+<../../../Compiler/Frontend/src/semantic/expressions/members.co>`_ resolves the
+`receiver <../../../Compiler/Frontend/src/semantic/expressions/members/receivers.co>`_
+before looking up a field, provider or method. For a state-qualified call,
+`MemberLookup <../../../Compiler/Frontend/src/semantic/expressions/members/lookup.co>`_
+keeps the host type and the state qualifier so the
+`method checker <../../../Compiler/Frontend/src/semantic/expressions/members/methods.co>`_
+can select the right state methods.
+
+The `call checker <../../../Compiler/Frontend/src/semantic/expressions/calls.co>`_
+keeps the chosen declaration and its specialized body together in a
+`SelectedCall <../../../Compiler/Frontend/src/semantic/expressions/calls/specialization.co>`_.
+It `records the mapping
+<../../../Compiler/Frontend/src/semantic/expressions/calls/dispatch.co>`_
+from arguments to parameters. Arguments run in written order, even when
+named arguments appear in a different order from the parameters. A nested call can
+write through a `borrow <../../../Compiler/Frontend/src/semantic/body/borrows.co>`_.
+After checking the arguments, verify that the method's
+`receiver proofs <../../../Compiler/Frontend/src/semantic/body/receivers.co>`_
+still hold.
 
 The `storage lifetime checker
-<../../../Compiler/Frontend/src/semantic/storage_borrows.co>`_ tracks
+<../../../Compiler/Frontend/src/semantic/ownership/storage_borrows.co>`_ tracks
 the possible targets of each pointer separately from the slot containing
 it. Each target records its declaration, scope and caller parameter.
 An assignment to a known slot replaces its previous targets. A write
 through a conditional address adds the new targets to each possible
 destination because any other slot can keep its old value. Conditional
 arms and result lists capture each returned address before later writes
-can change its source.
+can change its source. The `arm checker
+<../../../Compiler/Frontend/src/semantic/control_flow/branches/arms.co>`_
+checks the `result types and storage lifetime
+<../../../Compiler/Frontend/src/semantic/control_flow/branches/results.co>`_
+even for an arm that a constant test skips.
+`BranchFlow <../../../Compiler/Frontend/src/semantic/control_flow/branches/flow.co>`_
+merges facts only from paths that can reach the next statement.
 
 The checker records pointer reads and writes in loops and deferred
 blocks. It follows each level of indirection and adds possible targets
@@ -355,30 +565,98 @@ captured argument. See the `storage cases
 and `linked pointer results
 <../../../Compiler/Tests/Frontend/Driver/storage-references.test>`_.
 
-Generic declarations are checked against their bounds. A concrete
-instance carries its substituted signature and body facts. The same
-syntax node can have different types or call targets in different
-instances. A separately declared state can likewise have different
-member selections for each class that attaches it. Use the facts for the
-instance or attachment being examined. For example, ``value::type``
+At a generic call, the `overload checker
+<../../../Compiler/Frontend/src/semantic/expressions/overloads.co>`_ runs
+`type inference <../../../Compiler/Frontend/src/semantic/generics/inference.co>`_
+separately for each candidate. After selection, `completeTypes
+<../../../Compiler/Frontend/src/semantic/expressions/overloads/completion.co>`_
+applies any remaining defaults and checks the type arguments against
+their bounds. A concrete instance carries its substituted
+signature and body facts. The same syntax node can have different types
+or call targets in different instances. A separately declared state can
+select different members for each class that attaches it. Use the facts
+for the instance or attachment being examined. For example, ``value::type``
 in a generic function has one syntax node. Each instance records its
 receiver type in the facts for its own body context. Lifetime analysis
 and lowering read the selection from the body they are processing.
-See `generic instance checking <../../../Compiler/Frontend/src/semantic/instances.co>`_
+See `generic instance checking <../../../Compiler/Frontend/src/semantic/generics/instances.co>`_
 and the `provider specialization test
 <../../../Compiler/Tests/Frontend/Driver/generic-specialization.test>`_.
+
+Object lifetime
+~~~~~~~~~~~~~~~
+
+The `object lifetime checker
+<../../../Compiler/Frontend/src/semantic/ownership/object_lifetime.co>`_
+shares one `ObjectContext
+<../../../Compiler/Frontend/src/semantic/ownership/objects/context.co>`_
+across the paths through a body. It assigns object identities and tracks
+the implicit receiver. Each `ObjectPath
+<../../../Compiler/Frontend/src/semantic/ownership/objects/paths.co>`_
+keeps its own handles and list ownership facts.
+
+A `handle <../../../Compiler/Frontend/src/semantic/ownership/objects/handles.co>`_
+links a binding to an object identity. During a `parallel assignment
+<../../../Compiler/Frontend/src/semantic/ownership/objects/bindings.co>`_,
+the checker reads all sources before updating any bindings. After
+``a, b = b, a;``, an earlier copy of ``a`` still refers to the object
+now held by ``b``. When branches rejoin, two bindings remain aliases if
+they selected the same pair of objects. A deletion is definite only if
+every path reaching the join deleted the object.
+
+The checker validates `accesses
+<../../../Compiler/Frontend/src/semantic/ownership/objects/access.co>`_
+before applying `expression effects
+<../../../Compiler/Frontend/src/semantic/ownership/objects/effects.co>`_.
+In the `deleted alias test
+<../../../Compiler/Tests/Frontend/Semantic/deleted-alias.co>`_,
+``list.append(std::move(item))`` transfers ownership to an
+`OwningList <../../../Compiler/Frontend/src/semantic/ownership/objects/lists.co>`_.
+Calling ``list.clear()`` triggers `cleanup
+<../../../Compiler/Frontend/src/semantic/ownership/objects/cleanup.co>`_.
+The later read of ``alias.value`` reports ``C3092`` and labels the
+``clear`` call as the deletion site.
 
 The checked program
 -------------------
 
-``CheckedProgram`` holds the symbol table, resolved signatures, body
-contexts and generic instances. A ``Fact`` identifies an expression by its
-``NodeId`` and context so different instantiations can share the syntax.
-Keep the source units alive through lowering. The program also records
-the target pointer width and the entry point when checking an executable.
+`CheckedProgram <../../../Compiler/Frontend/src/semantic/checked_program.co>`_
+runs the semantic passes and exposes their results to lowering. It holds
+the symbol table, target pointer width and, for an executable, the
+`entry point <../../../Compiler/Frontend/src/semantic/checked/entry.co>`_.
+Keep the source units alive through lowering.
+
+Ordinary bodies use their symbol IDs. The `instance table
+<../../../Compiler/Frontend/src/semantic/checked/instances.co>`_ assigns later
+IDs to specializations in discovery order. Each body has its own
+`signature <../../../Compiler/Frontend/src/semantic/checked/declarations.co>`_.
+
+The `dispatch code <../../../Compiler/Frontend/src/semantic/checked/dispatch.co>`_
+tracks both virtual calls and concrete receivers so either can appear
+first. It uses the receiver's `type hierarchy
+<../../../Compiler/Frontend/src/semantic/checked/types.co>`_ and
+`state selections <../../../Compiler/Frontend/src/semantic/checked/states.co>`_
+to find the implementation to specialize.
+
+`evaluateConstant <../../../Compiler/Frontend/src/semantic/constants/evaluation.co>`_
+uses the same expression walk for required initializers and speculative
+checks. The `ConstantContext
+<../../../Compiler/Frontend/src/semantic/constants/evaluation/context.co>`_
+pairs the body's checked facts with the source unit that owns its syntax.
+When an operand has no known value, the `evaluator
+<../../../Compiler/Frontend/src/semantic/constants/evaluation/dispatch.co>`_
+returns ``null`` for a speculative check. For required initializers it reports
+the innermost failing expression unless a more specific diagnostic already
+explains the failure. The `binary evaluator
+<../../../Compiler/Frontend/src/semantic/constants/evaluation/binary.co>`_
+short-circuits ``&&`` and ``||`` before visiting the right operand. The
+`named constants test <../../../Compiler/Tests/Frontend/Driver/named-constants.test>`_
+exercises `initializers
+<../../../Compiler/Tests/Frontend/Driver/Inputs/constants/main.co>`_
+that skip division by zero and a call to a runtime function.
 
 Each program owns a `floating-point evaluator
-<../../../Compiler/Frontend/src/semantic/constant_floats.co>`_. Checking and
+<../../../Compiler/Frontend/src/semantic/constants/floats.co>`_. Checking and
 lowering reuse its native buffer for parsing, limits, arithmetic and
 conversions. During parsing, one reservation holds the normalized ASCII
 spelling, its terminating zero and any custom-width result. The result
@@ -390,11 +668,13 @@ overwrites the buffer. The `compiler contract test
 <../../../Compiler/Tests/Frontend/Driver/compiler-contracts.co>`_ reads a
 saved sum after a resize, a failed conversion and evaluator destruction.
 
-The checker indexes each site by body context and node ID. A repeated
-check updates the expression result for that site. Calls and local uses
-retain their first resolution. The index also records whether the object
-was known to be live at that read. The underlying arrays keep discovery
-order for passes that visit all records. The
+The `fact table <../../../Compiler/Frontend/src/semantic/checked/facts.co>`_
+indexes each ``Fact`` by body context and ``NodeId`` so different instances
+can share the same syntax. A repeated check updates the expression result
+for that site. Calls and local uses retain their first resolution.
+The index also records whether the object was known to be live at that
+read. The underlying arrays keep discovery order for passes that visit
+all records. The
 `body facts test <../../../Compiler/Tests/Frontend/Driver/body-facts.co>`_
 exercises a shared call and a narrowed read at several concrete types.
 
@@ -405,9 +685,134 @@ from the intrinsic on the selected declaration. Body facts also record the targe
 a loop jump, the operation chosen for a ``for``, and any receiver checks
 needed after evaluating arguments or an assignment's right-hand side.
 These distinctions determine which side effects can reach the next
-operation. See the `checked program definitions
-<../../../Compiler/Frontend/src/semantic/checked_program.co>`_ and the
+operation. See the `compile-time condition checks
+<../../../Compiler/Frontend/src/semantic/checked/constants.co>`_ and the
 `body-checking tests <../../../Compiler/Tests/Frontend/Semantic/body-overload.co>`_.
+
+Resolving types
+~~~~~~~~~~~~~~~
+
+`ResolvedType <../../../Compiler/Frontend/src/semantic/types/resolved_type.co>`_
+pairs a compact spelling with the symbol that declares a nominal type.
+Builtins have symbol zero. `sameType
+<../../../Compiler/Frontend/src/semantic/types/compatibility.co>`_ compares
+the spellings. When both types carry a symbol, the symbols must also match.
+
+`resolveType <../../../Compiler/Frontend/src/semantic/types/resolution.co>`_
+resolves each written type argument in the caller's scope. The
+`parameter checker <../../../Compiler/Frontend/src/semantic/types/parameters.co>`_
+uses the declaration to count required and defaulted parameters.
+The `primitive type checker
+<../../../Compiler/Frontend/src/semantic/types/primitives.co>`_ validates
+numeric widths and normalizes ``int<32>`` and ``float<32>`` to ``int`` and
+``float``. See the `maximum width test
+<../../../Compiler/Tests/Frontend/Driver/maximum-float.co>`_.
+
+The `array helpers <../../../Compiler/Frontend/src/semantic/types/arrays.co>`_
+read dimensions from the outside in. In ``int[3]?[2]``, the outer array
+has three rows. Calling ``element()`` gives ``int[2]?``, so the row can
+be absent. Calling ``withOuterArray(3)`` on that row type restores the
+original spelling. See the `nullable array row tests
+<../../../Compiler/Tests/Frontend/Driver/nullable-array-rows.test>`_.
+
+Checking expressions
+~~~~~~~~~~~~~~~~~~~~
+
+The `expression checker
+<../../../Compiler/Frontend/src/semantic/expressions/expressions.co>`_
+exposes ``expression`` for an ordered list of results and ``scalar`` for
+a single value. Both use the same `dispatcher
+<../../../Compiler/Frontend/src/semantic/expressions/checking.co>`_
+to select a check by node kind. If narrowing changes the type seen
+by a read, ``expression`` records both the narrowed type and the
+original storage type.
+
+For an unqualified name, `name lookup
+<../../../Compiler/Frontend/src/semantic/expressions/names.co>`_ checks
+``self`` and local bindings first. In a parameter default, the
+`local binding checker
+<../../../Compiler/Frontend/src/semantic/expressions/locals.co>`_
+allows references to earlier parameters. The current parameter and
+later parameters still hide outer declarations with the same name.
+See the `parameter default cases
+<../../../Compiler/Tests/Frontend/Semantic/value-semantics-cases.test>`_.
+
+The `array literal checker
+<../../../Compiler/Frontend/src/semantic/expressions/arrays.co>`_
+looks for an element type before evaluating the elements in source
+order. In ``[[1], [2, n]]`` with ``n`` of type ``int<64>``, the second
+row supplies the type ``int<64>[2]``. The checker reports the length
+mismatch at ``[1]``. See the `array diagnostics
+<../../../Compiler/Tests/Frontend/Semantic/diagnostic-output.test>`_.
+For a `struct literal
+<../../../Compiler/Frontend/src/semantic/expressions/literals.co>`_,
+each field's declared type supplies the hint for that position.
+See the `array of structs tests
+<../../../Compiler/Tests/Frontend/Driver/array-of-structs.test>`_.
+
+Resolving overloads
+~~~~~~~~~~~~~~~~~~~
+
+`CallCandidates <../../../Compiler/Frontend/src/semantic/expressions/arguments.co>`_
+holds the declarations under consideration at a call site. Each
+`OverloadCandidate <../../../Compiler/Frontend/src/semantic/expressions/overloads/candidates.co>`_
+describes one declaration. For ``Cell::new(28)``, the constructor
+supplies the parameters and ``Cell`` supplies the generic scope.
+See the `constructor inference test
+<../../../Compiler/Tests/Frontend/Driver/constructor-inference.co>`_.
+
+For an ordinary variadic parameter, the `matcher
+<../../../Compiler/Frontend/src/semantic/expressions/overloads/matching.co>`_
+first tries to bind a single array directly. If it retries by collecting
+the trailing arguments into an array, it starts with fresh type arguments.
+`Argument inference
+<../../../Compiler/Frontend/src/semantic/expressions/overloads/inference.co>`_
+uses typed arguments before literals. For a call such as ``take(read())``,
+the `nested call checker
+<../../../Compiler/Frontend/src/semantic/expressions/overloads/nested_calls.co>`_
+can try each parameter type as the expected result of ``read()`` without
+specializing it. See the `generic inference cases
+<../../../Compiler/Tests/Frontend/Semantic/generic-instances-cases.test>`_.
+
+Each successful ``Match`` records the argument mapping, inferred types,
+variadic collection slot and `conversion score
+<../../../Compiler/Frontend/src/semantic/expressions/overloads/conversions.co>`_.
+`Overload selection
+<../../../Compiler/Frontend/src/semantic/expressions/overloads/selection.co>`_
+prefers direct binding, then ordinary variadic collection, then
+`console formatting
+<../../../Compiler/Frontend/src/semantic/expressions/overloads/console.co>`_.
+Within each group, a lower score wins. Fewer omitted defaults break
+a tie only when the supplied arguments have the same parameter types.
+See the `variadic call test
+<../../../Compiler/Tests/Frontend/Driver/variadic-parameters.test>`_.
+
+Checking binary operators
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The `binary checker <../../../Compiler/Frontend/src/semantic/operators/binary.co>`_
+keeps the operator and both operand IDs in a `BinarySite
+<../../../Compiler/Frontend/src/semantic/operators/operands.co>`_. It can
+infer a `type hint <../../../Compiler/Frontend/src/semantic/operators/hints.co>`_
+from the other operand's declaration before checking that operand.
+For example, in ``2 is saved``, a local ``Range<int>`` supplies the type
+of ``2``. If the literal gets its width from a call that returns a range,
+`RangePeer <../../../Compiler/Frontend/src/semantic/operators/ranges.co>`_
+saves the result for the `membership checker
+<../../../Compiler/Frontend/src/semantic/operators/membership.co>`_.
+This keeps the checker from applying the call's effects twice.
+See the `range membership test
+<../../../Compiler/Tests/Frontend/Driver/range-is-membership.co>`_.
+
+For ``&&``, ``||`` and ``?:``, the `short-circuit checks
+<../../../Compiler/Frontend/src/semantic/operators/short_circuit.co>`_
+track which writes and jumps can reach the next expression.
+When both operands are available for ordinary binary dispatch,
+``BinaryOperands`` pairs their types with the source site and the left
+operand's type hint. If overload selection needs a conversion on
+both sides, each selector sees the original type of its peer. The
+`operator context test <../../../Compiler/Tests/Frontend/Driver/operator-context-values.co>`_
+checks conversion order and counts calls to a fallback.
 
 Checking pipelines
 ~~~~~~~~~~~~~~~~~~
@@ -434,16 +839,18 @@ inspects the immediate receiver and arguments of a call. It unwraps a
 named argument or a state qualifier to find the placeholder's child
 index. For a match, ``matchOperand`` unwraps an optional ``MatchSubject``.
 
-The `call checker <../../../Compiler/Frontend/src/semantic/calls.co>`_
+The `argument checker
+<../../../Compiler/Frontend/src/semantic/expressions/calls/operands.co>`_
 can use the destination and parameter types to check the input before
-any arguments written to the left of ``_``. For a method, ``pipelineHint``
+any arguments written to the left of ``_``. For a method,
+`pipelineHint <../../../Compiler/Frontend/src/semantic/expressions/call_hints.co>`_
 can obtain a parameter type from a unique signature without evaluating
 the receiver. It follows declared method results, indexed elements
 and conditional arms with a common type. Array methods use the same
 element and ``usize`` parameter types as ordinary calls.
 
-The `expression checker
-<../../../Compiler/Frontend/src/semantic/expressions.co>`_ uses
+The `pipeline checker
+<../../../Compiler/Frontend/src/semantic/expressions/pipeline.co>`_ uses
 ``capturePipelineInput`` to check for one result and record a local
 reference from the placeholder to the input in the current body.
 Visiting the argument then reads its saved type. For a generic array
@@ -463,7 +870,8 @@ Use ``CheckedProgram.valueSource`` to trace identity and ownership.
 For instance, a constructor passed through ``_`` still supplies an
 owner. The placeholder itself has no storage to lend to a reference
 parameter. A pointer value retains its original lifetime. The
-`constant evaluator <../../../Compiler/Frontend/src/semantic/constants.co>`_
+`pipeline evaluator
+<../../../Compiler/Frontend/src/semantic/constants/evaluation/branches.co>`_
 saves the input as a ``ConstantArgument`` keyed by the same source node
 for the duration of the stage. See the `pipeline checking cases
 <../../../Compiler/Tests/Frontend/Semantic/pipeline.test>`_ and
@@ -476,12 +884,12 @@ In ``words[i][7..4]``, the parser builds two ``IndexExpression`` nodes.
 The outer selector is a ``BinaryExpression`` with operator ``..`` and a
 source span for each endpoint. See the
 `bit slice parse tree <../../../Compiler/Tests/Frontend/Parser/bit-slicing.co>`_.
-The `subscript checker <../../../Compiler/Frontend/src/semantic/expressions.co>`_
+The `subscript checker <../../../Compiler/Frontend/src/semantic/expressions/access.co>`_
 resolves the base first. The inner access checks an array index. The
 outer access selects bits because the element is a number. An overloaded
 indexer still receives an ordinary range.
 
-`checkBitSlice <../../../Compiler/Frontend/src/semantic/bit_slices.co>`_
+`checkBitSlice <../../../Compiler/Frontend/src/semantic/operators/bit_slices.co>`_
 checks each endpoint independently. It calls ``evaluateConstant`` without
 using facts about mutable locals. It compares the integer digits with
 the width limit before narrowing to a host index. The endpoints can
@@ -489,17 +897,20 @@ have different integer types. No ``Range<T>`` is needed. An invalid
 endpoint, reversed pair or ``..=`` selector gives ``C3039``. See the
 `diagnostic spans <../../../Compiler/Tests/Diagnostics/bit-slicing.test>`_.
 
-The checker records a ``BitSlice`` for the current body and node. It
-holds the base node, effective source width, low bit and result width.
+The checker records a `BitSlice
+<../../../Compiler/Frontend/src/semantic/checked/operators.co>`_ for the current
+body and node. It holds the base node, effective source width, low bit
+and result width.
 The result type is ``unsigned int<K>``, where ``K = hi - lo + 1``. An open
 numeric generic has ``sourceWidth`` zero. Each concrete instance checks the
 indices again against its own width. The
-`constant evaluator <../../../Compiler/Frontend/src/semantic/constants.co>`_
+`bit slice evaluator
+<../../../Compiler/Frontend/src/semantic/constants/evaluation/access.co>`_
 uses the same record to extract bits from the integer representation
 or the saved floating-point encoding.
 
 For a write, the `assignment checker
-<../../../Compiler/Frontend/src/semantic/statements.co>`_ uses the slice
+<../../../Compiler/Frontend/src/semantic/statements/assignments.co>`_ uses the slice
 width to type a literal and checks the base for writable storage.
 The slice itself has no address. After checking the right side,
 ``sliceCandidate`` reconstructs the whole number when enough bits are
@@ -517,9 +928,8 @@ as ``= intrinsic "text.utf8.decode"``. Registration checks the component
 path under the configured standard library root, the enclosing ``std``
 namespace, and the declaration's kind and signature.
 Copying the spelling into an application does not register a new intrinsic.
-The `program boundary checks <../../../Compiler/Frontend/src/semantic/checked_program.co>`_
-also select the entry point for executable checking. For what the selected
-program can emit, see `Lowering a checked program <Backend.rst>`_.
+See `Lowering a checked program <Backend.rst>`_ for the operations the
+backend emits.
 
 The checker loads ``std/numeric.co`` and ``std/primitive.co``
 independently when they exist under the selected standard-library root. The
@@ -563,7 +973,7 @@ unprintable argument at the call site and specializes the generic body
 with the inferred payload type. The console module binds its I/O
 intrinsics to the runtime's UTF-8 writes and prompted line reads.
 
-The `format checker <../../../Compiler/Frontend/src/semantic/format.co>`_
+The `format checker <../../../Compiler/Frontend/src/semantic/expressions/format.co>`_
 recognizes the standard library's ``format`` declaration and its private
 renderer together. For mixed fields and inferred primitive arguments,
 it records a ``FormatCall`` with operands in source order, the pattern's

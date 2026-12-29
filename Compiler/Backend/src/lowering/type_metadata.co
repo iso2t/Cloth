@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using Frontend: NodeId, NodeKind, Operator, ResolvedType;
-using lowering.array_storage: word;
+using lowering.arrays.storage: word;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using value_types: Scalar, TypeRef, ValueRef;
-
-pub typedef<struct> Metadata { pub ResolvedType type, pub ValueRef address; }
 
 fn<TypeRef> recordType(FunctionLowering f) {
     def m := f.module;
@@ -39,15 +37,16 @@ fn<ValueRef> property(FunctionLowering f, ResolvedType subject, usize index) = i
 // Metadata identity is observable through equality. Keep one address for
 // each nominal type, and retain the nullable spelling in its name.
 pub fn<ValueRef> metadata(FunctionLowering f, ResolvedType type) {
-    for (def item <- f.owner.metadata) |item.type.symbol == type.symbol, item.type.name == type.name|
-        return item.address;
+    ValueRef? cached := f.owner.globals.typeMetadata(type);
+    return cached |cached != null|;
+
     def m := f.module;
     def subject := type.payload();
     ValueRef record = m.insert(m.initial(recordType(f)), 0, m.textLiteral(type.spelling()));
     record = m.insert(record, 1, metadata(f, subject.element())) |subject.array()|;
     for (usize i <- 2..9) record = m.insert(record, i, property(f, subject, i));
     def address := m.constantGlobal("cloth.type", record, false);
-    f.owner.metadata.append({type, address});
+    f.owner.globals.addMetadata(type, address);
     return address;
 }
 

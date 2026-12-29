@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, NodeKind, ResolvedType, SymbolKind, isEquality;
+using class_objects: objectData;
+using lowering.arrays.storage: snapshot;
+using lowering.calls.plan: CallKind, CallPlan;
+using lowering.conversions: lowerAs;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.objects.access: tracksReceiver;
+using lowering.objects.value: directSelf;
+using lowering.structs.receiver: checkReceiver, memberReceiver;
+using value_types: ValueRef;
+
+pub typedef<struct> CallReceiver {
+    pub NodeId source, pub ValueRef value, pub ResolvedType? primitive;
+    pub bool implicit, pub bool direct, pub bool known, pub bool tracked, pub usize effects;
+}
+
+fn<ValueRef> receiverValue(FunctionLowering f, CallPlan plan, CallReceiver receiver, ValueRef? supplied) {
+    return supplied |supplied != null|;
+    return f.module.parameter(0) |receiver.implicit|;
+    if (plan.kind == CallKind.StructMethod) return memberReceiver(f, f.unit.child(plan.target.expression, 0));
+    if (plan.kind == CallKind.NumberState)
+        return lowerAs(f, receiver.source, f.owner.program.receiver(plan.target.body));
+
+    return expression(f, receiver.source);
+}
+
+pub fn<CallReceiver> prepareReceiver(FunctionLowering f, CallPlan plan, ValueRef? supplied) {
+    def id := plan.target.expression;
+    CallReceiver receiver = {id, {0, 0}, null, false, false, false, false, 0};
+    return receiver |!plan.hasReceiver()|;
+
+    // An unqualified call has no receiver child. Its first child, if
+    // present, belongs to the written arguments.
+    receiver.implicit = f.unit.node(id).kind == NodeKind.CallExpression;
+    if (!receiver.implicit) {
+        receiver.source = f.unit.child(id, 0);
+        receiver.source = f.unit.child(receiver.source, 0) |plan.target.qualifier != 0|;
+    }
+
+    def source := receiver.source;
+    if (plan.kind == CallKind.PrimitiveMethod)
+        receiver.primitive = if (receiver.implicit) f.primitive else f.typeOf(source).payload();
+
+    ResolvedType? primitive := receiver.primitive;
+    if (receiver.implicit && f.receiver.handle == 0 && f.objectSelf.handle == 0 && primitive == null) {
+        f.fail(id, "Expected an enclosing receiver");
+        return receiver;
+    }
+
+    def value := receiverValue(f, plan, receiver, supplied);
+    if (plan.kind == CallKind.NumberState)
+        receiver.value = snapshot(f, source, f.owner.program.receiver(plan.target.body), value);
+    else if (primitive != null) receiver.value = snapshot(f, source, primitive, value);
+    else receiver.value = value;
+
+    return receiver |!f.active() || !plan.objectMethod()|;
+
+    receiver.direct = receiver.implicit || directSelf(f, source);
+    receiver.known = !receiver.implicit && f.owner.program.liveObject(f.context, source);
+    receiver.tracked = !(receiver.direct && f.destroying)
+        && (receiver.implicit || plan.stateMethod() || tracksReceiver(f, source));
+
+    // A state lookup checks the handle after the arguments have run.
+    // A provider has no argument phase of its own.
+    if (receiver.tracked && !plan.stateMethod() && !receiver.known
+        && f.unit.node(id).kind != NodeKind.ProviderExpression)
+        objectData(f, receiver.value, receiver.direct);
+
+    receiver.effects = f.effects;
+    return receiver;
+}
+
+// A later argument can invalidate a receiver that was live at capture.
+pub fn checkCallReceiver(FunctionLowering f, CallPlan plan, CallReceiver receiver, final ValueRef[] values) {
+    if (plan.kind == CallKind.StructMethod) {
+        checkReceiver(f, receiver.value);
+        return;
+    }
+
+    return |!receiver.tracked || (receiver.known && f.effects == receiver.effects)|;
+    objectData(f, receiver.value, receiver.direct);
+
+    def target := plan.target;
+    def op := f.unit.node(target.expression).value;
+    if (f.owner.program.table.get(target.target).kind == SymbolKind.Operator && isEquality(op) && values::size == 2
+        && f.owner.program.isObject(plan.signature.parameters[0].type))
+        objectData(f, values[1], false);
+}

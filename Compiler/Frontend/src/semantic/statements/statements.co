@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/ControlFlow.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body, Scope;
+using semantic.checked_program: ExpressionInfo, empty;
+using semantic.control_flow.branches: conditional;
+using semantic.control_flow.loops: loop;
+using semantic.expressions.expressions: expression, pipeline;
+using semantic.ownership.storage_borrows: checkAddressReturn;
+using semantic.statements.assignments: assign;
+using semantic.statements.bindings: bind;
+using semantic.statements.updates: checkUpdates;
+using semantic.states.states: checkGuardedStateOperation;
+using semantic.types: ResolvedType, valueType;
+using token.token: Operator, TokenSpan;
+
+pub fn checkReturn(Body b, NodeId id) {
+    Node n := b.node(id);
+    ResolvedType? hint = null;
+    hint = b.results[0] |b.results::size == 1|;
+
+    ExpressionInfo info := expression(b, id, hint, b.results);
+    if (b.failed() || !info.fallsThrough || b.stopped) {
+        b.stopped = false;
+        return;
+    }
+
+    if (b.results::size == 0 && info.results::size != 0) {
+        b.table.fail(DiagnosticCode.ValueInVoid, "This callable declares no results", n.span, "", b.returnSite());
+        return;
+    }
+
+    if (b.results::size != info.results::size) {
+        DiagnosticCode code := if (b.results::size == 1 && info.results::size == 0) DiagnosticCode.ReturnType else DiagnosticCode.ResultArity;
+        b.table.fail(code, #"Expected {b.results::size} result(s), found {info.results::size}",
+                     n.span, "", b.returnSite());
+        return;
+    }
+
+    for (def i <- 0..b.results::size) {
+        ResolvedType expected := valueType(b.results[i]);
+        if (b.results::size == 1 && (b.results[i].reference() || info.results[i].payload().pointer())) {
+            checkAddressReturn(b, id, b.results[i]);
+            return |b.failed()|;
+        }
+        if (b.results::size > 1 && !b.accepts(expected, info.results[i])) {
+            TokenSpan where := if (n.kind == NodeKind.ResultList) b.part(id, i).span else n.span;
+            b.table.fail(DiagnosticCode.ReturnType, #"Expected {expected.name} for result {i + 1}, found {info.results[i].name}",
+                         where, "", b.returnSite());
+        } else b.require(expected, info.results[i], n.span, true);
+    }
+}
+
+pub fn<ExpressionInfo> statement(Body b, NodeId id) {
+    return empty() |b.failed()|;
+
+    Node n := b.node(id);
+    n.kind... {
+        when .BindingDeclaration = bind(b, id);
+        when |(.Assignment, .Update) = {
+            if (n.value == Operator.OAssign) assign(b, id);
+            else checkUpdates(b, id);
+        };
+        when |(.WhileStatement, .DoWhileStatement, .ForStatement) = return loop(b, id);
+        when |(.IfStatement, .LoopGuard, .JumpGuard, .StateGuard, .AssignmentGuard) = {
+            def flow := conditional(b, id, false, null);
+            if (!b.failed() && n.kind == NodeKind.StateGuard) checkGuardedStateOperation(b, b.child(b.child(id, 1), 0));
+            if (!b.failed()) b.program.record(b.body, id, flow);
+            return flow;
+        };
+        when |(.BreakStatement, .ContinueStatement) = {
+            if (n.kind == NodeKind.BreakStatement) b.jumps.breaks = true;
+            else b.jumps.continues = true;
+
+            if (b.loops == 0) {
+                string keyword := b.unit.token(n.firstToken).lexeme;
+                b.table.fail(DiagnosticCode.InvalidLoopJump, #"'{keyword}' requires an enclosing loop body", n.span, "here");
+            }
+            return empty(false);
+        };
+        when .ReturnStatement = {
+            if (b.inDefault() && b.deferredBinding == null)
+                b.defaultError(n.span, "'return' cannot leave a parameter default");
+            if (b.deferredBinding == null && (b.initializing != 0 || b.beforeInitialization))
+                b.table.fail(DiagnosticCode.PartialClassInstance, "'return' cannot leave class initialization", n.span);
+
+            if (n.childCount != 0) checkReturn(b, b.child(id, 0));
+            else if (b.results::size > 0)
+                b.table.fail(DiagnosticCode.ReturnValueRequired, "A return value is required", n.span, "", b.deferredBinding);
+            return empty(false);
+        };
+        when |(.Block, .DeferredBlock) = return block(b, id, false, null);
+        when .ExpressionStatement = {
+            def item := b.child(id, 0);
+
+            bool piped := b.node(item).kind == NodeKind.PipelineExpression && b.part(item, 1).kind == NodeKind.MatchExpression;
+            if (piped || b.node(item).kind == NodeKind.MatchExpression) {
+                def flow := if (piped) pipeline(b, item, null, [], false) else conditional(b, item, false, null);
+                if (!b.failed()) b.program.record(b.body, item, flow);
+                b.stopped = false;
+                return flow;
+            }
+
+            def result := expression(b, item);
+            // A block's value-producing tail bypasses statement(). Only
+            // discarded object results expire at this statement boundary.
+            if (!b.failed() && result.results::size == 1 && b.program.isObject(result.first().payload()))
+                b.program.record(b.body, id, result);
+            return result |!b.stopped|;
+        };
+        when _ = return expression(b, id);
+    }
+
+    return empty() |!b.stopped|;
+    b.stopped = false;
+    return empty(false);
+}
+
+pub fn<ExpressionInfo> block(Body b, NodeId id, bool required, ResolvedType? hint, bool outer ?: false,
+                             final ResolvedType[] expected ?: []) {
+    Scope saved = {0, 0};
+    saved = b.enter() |!outer|;
+
+    usize before := b.narrowed::size;
+    bool falls = true;
+    ExpressionInfo tail = empty();
+    usize count := b.node(id).childCount;
+
+    for (def i <- 0..count) {
+        break |b.failed()|;
+        def savedJumps := b.jumps;
+        NodeId child := b.child(id, i);
+
+        if (required && i + 1 == count && b.node(child).kind == NodeKind.ExpressionStatement)
+            tail = expression(b, b.child(child, 0), hint, expected);
+        else if (required && i + 1 == count && b.node(child).kind == NodeKind.IfStatement) {
+            tail = conditional(b, child, true, hint, expected);
+            if (!b.failed()) b.program.record(b.body, child, tail);
+        } else tail = statement(b, child);
+        b.jumps = savedJumps |!falls|;
+        falls &&= tail.fallsThrough;
+    }
+    if (!outer) {
+        b.leave(saved);
+        b.restore(before);
+    }
+    return empty(false) |!falls|;
+    return tail |required|;
+    return empty();
+}

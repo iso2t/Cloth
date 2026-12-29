@@ -287,14 +287,8 @@ fn test(OwningList<Object> list, OwningList<Object> other, Object owner, bool fl
 
     # Match the use site and the operations on all paths reaching it.
     memory = "using std::memory; using namespace std; "
-    for text in (
-        "fn f() { int x = 42; free(x); }",
-        "fn f() { int x = new(1); }",
-        "fn f(int n) { std::free(n); }",
-        "fn f() { new(42); }",
-        "fn<int> f() = new(42); fn g() { def cb = f; }",
-    ):
-        compare(memory + text, "C2014", library=stdlib)
+    compare(memory + "fn f() { int x = 42; free(x); }", "C3020", library=stdlib)
+    compare(memory + "fn f(int n) { std::free(n); }", "C3102", library=stdlib)
     for text in (
         "fn f() { int x = 42; move(x); }",
         "fn f() { int[] x = [42]; move(x); move(x); }",

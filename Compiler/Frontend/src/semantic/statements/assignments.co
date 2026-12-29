@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/Bindings.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body, Local, Origin;
+using semantic.checked_program: BitSlice, ExpressionInfo, LocalReference, value;
+using semantic.constants.values: ConstantValue;
+using semantic.expressions.expressions: broadcastType, expression, subscript;
+using semantic.generics.substitution: memberType;
+using semantic.operators.bit_slices: bitSliceOperand, checkBitSlice, sliceCandidate;
+using semantic.operators.indexing: setterHint;
+using semantic.ownership.storage_borrows: checkAddressWrite, origin, storage;
+using semantic.statements.constraints: acceptsWrite, constraintResults, outsideConstraint;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, lookup, plain, sameType, valueType;
+using token.token: Keyword, Operator, TokenSpan;
+
+// A single producer can be shared, but a positional list must match
+// exactly. Keep empty hints for inferred positions and untyped discards.
+pub fn<ExpressionInfo> assignmentValues(Body b, NodeId id, NodeId source, final ResolvedType[] hints) {
+    usize count := hints::size;
+    ResolvedType? hint = null;
+
+    for (def i <- 0..count) {
+        continue |b.part(id, i).kind == NodeKind.Discard, hints[i].name == ""|;
+        hint = hints[i] |hints[i].name != ""|;
+        break;
+    }
+
+    // A shared null must not acquire the first destination's payload type.
+    if (count > 1 && b.node(b.unit.ungroup(source)).kind == NodeKind.NullLiteral) hint = null;
+    def result := expression(b, source, hint, hints);
+    return result |b.failed() || !result.fallsThrough|;
+
+    def where := b.node(source).span;
+    usize received := result.results::size;
+    bool group := count > 1 || b.part(id, 0).kind == NodeKind.Discard;
+    if (result.receiver) b.table.fail(DiagnosticCode.TypeReceiverValue, "Expected a value expression", where);
+    else if (received == 0)
+        b.table.fail(DiagnosticCode.VoidValue, if (group) "Assignment requires a value" else "Expected one value", where);
+    else if (received != &(count, 1)) {
+        if (group) b.table.fail(DiagnosticCode.ReceptionArity, "Target count does not match result count", where);
+        else b.table.fail(DiagnosticCode.MultipleResultsInScalar, "Expected one value", where);
+    }
+    return result;
+}
+
+pub fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null,
+                              ResolvedType? replacement ?: null) {
+    Node n := b.node(id);
+    return plain("") |n.kind == NodeKind.Discard|;
+
+    if (b.defaultRoot(id)) b.defaultError(n.span, "Parameter defaults can only read the receiver and earlier parameters");
+    if (n.kind == NodeKind.NameExpression) {
+        usize slot := b.local(n.value);
+        if (slot != 0) {
+            Local binding := b.locals[slot - 1];
+
+            b.program.recordLocal(b.body, id, binding.declaration, binding.type);
+            if (op != Operator.OAssign && binding.live) b.program.recordLive(b.body, id);
+            if (op != Operator.OAssign && binding.type.symbol != 0) {
+                bool narrowed := binding.type.nullable() && b.present(id);
+                b.program.record(b.body, id, value(if (narrowed) binding.type.payload() else binding.type), binding.type);
+            }
+            if (binding.deferred != null)
+                b.table.fail(DiagnosticCode.BlockAssignment, #"Cannot assign to deferred binding '{n.value}'", n.span, "", binding.span);
+            else if (binding.immutable) {
+                string what := if (binding.parameter) "final parameter" else "immutable binding";
+                b.table.fail(DiagnosticCode.ImmutableBinding, #"Cannot reassign {what} '{n.value}'",
+                    binding.span, what + " declared here", n.span, "reassigned here");
+            }
+            return binding.type;
+        }
+    }
+    // For a direct cell store, validate the value before checking mutability.
+    if ((n.kind == NodeKind.IndexExpression && rhs == null) || n.kind == NodeKind.MemberExpression) b.requireMutable(id);
+    NodeId? saved := b.writeDestination;
+    b.writeDestination = id;
+
+    ExpressionInfo target := if (n.kind == NodeKind.IndexExpression) subscript(b, id, op, rhs, replacement) else expression(b, id);
+    b.writeDestination = saved;
+
+    if (n.kind == NodeKind.IndexExpression && !b.failed()) b.program.record(b.body, id, target);
+    BitSlice? slice := b.program.bitSlice(b.body, id);
+    if (slice != null && !b.failed()) {
+        if (op != Operator.OAssign) {
+            b.table.fail(DiagnosticCode.InvalidIndex, "A bit slice only supports plain assignment", n.span);
+            return plain("");
+        }
+        // The read has already selected the base. Validate its storage
+        // without visiting an index or a reference-returning call again.
+        def base := b.unit.ungroup(slice.base);
+        b.requireMutable(base);
+        checkedDestination(b, base, b.program.expression(b.body, base));
+
+        def valid, mutable := storage(b, base, false);
+        if (!valid) b.table.fail(DiagnosticCode.InvalidStorageReference,
+            "A bit slice assignment requires writable storage", b.node(base).span);
+        else if (!mutable) b.table.fail(DiagnosticCode.ImmutableBinding,
+            "Cannot modify bits of a read-only value", b.node(base).span);
+        return target.first();
+    }
+    return checkedDestination(b, id, target);
+}
+
+fn<ResolvedType> checkedDestination(Body b, NodeId id, ExpressionInfo target) {
+    def n := b.node(id);
+
+    if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul &&
+        b.program.expression(b.body, b.child(id, 0)).first().readOnlyPointer())
+        b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot write through a pointer to read-only storage", n.span);
+    b.stopped = true |!target.fallsThrough|;
+    if (!b.failed()) b.checkValidator(id, id, true);
+    if (n.kind == NodeKind.NameExpression && n.value == Keyword.KSelf)
+        b.table.fail(DiagnosticCode.ExpectedBinding, "Expected a writable binding", n.span);
+    // An inline field or cell still belongs to the case payload.
+    NodeId root = id;
+    while (!b.failed()) {
+        usize symbol := b.program.expression(b.body, root).target;
+        if (symbol != 0) {
+            def item := b.table.get(symbol);
+            if (item.kind == SymbolKind.EnumCase || (item.kind == SymbolKind.Field
+                && b.table.syntax(item.owner).kind == NodeKind.EnumDeclaration)) {
+                string message := "Enum cases and payload fields are read-only";
+
+                if (b.node(root).kind == NodeKind.MemberExpression)
+                    b.table.fail(DiagnosticCode.InvalidFieldTarget, message, b.unit.nameSpan(root));
+                else b.table.fail(DiagnosticCode.InvalidFieldTarget, message, n.span, "", item.span);
+                break;
+            }
+        }
+        root = b.node(root).kind... {
+            when |(.GroupExpression, .IndexExpression, .MemberExpression) = b.child(root, 0);
+            when _ = break;
+        };
+    }
+
+    if (target.target != 0) {
+        def symbol := b.table.get(target.target);
+        symbol.kind... {
+            when .Constant = b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot assign to a constant",
+                                          b.unit.nameSpan(id), "", symbol.span);
+            when .Field = {
+                if (n.kind == NodeKind.MemberExpression) {
+                    usize base := b.program.expression(b.body, b.child(id, 0)).target;
+                    if (base != 0 && b.table.get(base).kind == SymbolKind.Constant)
+                        b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot modify a field of a constant", n.span, "", b.table.get(base).span);
+                }
+                if (b.initializing != 0) b.table.fail(DiagnosticCode.PartialClassInstance,
+                    "Instance fields are read-only during field initialization", n.span);
+                if (!b.table.writableField(target.target))
+                    b.table.fail(DiagnosticCode.ImmutableBinding, #"Cannot modify final field '{symbol.name}'", n.span, "", symbol.span);
+            };
+            when _ = {};
+        }
+    } else if (n.kind == NodeKind.ProviderExpression)
+        b.table.fail(DiagnosticCode.ReadOnlyProvider, #"Compiler data accessor '{n.value}' is read-only",
+                     b.unit.nameSpan(id), "here", null, "",
+                     "Copy the result into a mutable binding before changing that independent value.");
+
+    // A call can supply storage through a reference result or a class
+    // handle. An ordinary value result has no slot for a write.
+    if (!b.failed() && !b.stopped && b.node(root).kind == |(.CallExpression, .ScopedCallExpression, .MemberCallExpression)
+        && b.program.indexed(b.body, id) == null) {
+        def valid, mutable := storage(b, id, false);
+        if (!valid || !mutable) b.table.fail(DiagnosticCode.InvalidStorageReference,
+            "An assignment target must refer to writable storage", n.span);
+    }
+
+    return b.declaredType(id, target.first());
+}
+
+// Parallel assignment selects each place after all results are captured.
+// Look only at declarations for contextual typing. An index, call or
+// nullable receiver must see any writes made by the preceding stores.
+fn<ResolvedType> destinationHint(Body b, NodeId site) {
+    def id := b.unit.ungroup(site);
+
+    def n := b.node(id);
+    if (n.kind == NodeKind.NameExpression) {
+        usize slot := b.local(n.value);
+        return b.locals[slot - 1].type |slot != 0|;
+        return b.program.receiver(b.body) |n.value == Keyword.KSelf|;
+        for (def field <- lookup(b.table, b.context, n.value)) |b.table.get(field).kind == SymbolKind.Field|
+            return valueType(b.program.specializeType(b.body, b.program.signature(field).value));
+    }
+
+    if (n.kind == NodeKind.CallExpression) {
+        def group := lookup(b.table, b.context, n.value);
+        if (group::size == 1 && b.table.get(group[0]).kind == SymbolKind.Function && !b.program.generic(group[0])) {
+            def results := b.program.signature(group[0]).results;
+            if (results::size == 1 && results[0].reference()) return valueType(results[0]);
+        }
+    }
+
+    if (n.kind == |(.MemberExpression, .IndexExpression, .UnaryExpression)) {
+        def base := destinationHint(b, b.child(id, 0)).payload();
+        if (n.kind == NodeKind.IndexExpression) {
+            return base.element() |base.array()|;
+            if (base.name != "" && bitSliceOperand(b, base)) return checkBitSlice(b, id, base).first();
+            return setterHint(b, base) ?: plain("");
+        }
+        if (n.kind == NodeKind.UnaryExpression && base.pointer()) return base.pointed();
+        for (def field <- b.members(base.symbol, n.value)) |b.table.get(field).kind == SymbolKind.Field|
+            return memberType(b, b.program.signature(field).value, base, b.table.get(field).owner);
+    }
+
+    return plain("");
+}
+
+pub fn assign(Body b, NodeId id) {
+    Node n := b.node(id);
+    def first := b.unit.ungroup(b.child(id, 0));
+    ResolvedType[] targets = [];
+    NodeId rhs := b.child(id, n.childCount - 1);
+    bool indexedWrite := n.childCount == 2 && b.node(first).kind == NodeKind.IndexExpression;
+    bool parallel := n.targetCount() > 1;
+
+    if (parallel) {
+        for (def i <- 0..n.targetCount()) targets.append(destinationHint(b, b.child(id, i)));
+    } else targets.append(writable(b, first, n.value, if (indexedWrite) rhs else null));
+    return |b.failed() || b.stopped|;
+
+    // A custom setter has already checked its value as the second argument.
+    if (indexedWrite && b.program.indexed(b.body, first) != null) {
+        b.requireMutable(first);
+        return;
+    }
+
+    // The address of an indirect store is selected before its right side
+    // can redirect the pointer. Keep a known destination across that write.
+    string destination = "";
+    NodeId[] proofs = [];
+    if (!parallel) {
+        BitSlice? slice := b.program.bitSlice(b.body, first);
+        def place := if (slice == null) first else b.unit.ungroup(slice.base);
+        if (slice != null) proofs = b.receiverProofs(first, true);
+        if (b.node(place).kind == NodeKind.UnaryExpression) destination = b.pointerValue(b.child(place, 0));
+    }
+
+    Origin[] slots = [];
+    if (targets::size == 1 && targets[0].payload().pointer()) slots = origin(b, first, true);
+
+    usize before = b.sharedWrites;
+    def result := assignmentValues(b, id, rhs, targets);
+    if (result.fallsThrough && proofs::size != 0) b.requireReceiverProofs(proofs, bitStore = true);
+    return |b.failed()|;
+
+    if (!result.fallsThrough) {
+        // Even unreachable writes must name writable storage.
+        if (parallel) for (def i <- 0..targets::size) {
+            b.stopped = false;
+            writable(b, b.unit.ungroup(b.child(id, i)), n.value);
+            break |b.failed()|;
+        }
+        b.stopped = true;
+        return;
+    }
+
+    ConstantValue?[] candidates := constraintResults(b, rhs, result.results);
+    NodeId? violation = null;
+    bool merged = false;
+    NodeId operand = rhs;
+    bool receiving := targets::size > 1 || b.part(id, 0).kind == NodeKind.Discard;
+    if (b.table.hasInvariants && !receiving) b.program.noteFieldWrite(b.body, id);
+
+    TokenSpan op = if (receiving) b.node(rhs).span else b.part(id, 0).span;
+    Origin[] broadcast = [];
+    if (result.results::size == 1 && result.first().payload().pointer()) broadcast = origin(b, rhs, false);
+
+    for (def i <- 0..targets::size) {
+        usize source := if (result.results::size == 1) 0 else i;
+        def target := b.unit.ungroup(b.child(id, i));
+        continue |b.node(target).kind == NodeKind.Discard|;
+        def site := if (b.node(rhs).kind == NodeKind.ResultList) b.child(rhs, source) else rhs;
+
+        ResolvedType actual = result.results[source];
+        ResolvedType t = targets[i];
+        if (parallel) {
+            if (result.results::size == 1 && t.name != "") actual = broadcastType(b, rhs, actual, t);
+            t = writable(b, target, n.value, replacement = actual);
+            return |b.failed() || b.stopped|;
+            before = b.sharedWrites;
+            if (b.program.indexed(b.body, target) != null) continue;
+            if (targets[i].name == "") actual = broadcastType(b, site, actual, t);
+            op = b.node(site).span;
+        }
+        BitSlice? slice := b.program.bitSlice(b.body, target);
+
+        if (slice != null) {
+            b.require(t, actual, b.node(site).span);
+            return |b.failed()|;
+            def base := b.unit.ungroup(slice.base);
+            def stored := b.program.expression(b.body, base, true).first();
+
+            LocalReference? local := b.program.local(b.body, base);
+            ConstantValue? candidate = null;
+            if (violation == null && local != null && candidates::size != 0 && b.program.constraint(b.body, local.declaration) != null)
+                candidate = sliceCandidate(b, slice, local.declaration, stored, candidates[source]);
+            if (parallel && b.node(base).kind == NodeKind.UnaryExpression) destination = b.pointerValue(b.child(base, 0));
+            b.assigned(base, stored, stored.payload(), before != b.sharedWrites, destination);
+            if (local != null && candidate != null && !acceptsWrite(b, local.declaration, base, stored, candidate)) {
+                violation = local.declaration;
+                operand = target;
+                merged = true;
+            }
+
+            destination = "";
+            continue;
+        }
+        if (b.node(target).kind == NodeKind.IndexExpression) {
+            if (!b.accepts(t, actual)) {
+                b.table.fail(DiagnosticCode.InvalidArray, #"Array element requires '{t.name}', got '{actual.name}'",
+                             b.node(site).span, "here");
+                return;
+            }
+            if (t.array()) b.checkRow(b.child(target, 0), site, actual);
+            b.requireMutable(target);
+        } else b.require(t, actual, op);
+        if (!b.failed() && t.payload().pointer()) {
+            // Multiple assignment first captures every result, then
+            // selects each destination in order.
+            if (receiving) slots = origin(b, target, true);
+            def values := if (result.results::size == 1) broadcast else origin(b, rhs, false, source);
+            checkAddressWrite(b, slots, site, values);
+        }
+
+        string pointee := if (t.payload().pointer() && result.results::size == 1) b.pointerValue(rhs) else "";
+
+        // Overwriting a value can run any owned child's destructor.
+        if (b.program.containsObjects(b.body, t)) b.unknownEffect();
+        b.assigned(target, t, actual, before != b.sharedWrites, destination);
+        if (pointee != "") {
+            if (b.node(target).kind == NodeKind.UnaryExpression) b.recordPointer(destination, pointee);
+            else b.recordPointer(b.path(target), pointee);
+        }
+        Node name := b.part(id, i);
+
+        if (name.kind == NodeKind.NameExpression) {
+            usize slot := b.local(name.value);
+            if (slot != 0) {
+                // Keep type and mutability errors ahead of a failed
+                // range check, even if they occur at a later position.
+                if (candidates::size != 0 && t.numeric() && sameType(actual, result.results[source])
+                    && violation == null && !acceptsWrite(b, b.locals[slot - 1].declaration, target, t, candidates[source])) {
+                    violation = b.locals[slot - 1].declaration;
+                    operand = b.unit.ungroup(site);
+                }
+                b.assignLocal(slot, site, b.arrayLength(site, actual));
+            }
+        }
+    }
+
+    if (violation != null && !b.failed()) outsideConstraint(b, violation, operand, merged);
+}

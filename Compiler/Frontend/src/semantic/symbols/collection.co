@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using semantic.symbol_table: SymbolTable;
+using semantic.symbols.arena: SymbolArena;
+using semantic.symbols.model: SymbolKind, callable;
+using token.token: Keyword, Operator, TokenSpan, TokenType;
+
+fn<SymbolKind> declarationKind(NodeKind kind) = kind... {
+    when .FunctionDeclaration = SymbolKind.Function;
+    when .ConstantDeclaration = SymbolKind.Constant;
+    when |(.ClassDeclaration, .StructDeclaration, .InterfaceDeclaration,
+           .EnumDeclaration, .IntrinsicDeclaration) = SymbolKind.Type;
+    when |(.FieldDeclaration, .HeaderField) = SymbolKind.Field;
+    when .MethodDeclaration = SymbolKind.Method;
+    when .OperatorDeclaration = SymbolKind.Operator;
+    when .ConstructorDeclaration = SymbolKind.Constructor;
+    when .DestructorDeclaration = SymbolKind.Destructor;
+    when .EnumCase = SymbolKind.EnumCase;
+    when .StateDeclaration = SymbolKind.State;
+    when .StateAttachment = SymbolKind.StateAttachment;
+    when .StatePrototype = SymbolKind.StateMethodContract;
+    when .Initializer = SymbolKind.StateInitializer;
+    when _ = SymbolKind.File;
+};
+
+fn<string, TokenSpan> declarationName(SourceUnit source, NodeId id, SymbolKind kind) {
+    def node := source.node(id);
+    string name = node.value;
+    TokenSpan where = source.nameSpan(id);
+
+    if (kind == |(.Destructor, .StateInitializer)) {
+        usize first := node.firstToken + (if (source.modifier(id, Keyword.KPublic)) 1 else 0);
+        if (kind == SymbolKind.StateInitializer) return Keyword.KInit.spelling, source.token(first).span;
+        name = Operator.OTilde.spelling + name;
+        where.start = source.token(first).span.start;
+    } else if (kind == SymbolKind.Operator && name.startsWith(Operator.OColonColon.spelling))
+        name = name.substring(2, name::size);
+
+    return name, where;
+}
+
+fn<usize> declare(SymbolTable table, SymbolArena arena, usize owner, NodeId id, SymbolKind kind,
+                  string name, TokenSpan span, NodeId? group, bool primary ?: false) {
+    for (def previous <- table.find(owner, name)) {
+        def other := table.get(previous);
+        return previous |other.kind == SymbolKind.Namespace, kind == SymbolKind.Namespace|;
+
+        if (kind == SymbolKind.Namespace || other.kind == SymbolKind.Namespace || kind == SymbolKind.Constant
+            || other.kind == SymbolKind.Constant || (other.kind == kind && !callable(kind))) {
+            table.fail(DiagnosticCode.DuplicateDeclaration, #"'{name}' is declared more than once in this scope",
+                       span, "redeclared here", other.span, "first declared here");
+            return 0;
+        }
+    }
+
+    bool explicit := table.unit(owner).modifier(id, Keyword.KPublic);
+    bool visible := explicit || group != null || kind == SymbolKind.Namespace;
+    usize ordinal = 0;
+
+    // Enum payload fields must not advance the case ordinal.
+    if (kind == SymbolKind.EnumCase || (kind == SymbolKind.Field &&
+        table.syntax(owner).kind == |(.ClassDeclaration, .StructDeclaration)))
+        ordinal = arena.nextOrdinal(owner);
+
+    usize target := arena.append({kind, name, span, table.get(owner).file, owner, id, visible,
+                                  if (explicit) null else group, primary, ordinal});
+    table.bind(owner, name, target, visible);
+    return target;
+}
+
+fn collectNamespace(SymbolTable table, SymbolArena arena, usize owner, NodeId id) {
+    SourceUnit source := table.unit(owner);
+    usize scope = owner;
+    usize i = source.node(id).firstToken;
+    i++ |source.token(i).lexeme == Keyword.KPublic|;
+    i++;
+
+    while (!table.failed && source.token(i).type == TokenType.Identifier) {
+        def part := source.token(i);
+        scope = declare(table, arena, scope, id, SymbolKind.Namespace, part.lexeme, part.span, null);
+        break |source.token(i + 1).lexeme != Operator.OColonColon|;
+        i += 2;
+    }
+
+    if (!table.failed) collectItems(table, arena, scope, id, null);
+}
+
+pub fn collectItems(SymbolTable table, SymbolArena arena, usize owner, NodeId parent, NodeId? group) {
+    SourceUnit source := table.unit(owner);
+
+    for (def i <- 0..source.node(parent).childCount) {
+        return |table.failed|;
+        NodeId id := source.child(parent, i);
+        def node := source.node(id);
+
+        if (node.kind == NodeKind.TypeGuard) {
+            usize guard := arena.append({SymbolKind.Method, "$invariant", node.span, table.get(owner).file,
+                                         owner, id, false, null, false, 0});
+            arena.setInvariant(owner, guard);
+            table.hasInvariants = true;
+        } else if (node.kind == NodeKind.PublicBlock) collectItems(table, arena, owner, id, id);
+        else if (node.kind == NodeKind.NamespaceDeclaration) collectNamespace(table, arena, owner, id);
+        else {
+            SymbolKind kind := declarationKind(node.kind);
+            continue |kind == SymbolKind.File|;
+            string name, TokenSpan where := declarationName(source, id, kind);
+            usize item := declare(table, arena, owner, id, kind, name, where, group);
+            return |table.failed|;
+
+            if (node.kind == NodeKind.ClassDeclaration)
+                declare(table, arena, item, id, SymbolKind.Constructor, name, where, group, true);
+            if (kind == |(.Type, .State)) collectItems(table, arena, item, id, null);
+        }
+    }
+}

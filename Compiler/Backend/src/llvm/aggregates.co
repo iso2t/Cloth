@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+interop<C> {
+    #include "checks.h"
+}
+
+pub fn<usize> extract(usize builder, usize aggregate, usize index) = interop<C> {
+    LLVMValueRef v = (LLVMValueRef)aggregate;
+    if (!currentFunction((LLVMBuilderRef)builder) || !componentType(LLVMTypeOf(v), index)) return 0;
+    return (uintptr_t)LLVMBuildExtractValue((LLVMBuilderRef)builder, v, (unsigned)index, "");
+};
+
+pub fn<usize> insert(usize builder, usize aggregate, usize index, usize value) = interop<C> {
+    LLVMValueRef v = (LLVMValueRef)aggregate, field = (LLVMValueRef)value;
+    if (!currentFunction((LLVMBuilderRef)builder) || componentType(LLVMTypeOf(v), index) != LLVMTypeOf(field)) return 0;
+    return (uintptr_t)LLVMBuildInsertValue((LLVMBuilderRef)builder, v, field, (unsigned)index, "");
+};
+
+pub fn<usize> overflowField(usize builder, usize pair, bool fits) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef v = (LLVMValueRef)pair;
+    if (!currentFunction(b) || LLVMGetTypeKind(LLVMTypeOf(v)) != LLVMStructTypeKind) return 0;
+    LLVMValueRef field = LLVMBuildExtractValue(b, v, fits ? 1 : 0, "");
+    return (uintptr_t)(fits ? LLVMBuildNot(b, field, "") : field);
+};
+
+pub fn<usize> fieldAddress(usize builder, usize type, usize base, usize index) = interop<C> {
+    LLVMTypeRef t = (LLVMTypeRef)type;
+    LLVMValueRef p = (LLVMValueRef)base;
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || LLVMGetTypeKind(t) != LLVMStructTypeKind ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), t) ||
+        !componentType(t, index) || LLVMGetTypeKind(LLVMTypeOf(p)) != LLVMPointerTypeKind) return 0;
+    return (uintptr_t)LLVMBuildStructGEP2((LLVMBuilderRef)builder, t, p, (unsigned)index, "");
+};
+
+pub fn<usize> elementAddress(usize builder, usize type, usize base, usize offset, bool buffer) = interop<C> {
+    LLVMTypeRef t = (LLVMTypeRef)type;
+    LLVMValueRef p = (LLVMValueRef)base, i = (LLVMValueRef)offset;
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || LLVMGetTypeKind(LLVMTypeOf(p)) != LLVMPointerTypeKind ||
+        LLVMGetTypeKind(LLVMTypeOf(i)) != LLVMIntegerTypeKind ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), t) ||
+        (!buffer && LLVMGetTypeKind(t) != LLVMArrayTypeKind)) return 0;
+    LLVMValueRef indices[] = {LLVMConstNull(LLVMTypeOf(i)), i};
+    return (uintptr_t)LLVMBuildGEP2((LLVMBuilderRef)builder, t, p, indices + buffer, buffer ? 1 : 2, "");
+};
+
+pub fn<usize> enumCell(usize builder, usize table, usize offset) = interop<C> {
+    LLVMValueRef global = (LLVMValueRef)table, index = (LLVMValueRef)offset;
+    if (!LLVMIsAGlobalVariable(global) || LLVMGetTypeKind(LLVMTypeOf(index)) != LLVMIntegerTypeKind) return 0;
+    LLVMTypeRef array = LLVMGlobalGetValueType(global);
+    LLVMValueRef fn = currentFunction((LLVMBuilderRef)builder);
+    if (!fn || LLVMGetTypeKind(array) != LLVMArrayTypeKind ||
+        !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), array)) return 0;
+    LLVMValueRef indices[] = {LLVMConstNull(LLVMTypeOf(index)), index};
+    return (uintptr_t)LLVMBuildInBoundsGEP2((LLVMBuilderRef)builder, array, global, indices, 2, "");
+};

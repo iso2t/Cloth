@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Namespaces.rst
+
+using Diagnostics: DiagnosticCode;
+using semantic.imports.model: ImportPass, ImportScope;
+using semantic.imports.views: bindingSpan, importMembers, openingPath;
+using semantic.symbol_table: Entry, SymbolTable;
+using token.token: Operator, Token, TokenSpan;
+
+pub fn<bool> install(SymbolTable table, usize scope, string name, usize symbol, ImportPass pass, TokenSpan use) {
+    bool publish := pass == ImportPass.Publish;
+    if (publish) {
+        for (def prior <- table.find(scope, name)) {
+            return false |prior == symbol|;
+            def first := table.get(prior);
+            table.fail(DiagnosticCode.ImportNameConflict, #"Conflicting import of '{first.name}'",
+                       first.span, "", table.get(symbol).span);
+            return false;
+        }
+    }
+
+    for (def prior <- table.find(scope, name, publish)) {
+        return false |prior == symbol|;
+        def first := table.get(prior);
+        def next := table.get(symbol);
+        if (first.owner != next.owner || first.file != next.file || !table.identifiers.same(first.name, next.name)) {
+            table.fail(DiagnosticCode.ImportNameConflict, #"Conflicting import of '{name}'", use, "",
+                       bindingSpan(table, scope, name, prior));
+            return false;
+        }
+    }
+
+    // A public selection exports a file-level name. Its local spelling can
+    // still require a qualifier, so the local pass binds it independently.
+    table.bind(scope, name, symbol, publish, !publish);
+    return true;
+}
+
+pub fn<bool> selectName(SymbolTable table, ImportScope scope, Token original, Token binding,
+                        ImportPass pass, string path ?: "") {
+    def group := importMembers(table, scope.source, original.lexeme, scope.privateAccess, scope.forwards);
+    // A public name may arrive on a later pass through a cycle.
+    if (group::size == 0 && pass == ImportPass.Local)
+        table.scopeMembers(scope.source, original.lexeme, original.span, scope.privateAccess);
+
+    bool changed = false;
+    for (def id <- group) {
+        continue |!install(table, scope.destination, binding.lexeme, id, pass, binding.span)|;
+        changed = true;
+        if (original.lexeme != binding.lexeme && !binding.lexeme.contains(Operator.OPound.spelling)
+            && table.get(id).kind == |(.Type, .Namespace)) {
+            string origin := if (path == "") openingPath(table, scope.source, id) else path;
+            if (origin != "") table.recordAliasTypes(id, origin, table.get(id).name);
+        }
+    }
+    return changed;
+}
+
+fn<bool> bindMembers(SymbolTable table, ImportScope scope, TokenSpan use, ImportPass pass, bool forwardsOnly) {
+    usize source := if (forwardsOnly) scope.forwards else scope.source;
+    return false |source == 0|;
+
+    bool changed = false;
+    usize index = table.head(source);
+    while (index != 0 && !table.failed) {
+        Entry entry := table.entry(index);
+        bool include := if (forwardsOnly) entry.exported && !entry.local
+                        else if (scope.privateAccess) entry.local else entry.exported;
+        if (include && install(table, scope.destination, entry.name, entry.target, pass, use)) changed = true;
+        index = entry.next;
+    }
+    return changed;
+}
+
+pub fn<bool> selectAll(SymbolTable table, ImportScope scope, TokenSpan use, ImportPass pass) {
+    bool changed = bindMembers(table, scope, use, pass, false);
+    if (scope.forwards != 0 && bindMembers(table, scope, use, pass, true)) changed = true;
+    return changed;
+}

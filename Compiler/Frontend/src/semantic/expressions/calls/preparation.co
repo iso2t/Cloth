@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.expressions.arguments: CallCandidates, checkPositionalArguments;
+using semantic.expressions.format: formatRenderer;
+using semantic.expressions.overloads: callableTargets, candidateSignature, consoleOverload, viableTargets;
+using semantic.primitives.primitive_methods: PrimitiveMethods, PrimitiveSignature;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType;
+using token.token: Operator;
+
+// The original overload set determines the builtin contract. Only viable
+// candidates provide hints and participate in overload selection.
+pub typedef<struct> CallPlan {
+    pub CallCandidates group, pub usize start, pub bool constructing;
+    pub PrimitiveMethods? methods, pub PrimitiveSignature? contract, pub bool implicit, pub bool canonical;
+    pub bool console, pub usize renderer;
+}
+
+fn<bool> inferClass(Body b, usize owner, final ResolvedType[] supplied) {
+    return true |supplied::size == 0 || supplied::size < b.program.signature(owner).generics::size|;
+    for (def type <- supplied) |type.name == Operator.OUnderscore| return true;
+    return false;
+}
+
+pub fn<CallPlan?> prepareCall(Body b, NodeId id, final usize[] candidates, usize start,
+                              ResolvedType receiver, bool indirect) {
+    def n := b.node(id);
+    bool constructing := n.kind == |(.NewExpression, .Initializer, .ParentType);
+    usize[] choices = callableTargets(b, id, candidates, constructing);
+    return null |choices::size == 0|;
+
+    ResolvedType[] explicit = [];
+    usize offset = start;
+    while (offset < n.childCount && b.part(id, offset).kind == NodeKind.TypeArgument) {
+        explicit.append(b.resolve(b.child(id, offset)));
+        offset++;
+    }
+
+    def method := b.table.get(choices[0]);
+    usize inferredClass = 0;
+    if (n.kind == NodeKind.NewExpression && method.kind == SymbolKind.Constructor && b.program.generic(method.owner)) {
+        def supplied := b.program.structArguments(b.body, receiver);
+        if (inferClass(b, method.owner, supplied)) {
+            inferredClass = method.owner;
+            explicit = supplied;
+            receiver = b.program.signature(inferredClass).value;
+        }
+    }
+
+    if (indirect && n.childCount - offset != b.program.signature(choices[0]).parameters::size) {
+        b.table.fail(DiagnosticCode.CallArity, #"No overload of '{n.value}' takes {n.childCount - offset} arguments",
+                     b.unit.nameSpan(id));
+        return null;
+    }
+
+    bool implicit := n.kind == NodeKind.CallExpression && method.kind == SymbolKind.Method;
+    PrimitiveMethods? methods := if (implicit || n.kind == |(.MemberCallExpression, .SafeMemberCallExpression))
+        b.program.primitives.lookup(receiver) else null;
+    PrimitiveSignature? contract := methods?.signature(receiver, method.name);
+
+    // Mixed overload sets bind normally before checking the selected declaration.
+    bool canonical := contract != null && contract.matchesAll(b, choices, receiver);
+    bool console := consoleOverload(b.program, choices[0]);
+
+    if (console) {
+        for (def i <- offset..n.childCount) |b.part(id, i).kind == NodeKind.NamedArgument| {
+            b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"'{method.name}' takes positional arguments",
+                         b.unit.nameSpan(b.child(id, i)));
+            return null;
+        }
+    }
+
+    if (canonical) {
+        checkPositionalArguments(b, id, start, offset, b.program.signature(choices[0]).parameters::size, false);
+        return null |b.failed()|;
+    }
+
+    choices = viableTargets(b, id, start, offset, choices, inferredClass, explicit::size);
+    return null |b.failed()|;
+
+    def first := candidateSignature(b, choices[0], inferredClass);
+    usize renderer := if (!indirect && choices::size == 1 && method.name == "format")
+                      formatRenderer(b.program, choices[0]) else 0;
+    CallCandidates group := {id, offset, choices, method, first, receiver, explicit, inferredClass, indirect};
+    return {group, start, constructing, methods, contract, implicit, canonical, console, renderer};
+}

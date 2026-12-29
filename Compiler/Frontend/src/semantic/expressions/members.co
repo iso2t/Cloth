@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Builtins.rst
+
+pub using semantic.expressions.members.arrays: arrayParameter;
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty;
+using semantic.expressions.members.arrays: arrayMethod;
+using semantic.expressions.members.lookup: lookupScope, memberCandidates, memberOwner;
+using semantic.expressions.members.methods: construct, methodCall, nonReturningCall;
+using semantic.expressions.members.receivers: memberRoot, receiverType;
+using semantic.expressions.members.values: memberValue;
+using semantic.types: ResolvedType;
+
+fn checkMethodReceiver(Body b, NodeId id) {
+    def base := b.child(id, 0);
+    if (b.initializing != 0 && b.instanceStorage(base))
+        b.table.fail(DiagnosticCode.PartialClassInstance,
+                     "A method on a stored field requires a fully initialized instance",
+                     b.node(base).span);
+    if (b.defaultRoot(base))
+        b.defaultError(b.unit.nameSpan(id), "A default cannot call a method on a read-only receiver");
+}
+
+pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] destinations) {
+    def n := b.node(id);
+    bool scoped := n.kind == |(.ProviderExpression, .ScopedCallExpression, .NewExpression);
+    def root := memberRoot(b, id, scoped);
+    return empty() |b.failed()|;
+    if (!root.fallsThrough) return nonReturningCall(b, id, hint, destinations);
+
+    bool invoke := n.kind == |(.MemberCallExpression, .SafeMemberCallExpression, .ScopedCallExpression);
+    ResolvedType? type := receiverType(b, id, root, invoke);
+    return empty() |type == null|;
+    if (invoke && type.array()) return arrayMethod(b, id, type);
+    if (invoke && type.symbol != 0 && !root.receiver) checkMethodReceiver(b, id);
+
+    def view := if (invoke) b.program.methodView(b.body, b.child(id, 0), type) else type;
+    usize owner := memberOwner(b, view);
+    if (n.kind == NodeKind.NewExpression) return construct(b, id, view, owner);
+
+    def lookup := lookupScope(b, id, view, owner, root.receiver);
+    def candidates := memberCandidates(b, id, lookup, invoke && !scoped);
+    return empty() |b.failed()|;
+    if (invoke) return methodCall(b, id, lookup, candidates, hint, destinations);
+    return memberValue(b, id, lookup, candidates);
+}

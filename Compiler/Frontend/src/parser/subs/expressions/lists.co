@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using ast.source_unit: NodeKind;
+using parser.cursor: Mark, Parser;
+using parser.subs.expressions.infix: parseExpression;
+using token.token: Operator, TokenType;
+
+pub fn parseResults(Parser p) {
+    Mark start := p.mark();
+    parseExpression(p);
+    finishResults(p, start);
+}
+
+pub fn finishResults(Parser p, Mark start) {
+    return |!p.at(Operator.OComma)|;
+    while (p.take(Operator.OComma)) parseExpression(p);
+    p.finish(start, NodeKind.ResultList);
+}
+
+pub fn parseStructLiteral(Parser p) {
+    Mark start := p.mark();
+    p.expect(Operator.OBraceOpen);
+    items(p, Operator.OBraceClose, false);
+    p.finish(start, NodeKind.StructLiteral);
+}
+
+pub fn parseCallArguments(Parser p) {
+    p.expect(Operator.OParenOpen);
+    items(p, Operator.OParenClose, true);
+}
+
+pub fn items(Parser p, Operator close, bool labels) {
+    return |p.take(close)|;
+    while (!p.failed) {
+        if (labels && p.isToken(TokenType.Identifier) && p.at(Operator.OAssign, 1)) {
+            Mark start := p.mark();
+            string label := p.advance().lexeme;
+            p.advance();
+            parseExpression(p);
+            p.finish(start, NodeKind.NamedArgument, label);
+        } else parseExpression(p);
+        return |p.take(close)|;
+        p.expect(Operator.OComma);
+    }
+}

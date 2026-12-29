@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked.declarations: sameSignature;
+using semantic.checked.instances: ProgramInstances;
+using semantic.checked_program: CheckedProgram;
+using semantic.declarations.inheritance: dispatchImplementation;
+using semantic.states.tables: stateImplementation;
+using semantic.symbol_table: SymbolKind, SymbolTable;
+using semantic.types: ResolvedType, genericBound, plain;
+using token.token: Keyword;
+
+typedef<struct> DispatchUse { pub usize caller, pub NodeId site, pub usize contract; }
+
+pub final typedef<class> ProgramDispatch(SymbolTable table, ProgramInstances instances) {
+    def<ResolvedType[]> constructed = [];
+    def<DispatchUse[]> dispatchUses = [];
+
+    // Overrides may rename their type parameters. Their bounds come
+    // from the corresponding slot in the virtual declaration.
+    pub mt<string> parameterBound(CheckedProgram program, usize scope, string name, usize depth) {
+        def bound := genericBound(table, scope, name);
+        return bound |bound != "" || depth >= table.size()|;
+        def method := table.get(scope);
+        if (method.kind != SymbolKind.Method || !table.unit(scope).modifier(method.declaration, Keyword.KOverride))
+            return "";
+        def info := program.signature(scope);
+        for (def slot <- 0..info.generics::size) |info.generics[slot] == name| {
+            for (def parent <- program.signature(method.owner).parents) {
+                for (def target <- table.find(parent.symbol, method.name)) |virtualMethod(target)| {
+                    def base := program.signature(target);
+                    if (sameSignature(info, base))
+                        return parameterBound(program, target, base.generics[slot], depth + 1);
+                }
+            }
+        }
+        return "";
+    }
+
+    pub mt<bool> virtualMethod(usize target) {
+        def s := table.get(target);
+        return false |s.kind != SymbolKind.Method|;
+        // A private interface helper is called directly by its own defaults.
+        return s.visible |table.syntax(s.owner).kind == NodeKind.InterfaceDeclaration|;
+        def unit := table.unit(target);
+        return unit.modifier(s.declaration, Keyword.KVirtual) || unit.modifier(s.declaration, Keyword.KOverride);
+    }
+
+    // A virtual call and the concrete receiver can be discovered in either
+    // order. Queue specializations while the body checker is still active.
+    mt<usize> implementationBody(CheckedProgram program, ResolvedType type, usize contract, DispatchUse? use) {
+        usize requirement := program.symbolFor(contract);
+        return 0 |!program.inherits(type.symbol, table.get(requirement).owner)|;
+        usize target := dispatchImplementation(program, type, requirement);
+        if (target == |(0, requirement)) return if (target == 0) 0 else contract;
+        usize parent := table.get(target).owner;
+        ResolvedType owner = plain("");
+        if (program.generic(parent)) {
+            owner = program.nominalView(type, parent);
+            return 0 |owner.symbol == 0|;
+        }
+        def arguments := instances.arguments(contract);
+        return target |owner.symbol == 0, arguments::size == 0|;
+        if (use != null) return program.specialize(use.caller, use.site, target, owner, arguments);
+        return program.findBody(target, owner, arguments);
+    }
+
+    pub mt<usize> dispatchBody(CheckedProgram program, ResolvedType type, usize contract) =
+        implementationBody(program, type, contract, null);
+
+    mt prepareDispatch(CheckedProgram program, ResolvedType type, DispatchUse request) {
+        usize contract := program.symbolFor(request.contract);
+        if (!program.stateMethod(contract)) {
+            implementationBody(program, type, request.contract, request);
+            return;
+        }
+        return |request.contract <= table.size()|;
+        def method := table.get(contract);
+        return |method.kind == SymbolKind.StateMethodContract, !program.inherits(type.symbol, method.owner)|;
+        def arguments := instances.arguments(request.contract);
+        for (def chosenState <- program.states(type)) {
+            usize target := stateImplementation(program, chosenState.definition, contract);
+            if (target != 0) program.specialize(request.caller, request.site, target, chosenState.owner, arguments);
+        }
+    }
+
+    pub mt useDispatch(CheckedProgram program, usize caller, NodeId site, usize body,
+                       ResolvedType type, bool constructing) {
+        if (caller <= table.size()) {
+            usize scope := table.get(caller).owner;
+            return |program.generic(caller) || (scope != 0 && program.generic(scope))|;
+        }
+        if (constructing) {
+            for (def prior <- constructed) |type.symbol == prior.symbol, type.name == prior.name| return;
+            constructed.append(type);
+            for (def use <- dispatchUses) prepareDispatch(program, type, use);
+        } else {
+            for (def use <- dispatchUses) |use.contract == body| return;
+            DispatchUse request := {caller, site, body};
+            dispatchUses.append(request);
+            for (def concrete <- constructed) prepareDispatch(program, concrete, request);
+        }
+    }
+}

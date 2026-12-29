@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: DeclarationInfo, Parameter;
+using semantic.expressions.arguments: Placement;
+using semantic.expressions.call_hints: fitsNumericArguments;
+using semantic.generics.inference: acceptsTypeCount;
+using semantic.generics.substitution: memberType;
+using semantic.symbol_table: Symbol, SymbolKind, callable;
+using semantic.types: ResolvedType;
+using token.token: TokenSpan;
+
+// All placements of one declaration share this context. Inferred types
+// belong to each attempt, so a rejected placement leaves no bindings behind.
+pub typedef<struct> OverloadCandidate {
+    pub NodeId site;
+    pub usize target, pub usize scope;
+    pub DeclarationInfo signature;
+    pub ResolvedType receiver;
+    pub ResolvedType[] explicit;
+
+    pub mt<ResolvedType> parameterType(Body b, Placement placement, usize index) {
+        def slot := placement.slots[index];
+        def parameter := signature.parameters[slot];
+        def pattern := if (placement.collection == slot) parameter.type else parameter.boundType();
+        return memberType(b, pattern, receiver, b.table.get(target).owner);
+    }
+}
+
+// For Box::new(...) the parameters belong to the chosen constructor,
+// but the type variables, defaults and bounds belong to Box. Keep the
+// inferred arguments on the receiver when specializing the constructor.
+pub fn<DeclarationInfo> candidateSignature(Body b, usize target, usize inferredClass) {
+    DeclarationInfo info = b.program.signature(target);
+    info.generics = b.program.signature(inferredClass).generics |inferredClass != 0|;
+
+    return info;
+}
+
+pub fn<usize[]> callableTargets(Body b, NodeId id, final usize[] candidates, bool constructing) {
+    Node n := b.node(id);
+    usize[] choices = [];
+    for (def target <- candidates) {
+        Symbol s := b.table.get(target);
+        continue |!callable(s.kind)|;
+        continue |s.kind == SymbolKind.StateMethodContract, n.kind != NodeKind.ScopedCallExpression|;
+        bool constructor := s.kind == SymbolKind.Constructor
+            || b.table.syntax(target).kind == NodeKind.ConstructorBound;
+        continue |constructing != constructor|;
+        choices.append(target);
+    }
+
+    if (choices::size == 0) {
+        if (candidates::size == 0) b.unknown(id);
+        else b.table.fail(DiagnosticCode.NotCallable, #"'{n.value}' is not callable", b.unit.nameSpan(id));
+    }
+
+    return choices;
+}
+
+fn<bool> acceptsArgumentCount(DeclarationInfo info, usize count) {
+    usize required = 0;
+    bool rest = false;
+
+    for (Parameter p <- info.parameters) {
+        if (p.variadic) rest = true;
+        else if (!p.optional) required++;
+    }
+    return count >= required && (rest || count <= info.parameters::size);
+}
+
+// Use the smallest viable set for hints. Keep the original group if no
+// candidate fits, so overload resolution can explain the error.
+pub fn<usize[]> viableTargets(Body b, NodeId id, usize start, usize offset, usize[] choices,
+                              usize inferredClass, usize typeCount) {
+    def n := b.node(id);
+    usize[] viable = [];
+    bool genericArity = false;
+
+    for (def candidate <- choices) {
+        if (b.declaration().kind == SymbolKind.Constant) {
+            b.program.resolveDimensions(candidate);
+            return [] |b.failed()|;
+        }
+
+        DeclarationInfo info := candidateSignature(b, candidate, inferredClass);
+        usize scope := if (inferredClass != 0) inferredClass else candidate;
+        continue |!acceptsTypeCount(b, scope, info, typeCount)|;
+        genericArity = true;
+        if (acceptsArgumentCount(info, n.childCount - offset)) viable.append(candidate);
+    }
+
+    if (!genericArity) {
+        TokenSpan arguments = b.unit.token(b.part(id, start).firstToken - 1).span;
+        arguments.end = b.unit.token(b.part(id, offset - 1).pastToken).span.end;
+        b.table.fail(DiagnosticCode.GenericArity, "No overload accepts this number of type arguments", arguments,
+                     "", b.table.get(choices[0]).span);
+        return [];
+    }
+
+    choices = viable |viable::size != 0|;
+
+    if (choices::size > 1) {
+        usize[] matching = [];
+        for (def target <- choices) |fitsNumericArguments(b, id, offset, target)| matching.append(target);
+        choices = matching |matching::size != 0|;
+    }
+
+    return choices;
+}

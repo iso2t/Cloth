@@ -9,7 +9,7 @@ using file.source_file: SourceFile, readSource, sameFile;
 using lexer.lexer: Lexer;
 using parser.parser: parse;
 using semantic.checked_program: CheckedProgram;
-using semantic.imports: directoryOf;
+using semantic.imports.resolution: directoryOf;
 using semantic.symbol_table: SymbolTable;
 using std::console;
 using util.unicode_identifier: Identifiers;
@@ -21,7 +21,9 @@ using Backend: EmitKind, LoweredModule, OutputBuffer, ProgramLowering, checkInte
 // Drop the path buffers before lowering starts.
 fn<bool> validOutput(CheckedProgram program, final COptions options, string output) {
     def paths := CompilerPaths::new;
+
     return false |!checkOutput(paths, output)|;
+
     for (def i <- 0..program.table.fileCount()) {
         string input := program.table.file(i).unit.end().span.source.path;
         if (sameFile(paths, input, output)) {
@@ -29,10 +31,12 @@ fn<bool> validOutput(CheckedProgram program, final COptions options, string outp
             return false;
         }
     }
+
     for (string input <- options.sources) |sameFile(paths, input, output)| {
         error(DiagnosticCode.OutputOverwritesSource.code, #"Output would overwrite C source '{input}'");
         return false;
     }
+
     return true;
 }
 
@@ -40,63 +44,88 @@ fn<bool> validOutput(CheckedProgram program, final COptions options, string outp
 // module before reserving storage for the temporary filename.
 fn<OutputBuffer?> lowerProgram(CheckedProgram program, final COptions options, EmitKind format) {
     string target := options.target();
+
     return null |target == ""|;
+
     def module = LoweredModule::new(target, program.sizeBits);
     def lowering = ProgramLowering::new(program, module);
+
     return null |!lowering.run(options.includes, options.sources, options.record)|;
+
     return module.output(format);
 }
 
 fn<bool> emitProgram(CheckedProgram program, final COptions options, EmitKind format, SourceFile source) {
     string output = options.output;
+
     if (output == "") {
         string suffix := format... {
             when .LlvmIr = "ll";
             when .Assembly = "s";
             when .Object = "o";
         };
+
         output = options.path.substring(0, options.path::size - source.extension.suffix::size) + suffix;
     }
+
     return false |!validOutput(program, options, output)|;
+
     OutputBuffer? buffer := lowerProgram(program, options, format);
+
     return buffer != null && publishFile(CompilerPaths::new, output, buffer.data(), buffer.size());
 }
 
 pub fn<isize> runDriver(final COptions options, Identifiers identifiers, bool needsParser) {
     Mode mode := options.mode;
+
     if (mode == Mode.PrintTarget) {
         string target := options.target();
+
         return 1 |target == ""|;
+
         std::println(target);
         return 0;
     }
+
     SourceFile? source = readSource(CompilerPaths::new, options.path);
+
     return 1 |source == null|;
+
     if (!needsParser) {
         def lexer := Lexer::new(source);
         return 1 |!lexer.scan()|;
         if (mode != Mode.SilentScan) printLexer(lexer);
         return mode.status;
     }
+
     SourceUnit? unit := parse(source, identifiers);
+
     return 1 |unit == null|;
+
     if (mode == Mode.Tree) {
         printAst(unit);
         return mode.status;
     }
+
     def table = SymbolTable::new(identifiers);
     usize root := table.collect(unit, directoryOf(options.path));
+
     return 1 |table.failed|;
+
     if (mode == Mode.Symbols) {
         printSymbols(table, root);
         return mode.status;
     }
+
     if (options.moduleName != "") table.nameModule(0, options.moduleName);
     def program = CheckedProgram::new(table, options.library, options.modules, options.bits,
                                       options.executable, options.record, options.sourceModules);
+
     return 1 |table.failed|;
+
     EmitKind? format := options.format;
     bool ok := if (format != null) emitProgram(program, options, format, source)
                else checkInterop(program, options.triple, options.includes, options.sources);
+
     return if (ok && !table.failed) mode.status else 1;
 }

@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/Bindings.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.constants.evaluation: converted, evaluateConstant, operandSpan;
+using semantic.constants.floats: finite;
+using semantic.constants.values: ConstantValue, compare, rangeMatch;
+using semantic.operators.operators: rangeSource;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, genericBound, plain, sameType;
+using token.token: Operator, isRangeOperator;
+
+// Once an endpoint fails to fold, find the first operand that needs a
+// runtime value. A query on a named local can describe its declared type.
+fn<NodeId> runtimeOperand(Body b, NodeId id) {
+    def part := b.unit.ungroup(id);
+    def n := b.node(part);
+
+    if (n.kind == NodeKind.ProviderExpression) {
+        def receiver := b.child(part, 0);
+        if (b.node(receiver).kind != NodeKind.NameExpression && !b.program.expression(b.body, receiver).receiver
+            && evaluateConstant(b.program, b.body, receiver, false) == null)
+            return runtimeOperand(b, receiver);
+    } else if (n.kind == |(.UnaryExpression, .CastExpression, .BinaryExpression)) {
+        usize count := if (n.kind == NodeKind.BinaryExpression) 2 else 1;
+        for (def i <- 0..count) {
+            def child := b.child(part, i);
+            if (evaluateConstant(b.program, b.body, child, false) == null) return runtimeOperand(b, child);
+        }
+    }
+
+    return part;
+}
+
+// Each concrete instance owns its bounds. T::min and T::max can differ
+// between uses of the same template.
+pub fn checkConstraint(Body b, NodeId target, NodeId guard, ResolvedType type) {
+    def site := b.child(guard, 0);
+    def n := b.node(site);
+
+    if (!type.numeric()) {
+        string bound := genericBound(b.table, b.context, type.name);
+        return |bound == "Number" || bound.endsWith("<_>")|;
+        b.table.fail(DiagnosticCode.InvalidBindingConstraint,
+                     "A declaration guard requires a non-nullable numeric local", b.node(guard).span);
+        return;
+    }
+
+    def range := b.program.rangeOf(type);
+    bool literal := n.kind == NodeKind.BinaryExpression && isRangeOperator(n.value);
+    def actual := rangeSource(b, site, range, DiagnosticCode.InvalidBindingConstraint);
+    return |b.failed()|;
+
+    usize symbol := b.program.expression(b.body, site).target;
+    if (!literal && (symbol == 0 || b.table.get(symbol).kind != SymbolKind.Constant || !sameType(range, actual))) {
+        b.table.fail(DiagnosticCode.InvalidBindingConstraint,
+                     #"A declaration guard requires a constant range with endpoints of type {type.name}", n.span);
+        return;
+    }
+
+    ConstantValue? bounds := evaluateConstant(b.program, b.body, site, false);
+    if (bounds == null) {
+        NodeId bad = site;
+        if (literal) {
+            for (usize i <- 0..2) {
+                bad = b.child(site, i);
+                ConstantValue? endpoint := evaluateConstant(b.program, b.body, bad, false);
+                break |endpoint == null|;
+
+                if (type.floating() && !finite(converted(b.program, endpoint, type).lower.real)) {
+                    b.table.fail(DiagnosticCode.InvalidBindingConstraint, "A floating range requires finite values", operandSpan(b.unit, bad));
+                    return;
+                }
+            }
+        }
+
+        b.table.fail(DiagnosticCode.InvalidBindingConstraint, "A constraint endpoint must be a compile-time numeric constant",
+                     operandSpan(b.unit, runtimeOperand(b, bad)));
+        return;
+    }
+
+    if (!compare(b.program.floats, if (bounds.inclusive) Operator.OLessEqual else Operator.OLess, bounds.lower, bounds.upper, type)) {
+        b.table.fail(DiagnosticCode.InvalidBindingConstraint,
+                     if (bounds.inclusive) "The lower constraint bound must be at most the upper bound"
+                     else "The lower constraint bound must be less than the exclusive upper bound", n.span);
+        return;
+    }
+
+    b.program.recordConstraint(b.body, target, bounds, guard);
+}
+
+// A constrained value is a flow fact, never a general-purpose constant.
+// Only a write to the declaration itself can discharge its range check.
+pub fn<bool> acceptsWrite(Body b, NodeId declaration, NodeId target, ResolvedType type, ConstantValue? value) {
+    return true |value == null || b.failed()|;
+
+    ConstantValue? bounds := b.program.constraint(b.body, declaration);
+    return true |bounds == null|;
+
+    def number := converted(b.program, value, type);
+    return false |!rangeMatch(b.program.floats, bounds, number, b.program.rangeOf(type), type)|;
+
+    b.narrowed.append({b.storageKey(declaration), plain(""), false, "", number.lower, null});
+    b.program.proveStore(b.body, target);
+    return true;
+}
+
+pub fn outsideConstraint(Body b, NodeId declaration, NodeId site, bool merged ?: false) {
+    NodeId? guard := b.program.constraintSite(b.body, declaration);
+    if (guard != null) b.table.fail(DiagnosticCode.BindingConstraintViolation,
+        #"Value is outside the constraint on '{b.node(declaration).value}'", b.node(site).span,
+        if (merged) "replacing these bits puts the whole value outside the interval" else "this value is outside the interval",
+        b.node(guard).span, "constraint declared here");
+}
+
+pub fn constraintWrite(Body b, NodeId declaration, NodeId target, NodeId site, ResolvedType type, ConstantValue? value) {
+    if (!acceptsWrite(b, declaration, target, type, value)) outsideConstraint(b, declaration, site);
+}
+
+pub fn<ConstantValue?> constraintOperand(Body b, NodeId source, bool current ?: true) {
+    return null |b.program.ownership.consumed(b.body, source) != null|;
+    return evaluateConstant(b.program, b.body, source, false, false, if (current) b else null);
+}
+
+// Save the proofs with the results, before the first destination can
+// change them. A later operand may have overwritten a local read by an
+// earlier one, so only the final operand can use the current flow facts.
+pub fn<ConstantValue?[]> constraintResults(Body b, NodeId rhs, final ResolvedType[] types) {
+    ConstantValue?[] values = [];
+    return values |b.constrained::size == 0|;
+
+    bool list := b.node(rhs).kind == NodeKind.ResultList;
+    return values |!list, types::size != 1|;
+
+    for (def i <- 0..types::size) {
+        def site := if (list) b.child(rhs, i) else rhs;
+        values.append(if (types[i].numeric()) constraintOperand(b, b.unit.ungroup(site), i + 1 == types::size) else null);
+    }
+
+    return values;
+}

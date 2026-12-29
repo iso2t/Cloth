@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/Bindings.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId;
+using semantic.body_checker: Body, DeferredWrite, Local;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.expressions.calls: call;
+using semantic.ownership.storage_borrows: readDeferred;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType;
+using token.token: Keyword;
+
+pub fn<ExpressionInfo> selfValue(Body b, NodeId id) {
+    Node n := b.node(id);
+    if (b.beforeInitialization || (b.initializing != 0 && !b.fieldReceiver)) {
+        string message := if (b.beforeInitialization) "'self' is unavailable before instance initialization"
+                          else "'self' cannot be used as a value during field initialization";
+        b.table.fail(DiagnosticCode.PartialClassInstance, message, n.span);
+        return empty();
+    }
+
+    usize owner := b.ownerType();
+    if (owner == 0) {
+        b.table.fail(DiagnosticCode.ReceiverOutsideMethod, "self requires a member body", n.span);
+        return empty();
+    }
+    def type := b.program.specializeType(b.body, b.program.signature(owner).value);
+    return value(b.concrete(type), owner, b.declaration().kind == SymbolKind.Function);
+}
+
+pub fn<ExpressionInfo> localValue(Body b, NodeId id, Local binding, bool invoke, ResolvedType? hint,
+                                  final ResolvedType[] destinations) {
+    Node n := b.node(id);
+    b.program.recordLocal(b.body, id, binding.declaration, binding.type);
+    if (invoke && binding.type.name == "function" && binding.type.symbol != 0)
+        return call(b, id, [binding.type.symbol], 0, binding.receiver, hint, destinations, indirect = true);
+    if (invoke)
+        b.table.fail(DiagnosticCode.NotCallable, #"Local binding '{n.value}' is not callable",
+                     b.unit.nameSpan(id), "", binding.span);
+
+    DeferredWrite[]? writes := binding.deferred;
+    if (writes != null) {
+        readDeferred(b, binding.declaration);
+        b.unknownEffect();
+        b.applyWrites(writes);
+        b.forgetMutableMetadata();
+        return empty() |binding.type.name == Keyword.KVoid|;
+    }
+
+    if (binding.live) b.program.recordLive(b.body, id);
+    if (hint != null && hint.array() && !hint.growable() && binding.type.array()) {
+        usize? expected := hint.length();
+        usize? length := b.arrayLength(id, binding.type);
+        if (expected != null && length != null && expected != length)
+            b.table.fail(DiagnosticCode.InvalidArray,
+                         #"Array dimension 1 requires [{expected}], found [{length}]", n.span);
+    }
+    return value(binding.type);
+}
+
+// Local lookup has already handled earlier parameters. A later parameter
+// still hides an outer declaration with the same name.
+pub fn<bool> checkDefaultReference(Body b, NodeId id) {
+    return true |!b.inDefault()|;
+    Node n := b.node(id);
+    for (def parameter <- b.program.signature(b.body).parameters) {
+        continue |!b.table.identifiers.same(parameter.name, n.value)|;
+        b.table.fail(DiagnosticCode.InvalidParameterDefault, "A default can only read earlier parameters",
+                     b.unit.nameSpan(id), "", b.unit.nameSpan(parameter.node));
+        return false;
+    }
+    return true;
+}

@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Arrays.rst
+
+using Frontend: NodeId, NodeKind, Operator;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.storage.bindings: namedLocal;
+using value_types: ValueRef;
+
+// Preserve the full index before comparing. The extra bit above the
+// bound makes a negative signed index fail the unsigned comparison.
+pub fn<ValueRef> checkedIndex(FunctionLowering f, NodeId site, ValueRef index, ValueRef length, usize limitBits) {
+    def m := f.module;
+    def type := f.typeOf(site);
+    usize bits := f.owner.program.sizeBits;
+    usize width := type.width(bits);
+    bool sign := !type.unsignedInteger();
+    usize needed := if (sign) limitBits + 1 else limitBits;
+    def check := m.integer(if (width > needed) width else needed);
+
+    def value, bound := m.integerCast(index, check, sign), m.integerCast(length, check, false);
+    m.checkArray(m.compare(Operator.OGreaterEqual, value, bound, false));
+    return m.integerCast(value, m.integer(bits), false);
+}
+
+pub fn<ValueRef> fixedOffset(FunctionLowering f, NodeId site, usize count) {
+    def index := expression(f, site);
+    return {0, 0} |!f.active()|;
+
+    usize bits = 1;
+    usize size = count;
+    while (size > 1) {
+        bits++;
+        size >>= 1;
+    }
+
+    def limit := f.module.constant(f.module.integer(bits), count -> int<64>);
+    return checkedIndex(f, site, index, limit, bits);
+}
+
+// Only a literal or a local binding can be read without evaluating
+// arbitrary code or a nonlocal initializer first.
+pub fn<bool> needsIndexCapture(FunctionLowering f, NodeId index) {
+    def kind := f.unit.node(index).kind;
+    return kind != NodeKind.IntegerLiteral && !namedLocal(f, index);
+}

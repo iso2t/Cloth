@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, ResolvedType;
+using lowered_module: LoweredModule;
+using lowering.arrays.cells: emitCellCallbacks;
+using lowering.arrays.shape: tracksShape, rowDimensions;
+using lowering.function: FunctionLowering;
+using value_types: Scalar, TypeRef, ValueRef;
+
+typedef<struct> CellLayout { pub ResolvedType type, pub bool values, pub ValueRef layout; }
+typedef<struct> RowLayout { pub ResolvedType type, pub ValueRef layout; }
+typedef<struct> FixedBounds { pub string name, pub ValueRef address; }
+
+pub final typedef<class> ArrayLayouts {
+    def<CellLayout[]> cellLayouts = [];
+    def<RowLayout[]> rowLayouts = [];
+    def<FixedBounds[]> bounds = [];
+
+    // A struct with fixed fields needs heap backing even when it has
+    // no growable buffers. Inline scalar cells need neither callback.
+    pub mt<bool> flatCell(FunctionLowering f, NodeId site, ResolvedType type) {
+        return false |type.payload().array()|;
+        def value := f.owner.valueType(f.context, site, type);
+        return !f.owner.ownsBuffers(type) && value.handle == f.owner.slotType(f.context, site, type).handle;
+    }
+
+    pub mt<ValueRef> cellLayout(FunctionLowering f, NodeId site, ResolvedType type, bool values ?: false) {
+        def value := f.owner.valueType(f.context, site, type);
+        def slot := f.owner.slotType(f.context, site, type);
+        return {0, 0} |!f.valid() || (value.handle == slot.handle && (values || !f.owner.ownsBuffers(type)))|;
+        for (def item <- cellLayouts) |item.values == values,
+                                       item.type.symbol == type.symbol, item.type.name == type.name|
+            return item.layout;
+
+        def module := f.module;
+        def pointer := module.pointer();
+        def nothing := module.scalar(Scalar.Void);
+        def name := if (values) "cloth.store.cell.value" else "cloth.copy.cell";
+        def first := module.declareFunction(name, nothing, [pointer, pointer]);
+        def second := if (values) module.declareFunction("cloth.load.cell.value", nothing, [pointer, pointer])
+                      else module.declareFunction("cloth.dispose.cell", nothing, [pointer]);
+        def table := module.cellLayout(if (values) value else slot, first, second, values);
+        cellLayouts.append({type, values, table});
+        emitCellCallbacks(f, site, type, first, second, values);
+        return table;
+    }
+
+    pub mt<ValueRef> rowLayout(FunctionLowering f, NodeId site, ResolvedType type) {
+        def open := type.openArray();
+        for (def item <- rowLayouts) |open.name == item.type.name, open.symbol == item.type.symbol|
+            return item.layout;
+
+        bool[] tagged = [];
+        ResolvedType leaf = open;
+        while (leaf.array()) {
+            leaf = leaf.element();
+            tagged.append(tracksShape(leaf));
+            leaf = leaf.payload() |tracksShape(leaf)|;
+        }
+        def cell := f.owner.slotType(f.context, site, leaf);
+        def operations := cellLayout(f, site, leaf);
+        return {0, 0} |!f.valid()|;
+        def dimensions := rowDimensions(f.module, tagged);
+        def global := f.module.rowLayout(tagged::size, cell, operations, dimensions);
+        rowLayouts.append({open, global});
+        return global;
+    }
+
+    pub mt<ValueRef> fixedBounds(LoweredModule module, string name, TypeRef extent, final ValueRef[] values) {
+        for (def item <- bounds) |item.name == name| return item.address;
+
+        def address := module.constantGlobal(name, module.initialArray(extent, values));
+        bounds.append({name, address});
+        return address;
+    }
+}

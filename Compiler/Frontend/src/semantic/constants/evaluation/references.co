@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: ExpressionInfo, LocalReference;
+using semantic.constants.evaluation.access: fieldValue;
+using semantic.constants.evaluation.context: ConstantArgument, ConstantContext, parameterFact;
+using semantic.constants.evaluation.dispatch: evaluate;
+using semantic.constants.providers: providerValue;
+using semantic.constants.values: ConstantScalar, ConstantValue, booleanValue, scalarValue, textValue;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType;
+using token.token: Keyword;
+
+pub fn<ConstantValue?> comparisonSubject(ConstantContext ctx, NodeId id, final ConstantArgument[] inputs,
+                                         bool membership) {
+    LocalReference? source := ctx.program.local(ctx.body, id);
+    return null |source == null|;
+    return evaluate(ctx, source.declaration, inputs, membership);
+}
+
+fn<ConstantValue?> localValue(ConstantContext ctx, NodeId id, ResolvedType type) {
+    if (ctx.testing && type.name == Keyword.KBoolean) {
+        bool? truth := ctx.program.localTruth(ctx.body, id);
+        return booleanValue(truth) |truth != null|;
+    }
+
+    // Only constraint candidates may read flow-sensitive numeric values.
+    def flow := ctx.flow;
+    return null |flow == null || !type.numeric()|;
+    LocalReference? local := ctx.program.local(ctx.body, id);
+    return null |local == null|;
+    ConstantScalar? known := flow.constrainedValue(flow.storageKey(local.declaration));
+    return null |known == null|;
+    return scalarValue(known);
+}
+
+fn<ConstantValue?> provider(ConstantContext ctx, NodeId id, final ConstantArgument[] inputs) {
+    if (inputs::size != 0 && ctx.unit.node(id).value == "size") {
+        ConstantArgument? input := parameterFact(ctx, ctx.unit.child(id, 0), inputs);
+        if (input != null && input.length != null) return textValue(input.length::str);
+    }
+    return providerValue(ctx.program, ctx.body, id, ctx.required, ctx.testing);
+}
+
+pub fn<ConstantValue?> referenceValue(ConstantContext ctx, NodeId id, ExpressionInfo info,
+                                      final ConstantArgument[] inputs, bool membership) {
+    def kind := ctx.unit.node(id).kind;
+    if (kind == NodeKind.NameExpression) {
+        LocalReference? local := ctx.program.local(ctx.body, id);
+        if (local != null && ctx.unit.node(local.declaration).kind == NodeKind.MatchSubject) {
+            ctx.flow = null;
+            return evaluate(ctx, local.declaration, inputs, membership);
+        }
+    }
+
+    if (inputs::size != 0 && kind == |(.NameExpression, .MemberExpression)) {
+        ConstantArgument? input := parameterFact(ctx, id, inputs);
+        return input.value |input != null|;
+    }
+    if (info.target != 0) {
+        def item := ctx.program.table.get(info.target);
+        if (item.kind == SymbolKind.Constant) return ctx.program.constant(info.target);
+        if (item.kind == SymbolKind.EnumCase) return textValue(item.ordinal::str);
+        if (item.kind == SymbolKind.Field && kind == NodeKind.MemberExpression)
+            return fieldValue(ctx, id, info.target);
+    }
+    if (kind == NodeKind.ProviderExpression) return provider(ctx, id, inputs);
+
+    def type := info.first();
+    if (!ctx.required && type.name == Keyword.KString) {
+        string? text := ctx.program.constantText(ctx.body, id);
+        return textValue(text) |text != null|;
+    }
+    if (kind == NodeKind.NameExpression) return localValue(ctx, id, type);
+    return null;
+}

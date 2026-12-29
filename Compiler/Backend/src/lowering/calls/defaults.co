@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: ResolvedType;
+using lowering.arrays.storage: arrayValue, snapshot;
+using lowering.calls.arguments: CallArguments;
+using lowering.calls.plan: CallKind, CallPlan;
+using lowering.calls.receiver: CallReceiver;
+using lowering.conversions: convertValue;
+using lowering.function: FunctionLowering;
+using lowering.objects.value: handleOf;
+using lowering.ownership.aggregates: Transfer;
+using lowering.ownership.arguments: argumentSlot;
+using lowering.ownership.results: adoptValue;
+using lowering.ownership.scope: temporaryObjectOwner;
+using value_types: ValueRef;
+
+// Dispatch is unreachable. Keep the nominal result type for lowering
+// expressions in the continuation, even though the call never ran.
+fn<ValueRef> terminatingResult(FunctionLowering f, CallPlan plan) {
+    def continuation := f.module.block("default.unreachable");
+    f.module.unreachable();
+    f.module.position(continuation);
+
+    if (plan.kind == CallKind.Constructor) return f.module.initial(f.module.integer(64), false);
+
+    def results := plan.signature.results;
+    return {0, 0} |results::size == 0|;
+    return f.module.initial(f.owner.resultsType(f.context, plan.target.expression, results), false);
+}
+
+fn storeDefault(FunctionLowering f, CallPlan plan, CallArguments arguments, usize slot,
+                ResolvedType type, ValueRef value) {
+    def id := plan.target.expression;
+    def adopted := adoptValue(f, id, type, value);
+    bool receive := plan.receivesOwner(f, slot);
+
+    if (receive && f.owner.program.isObject(type.payload()))
+        arguments.instance(f, slot, temporaryObjectOwner(f, id), handleOf(f, adopted, type.nullable()));
+
+    if (plan.bySlot && f.owner.program.isAggregate(type))
+        arguments.store(f, slot, type, argumentSlot(f, id, type, adopted));
+    else if (receive && f.owner.program.isAggregate(type) && f.containsObjects(type))
+        arguments.aggregate(f, slot, id, type, adopted, Transfer.Copy);
+    else arguments.store(f, slot, type, adopted);
+}
+
+// Defaults see earlier parameters, including earlier defaults. A non-null
+// result means a default terminated the call before dispatch.
+pub fn<ValueRef?> lowerDefaults(FunctionLowering f, CallPlan plan, CallReceiver receiver, CallArguments arguments) {
+    def target := plan.target;
+    def id := target.expression;
+
+    for (def i <- 0..arguments.count) |arguments.missing(i)| {
+        def parameter := plan.signature.parameters[i];
+        def type := parameter.boundType();
+
+        if (target.collection == i) {
+            def fixed := parameter.type.withOuterArray(0);
+            def value := convertValue(f, id, arrayValue(f, id, fixed, [], target.formatParts), fixed, type);
+            def argument := if (plan.bySlot) argumentSlot(f, id, type, value) else snapshot(f, id, type, value);
+            arguments.store(f, i, type, argument);
+            continue;
+        }
+
+        if (!f.owner.program.signature(target.defaults).parameters[i].optional) {
+            f.fail(id, "Missing a required argument");
+            return null;
+        }
+
+        bool slotPrefix := plan.bySlot && i != 0;
+        def helper := f.owner.declare(target.defaults, receiver.primitive, i, slotPrefix);
+        return null |!f.active()|;
+
+        def value := f.module.invoke(helper, arguments.prefix(i));
+        if (f.owner.program.terminatingDefault(target.defaults, i)) return terminatingResult(f, plan);
+
+        storeDefault(f, plan, arguments, i, type, value);
+    }
+
+    return null;
+}

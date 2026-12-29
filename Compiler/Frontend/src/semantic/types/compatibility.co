@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Types.rst
+
+using semantic.types.resolved_type: ResolvedType;
+using token.token: Keyword, Operator;
+
+pub fn<bool> sameType(ResolvedType a, ResolvedType b) =
+    a.name == b.name && (a.symbol == b.symbol || a.symbol == 0 || b.symbol == 0);
+
+pub fn<bool> compatible(ResolvedType expected, ResolvedType actual) {
+    return true |sameType(expected, actual)|;
+    return true |actual.name == "never"|;
+
+    if (expected.nullable()) return actual.name == Keyword.KNull || compatible(expected.payload(), actual.payload());
+
+    return false |actual.nullable()|;
+
+    if (expected.readOnlyPointer() && actual.pointer()) return sameType(expected.pointed(), actual.pointed());
+
+    return true |expected.name == Keyword.KBoolean, actual.integer()|;
+
+    if (expected.array() && actual.array()) {
+        ResolvedType a, b := expected.element(), actual.element();
+        string extent := expected.extent();
+        string size := actual.extent();
+        return false |extent != "", size != "", extent != size|;
+        return false |a.nullable() != b.nullable()|;
+
+        return sameType(a, b) || (a.payload().array() && b.payload().array() && compatible(a, b));
+    }
+
+    return true |expected.reference(), valueType(expected).name == actual.name|;
+
+    return false;
+}
+
+pub fn<ResolvedType> valueType(ResolvedType t) = {t.name.removeSuffix(Operator.OAmpersand.spelling), t.symbol};

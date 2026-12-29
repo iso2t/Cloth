@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using ast.source_unit: Node, NodeKind;
+using parser.cursor: Mark, Parser;
+using parser.subs.expressions.infix: infix, parseExpression, precedence;
+using parser.subs.expressions.postfix: indexedName, postfix;
+using parser.subs.expressions.prefix: unary;
+using parser.subs.type_parser: callArgumentsAhead, namedCheck, parseType;
+using token.token: Keyword, Operator, TokenType, isRangeOperator;
+using token.type_spellings: ARRAY_SUFFIX;
+
+pub fn arrow(Parser p, Mark start, string op) {
+    if (op == Operator.OPointerRight && !(p.isToken(TokenType.Identifier) && p.at(Operator.OParenOpen, 1))) {
+        parseType(p, NodeKind.TypeReference, false, true, false);
+        p.finish(start, NodeKind.CastExpression, op);
+        return;
+    }
+
+    string target := p.identifier("a state name after '<-'");
+    if (op == Operator.OPointerRight) {
+        p.expect(Operator.OParenOpen);
+        if (!p.at(Operator.OParenClose)) parseExpression(p);
+        p.expect(Operator.OParenClose);
+    }
+    p.finish(start, NodeKind.StateTransition, op + " " + target);
+}
+
+fn<bool> checkOperand(Parser p, Mark target, bool asType, bool stopRange) {
+    if (asType) {
+        bool candidate := p.isToken(TokenType.Identifier) && p.at(Operator.OBracketOpen, 1);
+        string annotation := parseType(p, NodeKind.TypeReference, false, true);
+        if (candidate && !p.failed && !annotation.contains(ARRAY_SUFFIX)
+            && !annotation.contains(Operator.OQuestion.spelling))
+            indexedName(p, target, annotation);
+        return true |!p.at(Operator.OColonColon)|;
+        postfix(p, target);
+    } else unary(p, stopRange);
+    return false;
+}
+
+fn<bool> possibleBound(Parser p) {
+    Node t := p.last();
+    if (t.pastToken == t.firstToken + 1) return p.unit.token(t.firstToken).type == TokenType.Identifier;
+    return (t.value.contains(Operator.OPound.spelling) || t.value.contains(Operator.OBracketOpen.spelling))
+        && t.value.indexOf(ARRAY_SUFFIX) == null
+        && t.value.indexOf(Operator.OQuestion.spelling) == null && t.value.indexOf(Operator.OLess.spelling) == null;
+}
+
+pub fn typeCheck(Parser p, Mark start, bool stopRange) {
+    Mark target := p.mark();
+    bool value := p.at(Operator.OParenOpen) || p.at(Keyword.KSelf)
+        || (p.at(Keyword.KState) && p.inState) || p.at(Keyword.KIf)
+        || p.isToken(TokenType.IntegerLiteral) || p.isToken(TokenType.FloatingPointLiteral)
+        || p.at(Operator.OPlus) || p.at(Operator.OMinus) || p.at(Operator.OTilde)
+        || p.at(Operator.OMul) || p.at(Operator.OMulMul)
+        || (p.isToken(TokenType.Identifier) && (p.at(Operator.OParenOpen, 1)
+            || p.at(Operator.ODot, 1) || p.at(Operator.OSafeDot, 1) || p.at(Operator.OPound, 1)
+            || p.at(Operator.OColonColon, 1) || p.at(Operator.OBracketOpen, 1) || callArgumentsAhead(p)));
+
+    bool asType := !value || namedCheck(p) || (p.at(Keyword.KSelf) && p.at(Operator.OQuestion, 1));
+    bool typed := checkOperand(p, target, asType, stopRange);
+    return |p.failed|;
+
+    // A name can denote a type or the lower bound of an inline range.
+    // Parse the continuation at range precedence, then keep it only if its
+    // root is a range. Otherwise a following cast applies to the whole test.
+    int rangeRank := precedence(Operator.ORange.spelling);
+    if (!stopRange && precedence(p.peekOperator()) >= rangeRank && (!typed || possibleBound(p))) {
+        if (typed) {
+            p.rewind(target);
+            unary(p, stopRange);
+        }
+        infix(p, target, rangeRank, true, false);
+        return |p.failed|;
+        if (p.last().kind == NodeKind.BinaryExpression && (isRangeOperator(p.last().value))) {
+            p.finish(start, NodeKind.BinaryExpression, Keyword.KIs.spelling);
+            return;
+        }
+        p.rewind(target);
+        checkOperand(p, target, asType, stopRange);
+    }
+
+    if (typed) {
+        p.finish(start, NodeKind.TypeCheck, Keyword.KIs.spelling);
+        return;
+    }
+    NodeKind kind := p.last().kind;
+    bool path := kind == |(.ProviderExpression, .MemberExpression);
+    p.finish(start, if (path) NodeKind.TypeCheck else NodeKind.BinaryExpression, Keyword.KIs.spelling);
+}

@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: value;
+using semantic.expressions.arguments: Argument, checkPositionalArguments;
+using semantic.expressions.calls.preparation: CallPlan;
+using semantic.expressions.format: checkFormat;
+using semantic.expressions.overloads: Match, completeTypes;
+using semantic.symbol_table: Symbol, SymbolKind;
+using semantic.types: ResolvedType;
+using token.token: Operator;
+
+// Keep the declared target for access and borrow contracts. The specialized
+// body supplies the checked parameter and result types.
+pub typedef<struct> SelectedCall {
+    pub usize target, pub usize body, pub usize defaults, pub Match chosen;
+    pub ResolvedType receiver, pub ResolvedType[] types, pub bool stateMethod;
+}
+
+fn checkPrimitive(Body b, final CallPlan plan, usize best) {
+    def methods, contract := plan.methods, plan.contract;
+    def group := plan.group;
+    return |methods == null || contract == null|;
+    return |!plan.canonical, !contract.matches(b, best, group.receiver)|;
+
+    if (!plan.canonical)
+        checkPositionalArguments(b, group.site, plan.start, group.offset,
+                                 b.program.signature(best).parameters::size, true);
+    if (!b.failed() && (plan.implicit || b.program.expression(b.body, b.child(group.site, 0)).fallsThrough))
+        methods.check(b, group.site, group.receiver, group.offset);
+}
+
+fn checkAccess(Body b, NodeId id, Symbol selected, usize best, usize defaults) {
+    if (selected.kind == |(.Method, .Operator))
+        b.checkValidator(id, if (b.node(id).kind == NodeKind.CallExpression) null else b.child(id, 0));
+    if (defaults == 0 && !selected.primary && selected.owner != 0
+        && b.table.get(selected.owner).kind != &(.File, .Namespace)) b.access(best, id);
+    if (defaults == 0 && selected.primary && selected.file != b.declaration().file) b.access(best, id);
+}
+
+fn<ResolvedType> inferredReceiver(Body b, NodeId id, usize inferredClass, final ResolvedType[] types) {
+    string name = b.table.get(inferredClass).name + Operator.OLess.spelling;
+    for (def i <- 0..types::size) {
+        name += Operator.OComma.spelling |i != 0|;
+        name += types[i].name;
+    }
+
+    ResolvedType receiver := {name + Operator.OGreater.spelling, inferredClass};
+    b.program.record(b.body, b.child(id, 0), value(receiver, inferredClass, true));
+    return receiver;
+}
+
+pub fn<SelectedCall?> specializeCall(Body b, final CallPlan plan, usize best, usize defaults,
+                                     Match chosen, final Argument[] args) {
+    def group := plan.group;
+    def id := group.site;
+    def selected := b.table.get(best);
+    checkPrimitive(b, plan, best);
+    return null |b.failed()|;
+    checkAccess(b, id, selected, best, defaults);
+
+    usize target := if (group.inferredClass != 0) group.inferredClass else best;
+    def types := completeTypes(b, id, target, best, chosen, plan.start, group.offset, args);
+    return null |b.failed()|;
+
+    ResolvedType receiver = group.receiver;
+    if (group.inferredClass != 0) receiver = inferredReceiver(b, id, group.inferredClass, types);
+
+    if (plan.renderer != 0 && group.explicit::size != 0) {
+        checkFormat(b, id, group.offset, plan.renderer, types[0], args::size == 2 && chosen.collection != null,
+                    group.explicit[0].name == Operator.OUnderscore);
+        return null |b.failed()|;
+    }
+
+    usize body := b.program.specialize(b.body, id, best, receiver, if (group.inferredClass != 0) [] else types);
+    bool stateMethod := b.program.stateMethod(best);
+    if (b.node(id).kind == NodeKind.NewExpression || stateMethod
+        || (selected.kind == SymbolKind.Method && b.program.virtualMethod(best)))
+        b.program.useDispatch(b.body, id, body, receiver, plan.constructing);
+
+    return {best, body, defaults, chosen, receiver, types, stateMethod};
+}

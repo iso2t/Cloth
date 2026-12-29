@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: LocalReference, NodeId, NodeKind, ResolvedType;
+using lowering.arrays.storage: assignArray, literal, snapshot;
+using lowering.conversions: convert, lowerAs;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.objects.value: handleOf;
+using lowering.ownership.aggregates: MemberAction, Transfer, members, visitor;
+using lowering.ownership.scope: bindObject, localObjectOwner, objectSlot, objectTemporary, ownArray,
+                                temporaryObjectOwner, transferObject;
+using lowering.storage.aggregates: allocateLocal;
+using lowering.storage.bindings: Binding, lookupBinding, readBinding;
+using lowering.structs.value: structLiteral;
+using value_types: Scalar, StoragePlace, ValueRef;
+
+// The destination visitor sees one sequence of handles, including
+// any nested literals. Share a counter across those inputs so that
+// an earlier alias cannot take the position of a moved owner.
+pub fn<ValueRef> literalPositions(FunctionLowering f, ValueRef outer, ResolvedType type, usize count) {
+    return outer |outer.handle != 0 || f.constantPayload || count < 2 || !f.containsObjects(type)|;
+    def position := f.module.allocate(f.module.integer(64));
+    f.module.store(f.module.initial(f.module.integer(64)), position);
+
+    return position;
+}
+
+pub fn<ValueRef> literalItem(FunctionLowering f, ValueRef position, NodeId item, ResolvedType type) {
+    return lowerAs(f, item, type) |position.handle == 0 || !f.containsObjects(type)|;
+
+    def site := f.unit.ungroup(item);
+    def kind := f.unit.node(site).kind;
+    if (kind == NodeKind.ArrayLiteral) return convert(f, site, literal(f, site, position), type);
+    if (kind == NodeKind.StructLiteral) return convert(f, site, structLiteral(f, site, position), type);
+
+    usize start := f.ownership.mark();
+    def input := expression(f, item);
+    def value := convert(f, item, input, type);
+    return value |!f.active()|;
+
+    def program := f.owner.program;
+    if (program.isObject(type.payload()) && program.ownership.instanceArgument(program, f.context, site)) {
+        def slot := temporaryObjectOwner(f, site);
+        def visit := f.module.initial(f.module.pointer());
+        if (type.nullable()) {
+            def present, end := f.module.block("literal.present"), f.module.block("literal.end");
+            f.module.branch(f.module.extract(value, 0), present, end);
+            f.module.position(present);
+            members(f, slot, visit, MemberAction.Locate, position);
+            f.module.jump(end);
+            f.module.position(end);
+        } else members(f, slot, visit, MemberAction.Locate, position);
+        return value;
+    }
+
+    // A returned aggregate has its own cleanup slot. Locate owners
+    // there before a conversion or snapshot copies their handles.
+    if (f.ownership.mark() > start) {
+        def last := f.ownership.last();
+        if (last.visit.handle != 0 && (last.result.handle == input.handle || kind == |(.IfExpression, .MatchExpression))) {
+            members(f, last.slot, last.visit, MemberAction.Locate, position);
+            return value;
+        }
+    }
+
+    def slot := f.module.spill(f.owner.valueType(f.context, item, type), value);
+    members(f, slot, visitor(f, item, type, StoragePlace.Value), MemberAction.Locate, position);
+    return value;
+}
+
+// Make the existing handle a temporary again. All receiving sites
+// then use the same adoption and cleanup paths as a constructor.
+pub fn<ValueRef> moveInstance(FunctionLowering f, NodeId site, NodeId operand, bool forward) {
+    def value := readBinding(f, operand);
+    return {0, 0} |!f.active()|;
+
+    ValueRef slot = localObjectOwner(f, operand);
+    def handle := handleOf(f, value, f.declaredType(operand).nullable());
+    def result := objectSlot(f, site, true);
+
+    if (forward) {
+        // The parameter's cleanup slot is empty for an alias or null.
+        // Never look for another owner of the same handle.
+        if (slot.handle != 0) {
+            f.module.runtime("object_transfer", f.module.scalar(Scalar.Void), [slot, handle, result]);
+            objectTemporary(f, result, true);
+        }
+    } else {
+        slot = f.module.initial(f.module.pointer()) |slot.handle == 0|;
+        f.module.runtime("object_move", f.module.scalar(Scalar.Void), [slot, handle, result]);
+        return handle |!f.declaredType(site).nullable()|;
+    }
+
+    return value;
+}
+
+// Read the complete declared value, including a nullable tag. Only
+// members bound to this storage follow it. A saved reference may
+// still address the source, so keep independent buffers in that case.
+pub fn<ValueRef, Transfer> takeAggregate(FunctionLowering f, NodeId operand, ResolvedType type, bool localDestination) {
+    def value := readBinding(f, operand);
+    Binding? source := lookupBinding(f, operand);
+    return value, Transfer.Rebind |!f.active() || source == null || source.direct|;
+
+    bool array := type.payload().dynamicArray();
+    bool buffers := array || f.owner.ownsBuffers(type);
+    bool shared := buffers && f.owner.program.needsSlot(f.context, source.declaration);
+    def result := if (shared) snapshot(f, operand, type, value, true) else value;
+
+    // Only the descriptor changes address in a local array move.
+    // Every owner still has the same binding and no parent.
+    bool keep := localDestination && array && !shared;
+    if (!keep && f.containsObjects(type)) members(f, source.value, visitor(f, operand, type), MemberAction.Pass);
+    if (buffers && !shared) {
+        def stored := f.owner.slotType(f.context, operand, type);
+        f.module.storeBuffer(stored, source.value, f.module.initial(stored));
+    }
+
+    return result, if (keep) Transfer.KeepCells else Transfer.Rebind;
+}
+
+// A complete result can go straight into the next owning slot.
+// A projection, conversion or named copy still needs its own storage.
+pub fn<ValueRef, Transfer> lowerOwned(FunctionLowering f, NodeId source, ResolvedType type,
+                                      bool localDestination ?: true) {
+    def site := f.unit.ungroup(source);
+    NodeId? moved := f.owner.program.ownership.aggregateMove(f.owner.program, f.context, site, type);
+    if (moved != null) return takeAggregate(f, moved, type, localDestination);
+
+    usize start := f.ownership.mark();
+    def value := lowerAs(f, source, type);
+
+    if (f.active() && f.ownership.mark() > start && f.owner.program.isAggregate(type) && f.typeOf(site).name == type.name) {
+        def item := f.ownership.last();
+        if (item.result.handle != 0 && item.result.handle == value.handle) {
+            if (item.visit.handle != 0) members(f, item.slot, item.visit, MemberAction.Pass);
+            f.ownership.forget(f.ownership.mark() - 1);
+            return value, Transfer.Rebind;
+        }
+    }
+
+    return value, Transfer.Copy;
+}
+
+pub fn<ValueRef> valueSlot(FunctionLowering f, NodeId id, ResolvedType type, ValueRef value, bool temporary,
+                           Transfer transfer) {
+    bool take := transfer != Transfer.Copy;
+    bool array := type.payload().dynamicArray();
+    def slot := if (array) ownArray(f, id, type, temporary) else allocateLocal(f, id, type, value, temporary, take);
+
+    if (array) {
+        if (take) f.module.store(value, slot);
+        else assignArray(f, id, slot, type, value);
+    }
+
+    if (transfer == Transfer.Rebind && f.containsObjects(type))
+        members(f, slot, visitor(f, id, type), MemberAction.Claim);
+
+    return slot;
+}
+
+pub fn assignObject(FunctionLowering f, NodeId target, ResolvedType type, ValueRef value, NodeId? initializer ?: null,
+                    bool immutable ?: false) {
+    return |!f.active() || !f.owner.program.isObject(type.payload())|;
+
+    ValueRef slot = {0, 0};
+    if (initializer != null) {
+        // Promote a single producer's existing slot in place. In
+        // particular, constructing a local needs just one bind.
+        def count, index := f.ownership.temporaryCandidates();
+        if (count == 1) {
+            NodeId? source := f.ownership.at(index).instance;
+            if (source != null && source.index == f.unit.ungroup(initializer).index
+                && f.owner.program.expression(f.context, initializer).results::size == 1) {
+                def promoted := f.ownership.promote(index, target);
+                objectTemporary(f, promoted, false);
+                return;
+            }
+        }
+
+        return |immutable, count == 0|;
+        slot = objectSlot(f, target, false);
+        return |count == 0|;
+    } else {
+        slot = localObjectOwner(f, target);
+        return |slot.handle == 0|;
+        f.effects++;
+    }
+
+    def handle := handleOf(f, value, type.nullable());
+
+    // Release the old value before transferring a replacement. The
+
+    // incoming owner remains protected while the destructor runs.
+    if (initializer == null) bindObject(f, slot, handle);
+    transferObject(f, handle, slot, 0, true);
+
+    for (def i <- 0..f.ownership.mark()) {
+        def item := f.ownership.at(i);
+        if (item.temporary && item.visit.handle != 0)
+            members(f, item.slot, item.visit, MemberAction.Extract, slot, handle);
+    }
+}
+
+// Make only this parameter's owners available to the header field
+// about to be initialized. Earlier fields may contain aliases.
+pub fn exposeHeader(FunctionLowering f, NodeId id, ResolvedType type) {
+    return |!f.containsObjects(type)|;
+    if (f.owner.program.isObject(type.payload())) {
+        def slot := localObjectOwner(f, id);
+        if (slot.handle != 0) objectTemporary(f, slot, true);
+    } else {
+        Binding? binding := lookupBinding(f, id);
+        if (binding != null) members(f, binding.value, visitor(f, id, type), MemberAction.Expose);
+    }
+}
+
+// A secondary constructor forwards its arguments into the primary
+// constructor. Only expose the parameter supplying this argument,
+// even when another parameter contains the very same handle.
+pub fn<ValueRef> delegateOwner(FunctionLowering f, NodeId arg, ResolvedType type, ValueRef value) {
+    NodeId root = f.unit.ungroup(arg);
+    while (f.unit.node(root).kind == |(.MemberExpression, .IndexExpression))
+        root = f.unit.ungroup(f.unit.child(root, 0));
+
+    LocalReference? local := f.owner.program.local(f.context, root);
+    return {0, 0} |local == null || f.unit.node(local.declaration).kind != NodeKind.Parameter|;
+    if (f.owner.program.isObject(local.type.payload())) {
+        return {0, 0} |root.index != f.unit.ungroup(arg).index|;
+        exposeHeader(f, root, local.type);
+        return localObjectOwner(f, root);
+    }
+    return {0, 0} |!f.containsObjects(local.type)|;
+    exposeHeader(f, root, local.type);
+
+    return {0, 0} |!f.owner.program.isObject(type.payload())|;
+    Binding? binding := lookupBinding(f, root);
+    return {0, 0} |binding == null|;
+    def slot := objectSlot(f, arg, true);
+    members(f, binding.value, visitor(f, root, local.type), MemberAction.Extract, slot, handleOf(f, value, type.nullable()));
+    objectTemporary(f, slot, true);
+    return slot;
+}

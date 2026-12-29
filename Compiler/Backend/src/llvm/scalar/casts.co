@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+interop<C> {
+    #include "guards.h"
+    #include "half.h"
+    #include "x87.h"
+    #include <math.h>
+
+    // On 32-bit targets avoid i128 conversion libcalls for 65..128 bits.
+    // Keep 63 high bits and fold any lost ones into the low bit before
+    // scaling the rounded magnitude by an exact power of two.
+    static LLVMValueRef wideIntegerToFloat(LLVMBuilderRef b, LLVMValueRef value, LLVMTypeRef target, bool sign) {
+        LLVMContextRef ctx = LLVMGetTypeContext(target);
+        LLVMTypeRef wide = LLVMTypeOf(value), i64 = LLVMInt64TypeInContext(ctx);
+        LLVMValueRef zero = LLVMConstNull(wide);
+        LLVMValueRef negative = sign ? LLVMBuildICmp(b, LLVMIntSLT, value, zero, "") : NULL;
+        LLVMValueRef magnitude = sign ? LLVMBuildSelect(b, negative, LLVMBuildNeg(b, value, ""), value, "") : value;
+
+        LLVMValueRef leading = intrinsic2(b, "llvm.ctlz", magnitude, LLVMConstNull(LLVMInt1TypeInContext(ctx)));
+        LLVMValueRef excess = integerConstant(wide, LLVMGetIntTypeWidth(wide) - 63);
+        LLVMValueRef lost = LLVMBuildSub(b, excess, leading, "");
+        LLVMValueRef shift = LLVMBuildSelect(b, LLVMBuildICmp(b, LLVMIntULT, leading, excess, ""), lost, zero, "");
+        LLVMValueRef high = LLVMBuildLShr(b, magnitude, shift, "");
+        LLVMValueRef discarded = LLVMBuildICmp(b, LLVMIntNE, LLVMBuildShl(b, high, shift, ""), magnitude, "");
+        LLVMValueRef sticky = LLVMBuildZExt(b, discarded, i64, "");
+        LLVMValueRef rounded = LLVMBuildOr(b, LLVMBuildTrunc(b, high, i64, ""), sticky, "");
+
+        bool single = LLVMGetTypeKind(target) == LLVMFloatTypeKind;
+        LLVMTypeRef bits = LLVMIntTypeInContext(ctx, single ? 32 : 64);
+        LLVMValueRef bias = integerConstant(bits, single ? 127 : 1023);
+        LLVMValueRef exp = LLVMBuildAdd(b, LLVMBuildTrunc(b, shift, bits, ""), bias, "");
+        LLVMValueRef offset = integerConstant(bits, single ? 23 : 52);
+        LLVMValueRef scale = LLVMBuildBitCast(b, LLVMBuildShl(b, exp, offset, ""), target, "");
+        LLVMValueRef result = LLVMBuildFMul(b, LLVMBuildSIToFP(b, rounded, target, ""), scale, "");
+        return sign ? LLVMBuildSelect(b, negative, LLVMBuildFNeg(b, result, ""), result, "") : result;
+    }
+
+    static LLVMValueRef integerToFloat(LLVMBuilderRef b, LLVMValueRef value, LLVMTypeRef dest, bool sign) {
+        bool half = LLVMGetTypeKind(dest) == LLVMHalfTypeKind;
+        LLVMTypeRef compute = half ? LLVMFloatTypeInContext(LLVMGetTypeContext(dest)) : dest;
+        unsigned bits = LLVMGetIntTypeWidth(LLVMTypeOf(value));
+        LLVMValueRef result;
+        if (targetBits(b) == 32 && bits > 64 && bits <= 128 && !LLVMIsAConstantInt(value))
+            result = wideIntegerToFloat(b, value, compute, sign);
+        else result = sign ? LLVMBuildSIToFP(b, value, compute, "") : LLVMBuildUIToFP(b, value, compute, "");
+
+        unsigned precision = LLVMGetTypeKind(compute) == LLVMDoubleTypeKind ? 53u : 24u;
+        if (bits > precision + sign) result = roundFloat(b, result);
+        return half ? convertHalf(b, result) : result;
+    }
+
+    // Beyond the target conversion helpers, shift the exponent down until
+    // the full binary64 significand fits in i64. Restore it after conversion.
+    static LLVMValueRef wideFloatToInteger(LLVMBuilderRef b, LLVMValueRef real, LLVMTypeRef dest, bool sign) {
+        unsigned width = LLVMGetIntTypeWidth(dest);
+        LLVMContextRef ctx = LLVMGetTypeContext(dest);
+        LLVMTypeRef i64 = LLVMInt64TypeInContext(ctx);
+        LLVMValueRef bits = LLVMBuildBitCast(b, real, i64, "");
+        LLVMValueRef fractionBits = integerConstant(i64, 52);
+        LLVMValueRef exp = LLVMBuildAnd(b, LLVMBuildLShr(b, bits, fractionBits, ""), integerConstant(i64, 0x7ff), "");
+        LLVMValueRef limit = integerConstant(i64, 1023 + 52);
+        LLVMValueRef excess = LLVMBuildSub(b, exp, limit, "");
+        LLVMValueRef large = LLVMBuildICmp(b, LLVMIntUGT, exp, limit, "");
+        LLVMValueRef shift = LLVMBuildSelect(b, large, excess, LLVMConstNull(i64), "");
+        LLVMValueRef scaled = LLVMBuildSub(b, bits, LLVMBuildShl(b, shift, fractionBits, ""), "");
+        LLVMValueRef integer = LLVMBuildFPToSI(b, LLVMBuildBitCast(b, scaled, LLVMTypeOf(real), ""), i64, "");
+
+        LLVMTypeRef work = LLVMIntTypeInContext(ctx, width < 1025 ? width : 1025);
+        LLVMValueRef amount = LLVMBuildZExt(b, shift, work, "");
+        LLVMValueRef restored = LLVMBuildShl(b, LLVMBuildSExt(b, integer, work, ""), amount, "");
+        return LLVMBuildIntCast2(b, restored, dest, sign, "");
+    }
+
+    // Ordered comparisons also reject NaNs. Values just outside the
+    // integer range can still truncate toward zero to a valid result.
+    static LLVMValueRef floatToInteger(LLVMBuilderRef b, LLVMValueRef value, LLVMTypeRef dest, bool sign) {
+        unsigned width = LLVMGetIntTypeWidth(dest);
+        LLVMTypeRef wide = LLVMDoubleTypeInContext(LLVMGetTypeContext(dest));
+        LLVMValueRef real = LLVMBuildFPCast(b, value, wide, "");
+        double upper = ldexp(1.0, (int)width - sign);
+        double minimum = sign ? -upper : 0.0;
+        double lower = minimum - 1.0;
+        LLVMRealPredicate cmp = lower == minimum && isfinite(lower) ? LLVMRealOGE : LLVMRealOGT;
+
+        LLVMValueRef lo = LLVMBuildFCmp(b, cmp, real, LLVMConstReal(wide, lower), "");
+        LLVMValueRef hi = LLVMBuildFCmp(b, LLVMRealOLT, real, LLVMConstReal(wide, upper), "");
+        LLVMValueRef invalid = LLVMBuildNot(b, LLVMBuildAnd(b, lo, hi, ""), "");
+        failIf(b, invalid, "cloth_rt_invalid_float_to_integer");
+        if (LLVMIsAConstantInt(invalid) && !LLVMIsNull(invalid)) return LLVMConstNull(dest);
+
+        if (width > 2 * targetBits(b)) return wideFloatToInteger(b, real, dest, sign);
+        return sign ? LLVMBuildFPToSI(b, value, dest, "") : LLVMBuildFPToUI(b, value, dest, "");
+    }
+}
+
+pub fn<usize> numericCast(usize builder, usize value, usize type, bool sign) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef v = (LLVMValueRef)value;
+    LLVMTypeRef source = LLVMTypeOf(v), dest = (LLVMTypeRef)type;
+    if (!ownerModule(b)) return 0;
+    if (source == dest) return value;
+
+    if (LLVMGetTypeKind(source) == LLVMHalfTypeKind) v = convertHalf(b, v);
+    if (isFloating(dest)) {
+        if (isFloating(source)) {
+            if (LLVMGetTypeKind(dest) == LLVMHalfTypeKind) return (uintptr_t)convertHalf(b, v);
+            return (uintptr_t)LLVMBuildFPCast(b, v, dest, "");
+        }
+        if (LLVMGetTypeKind(source) != LLVMIntegerTypeKind) return 0;
+        return (uintptr_t)integerToFloat(b, v, dest, sign);
+    }
+
+    if (!isFloating(source) || LLVMGetTypeKind(dest) != LLVMIntegerTypeKind) return 0;
+    return (uintptr_t)floatToInteger(b, v, dest, sign);
+};
+
+pub fn<usize> roundTargetFloat(usize builder, usize value) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef v = (LLVMValueRef)value;
+    if (!ownerModule(b) || !isFloating(LLVMTypeOf(v))) return 0;
+    return (uintptr_t)roundFloat(b, v);
+};

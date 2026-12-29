@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, NodeKind, SymbolKind;
+using class_objects: objectData;
+using lowering.function: FunctionLowering;
+using lowering.storage.references: checkBorrowAccess;
+using lowering.structs.value: fieldRoot;
+using value_types: ValueRef;
+
+pub typedef<struct> ObjectAccess {
+    pub NodeId field, pub ValueRef handle, pub bool direct, pub bool live, pub usize effects;
+}
+
+pub final typedef<class> ReceiverAccess {
+    def<ObjectAccess[]> fields = [];
+
+    pub mt<bool> empty() = fields::size == 0;
+
+    pub mt record(ObjectAccess access) = fields.append(access);
+
+    pub mt<ObjectAccess?> find(NodeId root) {
+        usize i = fields::size;
+        while (i != 0) {
+            i--;
+            return fields[i] |fields[i].field.index == root.index|;
+        }
+
+        return null;
+    }
+}
+
+pub fn<bool> classField(FunctionLowering f, NodeId id) {
+    def kind := f.unit.node(id).kind;
+    return false |kind != NodeKind.MemberExpression, (kind != NodeKind.NameExpression || f.objectSelf.handle == 0)|;
+    usize target := f.owner.program.expression(f.context, id).target;
+    return false |target == 0|;
+    def symbol := f.owner.program.table.get(target);
+    return symbol.kind == SymbolKind.Field && f.owner.program.table.syntax(symbol.owner).kind == NodeKind.ClassDeclaration;
+}
+
+// Keep the handle evaluated for this address. A later argument may
+// destroy the instance or rebind the source name before the store.
+pub fn captureObject(FunctionLowering f, NodeId id, ValueRef value, bool direct, bool live) =
+    f.accesses.record({id, value, direct, live, f.effects});
+
+// A store preserves a nullable Number's presence, but
+// gives its narrowed class view no independent object identity.
+pub fn<bool> tracksReceiver(FunctionLowering f, NodeId source) {
+    def stored := f.declaredType(source);
+    return !(stored.nullable() && f.owner.program.isNumber(stored.payload()) && f.owner.program.isObject(f.typeOf(source)));
+}
+
+pub fn<bool> checkObjectAccess(FunctionLowering f, NodeId id, bool force ?: false) {
+    return false |f.accesses.empty()|;
+    NodeId root = fieldRoot(f, id);
+    while (f.unit.node(root).kind == NodeKind.IndexExpression)
+        root = fieldRoot(f, f.unit.child(root, 0));
+    ObjectAccess? access := f.accesses.find(root);
+    return false |access == null|;
+    if (!force) {
+        return true |access.direct, f.destroying|;
+        return true |access.live, access.effects == f.effects|;
+        return true |!access.direct, !tracksReceiver(f, f.unit.child(root, 0))|;
+    }
+    if (f.active()) objectData(f, access.handle, access.direct);
+    return true;
+}
+
+pub fn checkReceiverAccess(FunctionLowering f, NodeId id) {
+    if (!checkObjectAccess(f, id)) checkBorrowAccess(f, id);
+}

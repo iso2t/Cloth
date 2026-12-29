@@ -2,14 +2,19 @@
 
 using Frontend: NodeId, NodeKind, Operator, ResolvedType;
 using lowered_module: BlockRef;
-using lowering.aggregate_ownership: MemberAction, finishMembers, members, visitor;
-using lowering.array_storage: assignArray, snapshot;
-using lowering.buffer_ownership: assignStruct;
+using lowering.ownership.aggregates: MemberAction, finishMembers, members, visitor;
+using lowering.arrays.storage: assignArray, snapshot;
+using lowering.ownership.buffers: assignStruct;
 using lowering.control_flow: conditional;
-using lowering.expressions: expression, floatLiteral;
+using lowering.expressions: expression;
+using lowering.expressions.literals: floatLiteral;
 using lowering.function: FunctionLowering;
-using lowering.object_value: handleOf;
-using lowering.software_float: floatSign;
+using lowering.conversions: convertValue, lowerAs;
+using lowering.ownership.results: protectMembers, resultOwners, selectReturned, separateResults;
+using lowering.ownership.scope: bindObject, cleanup, objectSlot, objectTemporary, ownArray, ownStruct, transferObject;
+using lowering.storage.references: holdPointer, referenceArgument, releasePointers;
+using lowering.objects.value: handleOf;
+using lowering.numerics.software_float: floatSign;
 using value_types: StoragePlace, ValueRef;
 
 // A struct returned as one result is still one value. Only the checked
@@ -44,32 +49,32 @@ pub fn<ValueRef> distributedValue(FunctionLowering f, NodeId site, ValueRef valu
             ValueRef literal = floatLiteral(f, item, dest);
             if (signed && node.value == Operator.OMinus)
                 literal = if (dest.softwareFloat()) floatSign(f, dest, literal, false) else f.module.unary(node.value, literal);
-            return f.convertValue(site, literal, dest, type);
+            return convertValue(f, site, literal, dest, type);
         }
     }
-    return f.convertValue(site, value, source, type);
+    return convertValue(f, site, value, source, type);
 }
 
 pub fn<ValueRef> resultList(FunctionLowering f, NodeId id) {
     ValueRef[] values = [];
     ResolvedType[] types = [];
-    usize pending := f.pendingMark();
-    bool separate := f.separateResults(f.owner.program.expression(f.context, id).results);
+    usize pending := f.references.mark();
+    bool separate := separateResults(f, f.owner.program.expression(f.context, id).results);
     for (def i <- 0..f.unit.node(id).childCount) {
         NodeId item := f.unit.child(id, i);
-        usize start := f.mark();
+        usize start := f.ownership.mark();
         def value := expression(f, item);
-        if (!f.active()) { f.releasePointers(pending); return {0, 0}; }
+        if (!f.active()) { releasePointers(f, pending); return {0, 0}; }
         // A later operand can change storage used by an earlier one.
         def type := f.typeOf(item);
         types.append(type);
-        if (separate && f.containsObjects(type)) f.resultOwners(start, f.mark(), i, MemberAction.Reserve);
+        if (separate && f.containsObjects(type)) resultOwners(f, start, f.ownership.mark(), i, MemberAction.Reserve);
         def saved := snapshot(f, item, type, value);
         values.append(saved);
-        f.holdPointer(saved, type);
+        holdPointer(f, saved, type);
     }
     def result := packResults(f, id, types, values);
-    f.releasePointers(pending);
+    releasePointers(f, pending);
     return result;
 }
 
@@ -85,9 +90,9 @@ pub fn<ValueRef[]> lowerValues(FunctionLowering f, NodeId id, final ResolvedType
             expression(f, id);
             return [];
         }
-        return [f.referenceArgument(id)];
+        return [referenceArgument(f, id)];
     }
-    if (destinations::size == 1) return [f.lowerAs(id, destinations[0])];
+    if (destinations::size == 1) return [lowerAs(f, id, destinations[0])];
     def value := expression(f, id);
     return [] |!f.active() || destinations::size == 0|;
     def sources := f.owner.program.expression(f.context, id).results;
@@ -95,7 +100,7 @@ pub fn<ValueRef[]> lowerValues(FunctionLowering f, NodeId id, final ResolvedType
     for (def i <- 0..destinations::size) {
         usize slot := if (sources::size == 1) 0 else i;
         def part := selectResult(f, value, sources::size, slot);
-        values.append(f.convertValue(resultSource(f, id, slot), part, sources[slot], destinations[i]));
+        values.append(convertValue(f, resultSource(f, id, slot), part, sources[slot], destinations[i]));
     }
     return values;
 }
@@ -117,11 +122,11 @@ pub fn<ResultExit> resultExit(FunctionLowering f, NodeId site, ResolvedType[] ty
         if (f.valid()) {
             for (def type <- types) {
                 ResultBuffer buffer = {{0, 0}, {0, 0}};
-                if (type.payload().dynamicArray()) buffer.slot = f.ownArray(site, type, true);
+                if (type.payload().dynamicArray()) buffer.slot = ownArray(f, site, type, true);
                 else if (f.owner.program.isObject(type.payload())) {
-                    if (f.owner.canHoldBox(type.payload())) buffer.box = f.ownStruct(site, type, true);
-                    buffer.slot = f.objectSlot(site, true);
-                } else if (f.owner.ownsBuffers(type) || f.containsObjects(type)) buffer.slot = f.ownStruct(site, type, true);
+                    if (f.owner.canHoldBox(type.payload())) buffer.box = ownStruct(f, site, type, true);
+                    buffer.slot = objectSlot(f, site, true);
+                } else if (f.owner.ownsBuffers(type) || f.containsObjects(type)) buffer.slot = ownStruct(f, site, type, true);
                 buffers.append(buffer);
             }
             def saved := m.current();
@@ -130,12 +135,12 @@ pub fn<ResultExit> resultExit(FunctionLowering f, NodeId site, ResolvedType[] ty
             m.position(saved);
         }
     }
-    return {types, end, phi, buffers, f.mark()};
+    return {types, end, phi, buffers, f.ownership.mark()};
 }
 
 pub fn yieldResults(FunctionLowering f, NodeId site, ResultExit exit, ValueRef[] values)
     |values::size == exit.buffers::size| {
-    def pending := f.protectMembers(site, exit.types, values, exit.mark);
+    def pending := protectMembers(f, site, exit.types, values, exit.mark);
     for (def i <- 0..values::size) {
         def slot := exit.buffers[i].slot;
         continue |slot.handle == 0|;
@@ -144,8 +149,8 @@ pub fn yieldResults(FunctionLowering f, NodeId site, ResultExit exit, ValueRef[]
             if (exit.buffers[i].box.handle != 0) assignStruct(f, site, type, exit.buffers[i].box, values[i]);
             continue |pending.handle != 0|;
             def handle := handleOf(f, values[i], type.nullable());
-            f.transferObject(handle, slot, exit.mark);
-            f.objectTemporary(slot, true);
+            transferObject(f, handle, slot, exit.mark);
+            objectTemporary(f, slot, true);
             continue;
         }
         if (type.payload().dynamicArray()) assignArray(f, site, slot, type, values[i]);
@@ -155,16 +160,16 @@ pub fn yieldResults(FunctionLowering f, NodeId site, ResultExit exit, ValueRef[]
     }
     def packed := packResults(f, site, exit.types, values);
     // Release only this edge. Other paths can still use the same owners.
-    f.cleanup(exit.mark, false, false);
+    cleanup(f, exit.mark, false, false);
     return |!f.active()|;
     if (pending.handle != 0) {
         finishMembers(f, pending, true);
-        bool separate := f.separateResults(exit.types);
+        bool separate := separateResults(f, exit.types);
         for (def i <- 0..values::size) {
             def type := exit.types[i];
             def slot := exit.buffers[i].slot;
-            if (separate && f.containsObjects(type)) f.selectReturned(site, type, values[i], i);
-            if (f.owner.program.isObject(type.payload())) f.bindObject(slot, handleOf(f, values[i], type.nullable()));
+            if (separate && f.containsObjects(type)) selectReturned(f, site, type, values[i], i);
+            if (f.owner.program.isObject(type.payload())) bindObject(f, slot, handleOf(f, values[i], type.nullable()));
             else if (f.containsObjects(type))
                 members(f, slot, visitor(f, site, type, StoragePlace.Value), MemberAction.Receive);
             if (separate && f.containsObjects(type)) {

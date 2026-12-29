@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Generics.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: CheckedProgram, DeclarationInfo;
+using semantic.generics.bounds: checkMemberOverloads;
+using semantic.generics.substitution: argumentsOf, specializeMember;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, numericWidthBound, plain, typeNamed;
+using token.token: Operator, TokenSpan;
+
+// Number is a valid bound on an open parameter, but a concrete class
+// implementing Number cannot supply the scalar fields of a range.
+fn checkEndpoint(CheckedProgram program, usize scope, string endpoint, TokenSpan where) {
+    return |plain(endpoint).numeric()|;
+    string bound := program.parameterBound(scope, endpoint);
+    return |numericWidthBound(bound) || (bound != "" && program.isNumber(typeNamed(program.table, scope, bound)))|;
+    program.table.fail(DiagnosticCode.InvalidRangeValue, "Range endpoints must be numeric", where);
+}
+
+pub fn checkAppliedType(CheckedProgram program, usize scope, ResolvedType type, TokenSpan where) {
+    def table := program.table;
+    return |table.failed || type.symbol == 0 || !type.name.contains(Operator.OLess.spelling)|;
+
+    checkMemberOverloads(program, scope, type, where);
+    return |table.failed|;
+
+    // Test declaration identity independent of nullable and array suffixes.
+    if (type.symbol == table.rangeStruct) {
+        def args := argumentsOf(type.name);
+        if (args::size == 1) checkEndpoint(program, scope, args[0], where);
+        return;
+    }
+
+    return |!program.generic(type.symbol)|;
+    if (type.argumentDepth() > 1)
+        for (def arg <- program.structArguments(scope, type)) checkAppliedType(program, scope, arg, where);
+    return |table.rangeStruct == 0|;
+
+    // A concrete owner also substitutes the type parameters of its fields.
+    usize entry = table.head(type.symbol);
+    while (entry != 0 && !table.failed) {
+        usize id := table.entry(entry).target;
+        entry = table.entry(entry).next;
+        continue |table.get(id).kind != SymbolKind.Field|;
+        def field := program.signature(id).value;
+        if (field.symbol == table.rangeStruct) {
+            def applied := specializeMember(program, scope, field, type, type.symbol);
+            checkAppliedType(program, scope, applied, table.get(id).span);
+        }
+    }
+}
+
+pub fn checkSignatureTypes(CheckedProgram program, usize scope, DeclarationInfo info, TokenSpan where) {
+    // The struct's own signature stores the bare name and parameters separately.
+    if (scope == program.table.rangeStruct) checkEndpoint(program, scope, info.generics[0], where);
+
+    for (def p <- info.parameters) {
+        TokenSpan site = where;
+        if (p.type.symbol != 0 && p.type.name.contains(Operator.OLess.spelling)
+            && where.source === program.table.get(scope).span.source) {
+            def u := program.table.unit(scope);
+            NodeId? annotation := u.first(p.node, NodeKind.TypeReference);
+            site = u.node(annotation).span |annotation != null|;
+        }
+        checkAppliedType(program, scope, p.type, site);
+    }
+
+    for (def result <- info.results) checkAppliedType(program, scope, result, where);
+    for (def parent <- info.parents) checkAppliedType(program, scope, parent, where);
+    checkAppliedType(program, scope, info.value, where);
+}

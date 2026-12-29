@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/ControlFlow.rst
+
+using ast.source_unit: NodeId;
+using semantic.body_checker: Body, BorrowBinding, Local, ReadProof;
+using semantic.control_flow.branches.facts: commonMetadata, commonPresence;
+using semantic.ownership.storage_borrows: finishArm;
+using semantic.states.states: StateFacts, commonStates;
+using semantic.types: ResolvedType;
+
+// One conditional shares the incoming path across its tests. Keep the
+// facts from continuing arms separate until the last alternative.
+pub final typedef<class> BranchFlow(Body b) {
+    def<usize> entry = b.narrowed::size;
+    def<Local[]> incoming = b.locals;
+    def<BorrowBinding[]> addresses = b.borrows;
+    pub def<bool> reachable = true;
+    pub def<bool> falls = false;
+
+    def<ReadProof[]?> common = null;
+    def<BorrowBinding[]?> merged = null;
+    def<Local[]?> selected = null;
+    def<StateFacts[]?> states = null;
+    def<ResolvedType?[]?> metadata = null;
+    def<usize[]> changedLengths = [];
+    def<usize[]> escaped = [];
+    def<string?> commonText = null;
+    def<ResolvedType?> commonType = null;
+
+    // A test runs on both edges. Its calls can invalidate receiver
+    // and state facts even if the true arm returns.
+    pub mt<bool> afterTest(NodeId conditionId) {
+        bool possible = reachable;
+        if (reachable) {
+            incoming = b.locals;
+            for (def j <- 0..addresses::size) addresses[j].targets = b.borrows[j].targets;
+        }
+
+        bool? truth := b.testTruth(conditionId);
+        if (b.stopped) {
+            reachable = false;
+            possible = false;
+            b.stopped = false;
+        } else if (truth != null) {
+            if (truth) reachable = false;
+            else possible = false;
+        }
+        return possible;
+    }
+
+    // Save proofs, represented types and addresses while the arm's
+    // local names are still in scope.
+    pub mt captureArm(NodeId arm, bool exits, bool typeResult) {
+        if (exits) {
+            common = commonPresence(common, b.narrowed);
+            if (typeResult) {
+                ResolvedType? subject := b.representedType(arm);
+                if (!falls) commonType = subject;
+                else if (commonType != subject) commonType = null;
+            }
+        }
+
+        if (addresses::size != 0) {
+            def values := finishArm(b, addresses, merged, exits);
+            merged = values |exits|;
+        }
+    }
+
+    mt mergeLocals() {
+        states = commonStates(states, b.locals) |b.tracksStates|;
+        metadata = commonMetadata(metadata, b.locals) |b.tracksMetadata|;
+    }
+
+    pub mt restoreLocals(bool exits, bool selectFirst) {
+        if (exits) {
+            mergeLocals();
+            for (def j <- 0..incoming::size) {
+                if (incoming[j].live && !b.locals[j].live) escaped.append(j);
+                if (b.locals[j].length != incoming[j].length) changedLengths.append(j);
+            }
+            selected = b.locals |selectFirst|;
+        }
+        b.locals = incoming;
+    }
+
+    pub mt recordExit(NodeId arm, bool stringResult) {
+        // Keep the receiver's effects when folding a subsequent ::size.
+        if (stringResult) {
+            string? text := b.program.constantText(b.body, arm);
+            if (!falls) commonText = text;
+            else if (commonText != text) commonText = null;
+        }
+        falls = true;
+    }
+
+    pub mt merge(bool otherwise) {
+        bool fallthrough := !otherwise && reachable;
+        if (fallthrough) {
+            common = commonPresence(common, b.narrowed);
+            mergeLocals();
+        }
+
+        if (merged != null) {
+            def values := finishArm(b, addresses, merged, fallthrough);
+            for (def j <- 0..values::size) b.borrows[j].targets = values[j].targets;
+        }
+
+        if (common != null) b.narrowed = common;
+        else b.restore(entry);
+
+        if (selected != null) b.locals = selected;
+        else {
+            for (def slot <- changedLengths) b.locals[slot].length = null;
+            StateFacts[]? knownStates := states;
+            ResolvedType?[]? knownTypes := metadata;
+            if (knownStates != null) {
+                for (def j <- 0..incoming::size) b.locals[j].states = knownStates[j];
+            }
+            if (knownTypes != null) {
+                for (def j <- 0..incoming::size) b.locals[j].represented = knownTypes[j];
+            }
+        }
+
+        for (def slot <- escaped) b.locals[slot].live = false;
+        falls ||= fallthrough;
+    }
+
+    pub mt recordValue(NodeId id) {
+        if (commonText != null) b.program.rememberText(b.body, id, commonText);
+        if (commonType != null) b.metadata.append({id, commonType});
+    }
+}

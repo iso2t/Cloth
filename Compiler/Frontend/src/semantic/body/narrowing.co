@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.constants.values: ConstantScalar;
+using semantic.states.states: changeState;
+using semantic.types: ResolvedType, genericName, plain;
+using token.token: Operator, isLogical;
+
+// Each property of a slot joins independently. A pointer can remain
+// present even when its two incoming targets differ.
+pub typedef<struct> ReadProof {
+    pub string key, pub ResolvedType view, pub bool shared, pub string pointee, pub ConstantScalar? number;
+    pub NodeId? capture;
+
+    pub mt<bool> presence() = pointee == "" && number == null && capture == null;
+}
+
+pub final typedef<class> BodyNarrowing {
+    def<NodeId[]> stableSubjects = [];
+
+    pub mt<ConstantScalar?> constrainedValue(Body b, string key) {
+        for (def fact <- b.narrowed) |fact.key == key, fact.number != null| return fact.number;
+        return null;
+    }
+
+    pub mt<bool> present(Body b, NodeId id, bool captured) {
+        return false |b.narrowed::size == 0|;
+        string key := b.path(id, captured);
+        return false |key == ""|;
+        for (def other <- b.narrowed) |other.key == key, other.presence()| return true;
+        return false;
+    }
+
+    // A pattern proves facts about the immutable name and, until a
+    // write invalidates the watch, the slot that supplied its value.
+    mt<ReadProof?> originalSlot(Body b, NodeId id) {
+        return null |b.node(id).kind != NodeKind.MatchSubject|;
+        def operand := b.child(id, 0);
+        for (def fact <- b.narrowed) |fact.capture == operand, fact.key != ""| return fact;
+        return null;
+    }
+
+    pub mt remember(Body b, NodeId id) {
+        string key := b.path(id);
+        if (key != "") b.narrowed.append({key, plain(""), b.sharedAddress(id, true), "", null, null});
+        ReadProof? slot := originalSlot(b, id);
+        if (slot != null) b.narrowed.append({slot.key, plain(""), slot.shared, "", null, null});
+    }
+
+    // A test on a snapshot only proves something about its original slot
+    // while the slot is unchanged. Track it through ordinary write invalidation
+    // without making a nullable slot present just by reading it.
+    pub mt watchSubject(Body b, NodeId source) {
+        def operand := b.argumentSource(source);
+        string key := b.path(operand);
+        if (key != "") b.narrowed.append({key, plain(""), b.sharedAddress(operand, true), "", null, source});
+    }
+
+    pub mt finishSubject(Body b, usize before) {
+        if (before < b.narrowed::size) {
+            NodeId? source := b.narrowed[before].capture;
+            if (source != null && b.narrowed[before].key != "") stableSubjects.append(source);
+            restore(b, before);
+        }
+    }
+
+    mt<NodeId> testedSource(Body b, NodeId id) {
+        return id |b.node(id).kind != NodeKind.ComparisonSubject|;
+        def source := b.program.comparisonSource(b.body, id);
+        return source |b.node(source).kind == NodeKind.MatchSubject|;
+        for (def fact <- b.narrowed) |fact.capture == source, fact.key != ""| return b.argumentSource(source);
+        for (def stable <- stableSubjects) |stable == source| return source;
+        return id;
+    }
+
+    mt rememberView(Body b, string key, ResolvedType view) {
+        for (def fact <- b.narrowed) |fact.key == key, fact.view == view| return;
+        b.narrowed.append({key, view, false, "", null, null});
+        if (b.table.syntax(view.symbol).kind == NodeKind.InterfaceDeclaration)
+            for (def parent <- b.program.parentsOf(view)) rememberView(b, key, parent);
+    }
+
+    // Prefer the most specific class. Interface tests require a unique
+    // view satisfying all surviving contracts. Never unbox a primitive here.
+    pub mt<ResolvedType> readType(Body b, NodeId id, ResolvedType declared) {
+        return declared |b.narrowed::size == 0|;
+        return declared |!declared.nullable(), !b.program.isObject(declared)|;
+        string key := b.path(id);
+        return declared |key == ""|;
+        ResolvedType result = declared;
+        ResolvedType[] contracts = [];
+        bool nominal := b.node(id).kind == NodeKind.NameExpression && b.program.isObject(declared.payload());
+        for (def fact <- b.narrowed) |fact.key == key, fact.presence()| {
+            result = result.payload();
+            continue |!nominal || fact.view.symbol == 0|;
+            bool host := result.symbol != 0 && b.table.syntax(result.symbol).kind == NodeKind.ClassDeclaration;
+            bool contract := b.table.syntax(fact.view.symbol).kind == NodeKind.InterfaceDeclaration;
+            continue |!(host && contract), b.accepts(fact.view, declared.payload())|;
+            if (contract) contracts.append(fact.view);
+            else if (!host || b.accepts(result, fact.view)) result = fact.view;
+        }
+        return result |contracts::size == 0 || result != declared.payload()|;
+        ResolvedType? selected = null;
+        for (def candidate <- contracts) {
+            bool matches = true;
+            for (def other <- contracts) |!b.accepts(other, candidate)| matches = false;
+            continue |!matches|;
+            return result |selected != null|;
+            selected = candidate;
+        }
+        return selected ?: result;
+    }
+
+    mt<bool> testsNull(Body b, NodeId test) =
+        b.node(b.unit.ungroup(b.child(test, 1))).kind == NodeKind.NullLiteral;
+
+    // Any-of can prove presence only when every alternative requires it.
+    // Leave arbitrary disjunctions alone, including tests in user guards.
+    mt<NodeId?> presentPattern(Body b, NodeId id) {
+        def n := b.node(id);
+        if (n.kind == NodeKind.MatchPattern) {
+            def test := b.child(id, 0);
+            def read := b.child(test, 0);
+            if (!b.program.expression(b.body, read).first().nullable()
+                || (n.value == Operator.ONotEqual && testsNull(b, test)))
+                return read;
+        }
+        return null |n.kind != NodeKind.BinaryExpression || !isLogical(n.value)|;
+        NodeId? left := presentPattern(b, b.child(id, 0));
+        return left |n.value == Operator.OAnd, left != null|;
+        return null |n.value == Operator.OOr, left == null|;
+        return presentPattern(b, b.child(id, 1));
+    }
+
+    mt narrowPattern(Body b, NodeId id, bool truth) {
+        def test := b.child(id, 0);
+        def read := b.child(test, 0);
+        if (testsNull(b, test)) {
+            if (truth == (b.node(test).value == Operator.ONotEqual)) remember(b, testedSource(b, read));
+            return;
+        }
+        if (truth && !b.program.expression(b.body, read).first().nullable()
+            && b.program.expression(b.body, b.program.comparisonSource(b.body, read)).first().nullable())
+            remember(b, testedSource(b, read));
+        narrow(b, test, truth);
+    }
+
+    mt narrowTypeTest(Body b, NodeId id, bool truth) {
+        NodeId source := b.unit.ungroup(testedSource(b, b.child(id, 0)));
+        def operand := b.node(source);
+        usize slot := if (operand.kind == |(.NameExpression, .MatchSubject)) b.local(operand.value) else 0;
+        usize target := b.program.expression(b.body, id).target;
+        if (target != 0) {
+            def kind := b.table.get(target).kind;
+            if (slot != 0 && target != b.program.numberState && kind == |(.State, .StateAttachment))
+                changeState(b, slot, target, truth);
+            return;
+        }
+
+        def test := b.program.expression(b.body, b.child(id, 1));
+        return |!truth || !test.receiver|;
+        def view := test.first();
+        return |view.nullable() || genericName(b.table, b.context, view.name)|;
+        return |slot != 0, b.locals[slot - 1].deferred != null|;
+        remember(b, source);
+
+        return |slot == 0 || view.symbol == 0 || !b.program.isObject(view)|;
+        return |!b.program.isObject(b.locals[slot - 1].type.payload())|;
+        rememberView(b, b.path(source), view);
+        ReadProof? original := originalSlot(b, source);
+        if (original != null && !original.shared) rememberView(b, original.key, view);
+    }
+
+    mt narrowLogical(Body b, NodeId id, bool truth, bool conjunction) {
+        def left, right := b.child(id, 0), b.child(id, 1);
+        if (truth && !conjunction) {
+            NodeId? read := presentPattern(b, id);
+            if (read != null) remember(b, testedSource(b, read));
+        }
+
+        if (truth == conjunction) {
+            usize before := b.narrowed::size;
+            narrow(b, left, truth);
+            if (b.inGuard) b.applyGuardEffects(id, before);
+            narrow(b, right, truth);
+            return;
+        }
+
+        // Only one edge can reach this outcome when the other edge is
+        // known to produce the opposite value.
+        bool? first := b.testTruth(left);
+        if (first != null && first == conjunction) narrow(b, right, truth);
+        else {
+            bool? second := b.testTruth(right);
+            if ((second != null && second == conjunction) || !b.program.expression(b.body, right).fallsThrough)
+                narrow(b, left, truth);
+        }
+    }
+
+    pub mt narrow(Body b, NodeId id, bool truth) {
+        Node n := b.node(id);
+        if (n.kind == NodeKind.GroupExpression) narrow(b, b.child(id, 0), truth);
+        else if (n.kind == NodeKind.QuantifiedComparison) narrow(b, b.child(id, 1), truth);
+        else if (n.kind == NodeKind.MatchPattern) narrowPattern(b, id, truth);
+        else if (n.kind == NodeKind.UnaryExpression && n.value == Operator.ONot) narrow(b, b.child(id, 0), !truth);
+        else if (n.kind == NodeKind.TypeCheck) narrowTypeTest(b, id, truth);
+        else if (n.kind == NodeKind.BinaryExpression) {
+            if (isLogical(n.value)) narrowLogical(b, id, truth, n.value == Operator.OAnd);
+            else if (n.value == (if (truth) Operator.ONotEqual else Operator.OEqual)) {
+                if (b.part(id, 1).kind == NodeKind.NullLiteral) remember(b, testedSource(b, b.child(id, 0)));
+                if (b.part(id, 0).kind == NodeKind.NullLiteral) remember(b, b.child(id, 1));
+            }
+        }
+    }
+
+    pub mt restore(Body b, usize before) {
+        while (b.narrowed::size > before) b.narrowed.removeAt(b.narrowed::size - 1);
+    }
+
+    // Some uses (assignment targets and explicit null handling) need the
+    // declared type even when a read currently yields its payload.
+    pub mt<ResolvedType> declaredType(Body b, NodeId id, ResolvedType t) {
+        if (b.node(id).kind == NodeKind.PipelineInput)
+            return b.program.expression(b.body, b.pipeline.source, true).first();
+        if (b.node(id).kind == NodeKind.ComparisonSubject)
+            return b.program.expression(b.body, b.comparisonSubject, true).first();
+        return t |t.nullable() || !present(b, id, false)|;
+        if (b.node(id).kind == NodeKind.NameExpression) {
+            usize slot := b.local(b.node(id).value);
+            if (slot != 0) return b.locals[slot - 1].type;
+        }
+        return {t.name + Operator.OQuestion.spelling, t.symbol};
+    }
+}

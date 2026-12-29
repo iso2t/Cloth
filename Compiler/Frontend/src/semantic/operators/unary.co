@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: DeclarationInfo, ExpressionInfo, empty, value;
+using semantic.expressions.calls: call;
+using semantic.expressions.expressions: scalar;
+using semantic.operators.arithmetic: numeric;
+using semantic.operators.integers: integer, integerOperand;
+using semantic.operators.operands: missingPayload;
+using semantic.ownership.storage_borrows: addressType;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType;
+using token.token: Keyword, Operator;
+
+pub fn<ExpressionInfo> unary(Body b, NodeId id, ResolvedType? hint) {
+    Node n := b.node(id);
+    NodeId child := b.child(id, 0);
+    if (n.value == Operator.OMinus && b.node(child).kind == NodeKind.IntegerLiteral)
+        return integer(b, child, hint, true);
+    ResolvedType t := scalar(b, child, hint);
+    return empty(false) |t.name == "never" || b.stopped|;
+    if (t.symbol != 0 && !t.array() && !t.nullable()) {
+        for (def op <- b.table.find(t.symbol, n.value)) {
+            DeclarationInfo info := b.program.signature(op);
+            if (b.table.get(op).kind == SymbolKind.Operator && info.parameters::size == 0 && info.value.name == "")
+                return call(b, id, [op], 1, t);
+        }
+    }
+    if (n.value == Operator.OAmpersand) return value(addressType(b, child, t));
+    if (n.value == Operator.OMul) {
+        if (t.pointer()) return value(t.pointed());
+        if (t.nullable() && t.payload().pointer()) missingPayload(b, child, t);
+        else b.table.fail(DiagnosticCode.InvalidStorageReference, "Dereference requires a pointer operand", n.span);
+        return empty();
+    }
+    if (t.nullable()) {
+        missingPayload(b, child, t);
+        return empty();
+    }
+    return value(t) |n.value == Operator.ONot, t.name == Keyword.KBoolean|;
+    if (n.value == Operator.OTilde && !integerOperand(b, t)) {
+        b.table.fail(DiagnosticCode.UnaryOperand, "Operator '~' requires an integer operand", n.span);
+        return empty();
+    }
+    if (n.value == |(Operator.OPlus, Operator.OMinus, Operator.OTilde) && numeric(b, t))
+        return value(t);
+    b.table.fail(DiagnosticCode.UnaryOperand, "Invalid unary operand", n.span);
+    return empty();
+}

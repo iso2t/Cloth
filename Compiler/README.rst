@@ -74,7 +74,7 @@ Check a program
 ---------------
 
 ``--check`` (or ``-C``) is silent on success. The
-`import loader <Frontend/src/semantic/imports.co>`_ resolves project
+`import loader <Frontend/src/semantic/imports/resolution.co>`_ resolves project
 modules from the entry file's directory. Pass ``--extern NAME=PATH`` for
 each external module. The driver uses ``lib/cloth/stdlib`` next to the
 compiler executable even when that directory has no ``std/prelude.co``.
@@ -97,7 +97,7 @@ the original filename for opening the source. If two files match the
 same normalized name, the compiler reports ``C3099``.
 
 Before resolving types, the
-`intrinsic checker <Frontend/src/semantic/intrinsic_bindings.co>`_
+`intrinsic checker <Frontend/src/semantic/declarations/intrinsic_bindings.co>`_
 registers the primitive families and operations declared by the selected
 standard library. It checks the module, namespace and owner of each
 binding, including unused declarations. For example, the
@@ -114,7 +114,7 @@ declaration signatures, expression results and the selected overload
 and parameter mapping for each resolved call. It also records whether
 a loop can exit and whether its body can reach the next iteration.
 
-The `public signature checker <Frontend/src/semantic/public_surface.co>`_
+The `public signature checker <Frontend/src/semantic/declarations/public_surface.co>`_
 checks the types exposed by a public declaration, including type arguments
 and generic bounds. In the
 `public block test <Tests/Frontend/Semantic/public-blocks.test>`_,
@@ -137,7 +137,7 @@ and assignment wraps it in a nullable value. The
 `wide integer test <Tests/Frontend/Driver/stdlib-random-wide.co>`_
 checks a seeded stream by combining 1,024 words into one 65,536-bit integer.
 
-The checker examines `writes inside a loop <Frontend/src/semantic/loop_writes.co>`_
+The checker examines `writes inside a loop <Frontend/src/semantic/control_flow/loop_writes.co>`_
 before checking a repeated condition. For example, in
 ``while (item != null) { item = next(); }`` the condition must read the
 presence tag on every iteration, even if ``item`` started with a value.
@@ -148,12 +148,12 @@ For a generic function or a method on a generic struct or class, the checker
 records the declaration, concrete receiver and type arguments. Each
 distinct combination gets its own signature and expression facts.
 Recursive calls reuse the existing signature. The
-`generic instance checks <Frontend/src/semantic/instances.co>`_ also
+`generic instance checks <Frontend/src/semantic/generics/instances.co>`_ also
 follow calls between templates to catch expanding recursion such as
 ``grow<T>()`` calling ``grow<T[]>()``, even if nobody calls ``grow``.
 
 After body checking, the `struct storage checker
-<Frontend/src/semantic/struct_storage.co>`_ follows fields with their type
+<Frontend/src/semantic/declarations/struct_storage.co>`_ follows fields with their type
 arguments substituted. In ``Cell<Cell<int>>``, the inner cell holds an integer
 and the path ends. In the `recursive storage test
 <Tests/Frontend/Semantic/recursive-storage-modules.test>`_, each module
@@ -168,7 +168,7 @@ and result types. In the `callback array example
 ``last(twice, addOne)`` and ``last(saved)`` share one specialization.
 The first call returns ``addOne`` and the second returns ``twice``.
 
-The `state checker <Frontend/src/semantic/state_tables.co>`_ matches
+The `state checker <Frontend/src/semantic/states/tables.co>`_ matches
 implementations to their host's contracts. It checks the initial payload
 and each transition against the declared type. When the active states
 are known, an unavailable or ambiguous call produces ``C3130``. Otherwise
@@ -177,21 +177,26 @@ the runtime checks the call after evaluating its arguments and defaults.
 In the `Number type tests <Tests/Frontend/Driver/number-type-tests.co>`_,
 a successful ``x is Amount`` lets the checker resolve ``x.n`` on that
 path. A successful ``x is Readable`` gives access to the interface
-method ``x.read()``. The `body checker <Frontend/src/semantic/body_checker.co>`_
-keeps only the proofs shared by all paths that reach a join. Reassigning
-``x`` discards its previous view. The ``x::type`` provider still reports
-the declared type, including the nullable suffix.
+method ``x.read()``. The `branch checker <Frontend/src/semantic/control_flow/branches.co>`_
+keeps only the proofs shared by all paths that reach a join.
+The `narrowing rules <Frontend/src/semantic/body/narrowing.co>`_ use
+those proofs to select the type of a read. Reassigning ``x`` discards
+its previous view. The ``x::type`` provider still reports the declared
+type, including the nullable suffix.
 
-The `operator checker <Frontend/src/semantic/operator_selection.co>`_
-considers both receiver positions. For example, ``operator -(int n, self)``
+The `operator checker <Frontend/src/semantic/operators/operators.co>`_
+passes both operand types to `overload selection
+<Frontend/src/semantic/operators/selection.co>`_, which considers either
+operand as the receiver. For example, ``operator -(int n, self)``
 on ``Counter`` handles ``42 - counter``. An exact match wins over a
 conversion. Equally specific matches produce ``C3094``. When no binary
 overload applies, an operand can supply a value through a selector such
 as ``operator<int<auto>> +()``. The checker records that conversion
 separately so the operand can itself be a call. See the
+`binary checker guide <../Documentation/compiler/internals/Frontend.rst#checking-binary-operators>`_ and the
 `operator and equality rules <../Documentation/language/expressions/Operators.rst#operator-overloads-and-equality>`_.
 
-The `constant evaluator <Frontend/src/semantic/constants.co>`_ checks
+The `constant evaluator <Frontend/src/semantic/constants/evaluation.co>`_ checks
 all branches of a declaration and evaluates only the selected arm of
 ``if`` and the necessary operands of ``&&`` and ``||``. For example, the
 `named constants program <Tests/Frontend/Driver/Inputs/constants/main.co>`_
@@ -200,7 +205,7 @@ An evaluated call that requires runtime code produces ``C3150``.
 A cyclic dependency between constants or through a function signature
 produces ``C3151``.
 
-The checker resolves `named array dimensions <Frontend/src/semantic/array_indices.co>`_
+The checker resolves `named array dimensions <Frontend/src/semantic/constants/array_indices.co>`_
 before comparing signatures. A dimension can use a later declaration,
 an imported constant or a constant on a type. The
 `string size program <Tests/Frontend/Driver/Inputs/string-size.co>`_
@@ -212,8 +217,8 @@ It also reads payloads from case arguments and header defaults.
 Emit a program
 --------------
 
-Use Cloth 0.1.5 to generate objects for this runtime. Objects from the
-0.1.4 release remain compatible. See
+Use Cloth 0.1.6 to generate objects for this runtime. Objects from the
+0.1.4 and 0.1.5 releases remain compatible. See
 `runtime compatibility <../Documentation/compiler/driver/Objects.rst#runtime-compatibility>`_
 before reusing prebuilt libraries.
 
@@ -250,9 +255,10 @@ previous output intact.
 
 The `program lowering pass <Backend/src/program_lowering.co>`_ starts
 with the checked entry point or the library's exported functions.
-It declares each reachable function once
-and queues its body. Primitive methods get a separate body for each
-receiver type. The `call lowering pass <Backend/src/lowering/calls.co>`_
+The `function table <Backend/src/program/functions.co>`_ keeps one LLVM
+declaration for each reachable specialization and queues local bodies
+for lowering. Primitive methods get a separate body for each receiver
+type. The `call lowering pass <Backend/src/lowering/calls.co>`_
 evaluates written arguments in source order, then passes them in
 parameter order to the selected specialization. Omitted arguments use
 helpers that receive the earlier parameters. For ``T::new()``, the
@@ -267,9 +273,10 @@ the exit skips that argument, the omitted default and the body of ``pick``.
 
 In the `variadic example <Tests/Frontend/Driver/Inputs/variadic_parameters/main.co>`_,
 ``sum(1, 2)`` and ``sum([1, 2])`` both pass one array to ``sum(int... numbers)``.
-The `call checker <Frontend/src/semantic/calls.co>`_ prefers a matching
-direct call. It can collect the remaining positional arguments into a
-final variadic parameter. An omitted parameter uses its default when
+The `overload checker <Frontend/src/semantic/expressions/overloads.co>`_ prefers
+a matching direct call. The `argument checker <Frontend/src/semantic/expressions/arguments.co>`_
+can collect the remaining positional arguments into a final variadic
+parameter. An omitted parameter uses its default when
 available, so ``defaults()`` returns 42 and ``defaults([])`` returns zero.
 Pass the whole array when naming the argument, calling through a
 function value or supplying a variadic parameter that comes before
@@ -280,7 +287,7 @@ stores ``Box<int>.of`` in a local variable. The function value retains
 the specialization of ``Box``, so calling it with 41 produces a
 ``Box<int>`` whose ``get()`` method returns 41.
 
-The `function pass <Backend/src/lowering/function.co>`_
+The `binding table <Backend/src/lowering/storage/bindings.co>`_
 tracks bindings by declaration, so an inner binding can shadow an outer
 one. Ordinary immutable scalars and ranges use their LLVM values directly.
 Mutable locals and arrays normally use slots in the function's entry block.
@@ -290,16 +297,17 @@ two aliases keep referring to an instance as it moves through a generic
 function. The receiving local owns it until scope exit. See
 `automatic cleanup <../Documentation/language/objects/Ownership.rst#automatic-cleanup>`_.
 
-The `ownership checker <Frontend/src/semantic/ownership.co>`_
+The `ownership checker <Frontend/src/semantic/ownership/ownership.co>`_
 tracks moves and checks direct calls to functions that consume a class
-parameter. The `lifetime checker <Frontend/src/semantic/move_lifetime.co>`_
+parameter. The `lifetime checker <Frontend/src/semantic/ownership/move_lifetime.co>`_
 reports ``C3161`` when a path reaching a use already moved the binding.
-The `call lowerer <Backend/src/lowering/calls.co>`_ keeps pending owners
-alive until dispatch. If a later argument exits early, the caller
-releases them. Exact aggregate moves into internal functions can pass a
-stack slot and reuse the original buffers.
+The `argument lowerer <Backend/src/lowering/calls/arguments.co>`_ keeps pending
+owners alive until `dispatch <Backend/src/lowering/calls/dispatch.co>`_.
+If a later argument exits early, the caller releases them. Exact aggregate
+moves into internal functions can pass a stack slot and reuse the original
+buffers.
 
-The `borrow checker <Frontend/src/semantic/storage_borrows.co>`_ tracks
+The `borrow checker <Frontend/src/semantic/ownership/storage_borrows.co>`_ tracks
 which storage a pointer or reference denotes. For example, ``int& r = n;``
 aliases a writable integer, ``int& view := n;`` gives a read-only view,
 and ``def p = &n;`` lets ``*p`` read or write the original slot. A nullable
@@ -313,7 +321,7 @@ updates the original slot. The `nullable storage example
 reads both slots after such a write. When two branches give a pointer
 different targets, the checker keeps only facts true on both paths.
 
-The `storage lowering pass <Backend/src/lowering/storage_borrows.co>`_
+The `storage lowering pass <Backend/src/lowering/storage/borrows.co>`_
 uses a plain address when that is sufficient. It can also carry an
 object handle, an array generation or a pointer to the original numeric
 bounds. A write through a reference result checks those bounds before
@@ -358,7 +366,7 @@ discarded with ``_``. Writing ``read() -> void`` runs the call and discards
 all its results. Returning a void call from a function that promises
 one result reports ``C3032`` at the call.
 
-The `scalar pass <Backend/src/lowering/scalars.co>`_ handles integers,
+The `scalar pass <Backend/src/lowering/numerics/scalars.co>`_ handles integers,
 floating-point numbers, booleans and characters. It supports arithmetic,
 remainder, powers, comparisons, bitwise operations, shifts, numeric casts,
 compound assignments and postfix updates. Integer and floating-point
@@ -395,7 +403,7 @@ copies a range, changes the copy and iterates over the original bounds.
 It returns 42. Passing ``overflow`` violates the named constraint and
 produces a runtime error.
 
-`Boxing a number <Backend/src/lowering/number_box.co>`_ preserves the
+`Boxing a number <Backend/src/lowering/numerics/number_box.co>`_ preserves the
 primitive type for equality and ``is`` tests. The runtime encodes a plain
 ``int`` in the handle itself. Other widths and floating-point types use
 descriptors with type tags and comparison functions. If both operands
@@ -417,7 +425,7 @@ two active states supply the method. Both calls produce a runtime error.
 Writing ``value::Constrained::accepts(candidate)`` selects the implementation
 from that state.
 
-The `string pass <Backend/src/lowering/string_value.co>`_ stores a UTF-8
+The `string pass <Backend/src/lowering/text/string_value.co>`_ stores a UTF-8
 data pointer, a byte length and an optional owner. Literals live in
 read-only globals. Copies of runtime strings retain their owner, so a
 substring can outlive the original binding. This also works for nullable
@@ -425,7 +433,7 @@ strings, struct fields and array elements. The ``::size`` provider counts
 Unicode scalars. For example, ``"é\0😀"::size`` is 3.
 
 Use ``+`` or ``+=`` to concatenate strings and ``==`` or ``!=`` to compare
-their contents. `Interpolation <Backend/src/lowering/text_format.co>`_
+their contents. `Interpolation <Backend/src/lowering/text/interpolation.co>`_
 uses the receiver's ``::str`` operator and formats array elements
 recursively. If a `partial standard library <Tests/Frontend/Driver/primitive-text.test>`_
 omits the boolean formatter, ``print(true)`` reports ``C3049`` even when
@@ -444,7 +452,7 @@ space. Checking the declaration succeeds. Emitting code for
 
 The compiler compiles the standard library's
 `string and character methods <Stdlib/StandardLibrary/src/std/primitive.co>`_
-and lowers their `intrinsics <Backend/src/lowering/text_intrinsics.co>`_
+and lowers their `intrinsics <Backend/src/lowering/text/intrinsics.co>`_
 to runtime calls. For example, ``"é😀".charAt(1)`` returns ``'😀'``.
 
 The `control-flow pass <Backend/src/lowering/control_flow.co>`_ handles
@@ -455,7 +463,7 @@ uses ``return 1 |options == null|;`` to stop when option parsing fails.
 The following match can read ``options.mode`` directly. Its arms cover
 every mode, so adding a mode requires updating the match.
 
-A `range loop <Backend/src/lowering/ranges.co>`_ takes an inline or stored
+A `range loop <Backend/src/lowering/ranges/iteration.co>`_ takes an inline or stored
 numeric range. With an explicit step, the endpoints can appear
 in either order. For example, ``for (def i <- 8..0; i -= 2)`` visits
 8, 6, 4 and 2. A ``continue`` still runs the step. Endpoints run in
@@ -488,7 +496,7 @@ and skips operations that need its value. In the
 both branches return from ``typeTest`` before the ``is`` test or ``.toInt()``
 can run.
 
-`Stored ranges <Backend/src/lowering/range_value.co>`_ have two numeric
+`Stored ranges <Backend/src/lowering/ranges/value.co>`_ have two numeric
 endpoints and a byte-sized flag. For example, ``def r = 1..4`` excludes
 4 until ``r.inclusive = true``. You can read and update ``r.start`` and
 ``r.end``, test membership with ``x : r`` or ``x is r``, compare ranges
@@ -506,17 +514,17 @@ A separately compiled library can return a range by value. In the
 the library returns ``std::range(12, 16, true)``. The caller steps by two
 and sums 12, 14 and 16 to get 42.
 
-The `struct pass <Backend/src/lowering/struct_value.co>`_ uses the checker's
+The `struct pass <Backend/src/lowering/structs/value.co>`_ uses the checker's
 field order for positional literals, nested reads and writes. You can pass
 and return structs by value. Each concrete generic type gets its own
 layout. For example, ``Box<int>`` and ``Box<bool>`` can appear in one function.
 An empty struct occupies one byte.
 
-A `method call <Backend/src/lowering/struct_receiver.co>`_ on a mutable
+A `method call <Backend/src/lowering/structs/receiver.co>`_ on a mutable
 struct can update its fields through ``self``. On an immutable value, the
 method works on a copy. When a receiver is an element of a growable
 array, the runtime checks that its buffer is still valid after evaluating
-the arguments. The `default equality operator <Backend/src/lowering/struct_equality.co>`_
+the arguments. The `default equality operator <Backend/src/lowering/structs/equality.co>`_
 compares fields in order and stops at the first mismatch. A declared
 operator takes precedence.
 
@@ -527,7 +535,7 @@ right operand still short-circuits. The
 records which calls run in each case.
 
 For ``items[i] += amount()``, the
-`index operator pass <Backend/src/lowering/index_operators.co>`_
+`index operator pass <Backend/src/lowering/operators/indexing.co>`_
 evaluates ``items`` and ``i`` once. It checks the index before the getter
 and again before the setter because ``amount()`` can invalidate it.
 A dedicated update on a class element mutates the captured object and
@@ -539,14 +547,15 @@ The `class lowering pass <Backend/src/class_objects.co>`_ represents
 each instance by a 64-bit runtime handle on both target widths.
 ``Box<int>::new(42)`` evaluates the arguments and any defaults before
 allocating the instance. The
-`constructor <Backend/src/lowering/object_value.co>`_ initializes the
+`constructor <Backend/src/lowering/objects/construction.co>`_ initializes the
 base class first, then the fields in declaration order. A secondary
 constructor delegates to the primary constructor on the same handle.
 
-The `function pass <Backend/src/lowering/function.co>`_ keeps the handle
-used to select a field. In ``bag.rows[i].n = change(bag);`` the call can
-delete ``bag`` or replace its rows. Before storing, the
-`array lowering pass <Backend/src/lowering/array_place.co>`_ checks the
+The `field lookup <Backend/src/lowering/objects/fields.co>`_ saves the
+receiver handle for the `access check <Backend/src/lowering/objects/access.co>`_.
+In ``bag.rows[i].n = change(bag);`` the call can delete ``bag`` or replace
+its rows. Before storing, the
+`array lowering pass <Backend/src/lowering/arrays/place.co>`_ checks the
 captured owner and locates the cell again using the original index.
 The `fixed array test <Tests/Frontend/Driver/fixed-array-owner-checks.co>`_
 also checks that destroying the owner in the first subscript stops the
@@ -554,7 +563,7 @@ write before the second subscript runs.
 
 Virtual and interface calls look up a method on the actual instance.
 The declared receiver type selects the overload and its argument defaults.
-The `inheritance checker <Frontend/src/semantic/inheritance.co>`_ groups
+The `inheritance checker <Frontend/src/semantic/declarations/inheritance.co>`_ groups
 public interface methods by name and parameter types. A more specific
 interface can replace an inherited default body. A class can provide its
 own implementation with ``override``. In the
@@ -562,8 +571,10 @@ own implementation with ``override``. In the
 neither interface replaces the other's ``choose`` method. The checker
 reports ``C3124`` at ``Both`` and marks both method declarations.
 
-When a base class or interface hides a concrete equality operator,
-`reference equality <Backend/src/lowering/reference_equality.co>`_
+The `object comparison pass <Backend/src/lowering/objects/equality.co>`_
+compares handles directly for ``===``. When a base class or interface
+hides a concrete ``==`` or ``!=`` operator,
+`reference equality <Backend/src/lowering/operators/reference_equality.co>`_
 checks the runtime types of both operands. It selects the most specific
 applicable overload and falls back to handle identity. Two absent
 nullable values compare equal without invoking an operator.
@@ -583,13 +594,13 @@ An unclaimed instance lives until the end of its statement. See `temporary insta
 <../Documentation/language/objects/Ownership.rst#temporary-instances>`_.
 
 In the `deleted alias example <Tests/Frontend/Semantic/deleted-alias.co>`_,
-the `class lifetime checker <Frontend/src/semantic/object_lifetime.co>`_
+the `class lifetime checker <Frontend/src/semantic/ownership/object_lifetime.co>`_
 reports ``C3092`` at ``alias.value`` and marks the call to ``list.clear()``.
 When every path reaching an access destroys the instance, the diagnostic
 marks each release site. Otherwise the runtime checks the handle on
 access. See `object ownership <../Documentation/language/objects/Ownership.rst>`_.
 
-The `owning list checker <Frontend/src/semantic/collection_ownership.co>`_
+The `owning list checker <Frontend/src/semantic/ownership/collections.co>`_
 tracks the object through copies of its handle. In the
 `ownership example <Tests/Frontend/Semantic/ownership-flow.test>`_,
 ``list.append(move(item))`` gives the list ownership of the object that
@@ -606,15 +617,15 @@ In the `player example <Tests/Frontend/Driver/Inputs/active-states.co>`_,
 ``p -> Playing(41)`` and ``p -> Muted(null)`` activate two implementations
 of ``status``. Use ``p::Playing::status()`` to choose one. After
 ``p <- Muted``, ``p::status()`` selects the only remaining implementation.
-The `state lowering pass <Backend/src/lowering/state_value.co>`_ saves
+The `state lowering pass <Backend/src/lowering/objects/states.co>`_ saves
 the payload on entry to a method. A method can leave or replace its own
 state and still read the original payload through ``state``.
 
-`Nullable values <Backend/src/lowering/nullable_value.co>`_ pair a presence
+`Nullable values <Backend/src/lowering/nullable/value.co>`_ pair a presence
 byte with the payload. An ``int?`` can hold zero or ``null``, and a ``bool?``
 can hold ``false`` or ``null``. After a successful ``x != null`` test, a read
 of ``x`` gives its payload. Assigning ``null`` to a mutable ``x`` clears the
-tag. `Nullable equality <Backend/src/lowering/nullable_equality.co>`_
+tag. `Nullable equality <Backend/src/lowering/nullable/equality.co>`_
 treats two absent values as equal and calls a struct's equality operator
 only when both operands are present.
 
@@ -624,7 +635,7 @@ For ``float? x``, ``x -> int?`` converts a present value and preserves
 `nullable cast test <Tests/Frontend/Driver/nullable-float.test>`_
 reports ``C3062`` at the cast.
 
-`Guarded access <Backend/src/lowering/guarded_access.co>`_ evaluates
+`Guarded access <Backend/src/lowering/nullable/guarded_access.co>`_ evaluates
 the receiver once. In ``sample?.read(index()) ?: 7``, an absent sample
 skips both calls. The fallback runs only if the guarded result is absent.
 For a mutable array of nullable counters, ``items[i]?.add(2)`` updates
@@ -637,15 +648,16 @@ its stored array. If ``items`` can also be absent, write
 The compiler supports arrays of scalars, numeric ranges and structs.
 Both the whole array and individual cells can be nullable.
 For example, ``int?[2]`` has two nullable cells and ``int[2]?`` can be
-absent as a whole. The `array storage pass <Backend/src/lowering/array_storage.co>`_
+absent as a whole. The `array storage pass <Backend/src/lowering/arrays/storage.co>`_
 keeps ``def a = [1, 2]`` inline as ``int[2]``. Write ``int[] a = [1, 2]``
-for a growable array. Both forms support ``::size``, checked indexing,
-indexed updates, equality, iteration, arguments and return values.
-The `array access pass <Backend/src/lowering/array_access.co>`_ also
-handles ``reserve``, ``append``, ``insert``, ``removeAt`` and ``clear``
-on growable arrays.
+for a growable array. Both forms support ``::size``, `checked indexing
+<Backend/src/lowering/arrays/access.co>`_, indexed updates, `array equality
+<Backend/src/lowering/arrays/equality.co>`_, iteration, arguments and
+return values. Growable arrays also support
+`mutations <Backend/src/lowering/arrays/mutations.co>`_ through
+``reserve``, ``append``, ``insert``, ``removeAt`` and ``clear``.
 
-`Rectangular arrays <Backend/src/lowering/rectangular.co>`_ can mix fixed
+`Rectangular arrays <Backend/src/lowering/arrays/rectangular.co>`_ can mix fixed
 and growable dimensions. For example, ``int[][2]`` can grow by adding
 two-element rows. An ``int[][]`` starts with an unknown row width when
 initialized with ``[]``. Appending ``[]`` establishes a width of zero.
@@ -663,14 +675,14 @@ checks that width even after the last present row is cleared.
 
 After checking ``rows[1] != null``, the program can read ``rows[1][0]``.
 A named constant equal to 1 identifies the same slot. The
-`index checker <Frontend/src/semantic/array_indices.co>`_ also recognizes
+`index checker <Frontend/src/semantic/constants/array_indices.co>`_ also recognizes
 when an insertion or removal occurs strictly after that slot.
 In ``rows[i]?.reserve(capacity)``, the index runs once and the capacity
 expression runs only for a present row. The
 `guarded mutation test <Tests/Frontend/Driver/Inputs/guarded-array-mutations.co>`_
 counts those evaluations.
 
-Array copies are independent. A `loop over an array <Backend/src/lowering/array_iteration.co>`_
+Array copies are independent. A `loop over an array <Backend/src/lowering/arrays/iteration.co>`_
 visits the values present when iteration starts, even if the loop body
 clears the source. A loop over a standard collection calls its
 ``foreach`` operator once and reads the values from the returned
@@ -682,13 +694,13 @@ The compiler releases owned buffers on scope exit, including paths
 that return, break or continue.
 
 Struct copies also preserve independent array contents. The
-`aggregate storage pass <Backend/src/lowering/aggregate_storage.co>`_
+`aggregate storage pass <Backend/src/lowering/storage/aggregates.co>`_
 keeps fixed arrays inline in values and gives each stored field its own
-backing cells. The `buffer helpers <Backend/src/lowering/buffer_ownership.co>`_
+backing cells. The `buffer helpers <Backend/src/lowering/ownership/buffers.co>`_
 copy growable fields before releasing the old destination, even for a
 self-assignment.
 
-The `aggregate ownership pass <Backend/src/lowering/aggregate_ownership.co>`_
+The `aggregate ownership pass <Backend/src/lowering/ownership/aggregates.co>`_
 tracks class instances in array elements and struct fields. Passing
 ``items`` copies its storage and gives the parameter aliases. Passing
 ``std::move(items)`` consumes the binding and gives the parameter the
@@ -697,17 +709,17 @@ value and its owned children. Other aliases stay borrowed. See
 
 Fixed and growable arrays can contain structs with their own array fields.
 For example, a ``Row`` in a ``Row[]`` can hold both an ``int[2]`` pair and
-an ``int[]?`` buffer. The `element callbacks <Backend/src/lowering/array_cells.co>`_
+an ``int[]?`` buffer. The `element callbacks <Backend/src/lowering/arrays/cells.co>`_
 give each inserted row independent storage. A row returned by
 ``rows.removeAt(i)`` keeps its contents after ``rows.clear()``.
 
 In the `array of structs example
 <Tests/Frontend/Driver/Inputs/array-of-struct-values.co>`_,
 ``Row[2][0]`` still has two rows. Iteration visits both rows, but the
-`aggregate storage pass <Backend/src/lowering/aggregate_storage.co>`_
+`aggregate storage pass <Backend/src/lowering/storage/aggregates.co>`_
 can skip the copy loop because neither row contains a cell.
 
-For an `indexed assignment <Backend/src/lowering/array_place.co>`_ such as
+For an `indexed assignment <Backend/src/lowering/arrays/place.co>`_ such as
 ``rows[i].pair[j] = next()``, the compiler evaluates both indices once.
 If ``next()`` resizes ``rows``, the write uses the current buffer and checks
 that row ``i`` still exists. A method call borrows the original receiver.
@@ -719,7 +731,7 @@ If an index returns from the function, evaluation stops there. The
 prints 1 through 7 and returns 42 before either call marked 99 can run.
 
 Each nullable array field has a hidden
-`shape record <Backend/src/lowering/array_shape.co>`_. Assigning ``null``
+`shape record <Backend/src/lowering/arrays/shape.co>`_. Assigning ``null``
 to ``grid.rows`` preserves its last known dimensions. A copy of ``grid``
 remembers them too. For example, if ``rows`` held ``[[]]``, assigning
 ``[[42]]`` after setting the field to ``null`` fails the width check.
@@ -875,7 +887,7 @@ prints an array as one value. For a call with several parts, the compiler
 formats each part once and passes the resulting strings to the standard
 library. An explicit ``ConsoleStream`` selects the output stream.
 
-The `format checker <Frontend/src/semantic/format.co>`_ reads known
+The `format checker <Frontend/src/semantic/expressions/format.co>`_ reads known
 ``std::format`` patterns with the runtime's
 `format scanner <Runtime/include/cloth/format_spec.h>`_. It reports
 ``C3152`` for invalid specifiers, incorrect argument counts and incompatible
@@ -886,7 +898,7 @@ values of one type use the ordinary variadic function. For mixed types
 such as ``std::format("%i %s", 42, "ok")``, the compiler specializes
 ``formatValue`` for each field.
 
-The `file intrinsics <Backend/src/lowering/file_intrinsics.co>`_
+The `file intrinsics <Backend/src/lowering/intrinsics/files.co>`_
 open, read, write, seek and close files. A failed operation returns the
 corresponding ``FileError`` case.
 
@@ -923,16 +935,17 @@ returns 42.
    cc build/client.o build/arithmetic.o -o build/client
    build/client
 
-The `native module pass <Backend/src/native_module.co>`_ encodes the module,
-overload and target layout in the exported symbol. Use
-``--record-extern-interfaces`` to include the interface records Shuttle
-uses for prebuilt objects. Supported signatures include scalar, string
-and read-only byte buffer parameters and scalar, string and scalar-field
-struct results.
+The `symbol encoder <Backend/src/native/symbols.co>`_ includes the module,
+overload and target layout in the exported name. Supported signatures
+include scalar, string and read-only byte buffer parameters and scalar,
+string and scalar-field struct results.
 
-The interface includes public constants and their values. A change to
-an exported constant can affect a caller even when the library's function
-signatures stay the same. The `module tests <Tests/Frontend/Driver/Inputs/bootstrap_modules.py>`_
+Use ``--record-extern-interfaces`` to include the `interface records
+<Backend/src/native_module.co>`_ Shuttle uses for prebuilt objects.
+Each record includes `public constants and their values
+<Backend/src/native/constants.co>`_. A change to an exported constant
+can affect a caller even when the library's function signatures stay
+the same. The `module tests <Tests/Frontend/Driver/Inputs/bootstrap_modules.py>`_
 compare the emitted library and client objects for
 `Build <Tests/Frontend/Driver/Inputs/constants/Build.co>`_ and
 `Bounds <Tests/Frontend/Driver/Inputs/constants/Bounds.co>`_
@@ -975,7 +988,7 @@ check for an invalidated array element.
 Compile C bindings
 ------------------
 
-The `binding checker <Frontend/src/semantic/c_interop.co>`_ accepts
+The `binding checker <Frontend/src/semantic/declarations/c_interop.co>`_ accepts
 ``bool``, ``usize``, signed and unsigned integers of 8, 16, 32 or 64 bits,
 32-bit and 64-bit floats and ``final unsigned int<8>[]`` parameters.
 A binding can return one scalar or ``void``. The
@@ -1051,9 +1064,11 @@ Create a `LoweredModule <Backend/src/lowered_module.co>`_ with the
 triple from ``cloth --print-target`` and the pointer width used for
 checking. Check ``valid()`` before lowering. The module checks LLVM's data
 layout and verifies the IR before emitting LLVM IR, assembly or an object
-file. Keep all type, function and value references within their originating
-module's lifetime. When the owner leaves scope, Cloth releases the module,
-context, target machine, builder and
+file. The `output buffer <Backend/src/module/output.co>`_ owns its bytes
+and can outlive the module. Keep all type, function and value references
+within their originating module's lifetime. When the owner leaves scope,
+its `module context <Backend/src/module/context.co>`_ releases the LLVM
+module, context, target machine, builder and
 `scratch buffers <../Documentation/compiler/internals/Backend.rst#llvm-reference-buffers>`_.
 An early return after failed initialization needs no extra cleanup.
 
@@ -1062,12 +1077,13 @@ declares both functions before building their bodies. It uses scalar
 parameters, local slots, integer constants, addition, calls and returns
 to build the equivalent of `a small Cloth program
 <Tests/Backend/Inputs/bootstrap_add.co>`_. It constructs the functions
-directly to exercise the LLVM bindings in isolation.
+directly to exercise the `LLVM bindings
+<../Documentation/compiler/internals/Backend.rst#llvm-bindings>`_ in isolation.
 
 Install the first seed
 ----------------------
 
-This checkout requires the `cloth-0.1.5 seed
+To build Cloth 0.1.6, start with the `cloth-0.1.5 seed
 <https://github.com/iso2t/Cloth/releases/tag/cloth-0.1.5>`_ or newer.
 On a fresh checkout, ``make`` installs the seed from the `latest full release
 <https://github.com/iso2t/Cloth/releases>`_. Run ``make seed`` to

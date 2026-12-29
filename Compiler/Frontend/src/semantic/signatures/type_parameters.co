@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Generics.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.symbol_table: SymbolTable;
+using semantic.types: numericWidthBound, resolveType;
+using token.type_spellings: EQUALITY_BOUND;
+
+pub fn<string> typeParameter(SymbolTable table, usize id, NodeId child, final string[] previous) {
+    def unit := table.unit(id);
+    def n := unit.node(child);
+    for (def name <- previous) |table.identifiers.same(name, n.value)|
+        table.fail(DiagnosticCode.InvalidGenericParameter, "Duplicate type parameter", unit.nameSpan(child));
+
+    usize bounds = 0;
+    NodeId? width = null;
+    for (def i <- 0..n.childCount) {
+        NodeId part := unit.child(child, i);
+        def bound := unit.node(part);
+        if (bound.kind == NodeKind.ConstructorBound) {
+            bounds++;
+            table.addConstructorBound(id, part);
+        } else if (bound.kind == NodeKind.TypeBound && bound.value != EQUALITY_BOUND) {
+            bounds++;
+            if (numericWidthBound(bound.value)) width ?:= part;
+            else resolveType(table, id, part);
+        } else if (bound.kind == NodeKind.DefaultType) resolveType(table, id, part);
+    }
+
+    if (bounds > 1 && width != null)
+        table.fail(DiagnosticCode.InvalidGenericBound, unit.node(width).value + " must be the only type bound",
+                   unit.node(width).span, "", unit.nameSpan(child));
+
+    return n.value;
+}

@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Types.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node;
+using semantic.symbol_table: SymbolTable;
+using semantic.types.resolved_type: ResolvedType, plain;
+using std::strings;
+using token.numeric_literals: integerLiteralValue;
+using token.token: Keyword, Operator;
+using token.type_spellings: UNSIGNED_INT;
+
+pub const int MAX_NUMERIC_BITS = 65536;
+const string INT_PREFIX       = Keyword.KInteger.spelling + Operator.OLess.spelling;
+pub const string FLOAT_PREFIX = Keyword.KFloat.spelling + Operator.OLess.spelling;
+const string UINT_PREFIX      = UNSIGNED_INT + Operator.OLess.spelling;
+const string WIDTH32          = Operator.OLess.spelling + "32" + Operator.OGreater.spelling;
+const string INT32            = Keyword.KInteger.spelling + WIDTH32;
+const string FLOAT32          = Keyword.KFloat.spelling + WIDTH32;
+
+pub fn<bool> integerName(string name) = name == |(Keyword.KInteger, UNSIGNED_INT, Keyword.KIsize, Keyword.KUsize)
+    || ((name.startsWith(INT_PREFIX) || name.startsWith(UINT_PREFIX)) && name.endsWith(Operator.OGreater.spelling));
+
+pub fn<bool> floatingName(string name) = name == Keyword.KFloat || (name.startsWith(FLOAT_PREFIX)
+    && name.endsWith(Operator.OGreater.spelling));
+
+pub fn<string> primitiveFamilyName(string name) = name... {
+    when Keyword.KCharacter.spelling = "Char";
+    when Keyword.KBoolean.spelling = "Bool";
+    when Keyword.KString.spelling = "String";
+    when _ |integerName(name)| = "Integer";
+    when _ |floatingName(name)| = "Float";
+    when _ = "";
+};
+
+fn<int?> parseWidth(string spelling) = std::parse<int>(integerLiteralValue(spelling) ?: "");
+
+pub fn<usize> numericWidth(string name, usize sizeBits) {
+    return sizeBits |name == |(Keyword.KUsize, Keyword.KIsize)|;
+    return 0 |!integerName(name) && !floatingName(name)|;
+
+    usize? start := name.indexOf(Operator.OLess.spelling);
+    return 32 |start == null|;
+    string spelling := name.substring(start + Operator.OLess.spelling::size,
+                                      name::size - Operator.OGreater.spelling::size);
+    return 0 |spelling == Keyword.KAuto|;
+    int bits := parseWidth(spelling) ?: 0;
+
+    return bits -> usize;
+}
+
+pub fn<ResolvedType> unsignedIntegerType(usize width) =
+    plain(if (width == 32) UNSIGNED_INT else UINT_PREFIX + width::str + Operator.OGreater.spelling);
+
+// Library family names are independent of the keywords used in source.
+// Numeric self parameters keep their family until the receiver supplies a width.
+pub fn<ResolvedType> concretePrimitive(SymbolTable table, ResolvedType type, bool includeNumeric) {
+    string family := table.familyName(type.symbol);
+    string suffix := type.name.removePrefix(table.get(type.symbol).name);
+
+    return family... {
+        when "String" = plain(Keyword.KString.spelling + suffix);
+        when "Char" = plain(Keyword.KCharacter.spelling + suffix);
+        when "Bool" = plain(Keyword.KBoolean.spelling + suffix);
+        when "Integer" |includeNumeric| = plain(Keyword.KInteger.spelling + suffix);
+        when "Float" |includeNumeric| = plain(Keyword.KFloat.spelling + suffix);
+        when _ = type;
+    };
+}
+
+fn<string> resolveWidth(SymbolTable table, Node n, string base) {
+    string name := n.value;
+    usize? open, close := name.indexOf(Operator.OLess.spelling), name.indexOf(Operator.OGreater.spelling);
+    return name |open == null || close == null|;
+
+    if (base != &(Keyword.KInteger, Keyword.KFloat))
+        table.fail(DiagnosticCode.UnsupportedWidth, "Width requires an integer or floating-point type", n.span);
+    string width := name.substring(open + Operator.OLess.spelling::size, close);
+    return name |width == Keyword.KAuto|;
+
+    int? bits := parseWidth(width);
+    if (bits == null || bits < 1 || bits > MAX_NUMERIC_BITS) {
+        table.fail(DiagnosticCode.UnsupportedWidth, "Unsupported numeric width", n.span);
+        return name;
+    }
+
+    return name |base != Keyword.KFloat|;
+    int effective := if (bits < 4) 4 else bits;
+    return name.substring(0, open + 1) + effective::str + name.substring(close, name::size);
+}
+
+pub fn<ResolvedType> resolvePrimitive(SymbolTable table, Node n, string base) {
+    string name := resolveWidth(table, n, base);
+    return plain(name.replace(INT32, Keyword.KInteger.spelling).replace(FLOAT32, Keyword.KFloat.spelling));
+}

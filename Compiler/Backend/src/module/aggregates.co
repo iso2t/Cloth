@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using api: buildExtract, buildInsert, buildFieldAddress, buildElementAddress, enumElement;
+using module.context: ModuleContext;
+using value_types: TypeRef, ValueRef;
+
+pub fn<ValueRef> extract(ModuleContext ctx, ValueRef aggregate, usize index) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && aggregate.belongsTo(h.context))
+        buildExtract(h.builder, aggregate.handle, index) else 0;
+    return ctx.checkedValue(handle, "Invalid aggregate field");
+}
+
+pub fn<ValueRef> insert(ModuleContext ctx, ValueRef aggregate, usize index, ValueRef value) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && aggregate.belongsTo(h.context) && value.belongsTo(h.context))
+        buildInsert(h.builder, aggregate.handle, index, value.handle) else 0;
+    return ctx.checkedValue(handle, "Invalid aggregate insertion");
+}
+
+pub fn<ValueRef> field(ModuleContext ctx, TypeRef type, ValueRef base, usize index) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && type.belongsTo(h.context) && base.belongsTo(h.context))
+        buildFieldAddress(h.builder, type.handle, base.handle, index) else 0;
+    return ctx.checkedValue(handle, "Invalid field address");
+}
+
+pub fn<ValueRef> cell(ModuleContext ctx, TypeRef type, ValueRef base, ValueRef index, bool buffer ?: false) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && type.belongsTo(h.context) && base.belongsTo(h.context)
+                       && index.belongsTo(h.context))
+        buildElementAddress(h.builder, type.handle, base.handle, index.handle, buffer) else 0;
+    return ctx.checkedValue(handle, "Invalid array address");
+}
+
+pub fn<ValueRef> enumCell(ModuleContext ctx, ValueRef table, ValueRef index) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && table.belongsTo(h.context) && index.belongsTo(h.context))
+        enumElement(h.builder, table.handle, index.handle) else 0;
+    return ctx.checkedValue(handle, "Invalid enum field index");
+}

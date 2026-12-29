@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: Keyword, NodeId, NodeKind, Operator;
+using lowering.function: FunctionLowering;
+using value_types: ValueRef;
+
+pub fn<bool> directSelf(FunctionLowering f, NodeId id) {
+    id = f.owner.program.comparisonSource(f.context, id) |f.unit.node(id).kind == NodeKind.ComparisonSubject|;
+    if (f.unit.node(id).kind == NodeKind.GroupExpression) return directSelf(f, f.unit.child(id, 0));
+
+    return f.unit.node(id).kind == NodeKind.NameExpression && f.unit.node(id).value == Keyword.KSelf;
+}
+
+// An absent reference has handle zero on both target widths.
+pub fn<ValueRef> handleOf(FunctionLowering f, ValueRef value, bool nullable) {
+    return value |!nullable|;
+
+    def m := f.module;
+    def payload := m.extract(value, 1);
+    def present := m.compare(Operator.ONotEqual, m.extract(value, 0), m.constant(m.integer(8), 0), false);
+    return m.select(present, payload, m.constant(m.integer(64), 0));
+}

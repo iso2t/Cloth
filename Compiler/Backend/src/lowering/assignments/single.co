@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: BitSlice, CallTarget, Keyword, LocalReference, NodeId, NodeKind, Operator, ResolvedType,
+                isShift, updateOperation;
+using lowering.arrays.place: Destination, destination, refresh;
+using lowering.arrays.rectangular: RowWrite, writeRow;
+using lowering.arrays.storage: snapshot;
+using lowering.contracts.invariants: mutated;
+using lowering.conversions: convertValue, lowerAs;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.numerics.scalars: operation, unitValue;
+using lowering.objects.access: checkReceiverAccess, classField;
+using lowering.operators.indexing: updateOperator;
+using lowering.ownership.aggregates: Transfer;
+using lowering.ownership.transfers: lowerOwned;
+using lowering.storage.aggregates: allocateLocal, readSlot;
+using lowering.storage.bindings: readBinding;
+using lowering.storage.references: borrowDescriptor, checkBorrowAccess, holdDescriptor, releasePointers;
+using lowering.storage.stores: store, storeBits;
+using lowering.structs.receiver: pack;
+using lowering.structs.value: fieldRoot;
+using lowering.text.string_value: joinText;
+using value_types: ValueRef;
+
+// A compound operation can work on the payload while the destination
+// still expects the full nullable value.
+typedef<struct> AssignmentTarget {
+    pub NodeId site, pub Destination destination;
+    pub ResolvedType stored, pub ResolvedType type;
+    pub bool payload, pub bool projected, pub bool local;
+}
+
+fn<AssignmentTarget> captureTarget(FunctionLowering f, NodeId site, Destination dest, bool read) {
+    LocalReference? local := f.owner.program.local(f.context, site);
+    def stored := if (local == null) f.declaredType(site) else local.type;
+    bool payload := stored.nullable() && read;
+    def type := if (payload) stored.payload() else stored;
+
+    def kind := f.unit.node(site).kind;
+    if (!read && (kind == NodeKind.UnaryExpression || f.returnsReference(site))) checkReceiverAccess(f, site);
+
+    bool projected := kind == NodeKind.MemberExpression
+        || (kind == NodeKind.IndexExpression && !f.typeOf(f.unit.child(site, 0)).dynamicArray() && dest.row == null);
+
+    return {site, dest, stored, type, payload, projected, local != null};
+}
+
+// Validate a borrow before reloading a projected field's buffer.
+// A direct growable element was checked by the buffer load itself.
+fn<ValueRef> readAddress(FunctionLowering f, final AssignmentTarget target) {
+    if (!target.projected && f.unit.node(target.site).kind == NodeKind.IndexExpression)
+        return target.destination.place.operand;
+
+    checkBorrowAccess(f, target.site);
+    return if (target.projected) refresh(f, target.destination).operand else target.destination.place.operand;
+}
+
+fn<ValueRef> customAssignment(FunctionLowering f, NodeId id, final AssignmentTarget target, CallTarget custom) {
+    def site := target.site;
+    bool borrow := f.owner.program.isStruct(target.type) && !f.owner.program.table.rightReceiver(custom.target);
+    ValueRef receiver = {0, 0};
+
+    if (borrow && target.local) receiver = pack(f, f.view(site, target.destination.place.operand, true));
+    else {
+        // A binary fallback on a field or element operates on the old
+        // value. The right operand can replace the containing storage.
+        def slot := readAddress(f, target);
+        return {0, 0} |!f.active()|;
+
+        def old := f.view(site, readSlot(f, site, target.stored, slot));
+        receiver = if (borrow) pack(f, allocateLocal(f, site, target.type, old)) else old;
+    }
+    return {0, 0} |!f.active()|;
+
+    def value := updateOperator(f, id, custom, target.type, receiver);
+    return convertValue(f, site, value, f.owner.program.signature(custom.body).results[0], target.type);
+}
+
+fn<ValueRef> increment(FunctionLowering f, NodeId id, final AssignmentTarget target) {
+    def slot := readAddress(f, target);
+    return {0, 0} |!f.active()|;
+
+    def old := f.module.loadBuffer(f.owner.slotType(f.context, target.site, target.stored), slot);
+    def value := if (target.payload) f.module.extract(old, 1) else old;
+    def op := updateOperation(f.unit.node(id).value);
+    return operation(f, id, op, target.type, value, unitValue(f, id, target.type), target.type);
+}
+
+// A compound assignment observes the old value before evaluating its right operand.
+fn<ValueRef> compoundAssignment(FunctionLowering f, NodeId id, final AssignmentTarget target) {
+    def site := target.site;
+    def type := target.type;
+    ValueRef value = {0, 0};
+
+    if (f.receiverRoot(site) || (classField(f, site) && f.unit.node(site).kind == NodeKind.NameExpression))
+        value = readBinding(f, site);
+    else {
+        def slot := readAddress(f, target);
+        return {0, 0} |!f.active()|;
+        value = f.module.loadBuffer(f.owner.slotType(f.context, site, target.stored), slot);
+    }
+
+    value = f.module.extract(value, 1) |target.payload|;
+    value = snapshot(f, site, type, value) |type.name == Keyword.KString|;
+
+    def source := f.unit.child(id, 1);
+    def op := updateOperation(f.unit.node(id).value);
+    def right := if (isShift(op)) expression(f, source) else lowerAs(f, source, type);
+    if (type.name == Keyword.KString && f.unit.node(id).value == Operator.OPlusEqual)
+        return joinText(f, id, [value, right]);
+
+    return operation(f, id, op, type, value, right, f.typeOf(source));
+}
+
+fn<ValueRef, Transfer> assignValue(FunctionLowering f, NodeId id, final AssignmentTarget target, CallTarget? custom) {
+    if (custom != null) return customAssignment(f, id, target, custom), Transfer.Copy;
+
+    def n := f.unit.node(id);
+    if (n.kind == NodeKind.Update) return increment(f, id, target), Transfer.Copy;
+    if (n.value != Operator.OAssign) return compoundAssignment(f, id, target), Transfer.Copy;
+
+    // A complete move or owned result can replace the old buffers.
+    // A row must still write into the enclosing matrix's layout.
+    def source := f.unit.child(id, 1);
+    def type := target.type;
+    if (target.destination.row == null && (type.payload().dynamicArray() || f.owner.ownsBuffers(type)))
+        return lowerOwned(f, source, type, target.local);
+
+    return lowerAs(f, source, type), Transfer.Copy;
+}
+
+fn writeBack(FunctionLowering f, final AssignmentTarget target, ValueRef value, Transfer transfer, bool update) {
+    def site := target.site;
+    def dest := target.destination;
+    value = convertValue(f, site, value, target.type, target.stored) |target.payload|;
+
+    RowWrite? row = dest.row;
+    if (!update && row != null) {
+        row.place = refresh(f, dest) |dest.path::size != 0|;
+        writeRow(f, site, row, value);
+    } else {
+        // Validate the owner before resolving the address again. A direct
+        // growable element is checked by the buffer reload itself.
+        def kind := f.unit.node(site).kind;
+        bool element := kind == NodeKind.IndexExpression && !target.projected;
+        if (!element && !(update && kind == NodeKind.NameExpression && classField(f, site)))
+            checkReceiverAccess(f, site);
+
+        def place := if (!update || target.projected) refresh(f, dest) else dest.place;
+        store(f, site, target.stored, place, value, transfer);
+    }
+
+    mutated(f, site);
+}
+
+pub fn assignSingle(FunctionLowering f, NodeId id, NodeId site, BitSlice? slice, CallTarget? custom) {
+    def n := f.unit.node(id);
+    def base := if (slice == null) site else f.unit.ungroup(slice.base);
+    def dest := destination(f, base, slice != null || n.value != Operator.OAssign);
+    return |!f.active()|;
+
+    usize pending := f.references.mark();
+    holdDescriptor(f, borrowDescriptor(f, fieldRoot(f, base)));
+
+    if (slice != null) {
+        if (f.unit.node(base).kind == NodeKind.UnaryExpression || f.returnsReference(base))
+            checkReceiverAccess(f, base);
+
+        def value := lowerAs(f, f.unit.child(id, 1), f.typeOf(site));
+        if (f.active()) {
+            storeBits(f, slice, dest, value);
+            mutated(f, base);
+        }
+    } else {
+        bool update := n.kind == NodeKind.Update;
+        def target := captureTarget(f, site, dest, update || n.value != Operator.OAssign);
+        def value, transfer := assignValue(f, id, target, custom);
+        if (f.active()) writeBack(f, target, value, transfer, update);
+    }
+
+    releasePointers(f, pending);
+}

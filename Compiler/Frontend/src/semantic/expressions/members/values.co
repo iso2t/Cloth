@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Builtins.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.bodies: checkConstant;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.expressions.calls: call;
+using semantic.expressions.expressions: functionValue;
+using semantic.expressions.members.lookup: MemberLookup;
+using semantic.expressions.members.providers: provider;
+using semantic.generics.substitution: memberType;
+using semantic.states.states: checkStateAccess, stateHost, stateTarget;
+using semantic.symbol_table: Symbol, SymbolKind;
+using semantic.types: ResolvedType, valueType;
+using token.token: Keyword, Operator;
+
+fn privateType(Body b, NodeId id, usize target, Symbol s) {
+    def n := b.node(id);
+    // The parser represents a dotted expression as several member
+    // nodes. Label the complete nested type before ::new or ::type.
+    def where = n.span;
+    usize next = n.pastToken;
+    usize nested = target;
+    while (b.unit.token(next).lexeme == Operator.ODot) {
+        def part := b.unit.token(next + 1);
+        nested = b.table.member(nested, part.lexeme, SymbolKind.Type);
+        break |nested == 0|;
+        where.end = part.span.end;
+        next += 2;
+    }
+    b.table.fail(DiagnosticCode.PrivateNestedType, #"'{s.name}' is private", where, "", s.span);
+}
+
+fn<ExpressionInfo> unknownMember(Body b, NodeId id, ResolvedType t) {
+    def n := b.node(id);
+    DiagnosticCode code = DiagnosticCode.InvalidStructField;
+    if (t.symbol != 0 && b.table.syntax(t.symbol).kind == NodeKind.EnumDeclaration)
+        code = DiagnosticCode.InvalidEnumMember;
+    else if (b.program.isObject(t))
+        code = if (t.symbol == 0 || b.table.syntax(t.symbol).kind == NodeKind.ClassDeclaration)
+               DiagnosticCode.InvalidClassMember else DiagnosticCode.UnknownMember;
+    b.table.fail(code, #"Unknown member '{n.value}' on {t.name}", b.unit.nameSpan(id));
+    return empty();
+}
+
+pub fn<ExpressionInfo> memberValue(Body b, NodeId id, MemberLookup lookup, final usize[] candidates) {
+    def n := b.node(id);
+    def t := lookup.type;
+    if (n.kind == NodeKind.ProviderExpression && !lookup.typeReceiver) {
+        usize active := stateTarget(b, stateHost(b, b.child(id, 0), t), n.value);
+        if (active != 0) {
+            checkStateAccess(b, id, b.child(id, 0), active);
+            return value({n.value, active}, active, true);
+        }
+    }
+
+    for (def target <- candidates) {
+        Symbol s := b.table.get(target);
+        s.kind... {
+            when |(.Field, .EnumCase, .Constant) = {
+                return empty() |!b.access(target, id)|;
+                if (b.part(id, 0).value == Keyword.KSelf) b.initialized(target, id);
+                if (s.kind == SymbolKind.Constant) checkConstant(b.program, target, b.unit.nameSpan(id));
+                ResolvedType result := memberType(b, b.program.signature(target).value, t, s.owner);
+                return value(valueType(result), target);
+            };
+            when .Type |!b.accessible(target)| = {
+                privateType(b, id, target, s);
+                return empty();
+            };
+            when |(.Type, .Namespace, .State, .StateAttachment) = return value({s.name, target}, target, true);
+            when .Operator |n.kind == NodeKind.ProviderExpression| = {
+                if (b.defaultRoot(b.child(id, 0)) && n.value == "str")
+                    b.defaultError(b.part(id, 0).span,
+                                   "A default cannot call a formatter through a read-only receiver");
+                return call(b, id, [target], 1, t);
+            };
+            when .Function = return functionValue(b, id, candidates, t);
+            when .Method = return value({"function", target}, target);
+            when _ = continue;
+        }
+    }
+    if (n.kind == NodeKind.ProviderExpression) return provider(b, id, t, lookup.typeReceiver);
+    return unknownMember(b, id, t);
+}

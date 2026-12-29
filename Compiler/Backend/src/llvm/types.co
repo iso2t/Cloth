@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+interop<C> {
+    #include "checks.h"
+}
+
+fn<usize> buildIntegerType(usize context, usize width) = interop<C> {
+    if (!width) return 0;
+    return (uintptr_t)LLVMIntTypeInContext((LLVMContextRef)context, (unsigned)width);
+};
+
+pub fn<usize> integer(usize context, usize width) =
+    if (width <= 65536) buildIntegerType(context, width) else 0;
+
+// A range product can occupy twice the maximum source integer width.
+pub fn<usize> wordBuffer(usize context, usize words) =
+    if (words <= 2 * 65536 / 32) buildIntegerType(context, words * 32) else 0;
+
+pub fn<usize> floating(usize context, usize width) = interop<C> {
+    switch (width) {
+        case 16: return (uintptr_t)LLVMHalfTypeInContext((LLVMContextRef)context);
+        case 32: return (uintptr_t)LLVMFloatTypeInContext((LLVMContextRef)context);
+        case 64: return (uintptr_t)LLVMDoubleTypeInContext((LLVMContextRef)context);
+        default: return 0;
+    }
+};
+
+pub fn<usize> pointer(usize context) = interop<C> {
+    return (uintptr_t)LLVMPointerTypeInContext((LLVMContextRef)context, 0);
+};
+
+pub fn<usize> voidResult(usize context) = interop<C> {
+    return (uintptr_t)LLVMVoidTypeInContext((LLVMContextRef)context);
+};
+
+pub fn<usize> structure(usize context, usize refs, usize count) = interop<C> {
+    LLVMContextRef ctx = (LLVMContextRef)context;
+    LLVMTypeRef *fields = (LLVMTypeRef *)refs;
+    if (!count) return (uintptr_t)LLVMStructTypeInContext(ctx, NULL, 0, false);
+    if (!fields || count > UINT32_MAX) return 0;
+    for (size_t i = 0; i < count; ++i)
+        if (LLVMGetTypeContext(fields[i]) != ctx || !LLVMTypeIsSized(fields[i])) return 0;
+    return (uintptr_t)LLVMStructTypeInContext(ctx, fields, (unsigned)count, false);
+};
+
+pub fn<usize> rangeStruct(usize endpoint) = interop<C> {
+    LLVMTypeRef t = (LLVMTypeRef)endpoint;
+    if (!LLVMTypeIsSized(t)) return 0;
+    LLVMContextRef ctx = LLVMGetTypeContext(t);
+    LLVMTypeRef fields[] = {t, t, LLVMInt8TypeInContext(ctx)};
+    return (uintptr_t)LLVMStructTypeInContext(ctx, fields, 3, false);
+};
+
+pub fn<usize> fixedArray(usize element, usize length) = interop<C> {
+    LLVMTypeRef t = (LLVMTypeRef)element;
+    if (!LLVMTypeIsSized(t)) return 0;
+    return (uintptr_t)LLVMArrayType2(t, length);
+};
+
+// The element type of a growable buffer lives in the checked program.
+pub fn<usize> arrayDescriptor(usize context, usize bits) = interop<C> {
+    LLVMContextRef ctx = (LLVMContextRef)context;
+    LLVMTypeRef ptr = LLVMPointerTypeInContext(ctx, 0), word = LLVMIntTypeInContext(ctx, (unsigned)bits);
+    LLVMTypeRef fields[] = {ptr, word, word, ptr};
+    return (uintptr_t)LLVMStructTypeInContext(ctx, fields, 4, false);
+};
+
+pub fn<usize> castInteger(usize builder, usize value, usize type, bool sign) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef v = (LLVMValueRef)value;
+    if (!currentFunction(b) || LLVMGetTypeKind(LLVMTypeOf(v)) != LLVMIntegerTypeKind ||
+        LLVMGetTypeKind((LLVMTypeRef)type) != LLVMIntegerTypeKind) return 0;
+    return (uintptr_t)LLVMBuildIntCast2(b, v, (LLVMTypeRef)type, sign, "");
+};
+
+pub fn<usize> castBoolean(usize builder, usize value) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef v = (LLVMValueRef)value;
+    if (!currentFunction(b) || LLVMGetTypeKind(LLVMTypeOf(v)) != LLVMIntegerTypeKind) return 0;
+    LLVMTypeRef byte = LLVMInt8TypeInContext(LLVMGetTypeContext(LLVMTypeOf(v)));
+    return (uintptr_t)LLVMBuildZExt(b, LLVMBuildIsNotNull(b, v, ""), byte, "");
+};

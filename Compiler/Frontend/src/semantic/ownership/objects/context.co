@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using semantic.checked_program: CheckedProgram;
+using semantic.ownership.objects.handles: Handle;
+using semantic.symbol_table: SymbolKind;
+
+// Every path through a body draws identities from the same sequence.
+pub final typedef<class> ObjectContext(pub CheckedProgram program, pub usize body, pub SourceUnit unit) {
+    // Zero is the unknown identity. Only a constructor records a known
+    // allocation. Parameters and identities created at joins have no symbol.
+    pub def<usize[]> allocations = [0];
+
+    // Keep the implicit receiver separate from the places self is copied.
+    pub def<NodeId?> receiverKey = null;
+    pub def<usize> destroying = 0;
+
+    pub mt<usize> newIdentity(usize allocation ?: 0) {
+        usize identity := allocations::size;
+        allocations.append(allocation);
+        return identity;
+    }
+
+    pub mt<Handle> fresh(NodeId key, usize allocation ?: 0, bool? present ?: true) =
+        {key, newIdentity(allocation), [], false, present, false};
+
+    pub mt<Handle[]> initial(NodeId declaration) {
+        def kind := program.table.get(program.symbolFor(body)).kind;
+        return [] |kind != &(.Destructor, .Method, .Operator, .Constructor)|;
+
+        receiverKey = declaration;
+        def instance := fresh(declaration);
+        destroying = instance.identity |kind == SymbolKind.Destructor|;
+        return [instance];
+    }
+
+    pub mt<NodeId> argumentValue(NodeId arg) =
+        if (unit.node(arg).kind == NodeKind.NamedArgument) unit.child(arg, 0) else arg;
+}

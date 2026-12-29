@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: CheckedProgram;
+using api: buildRuntimeCall, constText, buildReference, errorMessage, exitString, writeInterfaces;
+using c_interop: compileInterop;
+using function_abi: FunctionRef;
+using module.context: ModuleContext;
+using std::strings;
+using value_types: TypeRef, ValueRef;
+
+pub fn<ValueRef> runtime(ModuleContext ctx, string name, TypeRef result, final ValueRef[] args) =
+    nativeCall(ctx, "cloth_rt_" + name, result, args);
+
+pub fn<ValueRef> nativeCall(ModuleContext ctx, string name, TypeRef result, final ValueRef[] args) {
+    def h := ctx.handles;
+    usize refs := ctx.packValues(args);
+    usize handle := if (ctx.valid() && result.belongsTo(h.context))
+        buildRuntimeCall(h.builder, std::encodeUtf8(name + "\0"), result.handle, refs, args::size) else 0;
+    return ctx.checkedValue(handle, #"Invalid runtime call '{name}'");
+}
+
+pub fn<ValueRef> textLiteral(ModuleContext ctx, string text) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid()) constText(h.module, text, ctx.scratch.handle()) else 0;
+    return ctx.checkedValue(handle, "Cannot store string literal in the target address space");
+}
+
+pub fn referenceText(ModuleContext ctx, ValueRef owner, bool retain) {
+    def h := ctx.handles;
+    if (!ctx.valid() || !owner.belongsTo(h.context) || !buildReference(h.builder, owner.handle, retain))
+        ctx.fail("Invalid text owner");
+}
+
+pub fn<ValueRef> errorLabel(ModuleContext ctx, string message) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid()) errorMessage(h.builder, std::encodeUtf8(message + "\0")) else 0;
+    return ctx.checkedValue(handle, "Cannot build runtime error");
+}
+
+pub fn<ValueRef> constraintLabel(ModuleContext ctx) = errorLabel(ctx, "binding constraint violated");
+
+pub fn<ValueRef> exitLabel(ModuleContext ctx, string text, bool path) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid()) exitString(h.builder, std::encodeUtf8(text + "\0"), path) else 0;
+    return ctx.checkedValue(handle, "Invalid exit label");
+}
+
+pub fn<bool> linkInterop(ModuleContext ctx, CheckedProgram program, final string[] includes,
+                         final string[] sources, final FunctionRef[] functions) =
+    ctx.valid() && compileInterop(program, ctx.triple, includes, sources, ctx.handles, functions);
+
+pub fn recordInterfaces(ModuleContext ctx, string data) {
+    if (ctx.valid() && !writeInterfaces(ctx.handles.module, data, ctx.scratch.handle()))
+        ctx.fail("Cannot record native interfaces");
+}

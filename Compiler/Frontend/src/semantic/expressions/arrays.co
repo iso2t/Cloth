@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Arrays.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.expressions.checking: scalar;
+using semantic.operators.operators: localHint, numericPeer;
+using semantic.types: ResolvedType, plain, sameType;
+using token.token: Keyword, Operator, isShift;
+using token.type_spellings: arraySuffix;
+
+// Refine open dimensions independently. A present literal can establish
+// the width of a nullable row without removing its presence tag.
+fn<ResolvedType> refineShape(ResolvedType expected, ResolvedType actual) {
+    return expected |!expected.hasArrayShape() || !actual.hasArrayShape() || !expected.payload().dynamicArray()|;
+    def target := expected.payload();
+    def source := actual.payload();
+    def row := refineShape(target.element(), source.element());
+    string count := if (target.growable()) source.extent() else target.extent();
+    ResolvedType result = row.withOuterArray(arraySuffix(count));
+    result.name += Operator.OQuestion.spelling |expected.nullable()|;
+    return result;
+}
+
+// Gather evidence without evaluating calls or applying writes twice.
+// An integer literal takes its width from a typed sibling. In particular
+// a row of just integer literals cannot fix the shape of a later typed row.
+fn<ResolvedType?> elementHint(Body b, NodeId id) {
+    def part := b.unit.ungroup(id);
+    def n := b.node(part);
+    return n.kind... {
+        when .NameExpression = localHint(b, part);
+        when .NullLiteral = plain(Keyword.KNull);
+        when .FloatLiteral = plain(Keyword.KFloat);
+        when .BooleanLiteral = plain(Keyword.KBoolean);
+        when .StringLiteral = plain(Keyword.KString);
+        when .CharacterLiteral = plain(Keyword.KCharacter);
+        when .UnaryExpression |n.value == |(Operator.OPlus, Operator.OMinus)| = elementHint(b, b.child(part, 0));
+        when .CastExpression = numericPeer(b, part, false);
+        when .BinaryExpression |n.value == |(Operator.OPlus, Operator.OMinus, Operator.OMul, Operator.ODiv,
+                                             Operator.OMod, Operator.OMulMul) || isShift(n.value)| =
+            numericPeer(b, part, false);
+        when .ArrayLiteral = arrayElementHint(b, part)?.withOuterArray(n.childCount);
+        when _ = null;
+    };
+}
+
+fn<ResolvedType?> arrayElementHint(Body b, NodeId id) {
+    ResolvedType? common = null;
+    for (def i <- 0..b.node(id).childCount) {
+        def child := b.child(id, i);
+        ResolvedType? next := elementHint(b, child);
+        return null |b.failed()|;
+        continue |next == null|;
+
+        if (common == null) common = next;
+        else if (!sameType(common, next)) {
+            def merged := refineShape(common, next);
+            if (!sameType(merged, refineShape(next, common))) {
+                b.table.fail(DiagnosticCode.InvalidArray,
+                             #"Incompatible element types {common.spelling()} and {next.spelling()}",
+                             b.node(child).span);
+                return null;
+            }
+            common = merged;
+        }
+    }
+    return common;
+}
+
+pub fn<ExpressionInfo> arrayLiteral(Body b, NodeId id, ResolvedType? hint) {
+    Node n := b.node(id);
+    ResolvedType? element = null;
+    if (hint != null && hint.payload().array()) {
+        ResolvedType array := hint.payload();
+        usize? size := array.length();
+        if (size != null && size != n.childCount) {
+            b.table.fail(DiagnosticCode.InvalidArray, #"Array literal length does not match {array.name}", n.span);
+            return empty();
+        }
+        element = array.element();
+    } else {
+        element = arrayElementHint(b, id);
+        if (element != null && element.name == Keyword.KNull) b.checkInferred(element, n.span);
+        return empty() |b.failed()|;
+    }
+    if (element == null && n.childCount == 0) {
+        b.table.fail(DiagnosticCode.InvalidArray, "Array literal needs an element type", n.span);
+        return empty();
+    }
+
+    for (def i <- 0..n.childCount) {
+        ResolvedType t := scalar(b, b.child(id, i), element);
+        if (t.payload().pointer()) {
+            b.table.fail(DiagnosticCode.PointerLifetime, "This expression does not accept a borrowed pointer",
+                         b.part(id, i).span);
+            return empty();
+        }
+
+        element = t |hint == null, t.name == Keyword.KBoolean, element != null, element.integer()|;
+        if (element == null) element = t;
+        else if (!b.accepts(element, t))
+            b.table.fail(DiagnosticCode.InvalidArray, #"Array element requires '{element.name}', got '{t.name}'",
+                         b.part(id, i).span, "here");
+        // A stored row may have unknown width. The first known
+        // width constrains the whole literal, including earlier rows.
+        else element = refineShape(element, t);
+    }
+
+    if (hint != null && hint.payload().array() && !hint.payload().dynamicArray())
+        return value(hint.payload());
+    return empty() |element == null|;
+
+    // An unannotated literal has a fixed outer dimension. Keep the
+    // remaining dimensions in their original order for nested rows.
+    return value(element.withOuterArray(n.childCount));
+}

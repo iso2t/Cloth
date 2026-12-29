@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using llvm.runtime: callArrayRuntime;
+using llvm.scalar.guards: guard;
+using std::strings;
+
+interop<C> {
+    #include "checks.h"
+}
+
+pub fn<bool> checkArray(usize builder, usize test, bool length) {
+    string name := if (length) "cloth_rt_array_length_mismatch\0" else "cloth_rt_array_index_out_of_bounds\0";
+    return guard(builder, test, std::encodeUtf8(name));
+}
+
+pub fn<bool> arrayCall(usize builder, string operation, usize refs, usize count, usize element) {
+    usize arity := operation... {
+        when |("clear", "release") |element == 0| = 1;
+        when |("append", "reserve") |element != 0| = 2;
+        when |("insert", "remove_at", "assign") |element != 0| = 3;
+        when _ = return false;
+    };
+    return false |count != arity|;
+    return callArrayRuntime(builder, std::encodeUtf8("cloth_rt_array_" + operation + "\0"), refs, count, element);
+}
+
+// ClothCellOperations and ClothCellValueLayout share the same table
+// shape. Their callbacks operate on different representations of a cell.
+pub fn<usize> cellLayout(usize module, usize type, usize first, usize second, bool values) = interop<C> {
+    LLVMModuleRef m = (LLVMModuleRef)module;
+    LLVMTypeRef t = (LLVMTypeRef)type;
+    LLVMValueRef a = (LLVMValueRef)first, b = (LLVMValueRef)second;
+    if (!m || !t || !a || !b || LLVMGetGlobalParent(a) != m || LLVMGetGlobalParent(b) != m ||
+        !addressableType(LLVMGetModuleDataLayout(m), t)) return 0;
+    LLVMContextRef ctx = LLVMGetModuleContext(m);
+    LLVMTargetDataRef layout = LLVMGetModuleDataLayout(m);
+    LLVMTypeRef word = LLVMIntPtrTypeInContext(ctx, layout);
+    LLVMValueRef fields[] = { LLVMConstInt(word, LLVMABISizeOfType(layout, t), false),
+        LLVMConstInt(word, LLVMABIAlignmentOfType(layout, t), false), a, b };
+    LLVMValueRef table = LLVMConstStructInContext(ctx, fields, 4, false);
+    const char *name = values ? "cloth.cell.value.layout" : "cloth.cell.operations";
+    LLVMValueRef global = LLVMAddGlobal(m, LLVMTypeOf(table), name);
+    LLVMSetInitializer(global, table);
+    LLVMSetLinkage(global, LLVMPrivateLinkage);
+    LLVMSetGlobalConstant(global, true);
+    return (uintptr_t)global;
+};
+
+pub fn<usize> cellBacking(usize builder, usize owner, usize buffer) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef fn = currentFunction(b), slot = (LLVMValueRef)owner;
+    LLVMTypeRef t = (LLVMTypeRef)buffer;
+    if (!fn || !slot || !t || !addressableType(LLVMGetModuleDataLayout(LLVMGetGlobalParent(fn)), t)) return 0;
+    LLVMModuleRef m = LLVMGetGlobalParent(fn);
+    LLVMTargetDataRef layout = LLVMGetModuleDataLayout(m);
+    LLVMTypeRef ptr = LLVMTypeOf(slot), word = LLVMIntPtrTypeInContext(LLVMGetModuleContext(m), layout);
+    if (LLVMGetTypeKind(ptr) != LLVMPointerTypeKind) return 0;
+    LLVMTypeRef types[] = { ptr, word, word };
+    LLVMTypeRef signature = LLVMFunctionType(ptr, types, 3, false);
+    LLVMValueRef routine = LLVMGetNamedFunction(m, "cloth_rt_cell_backing");
+    if (!routine) routine = LLVMAddFunction(m, "cloth_rt_cell_backing", signature);
+    if (LLVMGlobalGetValueType(routine) != signature) return 0;
+    LLVMValueRef args[] = { slot, LLVMConstInt(word, LLVMABISizeOfType(layout, t), false),
+                           LLVMConstInt(word, LLVMABIAlignmentOfType(layout, t), false) };
+    return (uintptr_t)LLVMBuildCall2(b, signature, routine, args, 3, "");
+};
+
+pub fn<bool> cellsCall(usize builder, string operation, usize refs, usize count) {
+    usize arity, string routine = operation... {
+        when "free" = 1, "cloth_rt_cell_free";
+        when "assign" = 4, "cloth_rt_cells_assign";
+        when |("release", "clear") = 2, "cloth_rt_cells_" + operation;
+        when _ = return false;
+    };
+    return false |count != arity|;
+    return callArrayRuntime(builder, std::encodeUtf8(routine + "\0"), refs, count, 0);
+}
+
+// Match ClothRowLayout in Compiler/Runtime/include/cloth/array.h. Rectangular
+// arrays carry the same operations as a one-dimensional leaf buffer.
+pub fn<usize> rowLayout(usize module, usize rank, usize leaf, usize operations, usize dimensions) = interop<C> {
+    LLVMModuleRef m = (LLVMModuleRef)module;
+    LLVMTypeRef cell = (LLVMTypeRef)leaf;
+    if (!m || rank < 2 || !cell || !addressableType(LLVMGetModuleDataLayout(m), cell)) return 0;
+    LLVMContextRef ctx = LLVMGetModuleContext(m);
+    LLVMTargetDataRef layout = LLVMGetModuleDataLayout(m);
+    LLVMTypeRef word = LLVMIntPtrTypeInContext(ctx, layout);
+    LLVMValueRef empty = LLVMConstNull(LLVMPointerTypeInContext(ctx, 0));
+    LLVMValueRef fields[] = { LLVMConstInt(word, rank, false),
+        LLVMConstInt(word, LLVMABISizeOfType(layout, cell), false),
+        LLVMConstInt(word, LLVMABIAlignmentOfType(layout, cell), false), operations ? (LLVMValueRef)operations : empty,
+        dimensions ? (LLVMValueRef)dimensions : empty };
+    LLVMValueRef value = LLVMConstStructInContext(ctx, fields, 5, false);
+    LLVMValueRef global = LLVMAddGlobal(m, LLVMTypeOf(value), "cloth.row.layout");
+    LLVMSetLinkage(global, LLVMPrivateLinkage);
+    LLVMSetGlobalConstant(global, true);
+    LLVMSetUnnamedAddress(global, LLVMGlobalUnnamedAddr);
+    LLVMSetInitializer(global, value);
+    return (uintptr_t)global;
+};
+
+pub fn<bool> rowsCall(usize builder, string operation, usize refs, usize count) {
+    usize arity, string suffix = operation... {
+        when |("from_values", "to_values") = 5, "";
+        when |("release", "clear") = 2, "_layout";
+        when |("assign", "reserve") = 3, "_layout";
+        when |("insert", "remove", "from_flat", "to_flat") = 4, "_layout";
+        when "set" = 5, "_layout";
+        when _ = return false;
+    };
+    return false |count != arity|;
+    return callArrayRuntime(builder, std::encodeUtf8("cloth_rt_rows_" + operation + suffix + "\0"), refs, count, 0);
+}

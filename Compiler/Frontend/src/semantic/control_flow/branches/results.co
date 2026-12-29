@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/ControlFlow.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo;
+using semantic.ownership.storage_borrows: origin, recordOrigins, requireReference;
+using semantic.types: ResolvedType, sameType, valueType;
+using token.token: Keyword, Operator;
+
+pub fn<NodeId> branchTail(Body b, NodeId arm) {
+    def node := b.node(arm);
+    return arm |node.kind != NodeKind.Block || node.childCount == 0|;
+    def tail := b.child(arm, node.childCount - 1);
+
+    return if (b.node(tail).kind == NodeKind.ExpressionStatement) b.child(tail, 0) else tail;
+}
+
+// Capture the tail before leaving the arm's scope. The storage must
+// outlive both the arm and any match-local subject.
+pub fn checkBranchStorage(Body b, NodeId id, NodeId arm, ExpressionInfo current,
+                          final ResolvedType[] expected, usize limit, bool possible) {
+    for (def j <- 0..current.results::size) {
+        bool reference := j < expected::size && expected[j].reference();
+        continue |!reference && !current.results[j].payload().pointer()|;
+
+        def tail := branchTail(b, arm);
+        def targets := origin(b, tail, reference, j);
+        for (def target <- targets) |target.reads == 0, target.depth > limit| {
+            b.table.fail(DiagnosticCode.PointerLifetime, "The borrowed storage must outlive this branch",
+                         b.node(tail).span);
+            break;
+        }
+
+        if (possible) recordOrigins(b, id, j, targets);
+    }
+
+    return |b.failed() || expected::size != 1 || !expected[0].reference()|;
+
+    def tail := b.unit.ungroup(branchTail(b, arm));
+    def kind := b.node(tail).kind;
+    if (kind != &(.IfExpression, .IfStatement, .MatchExpression))
+        requireReference(b, tail, valueType(expected[0]), false);
+}
+
+// Type-check every value-producing arm, even when a constant test
+// prevents that arm from contributing flow facts.
+pub fn<ExpressionInfo> mergeResult(Body b, NodeId arm, ExpressionInfo result, ExpressionInfo current,
+                                   ResolvedType? hint, final ResolvedType[] expected) {
+    if (current.results::size == 0)
+        b.table.fail(DiagnosticCode.MissingBranchValue, "A conditional branch requires a value", b.node(arm).span);
+    return current |!result.fallsThrough|;
+
+    if (result.results::size != current.results::size) {
+        b.table.fail(DiagnosticCode.BranchResultArity,
+                     #"Conditional branches produce {result.results::size} and {current.results::size} results",
+                     b.node(branchTail(b, arm)).span);
+        return result;
+    }
+
+    for (def j <- 0..result.results::size) {
+        ResolvedType left, right := result.results[j], current.results[j];
+        continue |sameType(left, right)|;
+
+        ResolvedType? target = hint;
+        target = expected[j] |j < expected::size, expected[j].name != ""|;
+
+        if (target != null && b.accepts(target, left) && b.accepts(target, right)) result.results[j] = target;
+        else if (left.name == Keyword.KNull && right.name != Keyword.KNull)
+            result.results[j] = {right.payload().name + Operator.OQuestion.spelling, right.symbol};
+        else if (right.name == Keyword.KNull)
+            result.results[j] = {left.payload().name + Operator.OQuestion.spelling, left.symbol};
+        else if (!b.program.isObject(right.payload()) && b.accepts(right, left)
+            && right.name != Keyword.KBoolean) result.results[j] = right;
+        else if (b.program.isObject(left.payload()) || !b.accepts(left, right))
+            b.table.fail(DiagnosticCode.BranchTypeMismatch,
+                         #"Conditional result {j + 1} has types {left.name} and {right.name}",
+                         b.node(branchTail(b, arm)).span);
+    }
+
+    return result;
+}
+
+pub fn<ExpressionInfo> branchResult(Body b, ExpressionInfo result, ResolvedType? hint, bool falls) {
+    // Each arm boxes into the requested Number view. In particular, a
+    // nullable destination keeps its presence tag at the merge.
+    if (hint != null && b.program.isNumber(hint.payload()) && result.results::size == 1
+        && b.accepts(hint, result.first()))
+        result.results[0] = hint;
+
+    result.fallsThrough = falls;
+
+    return result;
+}

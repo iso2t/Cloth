@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/ControlFlow.rst
+
+pub using semantic.control_flow.branches.arms: condition;
+pub using semantic.control_flow.branches.facts: commonPresence;
+pub using semantic.control_flow.branches.results: branchTail;
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body, Scope;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.control_flow.branches.arms: branches;
+using semantic.control_flow.match_patterns: checkCoverage;
+using semantic.expressions.expressions: scalar;
+using semantic.ownership.storage_borrows: bindAddress;
+using semantic.types: ResolvedType;
+using token.token: Keyword;
+
+// Bind the already checked operand in a scope shared by all tests and
+// arms. The operand itself can still refer to an outer name it shadows.
+fn bindSubject(Body b, NodeId subject, NodeId operand, ResolvedType type) {
+    usize? length = null;
+    length = b.arrayLength(operand, type) |type.array()|;
+    string pointee = "";
+
+    if (type.payload().pointer()) {
+        bindAddress(b, subject, operand, false);
+        pointee = b.pointerValue(operand);
+    }
+
+    b.bind(subject, type, true);
+    b.program.record(b.body, subject, value(type));
+
+    if (type.name == Keyword.KString) b.program.recordText(b.body, subject, operand);
+    if (type.name == Keyword.KBoolean) b.program.recordCondition(b.body, subject, operand);
+    if (pointee != "") b.recordPointer(b.path(subject), pointee);
+    if (type.symbol != 0 || type.array() || type.name == Keyword.KTypeinfo)
+        b.assignLocal(b.locals::size, operand, length);
+}
+
+pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedType? hint,
+                                   final ResolvedType[] expected ?: []) {
+    if (b.node(id).kind != NodeKind.MatchExpression) return branches(b, id, required, hint, expected);
+
+    def subject := b.child(id, 0);
+    def operand := b.unit.matchOperand(id);
+    def type := scalar(b, operand);
+    return empty(false) |b.failed() || b.stopped|;
+
+    if (type.name == Keyword.KNull) {
+        b.table.fail(DiagnosticCode.ExplicitNullableType, "A match needs a typed subject", b.node(operand).span);
+        return empty();
+    }
+
+    usize before := b.narrowed::size;
+    b.watchSubject(operand);
+    Scope scope = {0, 0};
+    if (subject != operand) {
+        scope = b.enter();
+        bindSubject(b, subject, operand, type);
+    }
+
+    def outer := b.comparisonSubject;
+    b.comparisonSubject = subject;
+    def result := branches(b, id, required, hint, expected);
+    if (!b.failed()) checkCoverage(b, id, type);
+    b.comparisonSubject = outer;
+
+    // Drop only the watch. A proof shared by all continuing arms (e.g.
+    // after a returning null arm) must survive the conditional.
+    if (before < b.narrowed::size && b.narrowed[before].capture == operand) b.narrowed.removeAt(before);
+    if (subject != operand) b.leave(scope);
+
+    return result;
+}

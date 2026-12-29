@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body.bindings: Local;
+using semantic.body_checker: Body;
+using semantic.symbol_table: Symbol, SymbolKind;
+using token.token: Operator, TokenSpan;
+
+pub fn unknown(Body b, NodeId id) {
+    string name := b.node(id).value;
+
+    b.table.fail(DiagnosticCode.UnknownName, #"Unknown name '{name}'", b.unit.nameSpan(id),
+                 "here", null, "", "Declare a visible binding or function with this name.");
+}
+
+pub fn<usize> ownerType(Body b) {
+    usize owner := b.table.enclosing(b.context, SymbolKind.Type);
+    return owner |owner != 0|;
+    usize enclosing := b.table.enclosing(b.context, SymbolKind.State);
+    if (enclosing != 0 && b.program.signature(enclosing).parents::size > 0)
+        return b.program.signature(enclosing).parents[0].symbol;
+    return 0;
+}
+
+pub fn<bool> accessible(Body b, usize id) = b.table.accessible(b.context, id);
+
+pub fn<bool> access(Body b, usize id, NodeId use, usize field) {
+    return true |accessible(b, id)|;
+    Symbol s := b.table.get(id);
+    if (b.table.get(s.owner).kind == |(.File, .Namespace)) {
+        b.table.fail(DiagnosticCode.ImportPrivateName, #"'{s.name}' is private", b.unit.nameSpan(use), "", s.span);
+    } else {
+        def site := b.node(use);
+        bool call := site.kind == |(.MemberCallExpression, .SafeMemberCallExpression);
+        TokenSpan where := if (field != 0) b.table.get(field).span else if (call) site.span else b.unit.nameSpan(use);
+        b.table.fail(DiagnosticCode.PrivateClassMember, #"'{s.name}' is private", where, "", s.span);
+    }
+    return false;
+}
+
+pub fn<usize[]> members(Body b, usize owner, string name, usize depth) {
+    return [] |owner == 0 || depth > b.table.size()|;
+    usize[] found := b.table.find(owner, name);
+    return found |found::size != 0|;
+    for (def parent <- b.program.signature(owner).parents) {
+        usize[] inherited := members(b, parent.symbol, name, depth + 1);
+        return inherited |inherited::size != 0|;
+    }
+    return [];
+}
+
+pub fn initialized(Body b, usize id, NodeId use) {
+    Symbol s := b.table.get(id);
+    if (s.kind == SymbolKind.Field && b.initializing != 0 && s.owner == b.declaration().owner
+        && s.ordinal >= b.table.get(b.initializing).ordinal)
+        b.table.fail(DiagnosticCode.PartialClassInstance, #"Field '{s.name}' has not been initialized",
+                     b.unit.nameSpan(use), "", s.span);
+}
+
+pub fn defaultError(Body b, TokenSpan where, string message) {
+    NodeId? parameter := b.defaultParameter;
+    if (parameter != null)
+        b.table.fail(DiagnosticCode.InvalidParameterDefault, message, where, "", b.unit.nameSpan(parameter));
+}
+
+pub fn<bool> defaultRoot(Body b, NodeId id) {
+    return false |!b.inDefault()|;
+    def root := b.node(b.storageRoot(id));
+    return true |root.kind == NodeKind.UnaryExpression, root.value == Operator.OMul|;
+    return false |root.kind != NodeKind.NameExpression|;
+    usize slot := b.local(root.value);
+    return if (slot != 0) b.locals[slot - 1].parameter else b.instanceStorage(id);
+}
+
+pub fn requireMutable(Body b, NodeId id) {
+    if (defaultRoot(b, id))
+        defaultError(b, b.node(id).span, "Parameter defaults can only read the receiver and earlier parameters");
+    if (b.initializing != 0 && b.instanceStorage(id))
+        b.table.fail(DiagnosticCode.PartialClassInstance, "Instance fields are read-only during field initialization",
+                     b.node(id).span);
+
+    NodeId root := b.storageRoot(id);
+    return |b.node(root).kind != NodeKind.NameExpression|;
+    usize index := b.local(b.node(root).value);
+    return |index == 0|;
+    Local binding := b.locals[index - 1];
+    return |!binding.immutable|;
+    def payload := binding.type.payload();
+    if (payload.array() || b.program.isRange(payload) || b.program.isStruct(payload))
+        b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot modify an immutable value", b.node(root).span,
+                     "Cannot modify an immutable value", binding.span, "declared here");
+}

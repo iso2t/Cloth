@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, value;
+using semantic.operators.arithmetic: numeric;
+using semantic.operators.operands: BinaryOperands, operatorSpan;
+using semantic.operators.ranges: checkMember;
+using semantic.operators.reference_equality: classEqualityMayCall;
+using semantic.operators.selection: nestedEquality;
+using semantic.types: ResolvedType, genericBound, genericName, plain, sameType;
+using token.token: Keyword, Operator;
+
+pub fn<ExpressionInfo> equality(Body b, BinaryOperands pair) {
+    def id, op := pair.site.id, pair.site.op;
+    def first, second := pair.site.first, pair.site.second;
+    def left, right := pair.left, pair.right;
+    def where := operatorSpan(b, id);
+
+    if (left.name == Keyword.KNull || right.name == Keyword.KNull) {
+        def peer := if (left.name == Keyword.KNull) right else left;
+        if (!peer.nullable() && !genericBound(b.table, b.context, peer.name).endsWith(Operator.OQuestion.spelling))
+            b.table.fail(DiagnosticCode.InvalidNullComparison,
+                         "Comparison with null requires a typed nullable operand", where);
+        else if (op == Operator.OIdentity && (peer.symbol == 0 || b.program.isStruct(peer.payload())))
+            b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
+        return value(plain(Keyword.KBoolean));
+    }
+
+    if (op != Operator.OIdentity && ((left.nullable() && b.program.isRange(left.payload()) && right.numeric())
+        || (right.nullable() && b.program.isRange(right.payload()) && left.numeric())))
+        b.table.fail(DiagnosticCode.NullablePayloadAccess, "Range membership requires a present range",
+                     b.node(if (left.nullable()) first else second).span);
+    if (op != Operator.OIdentity && b.program.isRange(left) && !b.program.isRange(right.payload()))
+        checkMember(b, second, right, left);
+    if (op != Operator.OIdentity && b.program.isRange(right) && !b.program.isRange(left.payload()))
+        checkMember(b, first, left, right);
+    if (pair.mixedIntegers(b) || (op == Operator.OIdentity && (left.numeric()
+        || left.name == |(Keyword.KBoolean, Keyword.KCharacter))))
+        b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
+
+    ResolvedType a := left.payload();
+    ResolvedType other := right.payload();
+    if (a.array() && other.array()) {
+        ResolvedType x, y = a, other;
+        while (x.nullable() == y.nullable() && x.payload().array() && y.payload().array()) {
+            x = x.payload().element();
+            y = y.payload().element();
+        }
+        if (sameType(x, y)) {
+            if (nestedEquality(b, id, x)) b.unknownEffect();
+            return value(plain(Keyword.KBoolean));
+        }
+    }
+
+    bool reference := (a.symbol != 0 && b.table.syntax(a.symbol).kind == NodeKind.ClassDeclaration)
+        || (other.symbol != 0 && b.table.syntax(other.symbol).kind == NodeKind.ClassDeclaration);
+    if (op != Operator.OIdentity && ((a.symbol == 0 && genericName(b.table, b.context, a.name))
+        || (b.program.isStruct(a) && sameType(a, other) && nestedEquality(b, id, a))
+        || classEqualityMayCall(b.program, a, op))) b.unknownEffect();
+    if (!b.accepts(left, right) && !b.accepts(right, left) && !b.accepts(a, other) && !b.accepts(other, a)
+        && !(numeric(b, a) && numeric(b, other)) && !(reference
+        && (left.name == Keyword.KNull || right.name == Keyword.KNull))
+        && !(b.program.isRange(a) && other.numeric()) && !(b.program.isRange(other) && a.numeric()))
+        b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
+    return value(plain(Keyword.KBoolean));
+}

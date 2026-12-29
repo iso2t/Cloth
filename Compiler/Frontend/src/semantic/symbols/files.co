@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: SourceUnit;
+
+pub typedef<struct> SourceScope |globals != 0| {
+    pub SourceUnit unit, pub usize globals;
+    pub string directory, pub bool standard;
+    pub string nativeModule, pub bool local, pub string? sourceOwner;
+    pub string[] libraryPaths;
+}
+
+// Files are indexed from zero. The first file is the driver's entry unit.
+pub final typedef<class> SymbolFiles {
+    def<SourceScope[]> files = [];
+
+    pub mt add(SourceUnit source, usize root, string directory) {
+        files.append({source, root, directory, false, "", files::size == 0, null, []});
+    }
+
+    pub mt<usize> size() = files::size;
+
+    pub mt<SourceUnit> unit(usize index) = files[index].unit;
+
+    pub mt<SourceScope> file(usize index) = files[index];
+
+    pub mt nameModule(usize index, string name) { files[index].nativeModule = name; }
+
+    pub mt setSourceOwner(usize index, string owner) { files[index].sourceOwner = owner; }
+
+    pub mt markLocal(usize index) { files[index].local = true; }
+
+    // A canonical source can be reached by more than one import path.
+    pub mt markLibrary(usize index, string path) {
+        return |libraryFile(index, path)|;
+        files[index].standard = true;
+        files[index].libraryPaths.append(path);
+    }
+
+    pub mt<bool> libraryFile(usize index, string path) {
+        for (def candidate <- files[index].libraryPaths) |candidate == path| return true;
+        return false;
+    }
+}

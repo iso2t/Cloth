@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Generics.rst
+
+using ast.source_unit: NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: CheckedProgram, DeclarationInfo;
+using semantic.symbol_table: SymbolKind, SymbolTable;
+using semantic.types: ResolvedType, argumentName, baseName, plain, typeNamed;
+using token.token: Operator;
+
+// Split only the outer list. Nested type arguments can contain commas.
+pub fn<string[]> argumentsOf(string type) {
+    usize? open := type.indexOf(Operator.OLess.spelling);
+    return [] |open == null|;
+
+    string[] args = [];
+    usize start = open + 1;
+    usize depth = 0;
+
+    for (def i <- start..type::size) {
+        type.charAt(i)... ch {
+            when |(',', '>') |depth == 0| = {
+                args.append(type.substring(start, i));
+                break |ch == '>'|;
+                start = i + 1;
+            };
+            when '<' = { depth++; };
+            when '>' = { depth--; };
+            when _ = continue;
+        }
+    }
+
+    return args;
+}
+
+pub fn<ResolvedType> substitute(SymbolTable table, ResolvedType pattern, DeclarationInfo info, ResolvedType[] types) {
+    return pattern |types::size == 0|;
+    string base := baseName(pattern.name);
+
+    for (def i <- 0..info.generics::size) {
+        if (i >= types::size || types[i].name == |("", Operator.OUnderscore)
+            || base != info.generics[i]) continue;
+        string suffix = pattern.name.removePrefix(base);
+        // Applying T? to a nullable argument keeps its existing presence tag.
+        suffix = suffix.removePrefix(Operator.OQuestion.spelling) |types[i].nullable()|;
+        if (types[i].array() && suffix.startsWith(Operator.OBracketOpen.spelling)) {
+            bool nullable := pattern.nullable();
+            def combined := types[i].withOuterArray(suffix.removeSuffix(Operator.OQuestion.spelling));
+            if (nullable) return {combined.name + Operator.OQuestion.spelling, combined.symbol};
+            return combined;
+        }
+        return {types[i].name + suffix, types[i].symbol};
+    }
+    usize? end := pattern.name.lastIndexOf(Operator.OGreater.spelling);
+    return pattern |end == null|;
+
+    string[] nested := argumentsOf(pattern.name);
+    return pattern |nested::size == 0|;
+    usize? open := pattern.name.indexOf(Operator.OLess.spelling);
+    return pattern |open == null|;
+
+    string name = pattern.name.substring(0, open + 1);
+    for (def i <- 0..nested::size) {
+        name += Operator.OComma.spelling |i != 0|;
+        def arg := substitute(table, plain(nested[i]), info, types);
+        name += argumentName(table, arg, arg.name);
+    }
+
+    return {name + pattern.name.substring(end, pattern.name::size), pattern.symbol};
+}
+
+pub fn<ResolvedType> memberType(Body b, ResolvedType pattern, ResolvedType receiver, usize owner) =
+    specializeMember(b.program, b.program.applicationScope(b.body), pattern, receiver, owner);
+
+pub fn<ResolvedType> specializeMember(CheckedProgram program, usize context, ResolvedType pattern, ResolvedType receiver, usize owner) {
+    def table := program.table;
+
+    return pattern |owner == 0 || table.get(owner).kind != SymbolKind.Type|;
+    if (pattern.symbol == owner && ((baseName(receiver.name) == table.get(owner).name
+        && !pattern.name.contains(Operator.OLess.spelling))
+        || table.syntax(owner).kind == NodeKind.IntrinsicDeclaration))
+        return {receiver.name + pattern.name.removePrefix(table.get(owner).name), receiver.symbol};
+
+    return pattern |!program.generic(owner)|;
+    DeclarationInfo info := program.signature(owner);
+    ResolvedType[] types = [];
+    def view := if (receiver.symbol != &(owner, 0)) program.nominalView(receiver, owner) else receiver;
+
+    for (string arg <- argumentsOf(view.name))
+        types.append(typeNamed(table, context, arg));
+
+    return substitute(table, pattern, info, types);
+}

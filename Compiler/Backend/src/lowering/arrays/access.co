@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Arrays.rst
+
+using Frontend: Keyword, NodeId, ResolvedType;
+using lowering.arrays.buffers: arrayBuffer;
+using lowering.arrays.indices: checkedIndex, fixedOffset, needsIndexCapture;
+using lowering.arrays.shape: tracksShape;
+using lowering.arrays.storage: snapshot;
+using lowering.conversions: convertValue;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.objects.access: checkObjectAccess;
+using lowering.storage.addresses: localSlot;
+using lowering.storage.aggregates: readSlot;
+using lowering.storage.references: checkBorrowAccess;
+using lowering.structs.value: project;
+using value_types: TypeRef, ValueRef;
+
+// A fixed array element may itself contain another addressable field.
+pub fn<ValueRef?> indexSlot(FunctionLowering f, NodeId id, bool immutableOnly, bool write ?: false,
+                            bool immediate ?: false) {
+    NodeId base, index := f.unit.child(id, 0), f.unit.child(id, 1);
+    def type := f.typeOf(base);
+    return null |type.dynamicArray() || !type.array()|;
+
+    bool capture := !write && needsIndexCapture(f, index);
+    ValueRef? slot := localSlot(f, base, immutableOnly || capture, immediate);
+    return null |slot == null|;
+
+    def offset := fixedOffset(f, index, type.length() ?: 0);
+    return null |!f.active()|;
+    if (!immediate && !checkObjectAccess(f, base, true)) checkBorrowAccess(f, base);
+    return f.module.cell(f.storageType(base), slot, offset);
+}
+
+fn<ValueRef> readCell(FunctionLowering f, NodeId site, ValueRef cell) {
+    return {0, 0} |!f.active()|;
+
+    def stored := f.declaredType(site);
+    return readSlot(f, site, stored, cell, tracksShape(stored));
+}
+
+// A known offset can select an inline value without spilling the array.
+fn<ValueRef> readCaptured(FunctionLowering f, NodeId base, ValueRef value, ValueRef offset, usize count) {
+    def m := f.module;
+    usize known := m.knownIndex(offset, count);
+    if (known < count) return m.extract(value, known);
+
+    def storage := f.llvmType(base);
+    def address := m.spill(storage, value);
+    return m.load(m.cell(storage, address, offset));
+}
+
+fn<ValueRef> readFixed(FunctionLowering f, NodeId id, NodeId? field, ResolvedType type) {
+    def base, index := f.unit.child(id, 0), f.unit.child(id, 1);
+    bool capture := needsIndexCapture(f, index);
+    ValueRef? slot := localSlot(f, base, capture, field == null);
+    ValueRef value = {0, 0};
+    if (slot == null) {
+        // The index can replace the array and release nested buffers.
+        value = expression(f, base);
+        value = snapshot(f, base, type, value) |capture|;
+    }
+    return {0, 0} |!f.active()|;
+
+    usize count := type.length() ?: 0;
+    def offset := fixedOffset(f, index, count);
+    return {0, 0} |!f.active()|;
+    if (slot == null) {
+        def item := readCaptured(f, base, value, offset, count);
+        return if (field == null) item else project(f, id, field, f.view(id, item), false);
+    }
+
+    // A projected field borrows the element after the index runs.
+    if (field != null && !checkObjectAccess(f, base, true)) checkBorrowAccess(f, base);
+    def cell := f.module.cell(f.storageType(base), slot, offset);
+    if (field == null) return readCell(f, id, cell);
+
+    def address := project(f, id, field, f.view(id, cell, true), true);
+    checkBorrowAccess(f, base);
+    return readCell(f, field, address);
+}
+
+fn<ValueRef> readGrowable(FunctionLowering f, NodeId id, NodeId? field, ResolvedType storedCell, TypeRef element) {
+    def base, index := f.unit.child(id, 0), f.unit.child(id, 1);
+    def buffer := arrayBuffer(f, base, needsIndexCapture(f, index));
+    def raw := expression(f, index);
+    return {0, 0} |!f.active()|;
+
+    def offset := checkedIndex(f, index, raw, buffer.length, f.owner.program.sizeBits);
+    def cell := f.module.cell(element, buffer.data, offset, true);
+    if (storedCell.hasArrayShape())
+        return convertValue(f, id, f.module.load(cell), storedCell, f.typeOf(base).element());
+    if (field == null) return readCell(f, id, cell);
+
+    def item := readSlot(f, id, storedCell, cell);
+    return project(f, id, field, f.view(id, item), false);
+}
+
+pub fn<ValueRef> readIndex(FunctionLowering f, NodeId id, NodeId? field ?: null) {
+    def base := f.unit.child(id, 0);
+    def type := f.typeOf(base);
+    if (!type.array()) {
+        return expression(f, base) |type.name == |(Keyword.KVoid, "never")|;
+        f.fail(id, "Expected an array");
+        return {0, 0};
+    }
+
+    def storedCell := if (type.dynamicArray()) type.element().openArray() else type.element();
+    def element := f.owner.slotType(f.context, id, storedCell);
+    return {0, 0} |!f.active()|;
+
+    if (type.dynamicArray()) return readGrowable(f, id, field, storedCell, element);
+    return readFixed(f, id, field, type);
+}

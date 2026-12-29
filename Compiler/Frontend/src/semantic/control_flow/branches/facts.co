@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/ControlFlow.rst
+
+using semantic.body_checker: Local, ReadProof;
+using semantic.types: ResolvedType;
+
+// A field initialized on the missing edge is present on both exits.
+// Keep the positions of older facts so enclosing scope marks stay valid.
+pub fn<ReadProof[]> commonPresence(ReadProof[]? prior, final ReadProof[] facts) {
+    return facts |prior == null|;
+    ReadProof[] result = prior;
+
+    for (def i <- 0..result::size) |result[i].key != ""| {
+        bool found = false;
+        for (def key <- facts) |key == result[i]| { found = true; break; }
+        result[i].key = "" |!found|;
+    }
+
+    return result;
+}
+
+// A local still describes a known type only if all paths reaching
+// the join agree. Returning arms contribute neither locals nor values.
+pub fn<ResolvedType?[]> commonMetadata(ResolvedType?[]? prior, final Local[] path) {
+    ResolvedType?[] result = [];
+    for (def i <- 0..path::size) {
+        ResolvedType? subject := path[i].represented;
+
+        if (prior != null && prior[i] != subject) result.append(null);
+        else result.append(subject);
+    }
+
+    return result;
+}

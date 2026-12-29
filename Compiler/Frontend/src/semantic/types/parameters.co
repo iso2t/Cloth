@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Generics.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
+using token.type_spellings: EQUALITY_BOUND, FLOAT_BOUND, INT_BOUND, UNSIGNED_INT_BOUND;
+
+pub fn<usize, NodeId?> genericParameter(SymbolTable table, usize scope, string name) {
+    usize owner = scope;
+    while (owner != 0 && table.get(owner).kind != SymbolKind.File) {
+        SourceUnit u := table.unit(owner);
+        NodeId declaration := table.get(owner).declaration;
+        for (def i <- 0..u.node(declaration).childCount) {
+            Node n := u.childNode(declaration, i);
+            if (n.kind == NodeKind.TypeParameter && table.identifiers.same(n.value, name))
+                return owner, u.child(declaration, i);
+        }
+        owner = table.get(owner).owner;
+    }
+
+    return 0, null;
+}
+
+pub fn<bool> genericName(SymbolTable table, usize scope, string name) {
+    def owner, _ = genericParameter(table, scope, name);
+    return owner != 0;
+}
+
+pub fn<string> genericBound(SymbolTable table, usize scope, string name) {
+    usize owner, NodeId? parameter = genericParameter(table, scope, name);
+
+    return "" |parameter == null|;
+
+    SourceUnit u := table.unit(owner);
+
+    // Equality may precede the type bound, and supplies no numeric family.
+    for (def i <- 0..u.node(parameter).childCount) {
+        def bound := u.childNode(parameter, i);
+        return bound.value |bound.kind == NodeKind.TypeBound, bound.value != EQUALITY_BOUND|;
+    }
+
+    // A constructor contract always supplies a non-null class handle.
+    return if (table.constructorsFor(owner, parameter)::size != 0) "Object" else "";
+}
+
+pub fn<bool> numericWidthBound(string bound) =
+    bound == |(INT_BOUND, UNSIGNED_INT_BOUND, FLOAT_BOUND);
+
+pub fn checkTypeArguments(SymbolTable table, usize target, usize count, string name, Node use) {
+    Symbol s := table.get(target);
+    SourceUnit source := table.unit(target);
+    usize required, total = 0;
+
+    for (def i <- 0..source.node(s.declaration).childCount) {
+        NodeId item := source.child(s.declaration, i);
+        continue |source.node(item).kind != NodeKind.TypeParameter|;
+        total++;
+        required++ |source.first(item, NodeKind.DefaultType) == null|;
+    }
+
+    if (count > total || count < required) {
+        if (count == 0)
+            table.fail(DiagnosticCode.RawGenericType, #"Expected type arguments for '{name}'", use.span, "", s.span);
+        else table.fail(DiagnosticCode.GenericArity, #"Unexpected type arguments for '{name}'", use.span);
+    }
+}

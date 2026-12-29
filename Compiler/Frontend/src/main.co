@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using compiler_options: COptions, Mode, parseOptions, printHelp;
+using compiler_options: COptions, parseOptions, printHelp;
 using driver: runDriver;
 using util.unicode_identifier: Identifiers;
 using std::console;
 using std::format;
 
 const string NAME = "Cloth Compiler";
-const string VERSION = "0.1.5";
+const string VERSION = "0.1.6";
 
 pub fn<isize> main(string[] args) {
     def identifiers := Identifiers::new;

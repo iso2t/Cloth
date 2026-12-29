@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: CheckedProgram, Keyword, Operator, ResolvedType;
+using std::strings;
+
+// Normalize source identifiers only. ABI markers and literal bytes keep their spelling.
+pub fn<string> component(CheckedProgram program, string name) = bytesComponent(program.table.identifiers.key(name));
+
+pub fn<string> bytesComponent(string name) {
+    string digits := "0123456789abcdef";
+    string text = "_";
+
+    for (def byte <- std::encodeUtf8(name)) {
+        usize value := byte -> usize;
+        text += digits.charAt(value / 16)::str + digits.charAt(value % 16)::str;
+    }
+    return text;
+}
+
+pub fn<string> scalar(ResolvedType type) {
+    def leaf := type.payload();
+    if (leaf.symbol != 0 || (!leaf.numeric()
+        && leaf.name != &(Keyword.KString, Keyword.KBoolean, Keyword.KCharacter))) return "";
+
+    string name := leaf.name.split(Operator.OLess.spelling)[0];
+    string result = bytesComponent(name);
+    result += "_text2" |name == Keyword.KString|;
+
+    // The ABI spells size types with width zero on either target.
+    result += #"_w{leaf.width(0)}";
+    result += "_q" |type.nullable()|;
+    return result;
+}
+
+// Version 3 also carries the owning invariants. Encode each suffix from
+// the scalar outwards, including the const qualifier of each pointer.
+pub fn<string> borrow(ResolvedType type) {
+    string suffixes = "";
+    if (type.reference()) {
+        suffixes = bytesComponent("&");
+        type.name = type.name.removeSuffix(Operator.OAmpersand.spelling);
+    }
+
+    while (type.nullable() || type.pointer()) {
+        if (type.nullable()) {
+            suffixes = bytesComponent("?") + suffixes;
+            type = type.payload();
+        } else {
+            suffixes = bytesComponent(if (type.readOnlyPointer()) " const*" else "*") + suffixes;
+            type = type.pointed();
+        }
+    }
+
+    string leaf := scalar(type);
+    return "" |leaf == "" || type.name == Keyword.KString|;
+    return "_borrow3" + leaf + suffixes;
+}
+
+pub fn<string> borrowSource(usize? index) = if (index == null) "_absent" else #"_from{index}";

@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: plain;
+using token.token: Keyword, Operator;
+
+pub fn<bool> selectsDestination(Body b, NodeId id) {
+    NodeId? destination := b.writeDestination;
+    return false |destination == null|;
+    NodeId part = b.unit.ungroup(destination);
+    while (b.node(part).kind == |(.IndexExpression, .MemberExpression)) {
+        return true |part.index == id.index|;
+        part = b.unit.ungroup(b.child(part, 0));
+    }
+    return false;
+}
+
+// A value method borrows its receiver. Keep each presence proof that
+// the call still needs after the arguments have run.
+pub fn<NodeId[]> receiverProofs(Body b, NodeId call, bool forWrite) {
+    NodeId[] proofs = [];
+    return proofs |b.node(call).childCount < 2|;
+    NodeId receiver = b.child(call, 0);
+    if (b.node(call).kind == NodeKind.SafeMemberCallExpression) {
+        string key := b.path(receiver, true);
+        if (key != "") b.narrowed.append({key, plain(""), b.sharedAddress(receiver, true), "", null, null});
+    }
+    while (b.narrowed::size != 0) {
+        break |forWrite, b.program.isObject(b.program.expression(b.body, receiver).first())|;
+        if (b.present(receiver, true)) proofs.append(receiver);
+        bool guarded := b.node(receiver).kind... {
+            when .SafeMemberExpression = true;
+            when |(.MemberExpression, .IndexExpression) = false;
+            when _ = break;
+        };
+        receiver = b.unit.ungroup(b.child(receiver, 0));
+        if (guarded && !b.present(receiver, true)) {
+            string guard := b.path(receiver, true);
+            if (guard != "") b.narrowed.append({guard, plain(""), b.sharedAddress(receiver, true), "", null, null});
+        }
+    }
+    return proofs;
+}
+
+pub fn requireReceiverProofs(Body b, final NodeId[] proofs, bool forWrite, bool bitStore) {
+    return |b.failed() || b.stopped|;
+    usize i = proofs::size;
+    while (i != 0) {
+        i--;
+        if (!b.present(proofs[i], true)) {
+            b.table.fail(DiagnosticCode.NullablePayloadAccess,
+                if (bitStore) "Receiver storage must remain present while evaluating the bit slice assignment"
+                else if (forWrite) "Receiver storage must remain present while evaluating the assignment index"
+                else "Receiver storage must remain present after evaluating the arguments", b.node(proofs[i]).span);
+            return;
+        }
+    }
+}
+
+// The validator can run twice for one write. It may inspect its
+// receiver but must not update stored fields or invoke self methods.
+pub fn checkValidator(Body b, NodeId site, NodeId? receiver, bool write) {
+    def current := b.declaration();
+    return |current.kind != SymbolKind.Operator || current.name != Operator.OIndexValidate|;
+    if (receiver != null) {
+        NodeId root = receiver;
+        if (write) {
+            while (b.node(root).kind == |(.MemberExpression, .IndexExpression)) {
+                root = b.child(root, 0);
+                if (b.program.isObject(b.program.expression(b.body, root).first())
+                    && b.node(root).value != Keyword.KSelf)
+                    return;
+            }
+        }
+        return |b.node(root).kind != NodeKind.NameExpression|;
+        if (b.node(root).value != Keyword.KSelf) {
+            return |!write|;
+            usize field := b.program.expression(b.body, root).target;
+            return |field == 0 || b.table.get(field).kind != SymbolKind.Field|;
+        }
+    }
+    b.table.fail(DiagnosticCode.InvalidOperatorDeclaration, "An index validator can only read its receiver",
+                 b.node(site).span, "", current.span);
+}

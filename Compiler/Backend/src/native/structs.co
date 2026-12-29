@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: CheckedProgram, Keyword, Operator, ResolvedType, SymbolKind;
+using native.encoding: bytesComponent, component, scalar;
+using program_lowering: ProgramLowering;
+
+// Generic arguments are part of the type identity even when the fields
+// don't store them. The native ABI writes suffixes from the element out.
+fn<string> typeArgument(CheckedProgram program, ResolvedType type) {
+    string suffixes = "";
+
+    while (type.nullable() || type.array()) {
+        if (type.nullable()) {
+            suffixes = bytesComponent("?") + suffixes;
+            type = type.payload();
+        } else {
+            suffixes = component(program, "[" + type.extent() + "]") + suffixes;
+            type = type.element();
+        }
+    }
+
+    return "" |scalar(type) == ""|;
+    string name := type.name.split(Operator.OLess.spelling)[0];
+    return bytesComponent(name) + #"_w{type.width(0)}" + suffixes + "_args0";
+}
+
+fn<string> structIdentity(CheckedProgram program, usize id, ResolvedType result) {
+    def table := program.table;
+    def type := result.payload();
+    def declaration := table.get(type.symbol);
+    string name = "_struct";
+    usize scope = declaration.owner;
+
+    while (scope != 0 && table.get(scope).kind == SymbolKind.Namespace) {
+        name += "_ns" + component(program, table.get(scope).name);
+        scope = table.get(scope).owner;
+    }
+
+    string module := table.file(declaration.file).nativeModule;
+    name += "_module" + component(program, module) |module != ""|;
+
+    while (scope != 0 && table.get(scope).kind != SymbolKind.File) {
+        name += "_in" + component(program, table.get(scope).name);
+        scope = table.get(scope).owner;
+    }
+
+    name += component(program, declaration.name) + "_w0";
+    name += bytesComponent("?") |result.nullable()|;
+
+    def args := program.structArguments(id, type);
+    name += #"_args{args::size}";
+    for (def arg <- args) {
+        string argument := typeArgument(program, arg);
+        return "" |argument == ""|;
+        name += argument;
+    }
+    return name;
+}
+
+// Target padding and field offsets are part of the linking contract.
+fn<string> structLayout(ProgramLowering owner, usize id, ResolvedType type, final ResolvedType[] fields) {
+    def program := owner.program;
+    def table := program.table;
+    def layout := owner.valueType(id, table.get(id).declaration, type);
+    return "" |!owner.valid()|;
+
+    def m := owner.module;
+    usize size := m.knownIndex(m.objectLayout(layout, false), usize::max);
+    usize alignment := m.knownIndex(m.objectLayout(layout, true), usize::max);
+    string name = #"_size{size}_align{alignment}";
+
+    usize item = table.head(type.symbol);
+    usize index = 0;
+    while (item != 0) {
+        def entry := table.entry(item);
+        item = entry.next;
+        def field := table.get(entry.target);
+        continue |field.kind != SymbolKind.Field|;
+
+        name += component(program, field.name) + scalar(fields[index]) + #"_o{m.fieldOffset(layout, index)}";
+        index++;
+    }
+
+    return name + "_end";
+}
+
+pub fn<string> structResult(ProgramLowering owner, usize id, ResolvedType result) {
+    def program := owner.program;
+    def type := result.payload();
+    return "" |!program.isStruct(type)|;
+
+    def fields := program.structFields(id, type);
+    for (def field <- fields) |scalar(field) == "" || field.payload().name == Keyword.KString| return "";
+
+    string identity := structIdentity(program, id, result);
+    return "" |identity == ""|;
+
+    string layout := structLayout(owner, id, type, fields);
+    return "" |layout == ""|;
+    return identity + layout;
+}

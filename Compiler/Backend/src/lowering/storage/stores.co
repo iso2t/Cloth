@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: BitSlice, NodeId, NodeKind, Operator, ResolvedType;
+using lowering.arrays.place: Destination, refresh;
+using lowering.arrays.rectangular: RowWrite, rowAddress;
+using lowering.arrays.shape: SlotAddress, updateGrowableWitness;
+using lowering.arrays.storage: assignArray;
+using lowering.conversions: convertValue;
+using lowering.function: FunctionLowering;
+using lowering.objects.access: checkReceiverAccess;
+using lowering.objects.fields: updateFieldOwner;
+using lowering.ownership.aggregates: Replacement, Transfer, afterStore, beforeStore;
+using lowering.ownership.transfers: assignObject;
+using lowering.storage.aggregates: readSlot, writeSlot;
+using lowering.storage.constraints: checkStore;
+using value_types: ValueRef;
+
+pub fn store(FunctionLowering f, NodeId target, ResolvedType type, SlotAddress place, ValueRef value,
+             Transfer transfer ?: Transfer.Copy) {
+    checkStore(f, target, type, place.operand, value);
+    assignObject(f, target, type, value);
+
+    def payload := type.payload();
+    bool embedded := !payload.dynamicArray()
+        && (place.witness.handle != 0 || f.unit.node(target).kind == NodeKind.IndexExpression)
+        && type.nullable() && payload.array();
+    Replacement? prior := beforeStore(f, target, type, place.operand, embedded);
+    bool take := transfer != Transfer.Copy;
+
+    if (payload.dynamicArray()) {
+        assignArray(f, target, place.operand, type, value, take);
+        updateGrowableWitness(f, type, place);
+    } else writeSlot(f, target, type, place.operand, value, place.witness, take);
+
+    if (f.active() && f.owner.program.isObject(payload)) updateFieldOwner(f, target, type, place.operand, value);
+    afterStore(f, prior, place.operand, transfer);
+}
+
+// The RHS can move a cell or write unrelated bits of the same number.
+// Refresh the captured address and merge into its current contents.
+pub fn storeBits(FunctionLowering f, BitSlice slice, Destination dest, ValueRef replacement) {
+    def base := f.unit.ungroup(slice.base);
+    checkReceiverAccess(f, base);
+
+    SlotAddress place = refresh(f, dest);
+    RowWrite? row = dest.row;
+    if (row != null) {
+        if (dest.path::size != 0) row.place = place;
+        place.operand = rowAddress(f, row);
+    }
+    return |!f.active()|;
+
+    def m := f.module;
+    def stored, type := f.declaredType(base), f.typeOf(base);
+    bool native := type.floating() && !type.softwareFloat();
+    ValueRef bits = replacement;
+
+    if (slice.width != slice.sourceWidth) {
+        def prior = f.view(base, readSlot(f, base, stored, place.operand));
+        prior = m.floatBits(prior) |native|;
+
+        def wide := m.integer(slice.sourceWidth);
+        def mask = m.integerCast(m.constant(m.integer(slice.width), -1), wide, false);
+        bits = m.integerCast(bits, wide, false);
+        if (slice.low != 0) {
+            def distance := m.constant(m.integer(), slice.low -> int<64>);
+            mask = m.shift(mask, distance, false, false, false);
+            bits = m.shift(bits, distance, false, false, false);
+        }
+
+        def kept := m.binary(Operator.OAmpersand, prior, m.unary(Operator.OTilde, mask), false);
+        bits = m.binary(Operator.OPipe, kept, bits, false);
+    }
+
+    bits = m.floatFromBits(bits, f.llvmType(base)) |native|;
+    bits = convertValue(f, base, bits, type, stored) |stored.nullable()|;
+    store(f, base, stored, place, bits);
+}

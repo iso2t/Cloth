@@ -55,7 +55,6 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         UnsupportedGenericSyntax("C2011"),
         GenericArgumentNesting("C2012"),
         ExpectedSemicolon("C2013"),
-        RetiredMemoryOperation("C2014"),
         InvalidPipelineStage("C2015"),
         InvalidPipelinePlaceholder("C2016"),
         DuplicateBinding("C3001"),

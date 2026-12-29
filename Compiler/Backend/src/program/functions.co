@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, ResolvedType;
+using function_abi: FunctionRef;
+using program_lowering: ProgramLowering;
+using value_types: ValueRef;
+
+// A default argument and a slot-based call can require different LLVM
+// signatures for the same checked function body.
+pub typedef<struct> FunctionKey {
+    pub usize body, pub ResolvedType? primitive, pub usize? defaultParameter, pub bool bySlot;
+}
+
+pub typedef<struct> Initializer { pub NodeId site, pub ResolvedType type; }
+
+pub typedef<struct> PendingBody {
+    pub FunctionKey key, pub FunctionRef function, pub ResolvedType? equality, pub Initializer? initializer;
+}
+
+pub final typedef<class> FunctionTable {
+    def<FunctionRef[]> functions = [];
+    def<FunctionRef[]> slotFunctions = [];
+    def<PendingBody[]> defaults = [];
+    def<PendingBody[]> pending = [];
+    def<usize> cursor = 0;
+
+    pub mt prepare(usize count) {
+        for (def i <- 0..=count) {
+            functions.append({0, 0});
+            slotFunctions.append({0, 0});
+        }
+    }
+
+    pub mt<FunctionRef?> lookup(FunctionKey key) {
+        usize? fallback := key.defaultParameter;
+        ResolvedType? primitive := key.primitive;
+        if (fallback != null) {
+            for (def task <- defaults) {
+                usize? index := task.key.defaultParameter;
+                if (task.key.body == key.body && task.key.bySlot == key.bySlot && index != null && index == fallback)
+                    return task.function;
+            }
+        } else if (primitive != null) {
+            for (def task <- pending) {
+                ResolvedType? source := task.key.primitive;
+                if (task.key.body == key.body && task.key.defaultParameter == null
+                    && source != null && source.name == primitive.name) return task.function;
+            }
+        } else {
+            def function := if (key.bySlot) slotFunctions[key.body] else functions[key.body];
+            return function |function.handle != 0|;
+        }
+
+        return null;
+    }
+
+    // Cache the declaration before lowering its body so recursive calls
+    // use the same function. Imported functions have no local body.
+    pub mt record(FunctionKey key, FunctionRef function, bool imported) {
+        PendingBody task := {key, function, null, null};
+        if (key.defaultParameter != null) defaults.append(task);
+        else if (key.bySlot) slotFunctions[key.body] = function;
+        else if (key.primitive == null) functions[key.body] = function;
+
+        if (!imported) pending.append(task);
+    }
+
+    pub mt queueEquality(ResolvedType type, FunctionRef function) {
+        pending.append({{type.symbol, null, null, false}, function, type, null});
+    }
+
+    // A shared enum default has one initializer, but every read receives a fresh value.
+    pub mt<ValueRef> enumInitializer(ProgramLowering owner, usize id, NodeId site, ResolvedType type, string name) {
+        for (def task <- pending) {
+            Initializer? existing := task.initializer;
+            if (task.key.body == id && existing != null && existing.site.index == site.index)
+                return owner.module.functionPointer(task.function);
+        }
+
+        def function := owner.module.declareFunction(name + ".init", owner.valueType(id, site, type), []);
+        pending.append({{id, null, null, false}, function, null, {site, type}});
+        return owner.module.functionPointer(function);
+    }
+
+    // Later bodies can still refer to completed primitive methods and initializers.
+    pub mt<bool> hasPending() = cursor < pending::size;
+
+    pub mt<PendingBody> nextBody() {
+        def task := pending[cursor];
+        cursor++;
+        return task;
+    }
+
+    pub mt<bool> linkInterop(ProgramLowering owner, final string[] includes, final string[] sources) =
+        owner.module.linkInterop(owner.program, includes, sources, functions);
+}

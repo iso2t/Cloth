@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Access.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.expressions.checking: expression, scalar;
+using semantic.operators.bit_slices: bitSliceOperand, checkBitSlice;
+using semantic.operators.indexing: indexed;
+using semantic.types: ResolvedType, baseName, genericBound, genericName, typeNamed;
+using token.token: Operator;
+
+pub fn<ExpressionInfo> typeReceiver(Body b, NodeId id) {
+    Node n := b.node(id);
+    if (n.kind == NodeKind.TypeExpression) {
+        usize? open := n.value.indexOf(Operator.OBracketOpen.spelling);
+        if (open != null) {
+            string prefix := n.value.substring(0, open);
+            string provider := Operator.OColonColon.spelling + "values";
+            if (prefix.endsWith(provider)) {
+                ResolvedType enumeration := typeNamed(b.table, b.context, prefix.removeSuffix(provider));
+                if (enumeration.symbol != 0 && b.table.syntax(enumeration.symbol).kind == NodeKind.EnumDeclaration)
+                    return value(enumeration);
+            }
+
+            usize slot := b.local(prefix);
+            if (slot != 0) {
+                ResolvedType indexed = b.locals[slot - 1].type;
+                string[] dimensions := n.value.split(Operator.OBracketOpen.spelling);
+                for (def i <- 1..dimensions::size) |indexed.array()| indexed = indexed.element();
+                return value(indexed);
+            }
+        }
+    }
+
+    ResolvedType type := b.resolve(id);
+    return value(type, type.symbol, true);
+}
+
+// The parser keeps a possible type spelling on an index. A local with
+// that name takes precedence over the type.
+pub fn<ExpressionInfo> indexExpression(Body b, NodeId id) {
+    Node n := b.node(id);
+    if (n.value != "") {
+        string name := baseName(n.value);
+        if (b.local(name) == 0
+            && (genericName(b.table, b.context, name) || typeNamed(b.table, b.context, name).symbol != 0))
+            return value(b.resolve(id), 0, true);
+    }
+    return subscript(b, id, "");
+}
+
+pub fn<ExpressionInfo> subscript(Body b, NodeId id, string op, NodeId? rhs ?: null,
+                                  ResolvedType? replacement ?: null) {
+    Node n := b.node(id);
+    ResolvedType base = scalar(b, b.child(id, 0));
+    return empty(false) |base.name == "never"|;
+    return checkBitSlice(b, id, base) |bitSliceOperand(b, base.payload())|;
+
+    if (!base.array() && base.symbol == 0) {
+        string bound := genericBound(b.table, b.context, base.name);
+        base = typeNamed(b.table, b.context, bound) |bound.endsWith(Operator.OBracketClose.spelling)|;
+    }
+    if (!base.array() && base.symbol != 0 && !base.nullable()) return indexed(b, id, base, op, rhs, replacement);
+
+    NodeId[] proofs = [];
+    proofs = b.receiverProofs(id, true) |b.selectsDestination(id)|;
+    ResolvedType index := scalar(b, b.child(id, 1));
+    b.requireReceiverProofs(proofs, true);
+    return empty(false) |index.name == "never"|;
+    if (!base.array() || !index.integer())
+        b.table.fail(DiagnosticCode.InvalidIndex, "Indexing requires an array and an integer index", n.span);
+    return value(base.element());
+}
+
+pub fn<ExpressionInfo> guardedAccess(Body b, NodeId id, ResolvedType? hint) {
+    def member := b.child(id, 0);
+    ExpressionInfo result = expression(b, member, hint);
+
+    // A jump in an argument only terminates the present edge. The
+    // absent edge bypasses that argument and still reaches the fallback.
+    if (!result.fallsThrough && b.node(member).kind == NodeKind.SafeMemberCallExpression
+        && b.program.expression(b.body, b.child(member, 0)).first().nullable()) {
+        result.fallsThrough = true;
+        b.stopped = false;
+    }
+
+    if (result.results::size > 1) {
+        b.table.fail(DiagnosticCode.MultipleResultsInScalar,
+                     "Guarded access requires at most one result", b.part(id, 0).span);
+        return empty();
+    }
+    for (def i <- 0..result.results::size) |!result.results[i].nullable()|
+        result.results[i].name += Operator.OQuestion.spelling;
+    return result;
+}

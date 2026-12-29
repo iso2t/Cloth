@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: CallTarget, IndexedAccess;
+using semantic.operators.reference_equality: classEqualityMayCall;
+using semantic.ownership.collections: ListOperation, listOperation, owningList;
+using semantic.ownership.objects.cleanup: discard;
+using semantic.ownership.objects.context: ObjectContext;
+using semantic.ownership.objects.handles: store;
+using semantic.ownership.objects.lists: listCall;
+using semantic.ownership.objects.paths: ObjectPath;
+using token.token: isEquality;
+
+fn<ObjectPath> indexEffect(ObjectContext context, ObjectPath path, NodeId id) {
+    def program := context.program;
+    IndexedAccess? indexed := program.indexed(context.body, id);
+    return path |indexed == null|;
+
+    if (indexed.getter != 0 && listOperation(program, program.symbolFor(indexed.getter)) == ListOperation.Get)
+        return listCall(context, path, id, context.unit.child(id, 0), ListOperation.Get, 1);
+
+    path.lists = {[], []};
+    return path;
+}
+
+fn<ObjectPath> callEffect(ObjectContext context, ObjectPath path, NodeId id) {
+    def program := context.program;
+    CallTarget? call := program.callTarget(context.body, id);
+    return path |call == null|;
+
+    def kind := context.unit.node(id).kind;
+    ListOperation operation := listOperation(program, call.target);
+    if (operation != ListOperation.Ordinary) {
+        NodeId receiver := if (kind == NodeKind.CallExpression) context.receiverKey ?: id
+                           else context.unit.child(id, 0);
+        return listCall(context, path, id, receiver, operation, call.firstArgument);
+    }
+
+    if (!call.preservesObjects) path.lists = {[], []};
+    if (kind == NodeKind.NewExpression) {
+        usize symbol := program.expression(context.body, id).first().symbol;
+        def allocated := context.fresh(id, symbol);
+        path.handles = store(path.handles, allocated);
+        if (call.preservesObjects && call.parameterForArgument::size == 0 && owningList(program.table, symbol))
+            path.lists.reset(allocated.identity);
+    }
+    return path;
+}
+
+fn<ObjectPath> operatorEffect(ObjectContext context, ObjectPath path, NodeId id) {
+    def program := context.program;
+    def n := context.unit.node(id);
+    if (program.expression(context.body, id).target != 0) path.lists = {[], []};
+    else if (isEquality(n.value)) {
+        def type := program.expression(context.body, context.unit.child(id, 0)).first().payload();
+        def element := if (type.array()) type.element() else type;
+        bool? effects := program.equalityEffects(element);
+        if ((effects != null && effects) || classEqualityMayCall(program, type, n.value)) path.lists = {[], []};
+    }
+    return path;
+}
+
+pub fn<ObjectPath> apply(ObjectContext context, ObjectPath path, NodeId id) {
+    return context.unit.node(id).kind... {
+        when .ExpressionStatement |context.program.expression(context.body, id).results::size == 1| =
+            discard(context, path, id);
+        when .IndexExpression = indexEffect(context, path, id);
+        when |(.NewExpression, .CallExpression, .MemberCallExpression, .SafeMemberCallExpression,
+               .ScopedCallExpression) = callEffect(context, path, id);
+        when |(.BinaryExpression, .UnaryExpression, .CastExpression) = operatorEffect(context, path, id);
+        when _ = path;
+    };
+}

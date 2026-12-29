@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using semantic.body_checker: Body, Origin;
+using semantic.checked_program: DeclarationInfo, Parameter;
+using semantic.expressions.expressions: scalar;
+using semantic.symbol_table: Symbol;
+using semantic.types: ResolvedType;
+using token.token: Operator, TokenSpan;
+
+// Keep the original declaration for diagnostics after filtering by arity.
+// The first viable signature supplies context while checking the arguments.
+pub typedef<struct> CallCandidates {
+    pub NodeId site, pub usize offset, pub usize[] choices, pub Symbol method, pub DeclarationInfo first;
+    pub ResolvedType receiver, pub ResolvedType[] explicit, pub usize inferredClass, pub bool indirect;
+
+    pub mt<usize> scope() = if (inferredClass != 0) inferredClass else choices[0];
+}
+
+pub typedef<struct> BorrowArgument { pub Origin[] addresses, pub Origin[] values; }
+
+pub typedef<struct> Argument {
+    pub NodeId node, pub string label, pub ResolvedType type, pub string storage, pub string pointee, pub bool emptyArray;
+}
+
+// Labelled slots bind first. Only a final, unlabelled ellipsis can
+// collect positional values. Its other placement accepts one array.
+pub typedef<struct> Placement { pub usize[] slots, pub usize? collection; }
+
+pub fn<usize> parameterIndex(Body b, DeclarationInfo info, string label, usize position) {
+    return position |label == ""|;
+    for (def i <- 0..info.parameters::size) |b.table.identifiers.same(info.parameters[i].name, label)| return i;
+
+    return info.parameters::size;
+}
+
+// For a single declaration, diagnose a positional argument followed by
+// a label for the same slot. Variadic calls already have a placement.
+pub fn<usize> argumentSlot(Body b, CallCandidates group, Placement? positions, usize index,
+                           string label, final Argument[] args) {
+    def choices := group.choices;
+    def first := group.first;
+    usize position := index - group.offset;
+
+    if (label != "") {
+        def item := b.child(group.site, index);
+        for (Argument prior <- args) |b.table.identifiers.same(prior.label, label)|
+            b.table.fail(DiagnosticCode.InvalidArgumentBinding, "Duplicate argument label", b.node(item).span);
+
+        bool known = false;
+        for (def candidate <- choices) {
+            DeclarationInfo info := b.program.signature(candidate);
+            known = true |parameterIndex(b, info, label, position) < info.parameters::size|;
+        }
+
+        if (!known) b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"Unknown argument label '{label}'",
+                                 b.unit.nameSpan(item), "", b.table.get(choices[0]).span);
+    }
+
+    return positions.slots[position] |positions != null|;
+    usize slot := parameterIndex(b, first, label, position);
+    return slot |choices::size != 1 || label == "" || slot >= first.parameters::size || first.parameters[slot].variadic|;
+
+    for (def prior <- 0..args::size) {
+        if (parameterIndex(b, first, args[prior].label, prior) == slot)
+            b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"Parameter '{label}' is supplied twice",
+                         b.unit.nameSpan(b.child(group.site, index)), "", b.table.unit(choices[0]).nameSpan(first.parameters[slot].node));
+    }
+
+    return slot;
+}
+
+pub fn<TokenSpan> ellipsis(SourceUnit unit, Parameter parameter) {
+    def decl := unit.node(parameter.node);
+    for (def i <- decl.firstToken..decl.pastToken) |unit.token(i).lexeme == Operator.OEllipsis|
+        return unit.token(i).span;
+
+    return decl.span;
+}
+
+pub fn<Placement?> place(Body b, NodeId site, usize offset, usize target, DeclarationInfo info,
+                         bool collect, bool report) {
+    usize count := b.node(site).childCount - offset;
+    usize positional = 0;
+    usize[] slots = [];
+    usize?[] labels = [];
+
+    for (def i <- 0..info.parameters::size) labels.append(null);
+
+    for (def i <- 0..count) {
+        def arg := b.part(site, offset + i);
+        if (arg.kind != NodeKind.NamedArgument) {
+            positional++;
+            slots.append(0);
+            continue;
+        }
+
+        usize index := parameterIndex(b, info, arg.value, i);
+
+        return null |index >= labels::size|;
+        labels[index] = i;
+        slots.append(index);
+    }
+
+    usize required = 0;
+    for (def i <- 0..labels::size) |labels[i] == null, !info.parameters[i].optional,
+                                    !(collect && i + 1 == labels::size)|
+        required++;
+
+    usize next = 0;
+    usize? grouped = null;
+    for (def i <- 0..labels::size) {
+        def p := info.parameters[i];
+        usize? label := labels[i];
+        if (collect && i + 1 == labels::size && label == null) {
+            return {slots, null} |next == positional, p.optional|;
+            for (def k <- next..positional) slots[k] = i;
+            return {slots, i};
+        }
+
+        continue |collect, label != null, p.optional|;
+        required-- |!p.optional, label == null|;
+        if (next < positional && (!p.optional || positional - next > required)) {
+            if (label != null) {
+                if (report) bindingConflict(b, target, info, grouped, b.unit.nameSpan(b.child(site, offset + label)),
+                                            #"Parameter '{p.name}' is supplied twice");
+                return null;
+            }
+            grouped = i |p.variadic, i + 1 < labels::size, b.part(site, offset + next).kind != NodeKind.ArrayLiteral|;
+            slots[next] = i;
+            next++;
+        } else if (label == null && !p.optional) {
+            if (report && (positional != count || next < i))
+                b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"Missing required argument '{p.name}'",
+                             b.node(site).span, "", b.table.unit(target).nameSpan(p.node));
+            return null;
+        }
+    }
+
+    if (next < positional) {
+        if (report) bindingConflict(b, target, info, grouped, b.part(site, offset + next).span, "Too many positional arguments");
+        return null;
+    }
+
+    return {slots, null};
+}
+
+fn bindingConflict(Body b, usize target, DeclarationInfo info, usize? grouped, TokenSpan span, string message) {
+    return |grouped == null|;
+    def p := info.parameters[grouped];
+
+    b.table.fail(DiagnosticCode.InvalidArgumentBinding, message, span, "", ellipsis(b.table.unit(target), p),
+                 #"Parameter '{p.name}' takes one array argument here",
+                 "Group the elements in square brackets or pass an existing array.");
+}
+
+pub fn checkPositionalArguments(Body b, NodeId id, usize start, usize offset, usize arity, bool checked) {
+    def n := b.node(id);
+    NodeId? label = null;
+
+    for (def i <- offset..n.childCount) |b.part(id, i).kind == NodeKind.NamedArgument| {
+        label = b.child(id, i);
+        break;
+    }
+
+    usize count := n.childCount - offset;
+    return |label == null, count == arity, start == offset|;
+
+    // Unknown names in the operands take precedence over binding errors.
+    if (!checked) for (def i <- offset..n.childCount) scalar(b, b.child(id, i));
+
+    if (start != offset) {
+        TokenSpan span = b.unit.token(b.part(id, start).firstToken - 1).span;
+        span.end = b.unit.token(b.part(id, offset - 1).pastToken).span.end;
+        b.table.fail(DiagnosticCode.GenericArity, #"'{n.value}' takes no type arguments", span);
+    } else if (label != null)
+        b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"'{n.value}' takes positional arguments", b.unit.nameSpan(label));
+    else b.table.fail(DiagnosticCode.CallArity, #"No overload of '{n.value}' takes {count} arguments", b.unit.nameSpan(id));
+}

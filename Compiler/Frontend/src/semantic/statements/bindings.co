@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/Bindings.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.statements.bindings.annotations: BindingPlan, bindingPlan;
+using semantic.statements.bindings.deferred: bindDeferred;
+using semantic.statements.bindings.eager: bindEager;
+
+pub fn bind(Body b, NodeId id) {
+    BindingPlan? plan := bindingPlan(b, id);
+    return |plan == null|;
+
+    if (b.node(plan.initializer).kind == NodeKind.DeferredBlock) bindDeferred(b, plan);
+    else bindEager(b, plan);
+}

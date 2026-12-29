@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Declarations.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body.checking: bodyFor;
+using semantic.body_checker: Body;
+using semantic.checked_program: CheckedProgram;
+using semantic.constants.evaluation: evaluateConstant, operandSpan;
+using semantic.expressions.expressions: scalar;
+using semantic.symbol_table: Symbol, SymbolKind;
+
+// Case arguments and header defaults admit literals, aggregates, named
+// constants and built-in conversions. Checking a whole case on first use
+// would introduce dependencies on unrelated fields of the same case.
+fn payloadError(Body b, usize field, NodeId site, string why, DiagnosticCode code ?: DiagnosticCode.InvalidEnumMember) {
+    def item := b.declaration();
+    def column := b.table.get(field);
+    def owner := b.table.get(column.owner);
+    bool supplied := item.kind == SymbolKind.EnumCase;
+    string subject := if (supplied) #"Case '{item.name}'" else "Default";
+    NodeId? annotation := b.unit.first(column.declaration, NodeKind.TypeReference);
+    b.table.fail(code, #"{subject} for '{owner.name}.{column.name}' {why}", operandSpan(b.unit, site), why,
+                 if (annotation == null) column.span else b.node(annotation).span, "payload field type declared here",
+                 third = if (supplied) item.span else null, thirdLabel = "enum case declared here");
+}
+
+fn<bool> payloadName(NodeKind kind) =
+    kind == |(.NameExpression, .MemberExpression, .ProviderExpression);
+
+// A unary operator can apply directly to a number, a boolean or a declaration name.
+fn payloadOperand(Body b, usize field, NodeId site, bool checked) {
+    return |b.failed()|;
+    site = b.unit.ungroup(site);
+    def n := b.node(site);
+    def k := n.kind;
+    k... {
+        when .CastExpression = payloadOperand(b, field, b.child(site, 0), checked);
+        when .UnaryExpression = {
+            def operand := b.unit.ungroup(b.child(site, 0));
+            def kind := b.node(operand).kind;
+            if (payloadName(kind)) payloadOperand(b, field, operand, checked);
+            else if (kind != &(.IntegerLiteral, .FloatLiteral, .BooleanLiteral))
+                payloadError(b, field, site, "requires a constant literal or explicit cast");
+        };
+        when |(.ArrayLiteral, .StructLiteral) = {
+            for (def i <- 0..n.childCount) payloadOperand(b, field, b.child(site, i), checked);
+        };
+        when |(.IntegerLiteral, .FloatLiteral, .BooleanLiteral, .CharacterLiteral, .StringLiteral, .NullLiteral) = {};
+        when _ |payloadName(k)| = {
+            return |!checked|;
+            usize target := b.program.expression(b.body, site).target;
+            if (target == 0 || b.table.get(target).kind != &(.Constant, .EnumCase))
+                payloadError(b, field, site, "requires a named constant or enum case");
+        };
+        when _ = payloadError(b, field, site, "requires a constant literal or explicit cast");
+    }
+
+    return |!checked || b.failed()|;
+    if (b.program.callTarget(b.body, site) != null)
+        payloadError(b, field, site, "requires a built-in operator in a constant payload");
+    if (k == NodeKind.CastExpression && b.program.expression(b.body, site).first().integer()
+        && b.program.expression(b.body, b.child(site, 0)).first().floating()
+        && evaluateConstant(b.program, b.body, site, false) == null)
+        payloadError(b, field, site, "contains a numeric conversion outside the destination type",
+                     DiagnosticCode.InvalidCast);
+}
+
+pub fn checkPayloadValue(Body b, usize field, NodeId site) {
+    return |b.program.expression(b.body, site).results::size != 0|;
+    payloadOperand(b, field, site, false);
+    return |b.failed()|;
+    def expected := b.program.signature(field).value;
+    def actual := scalar(b, site, expected);
+    if (!b.accepts(expected, actual))
+        payloadError(b, field, site, #"requires {expected.spelling()}, found {actual.spelling()}");
+    payloadOperand(b, field, site, true);
+}
+
+pub fn checkEnumSource(CheckedProgram program, usize item, usize field, usize source, NodeId site) {
+    if (program.table.unit(source).node(site).kind == NodeKind.TypeReference) {
+        program.table.fail(DiagnosticCode.InvalidEnumMember, "Missing enum payload value",
+                           program.table.get(item).span, "", program.table.get(field).span);
+        return;
+    }
+    def b = bodyFor(program, source);
+    checkPayloadValue(b, field, site);
+}
+
+fn<usize[]> payloadFields(Body b, usize owner) {
+    usize[] fields = [];
+    usize entry = b.table.head(owner);
+    while (entry != 0) {
+        def binding := b.table.entry(entry);
+        entry = binding.next;
+        Symbol field := b.table.get(binding.target);
+        if (field.kind == SymbolKind.Field && b.node(field.declaration).kind == NodeKind.HeaderField)
+            fields.append(binding.target);
+    }
+    return fields;
+}
+
+pub fn checkCase(Body b) {
+    Symbol item := b.declaration();
+    usize count := b.node(item.declaration).childCount;
+    usize i = 0;
+    while (i < count && b.part(item.declaration, i).kind == NodeKind.Modifier) i++;
+
+    // Reject surplus arguments before checking any value.
+    usize[] fields := payloadFields(b, item.owner);
+    if (count - i > fields::size) {
+        b.table.fail(DiagnosticCode.InvalidEnumMember, "Too many enum payload values", item.span);
+        return;
+    }
+
+    for (def id <- fields) {
+        if (i == count) {
+            Symbol field := b.table.get(id);
+            Node header := b.node(field.declaration);
+            continue |b.part(field.declaration, header.childCount - 1).kind != NodeKind.TypeReference|;
+            b.table.fail(DiagnosticCode.InvalidEnumMember, "Missing enum payload value", item.span, "", field.span);
+            return;
+        }
+        checkPayloadValue(b, id, b.child(item.declaration, i));
+        return |b.failed()|;
+        i++;
+    }
+}

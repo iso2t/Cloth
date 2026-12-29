@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: CheckedProgram, Keyword;
+using function_abi: FunctionRef;
+using native_module: exports;
+using program_lowering: ProgramLowering;
+using value_types: Scalar, TypeRef, ValueRef;
+
+pub fn<bool> nativeEntry(CheckedProgram program, usize id) {
+    return false |id != program.entryPoint|;
+    def info := program.signature(id);
+    return info.parameters::size == 0 && info.results::size == 1 && info.results[0].name == Keyword.KInteger;
+}
+
+// The process entry always returns i32, even when Cloth main returns
+// void, isize or a different signed integer width.
+pub fn nativeWrapper(ProgramLowering owner, FunctionRef entry) {
+    def module := owner.module;
+    def program := owner.program;
+    def status := module.integer();
+    def info := program.signature(program.entryPoint);
+    bool hasArgs := info.parameters::size != 0;
+    TypeRef[] parameters := if (hasArgs) [status, module.pointer()] else [];
+    def wrapper := module.declareFunction("main", status, parameters, true);
+    module.begin(wrapper);
+
+    ValueRef result = {0, 0};
+    if (hasArgs) {
+        def length := module.allocate(module.scalar(Scalar.Size));
+        def data := module.runtime("process_arguments_v2", module.pointer(),
+                                   [module.parameter(0), module.parameter(1), length]);
+        def count := module.load(length);
+        ValueRef args = module.insert(module.initial(module.descriptor()), 0, data);
+        args = module.insert(args, 1, count);
+        args = module.insert(args, 2, count);
+
+        if (info.parameters[0].type.nullable()) {
+            def tagged := module.structure([module.integer(8), module.descriptor()]);
+            def initial := module.insert(module.initial(tagged), 0, module.constant(module.integer(8), 1));
+            def present := module.insert(initial, 0, module.boolean(count));
+            args = module.insert(present, 1, args);
+        }
+
+        result = module.invoke(entry, [args]);
+        module.runtime("release_arguments_v2", module.scalar(Scalar.Void), [data, count]);
+    } else result = module.invoke(entry, []);
+
+    if (info.results::size == 0) module.ret(module.constant(status, 0));
+    else module.ret(module.integerCast(result, status, true));
+}
+
+pub fn declareExports(ProgramLowering owner) {
+    def program := owner.program;
+    for (def id <- exports(program, 0)) {
+        owner.declare(id);
+        return |!owner.valid()|;
+        def info := program.signature(id);
+        for (def i <- 0..info.parameters::size) |info.parameters[i].optional| owner.declare(id, null, i);
+    }
+}

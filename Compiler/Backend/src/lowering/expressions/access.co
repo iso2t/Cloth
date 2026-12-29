@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: BitSlice, IndexedAccess, NodeId, NodeKind;
+using lowering.arrays.access: readIndex;
+using lowering.arrays.mutations: mutate;
+using lowering.calls: call;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.operators.indexing: indexed;
+using lowering.storage.references: readIndirect;
+using value_types: ValueRef;
+
+fn<ValueRef> readBits(FunctionLowering f, BitSlice slice) {
+    def bits = expression(f, slice.base);
+    return bits |!f.active()|;
+
+    def m := f.module;
+    def type := f.typeOf(slice.base);
+
+    // Software floats already use the exact-width integer representation.
+    bits = m.floatBits(bits) |type.floating(), !type.softwareFloat()|;
+    return bits |slice.width == slice.sourceWidth|;
+
+    if (slice.low != 0) {
+        def count := m.constant(m.integer(), slice.low -> int<64>);
+        bits = m.shift(bits, count, true, false, false);
+    }
+    return m.integerCast(bits, m.integer(slice.width), false);
+}
+
+pub fn<ValueRef> indexValue(FunctionLowering f, NodeId id) {
+    BitSlice? slice := f.owner.program.bitSlice(f.context, id);
+    if (slice != null) return readBits(f, slice);
+
+    IndexedAccess? access := f.owner.program.indexed(f.context, id);
+    return f.view(id, if (access != null) indexed(f, access) else readIndex(f, id));
+}
+
+pub fn<ValueRef> guardedValue(FunctionLowering f, NodeId id) {
+    for (def guard <- f.guards) |guard.member.index == id.index| return guard.value;
+
+    f.fail(id, "Expected a guarded receiver");
+    return {0, 0};
+}
+
+pub fn<ValueRef> callValue(FunctionLowering f, NodeId id) {
+    if (f.unit.node(id).kind == NodeKind.MemberCallExpression && f.typeOf(f.unit.child(id, 0)).dynamicArray())
+        return mutate(f, id);
+
+    def result := call(f, id);
+    if (f.returnsReference(id)) return readIndirect(f, id, result);
+    return result;
+}

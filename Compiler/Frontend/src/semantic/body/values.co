@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.types: ResolvedType;
+
+pub typedef<struct> MetadataValue { pub NodeId site, pub ResolvedType subject; }
+
+// Metadata conveys a type even for non-constant expressions. This
+// fact is for checking providers and never replaces evaluation.
+pub fn<ResolvedType?> representedType(Body b, NodeId id) {
+    def n := b.node(id);
+    return n.kind... {
+        when |(.GroupExpression, .ExpressionStatement, .CastExpression) = representedType(b, b.child(id, 0));
+        when .Block |n.childCount > 0| = representedType(b, b.child(id, n.childCount - 1));
+        when .NameExpression = {
+            usize slot := b.local(n.value);
+            return null |slot == 0|;
+            b.locals[slot - 1].represented;
+        };
+        when .ProviderExpression |b.program.callTarget(b.body, id) == null| = {
+            if (n.value == "type") return b.program.expression(b.body, b.child(id, 0), true).first();
+            if (n.value == "element") {
+                ResolvedType? type := representedType(b, b.child(id, 0));
+                if (type != null && type.payload().array()) return type.payload().element();
+            }
+            null;
+        };
+        when .ElvisExpression |b.node(b.unit.ungroup(b.child(id, 0))).kind == NodeKind.NullLiteral| =
+            representedType(b, b.child(id, 1));
+        when |(.IfExpression, .IfStatement, .MatchExpression) = {
+            for (def item <- b.metadata) |item.site.index == id.index| return item.subject;
+            null;
+        };
+        when _ = null;
+    };
+}
+
+pub fn forgetMutableMetadata(Body b) {
+    for (def i <- 0..b.locals::size) |!b.locals[i].immutable, b.locals[i].represented != null|
+        b.locals[i].represented = null;
+}
+
+// A growable matrix can change its length without losing the row
+// width established by its initializer.
+pub fn checkRow(Body b, NodeId array, NodeId row, ResolvedType type) {
+    def source := b.node(b.unit.ungroup(array));
+    return |source.kind != NodeKind.NameExpression || !type.array()|;
+    usize slot := b.local(source.value);
+    return |slot == 0|;
+    usize? width := b.locals[slot - 1].columns;
+    usize? actual = arrayLength(b, row, type);
+    actual = b.node(row).childCount |b.node(row).kind == NodeKind.ArrayLiteral|;
+    if (width != null && actual != null && width != actual) b.table.fail(DiagnosticCode.InvalidArray,
+        #"Array dimension 1 requires [{width}], found [{actual}]", b.node(row).span);
+}
+
+// Keep the current outer extent separate from the declared type.
+// A known length never changes a growable array's storage or ABI.
+pub fn<usize?> arrayLength(Body b, NodeId source, ResolvedType type) {
+    return type.length() |!type.growable()|;
+    if (b.node(source).kind == NodeKind.GroupExpression) return arrayLength(b, b.child(source, 0), type);
+    return null |b.node(source).kind != NodeKind.NameExpression|;
+    usize slot := b.local(b.node(source).value);
+    return null |slot == 0|;
+    return b.locals[slot - 1].length;
+}
+
+pub fn forgetArrayLengths(Body b) {
+    for (def i <- 0..b.locals::size) |!b.locals[i].immutable, b.locals[i].length != null|
+        b.locals[i].length = null;
+}
+
+pub fn checkColumns(Body b, usize slot, NodeId source, usize? columns) {
+    def array := b.node(source);
+    for (def i <- 0..array.childCount) {
+        Node row := b.part(source, i);
+        continue |row.kind != NodeKind.ArrayLiteral|;
+        if (columns != null && columns != row.childCount)
+            b.table.fail(DiagnosticCode.InvalidArray,
+                         #"Array dimension 2 requires [{columns}], found [{row.childCount}]", array.span);
+        else b.locals[slot - 1].columns = row.childCount;
+    }
+}

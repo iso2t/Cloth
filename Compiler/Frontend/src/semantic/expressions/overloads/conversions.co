@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: DeclarationInfo, Parameter;
+using semantic.expressions.arguments: Argument, Placement, ellipsis;
+using semantic.ownership.storage_borrows: missingOwner, storage;
+using semantic.types: ResolvedType, sameType, valueType;
+using token.token: Keyword;
+
+// A generic value parameter can retain its argument. Only a declared
+// pointer or a reference to its slot provides a call-scoped borrow.
+pub fn<usize?> checkPointers(Body b, DeclarationInfo info, final Argument[] args, Placement placement) {
+    for (def i <- 0..args::size) {
+        def actual := args[i].type;
+        continue |!actual.payload().pointer()|;
+        def formal := info.parameters[placement.slots[i]].type;
+
+        if (formal.reference()) {
+            def stored := b.program.expression(b.body, b.unit.ungroup(args[i].node), true).first();
+            continue |sameType(valueType(formal), actual) || sameType(valueType(formal), stored)|;
+        } else if (formal.payload().pointer() && b.accepts(formal, actual)) continue;
+
+        return i;
+    }
+    return null;
+}
+
+fn<bool> matchesReference(Body b, usize id, NodeId node, Parameter param, ResolvedType expected, bool report) {
+    if (b.node(node).kind == NodeKind.PipelineInput) {
+        if (report)
+            b.table.fail(DiagnosticCode.InvalidStorageReference,
+                         "A pipeline input cannot supply storage for " + expected.spelling(), b.node(node).span,
+                         "", b.node(b.pipeline.source).span, "Pipeline input");
+        return false;
+    }
+
+    def valid, writable := storage(b, node, false);
+
+    // A later argument may have redirected the pointer or cleared
+    // the presence proof. Match the type of the captured slot.
+    def stored := b.program.expression(b.body, b.unit.ungroup(node), true).first();
+    if (!valid || (!param.immutable && (!writable || b.defaultRoot(node))) || !sameType(valueType(expected), stored)) {
+        if (report) {
+            if (!valid) missingOwner(b, node);
+            string requirement := if (param.immutable) "A read-only reference requires addressable storage matching "
+                                  else "A writable reference requires writable storage matching ";
+            b.table.fail(DiagnosticCode.InvalidStorageReference, requirement + expected.spelling(), b.node(node).span,
+                         "", b.table.unit(id).nameSpan(param.node));
+        }
+        return false;
+    }
+
+    return true;
+}
+
+fn reportMismatch(Body b, usize id, NodeId node, Parameter param, ResolvedType expected, ResolvedType actual,
+                  bool collected) {
+    if (b.node(node).kind == NodeKind.PipelineInput)
+        b.table.fail(DiagnosticCode.NoMatchingCall,
+                     #"Expected {expected.name}, found pipeline input of type {actual.name}",
+                     b.node(node).span, "", b.node(b.pipeline.source).span, "Pipeline input");
+
+    return |!param.variadic|;
+    if (collected)
+        b.table.fail(DiagnosticCode.InvalidArray, #"Array element requires '{expected.name}', got '{actual.name}'",
+                     b.node(node).span, "here", ellipsis(b.table.unit(id), param), "variadic elements collected here");
+    else
+        b.table.fail(DiagnosticCode.TypeMismatch, #"Expected {expected.name}, found {actual.name}",
+                     b.node(node).span, "", b.table.get(id).span, "callable declared here");
+}
+
+pub fn<int?> conversionScore(Body b, usize id, Argument arg, Parameter param, ResolvedType expected,
+                             bool collected, bool report) {
+    ResolvedType actual = arg.type;
+    if (arg.emptyArray && expected.payload().array())
+        actual = expected.payload().element().withOuterArray(0);
+
+    if (expected.reference()) {
+        return null |!matchesReference(b, id, arg.node, param, expected, report)|;
+        return 0;
+    }
+
+    return 0 |sameType(expected, actual)|;
+    return 1 |b.accepts(expected, actual)|;
+    if (actual.integer() && expected.name == Keyword.KIsize && b.table.file(b.table.get(id).file).standard
+        && b.table.get(id).name == "exit") return 1;
+    if (b.node(b.argumentSource(arg.node)).kind == NodeKind.IntegerLiteral && expected.integer()) return 2;
+
+    if (report && !b.stopped) reportMismatch(b, id, arg.node, param, expected, actual, collected);
+    return null;
+}

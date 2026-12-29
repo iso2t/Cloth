@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, NodeKind, Operator, ResolvedType, SymbolKind;
+using function_abi: FunctionRef;
+using lowering.function: FunctionLowering;
+using lowering.objects.states: statePrologue;
+using lowering.objects.value: handleOf;
+using lowering.ownership.aggregates: visitor;
+using lowering.ownership.scope: objectSlot;
+using lowering.returns: finish;
+using lowering.storage.bindings: bind;
+using lowering.storage.references: referenceParameter;
+using value_types: Scalar, StoragePlace, TypeRef, ValueRef;
+
+pub fn unpackReceiver(FunctionLowering f) {
+    def value := f.module.parameter(0);
+    f.receiver = f.module.extract(value, 0);
+    f.outerGuards = f.module.extract(value, 3) |f.module.guardedReceivers|;
+    f.handle = f.module.extract(value, 1);
+    f.permission = f.module.extract(value, 2);
+}
+
+// Default helpers only read earlier arguments. The actual callee
+// owns the slot's buffers and any children installed by the caller.
+fn bindArgumentSlot(FunctionLowering f, NodeId id, ResolvedType type, ValueRef slot, bool immutable) {
+    f.bindings.add({id, slot, immutable, false, null, null, {0, 0}});
+    return |f.isDefault()|;
+
+    FunctionRef dispose = {0, 0};
+    TypeRef clear = {0, 0};
+
+    if (type.payload().dynamicArray() || f.owner.ownsBuffers(type)) {
+        dispose = f.owner.ownership.bufferHelper(f, id, type, false, StoragePlace.Slot);
+        clear = f.owner.slotType(f.context, id, type);
+    } else if (!f.containsObjects(type)) return;
+
+    f.ownership.trackValue(slot, false, visitor(f, id, type), dispose, clear = clear);
+}
+
+// A default argument helper receives only the parameters preceding its own.
+pub fn<bool> bindParameters(FunctionLowering f, usize? fallback, bool bySlot, bool method) {
+    def info := f.owner.program.signature(f.context);
+    def symbol := f.owner.program.table.get(f.owner.program.symbolFor(f.context));
+    bool object := f.owner.objectMethod(f.context) || symbol.kind == SymbolKind.Destructor
+        || (symbol.kind == SymbolKind.Constructor && fallback == null);
+    usize offset := if (method || f.primitive != null || object) 1 else 0;
+
+    if (object) {
+        f.objectSelf = f.module.parameter(0);
+        // Only a destructor has a protected direct receiver. A user
+        // constructor enters its body after delegation has run.
+        f.destroying = symbol.kind == SymbolKind.Destructor;
+    }
+
+    if (fallback == null && symbol.owner != 0 && f.owner.program.table.get(symbol.owner).kind == SymbolKind.State) {
+        statePrologue(f, symbol.declaration, symbol.owner, false);
+        return false |!f.active()|;
+    }
+
+    if (method) unpackReceiver(f);
+
+    // Default argument helpers only borrow their prefix. Constructors
+    // pass fresh instances straight through to the receiving fields.
+    usize count := fallback ?: info.parameters::size;
+    bool acceptsOwners := fallback == null && symbol.kind == |(.Function, .Method, .Constructor, .Operator);
+    bool inherited := info.precondition != 0 && info.precondition != f.context;
+
+    for (def i <- 0..count) {
+        def parameter := info.parameters[i];
+        def type := parameter.boundType();
+        def id := parameter.node;
+        def value := f.module.parameter(i + offset);
+        bool claim := acceptsOwners && f.owner.program.isObject(type.payload())
+            && f.owner.program.ownership.claimsParameter(f.owner.program, f.context, i);
+        ValueRef slot = {0, 0};
+
+        if (bySlot && f.owner.program.isAggregate(type)) {
+            bindArgumentSlot(f, id, type, value, fallback != null || parameter.immutable);
+            continue;
+        }
+
+        if (type.reference()) referenceParameter(f, id, value, fallback != null || parameter.immutable);
+        else {
+            // An inherited predicate can take a parameter's address.
+            bool immutable := fallback != null || (parameter.immutable && !inherited);
+            bind(f, id, type, value, immutable, parameter = i);
+            if (claim || (!immutable && f.owner.program.isObject(type.payload()))) slot = objectSlot(f, id, false);
+        }
+
+        if (claim) {
+            def handle := handleOf(f, value, type.nullable());
+            def index := f.module.constant(f.module.integer(32), i -> int<64>);
+            f.module.runtime("object_parameter", f.module.scalar(Scalar.Void), [slot, handle, index]);
+        }
+    }
+
+    return true;
+}
+
+pub fn lowerDefault(FunctionLowering f, usize index) {
+    def parameter := f.owner.program.signature(f.context).parameters[index];
+    NodeId? value := f.unit.first(parameter.node, NodeKind.DefaultArgument);
+
+    if (value == null) f.fail(parameter.node, "Expected a default argument");
+    else finish(f, f.unit.child(value, 0), parameter.boundType());
+}

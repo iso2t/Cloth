@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: Keyword, NodeId, NodeKind, Operator;
+using lowering.arrays.access: indexSlot;
+using lowering.arrays.shape: SlotAddress, tracksShape;
+using lowering.calls: call;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.objects.access: checkReceiverAccess, classField;
+using lowering.objects.fields: fieldSlot;
+using lowering.storage.aggregates: fieldData;
+using lowering.storage.bindings: Binding, independent, lookupBinding;
+using lowering.storage.references: borrowedSlot;
+using lowering.structs.value: fieldRoot, project, projectSlot;
+using value_types: ValueRef;
+
+pub fn<SlotAddress> selfSlot(FunctionLowering f, NodeId id) {
+    f.module.checkBorrow(f.handle, f.permission);
+    return {f.receiver, {0, 0}} |f.unit.node(id).value == Keyword.KSelf|;
+    def field := f.owner.program.table.get(f.owner.program.expression(f.context, id).target);
+    def parent := f.owner.program.receiver(f.context);
+    def storage := f.owner.slotType(f.context, id, parent);
+    def slot := f.module.field(storage, f.receiver, field.ordinal);
+    def type := f.declaredType(id);
+    ValueRef witness = {0, 0};
+    if (tracksShape(type)) witness = f.module.field(storage, f.receiver, f.owner.types.witness(parent, field.ordinal));
+    return {fieldData(f, type, slot), witness};
+}
+
+pub fn<bool> mutableLocal(FunctionLowering f, NodeId id) {
+    NodeId root = fieldRoot(f, id);
+    while (f.unit.node(root).kind == NodeKind.IndexExpression) root = fieldRoot(f, f.unit.child(root, 0));
+    if (classField(f, root)) return f.owner.program.table.writableField(f.owner.program.expression(f.context, root).target);
+    return true |f.receiverRoot(root)|;
+    return false |f.unit.node(root).kind != NodeKind.NameExpression|;
+    Binding? item := lookupBinding(f, root);
+    return item != null && !item.immutable;
+}
+
+pub fn<ValueRef?> localSlot(FunctionLowering f, NodeId id, bool immutableOnly ?: false, bool immediate ?: false) {
+    return null |f.namedConstant(id)|;
+    return null |f.projection(id) != 0 || f.enumField(id)|;
+    if (classField(f, id)) {
+        return null |immutableOnly|;
+        return f.view(id, fieldSlot(f, id), true);
+    }
+    if (f.receiverRoot(id)) {
+        return null |immutableOnly|;
+        def slot := selfSlot(f, id);
+        return null |slot.witness.handle != 0, f.typeOf(id).nullable()|;
+        return f.view(id, slot.operand, true);
+    }
+    return f.unit.node(id).kind... {
+        when .GroupExpression = localSlot(f, f.unit.child(id, 0), immutableOnly, immediate);
+        when |(.IndexExpression, .MemberExpression) |tracksShape(f.typeOf(id))| = null;
+        when .IndexExpression |f.owner.program.indexed(f.context, id) == null| = {
+            ValueRef? slot := indexSlot(f, id, immutableOnly, false, immediate);
+            return null |slot == null|;
+            f.view(id, slot, true);
+        };
+        when .MemberExpression = {
+            NodeId root := fieldRoot(f, id);
+            ValueRef? slot := localSlot(f, root, immutableOnly);
+            return null |slot == null|;
+            f.view(id, project(f, root, id, slot, true), true);
+        };
+        when .NameExpression = {
+            Binding? item := lookupBinding(f, id);
+            return null |item == null || item.direct || (immutableOnly && !independent(f, item))|;
+            f.view(id, item.value, true);
+        };
+        when _ = null;
+    };
+}
+
+pub fn<ValueRef> address(FunctionLowering f, NodeId id) = resolvePlace(f, id).operand;
+
+pub fn<SlotAddress> resolvePlace(FunctionLowering f, NodeId id) {
+    bool reference := f.returnsReference(id);
+    if (reference || (f.unit.node(id).kind == NodeKind.UnaryExpression && f.unit.node(id).value == Operator.OMul)) {
+        def address := if (reference) call(f, id) else expression(f, f.unit.child(id, 0));
+        def value := borrowedSlot(f, id, address, false);
+        f.references.capture(value);
+        return {value.value, {0, 0}};
+    }
+    if (classField(f, id)) return {fieldSlot(f, id), {0, 0}};
+    return selfSlot(f, id) |f.receiverRoot(id)|;
+    if (f.unit.node(id).kind == NodeKind.GroupExpression) return resolvePlace(f, f.unit.child(id, 0));
+    if (f.unit.node(id).kind == NodeKind.IndexExpression) {
+        ValueRef? cell := indexSlot(f, id, false, true);
+        return {cell, {0, 0}} |cell != null|;
+        f.fail(id, "Expected an addressable fixed array element");
+        return {{0, 0}, {0, 0}};
+    }
+    if (f.unit.node(id).kind == NodeKind.MemberExpression) {
+        NodeId root := fieldRoot(f, id);
+        def base := f.view(root, address(f, root), true);
+        if (f.receiverRoot(root) && f.unit.node(root).value != Keyword.KSelf) checkReceiverAccess(f, root);
+        return projectSlot(f, root, id, base, true);
+    }
+    Binding? item := lookupBinding(f, id);
+    return {item.value, {0, 0}} |item != null, !item.immutable|;
+    f.fail(id, "Expected a mutable local variable or parameter");
+    return {{0, 0}, {0, 0}};
+}
+
+pub fn<ValueRef> localAddress(FunctionLowering f, NodeId id) {
+    if (f.receiverRoot(id)) return selfSlot(f, id).operand;
+    Binding? binding := lookupBinding(f, id);
+    if (binding == null || binding.direct || binding.deferred != null) {
+        f.fail(id, "Expected addressable storage for a borrow");
+        return {0, 0};
+    }
+    return binding.value;
+}

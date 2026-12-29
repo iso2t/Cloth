@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using semantic.ownership.collections: ListFacts;
+using semantic.ownership.objects.context: ObjectContext;
+using semantic.ownership.objects.handles: Handle, lookup;
+
+pub typedef<struct> ObjectPath {
+    pub Handle[] handles, pub ListFacts lists;
+
+    pub mt expire(usize identity, usize token) {
+        for (def i <- 0..handles::size) |handles[i].identity == identity|
+            handles[i].deletions.append(token);
+    }
+}
+
+typedef<struct> Joined { pub usize left, pub usize right, pub usize identity; }
+
+// A deletion is definite only when both paths deleted the instance.
+// Retain each source site once, in the order the paths were visited.
+fn<usize[]> deletionSites(Handle left, Handle right) {
+    return [] |left.deletions::size == 0 || right.deletions::size == 0|;
+
+    usize[] sites = left.deletions;
+    for (def site <- right.deletions) {
+        bool seen = false;
+        for (def prior <- sites) |prior == site| { seen = true; break; }
+        if (!seen) sites.append(site);
+    }
+    return sites;
+}
+
+// Bindings that selected the same pair of objects still alias after a join.
+pub fn<ObjectPath> common(ObjectContext context, ObjectPath left, ObjectPath right) {
+    Handle[] result = [];
+    Joined[] joined = [];
+    ListFacts lists = left.lists.common(right.lists);
+
+    for (def a <- left.handles) {
+        Handle? b := lookup(right.handles, a.binding);
+        continue |b == null|;
+
+        usize identity = a.identity;
+        if (a.identity != b.identity) {
+            identity = 0;
+            for (def pair <- joined) |pair.left == a.identity, pair.right == b.identity|
+                identity = pair.identity;
+            if (identity == 0) {
+                identity = context.newIdentity();
+                joined.append({a.identity, b.identity, identity});
+                lists.mergeOwner(identity, left.lists.owner(a.identity), right.lists.owner(b.identity));
+            }
+        }
+
+        result.append({a.binding, identity, deletionSites(a, b), a.fieldBorrow || b.fieldBorrow,
+                       if (a.present == b.present) a.present else null, a.alias && b.alias});
+    }
+    return {result, lists};
+}

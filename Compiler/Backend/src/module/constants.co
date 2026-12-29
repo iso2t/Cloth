@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: FloatValue;
+using api: constInt, decimalInt, constReal, foldedReal, floatPattern, initialValue, arrayInitializer,
+           constantTable, constantValue, constantIndex, constantZero;
+using module.context: ModuleContext;
+using module.scalar: floatFromBits;
+using module.types: integer;
+using std::strings;
+using value_types: TypeRef, ValueRef;
+
+pub fn<ValueRef> constant(ModuleContext ctx, TypeRef type, int<64> number) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && type.belongsTo(h.context))
+        constInt(type.handle, number) else 0;
+    return ctx.checkedValue(handle, "Expected an integer type for a constant");
+}
+
+pub fn<ValueRef> decimal(ModuleContext ctx, TypeRef type, string digits) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && type.belongsTo(h.context))
+        decimalInt(type.handle, std::encodeUtf8(digits)) else 0;
+    return ctx.checkedValue(handle, "Expected an integer literal");
+}
+
+pub fn<ValueRef> real(ModuleContext ctx, TypeRef type, string text) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && type.belongsTo(h.context))
+        constReal(type.handle, text) else 0;
+    return ctx.checkedValue(handle, "Expected a floating-point literal");
+}
+
+pub fn<ValueRef> realValue(ModuleContext ctx, TypeRef type, FloatValue value) {
+    return {0, 0} |!ctx.valid() || !type.belongsTo(ctx.handles.context)|;
+    if (value.width == 0 && value.bits::size == 0)
+        return ctx.checkedValue(foldedReal(type.handle, value.value), "Expected a floating-point constant");
+
+    def storage := if (value.width == 0) integer(ctx, value.bits::size * 8) else type;
+    return {0, 0} |!ctx.valid()|;
+
+    usize pattern := floatPattern(storage.handle, value.bits, ctx.scratch.handle());
+    def bits := ctx.checkedValue(pattern, "Expected a floating-point constant");
+    return if (value.width == 0) floatFromBits(ctx, bits, type) else bits;
+}
+
+pub fn<ValueRef> initial(ModuleContext ctx, TypeRef type, bool zero ?: true) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && type.belongsTo(h.context))
+        initialValue(type.handle, zero) else 0;
+    return ctx.checkedValue(handle, "Invalid initial value");
+}
+
+pub fn<ValueRef> initialArray(ModuleContext ctx, TypeRef element, final ValueRef[] values) {
+    usize refs := ctx.packValues(values);
+    usize result := if (ctx.valid() && element.belongsTo(ctx.handles.context))
+        arrayInitializer(element.handle, refs, values::size) else 0;
+    return ctx.checkedValue(result, "Invalid array initializer");
+}
+
+pub fn<ValueRef> constantGlobal(ModuleContext ctx, string name, ValueRef initial, bool unnamed, bool internal) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && initial.belongsTo(h.context))
+        constantTable(h.module, name, initial.handle, unnamed, internal) else 0;
+    return ctx.checkedValue(handle, "Invalid constant global");
+}
+
+pub fn<bool> constantValueOf(ModuleContext ctx, ValueRef value) =
+    ctx.valid() && value.belongsTo(ctx.handles.context) && constantValue(value.handle);
+
+pub fn<usize> knownIndex(ModuleContext ctx, ValueRef value, usize length) =
+    if (ctx.valid() && value.belongsTo(ctx.handles.context)) constantIndex(value.handle, length) else length;
+
+pub fn<bool> isZero(ModuleContext ctx, ValueRef value) =
+    ctx.valid() && value.belongsTo(ctx.handles.context) && constantZero(value.handle);

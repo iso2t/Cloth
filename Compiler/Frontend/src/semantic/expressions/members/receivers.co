@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Builtins.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.expressions.expressions: expression, scalar;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, genericName, plain, typeNamed;
+using token.token: Keyword, TokenSpan;
+
+pub fn unknownMethod(Body b, NodeId id, string receiver) {
+    def n := b.node(id);
+    for (def i <- 1..n.childCount) {
+        if (b.part(id, i).kind == NodeKind.TypeArgument) b.resolve(b.child(id, i));
+        else scalar(b, b.child(id, i));
+        return |b.failed()|;
+    }
+    b.table.fail(DiagnosticCode.UnknownMember, #"Unknown method '{n.value}' on {receiver}", b.unit.nameSpan(id));
+}
+
+pub fn<ExpressionInfo> memberRoot(Body b, NodeId id, bool scoped) {
+    def n := b.node(id);
+    b.fieldReceiver = b.initializing != 0 && n.kind == NodeKind.MemberExpression
+                      && b.part(id, 0).kind == NodeKind.NameExpression;
+    NodeId base := b.child(id, 0);
+    ExpressionInfo root = empty();
+
+    // The left side of ::new names a type even if a local has that name.
+    if (n.kind == NodeKind.NewExpression && b.node(base).kind == NodeKind.NameExpression
+        && b.node(base).value != Keyword.KSelf) {
+        string name := b.node(base).value;
+        def type := if (genericName(b.table, b.context, name)) b.program.specializeType(b.body, plain(name))
+                     else typeNamed(b.table, b.context, name, b.node(base).span);
+        root = value(type, type.symbol, true);
+        b.program.record(b.body, base, root);
+    } else root = expression(b, base, qualifier = scoped);
+    b.fieldReceiver = false;
+    return root |b.failed() || !root.fallsThrough|;
+
+    // Metadata observes the declared type, even on a guarded read.
+    if (n.kind == NodeKind.ProviderExpression && n.value == "type" && !root.receiver) {
+        NodeId source := b.unit.ungroup(base);
+        root = b.program.expression(b.body, source, true);
+        if (source.index != base.index) b.program.record(b.body, source, root);
+        b.program.record(b.body, base, root);
+    }
+    return root;
+}
+
+fn<bool> validProvider(Body b, NodeId id, ResolvedType t, bool receiver) {
+    def n := b.node(id);
+    if (t.name == Keyword.KNull) {
+        b.table.fail(DiagnosticCode.ExplicitNullableType, "A provider needs a typed receiver",
+                     b.part(id, 0).span, "no payload type");
+        return false;
+    }
+    if ((receiver || t.nullable())
+        && ((n.value == "size" && t.payload().name == Keyword.KString)
+        || (n.value == "str" && b.program.printable(t)))) {
+        if (receiver) b.table.fail(DiagnosticCode.InvalidProviderReceiver,
+            #"Provider '{n.value}' is unavailable on this receiver form", b.unit.nameSpan(id));
+        else b.table.fail(DiagnosticCode.NullablePayloadAccess,
+            #"Provider '{n.value}' requires a present value", b.unit.nameSpan(id));
+        return false;
+    }
+    return true;
+}
+
+pub fn<ResolvedType?> receiverType(Body b, NodeId id, ExpressionInfo root, bool invoke) {
+    def n := b.node(id);
+    ResolvedType t = root.first();
+    bool guard := n.kind == |(.SafeMemberExpression, .SafeMemberCallExpression);
+    if (guard) {
+        t = b.declaredType(b.child(id, 0), t);
+        if (!t.nullable())
+            b.table.fail(DiagnosticCode.InvalidGuardedReceiver, "Guarded access requires a nullable receiver", n.span);
+        t = t.payload();
+    }
+
+    return null |n.kind == NodeKind.ProviderExpression, !validProvider(b, id, t, root.receiver)|;
+    if (n.kind == NodeKind.MemberCallExpression && t.nullable() && t.payload().primitiveFamily() != ""
+        && (b.program.primitives.textMethod(t.payload(), n.value)
+            || b.table.member(b.program.primitiveOwner(t.payload()), n.value, SymbolKind.Method) == 0)) {
+        unknownMethod(b, id, t.name);
+        return null;
+    }
+    if (t.nullable() && (invoke || n.kind == NodeKind.MemberExpression)) {
+        string message, TokenSpan where = n.kind... {
+            when .ScopedCallExpression = "A state call requires a non-null receiver", b.unit.nameSpan(id);
+            when _ |invoke| = "Use ?. to call a member of a nullable receiver", n.span;
+            when _ = "Use ?. to access a nullable receiver", b.part(id, 0).span;
+        };
+        b.table.fail(DiagnosticCode.NullablePayloadAccess, message, where);
+        return null;
+    }
+    return t;
+}

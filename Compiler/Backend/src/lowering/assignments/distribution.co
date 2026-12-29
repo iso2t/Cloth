@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: BitSlice, IndexedAccess, LocalReference, NodeId, NodeKind, Operator, ResolvedType;
+using lowering.arrays.place: destination, refresh;
+using lowering.arrays.rectangular: RowWrite, writeRow;
+using lowering.arrays.storage: snapshot;
+using lowering.assignments.declarations: bindResult;
+using lowering.contracts.invariants: checkOwners, owners;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.objects.access: checkReceiverAccess;
+using lowering.operators.indexing: IndexPlace, captureIndex, writeIndexResult;
+using lowering.ownership.aggregates: MemberAction;
+using lowering.ownership.results: resultOwners, separateResults;
+using lowering.results: distributedValue, resultSource, selectResult;
+using lowering.storage.bindings: bindDeferred;
+using lowering.storage.references: holdPointer, releasePointers;
+using lowering.storage.stores: store, storeBits;
+using value_types: ValueRef;
+
+fn<bool> callsDuringSelection(FunctionLowering f, NodeId id) {
+    def program := f.owner.program;
+    if (program.callTarget(f.context, id) != null || program.indexed(f.context, id) != null) return true;
+
+    def n := f.unit.node(id);
+    for (def i <- 0..n.childCount) if (callsDuringSelection(f, f.unit.child(id, i))) return true;
+
+    return false;
+}
+
+// Capture every source before the first write. A broadcast uses the
+// same snapshot for each target, even when a target aliases its source.
+fn<ValueRef[]> captureResults(FunctionLowering f, NodeId source, final ResolvedType[] types) {
+    def producer := expression(f, source);
+    return [] |!f.active()|;
+
+    ValueRef[] values = [];
+    for (def i <- 0..types::size) {
+        def part := selectResult(f, producer, types::size, i);
+        def saved := snapshot(f, source, types[i], part);
+        values.append(saved);
+        holdPointer(f, saved, types[i]);
+    }
+
+    return values;
+}
+
+// Return the base of a direct store for the next invariant check.
+// An overloaded index setter performs its own checks.
+fn<NodeId?> writeResult(FunctionLowering f, NodeId target, ResolvedType type, ValueRef value) {
+    IndexedAccess? access := f.owner.program.indexed(f.context, target);
+    if (access != null) {
+        IndexPlace? place := captureIndex(f, access);
+        if (place != null) writeIndexResult(f, place, value);
+        return null;
+    }
+
+    BitSlice? slice := f.owner.program.bitSlice(f.context, target);
+    def base := if (slice == null) target else f.unit.ungroup(slice.base);
+    def dest := destination(f, base, slice != null);
+    return null |!f.active()|;
+
+    if (slice != null) storeBits(f, slice, dest, value);
+    else {
+        checkReceiverAccess(f, target);
+        RowWrite? row = dest.row;
+        if (row != null) {
+            row.place = refresh(f, dest) |dest.path::size != 0|;
+            writeRow(f, target, row, value);
+        } else store(f, target, type, refresh(f, dest), value);
+    }
+
+    return base;
+}
+
+pub fn receive(FunctionLowering f, NodeId id, bool declaring) {
+    def n := f.unit.node(id);
+    usize count := n.childCount - 1;
+    def source := f.unit.child(id, count);
+    def types := f.owner.program.expression(f.context, source).results;
+    bool separate := separateResults(f, types);
+    bool deferred := declaring && f.unit.node(source).kind == NodeKind.DeferredBlock;
+
+    usize pending := f.references.mark();
+    usize start := f.ownership.mark();
+    ValueRef[] values = [];
+    if (!deferred) values = captureResults(f, source, types);
+    usize end := f.ownership.mark();
+
+    ValueRef[] affected = [];
+    for (def i <- 0..count) {
+        break |!f.active()|;
+        def target := f.unit.ungroup(f.unit.child(id, i));
+        continue |f.unit.node(target).kind == NodeKind.Discard|;
+
+        usize index := if (types::size == 1) 0 else i;
+        if (deferred) {
+            bindDeferred(f, target, source, index);
+            continue;
+        }
+
+        LocalReference? local := f.owner.program.local(f.context, target);
+        if (!declaring && local == null && !f.owner.program.expression(f.context, target).fallsThrough) {
+            expression(f, target);
+            break;
+        }
+
+        def type := if (local != null) local.type else f.declaredType(target);
+        def value := distributedValue(f, resultSource(f, source, index), values[index], types[index], type);
+        break |!f.active()|;
+
+        if (separate && f.containsObjects(type)) resultOwners(f, start, end, index, MemberAction.Select);
+        if (declaring) {
+            bindResult(f, target, source, type, value, n.value == Operator.OFinalAssign);
+            continue;
+        }
+
+        // Flush earlier stores before the next target can run user code.
+        if (affected::size != 0 && (f.containsObjects(type) || callsDuringSelection(f, target))) {
+            checkOwners(f, id, affected);
+            affected = [];
+        }
+
+        NodeId? base := writeResult(f, target, type, value);
+        if (base != null && f.active() && f.owner.program.invariantBorrows) {
+            def chain := owners(f, base);
+            if (!f.module.isZero(chain)) affected.append(chain);
+        }
+    }
+
+    checkOwners(f, id, affected);
+    releasePointers(f, pending);
+}

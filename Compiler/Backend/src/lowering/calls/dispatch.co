@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: NodeId, NodeKind;
+using class_objects: createObject, stateTag;
+using function_abi: FunctionRef;
+using lowering.arrays.storage: word;
+using lowering.calls.arguments: CallArguments;
+using lowering.calls.plan: CallKind, CallPlan;
+using lowering.calls.receiver: CallReceiver, checkCallReceiver;
+using lowering.contracts.invariants: constructed;
+using lowering.function: FunctionLowering;
+using lowering.intrinsics.system_exit: diagnosticSite, reportExit;
+using lowering.ownership.results: adopt;
+using lowering.ownership.scope: bindObject, objectSlot;
+using value_types: ValueRef;
+
+fn guardSite(FunctionLowering f, NodeId id) {
+    f.module.runtime("precondition_site", f.module.pointer(), [diagnosticSite(f, f.unit.nameSpan(id))]);
+}
+
+// Allocate only after the arguments and defaults have completed. A
+// terminating argument must leave no partially constructed object.
+fn<ValueRef> construct(FunctionLowering f, CallPlan plan, CallArguments arguments) {
+    def id := plan.target.expression;
+    bool create := f.unit.node(id).kind == NodeKind.NewExpression;
+    def handle := if (create) createObject(f, id) else f.objectSelf;
+    return {0, 0} |!f.active()|;
+
+    arguments.values.insert(0, handle);
+    arguments.pass(f);
+    f.module.invoke(f.owner.declare(plan.target.body), arguments.values);
+
+    if (create) {
+        constructed(f, id, handle);
+        if (f.active()) bindObject(f, objectSlot(f, id, true), handle, true);
+    }
+
+    f.effects++ |!plan.target.preservesObjects|;
+    return handle;
+}
+
+fn<ValueRef> dispatchMethod(FunctionLowering f, CallPlan plan, CallReceiver receiver, CallArguments arguments) {
+    def m := f.module;
+    def program := f.owner.program;
+    def target := plan.target;
+    def id := target.expression;
+    bool numberState := plan.kind == CallKind.NumberState;
+    def view := if (numberState) program.receiver(target.body) else if (receiver.implicit) program.receiver(f.context)
+                else program.methodView(f.context, receiver.source, f.typeOf(receiver.source).payload());
+    usize slot := f.owner.dispatch.methodSlot(view, target.body, target.qualifier);
+    ValueRef[] lookup = [receiver.value, word(f, slot), m.constant(m.integer(8), if (receiver.direct) 1 else 0)];
+
+    if (numberState) {
+        def boxed := f.owner.declare(target.body);
+        lookup.append(stateTag(f.owner, program.numberState));
+        lookup.append(m.functionPointer(boxed));
+    }
+
+    def callee := m.runtime(if (numberState) "number_state_method" else "object_method", m.pointer(), lookup);
+    def result := f.owner.resultsType(f.context, id, plan.signature.results);
+    f.effects++;
+    if (plan.signature.precondition != 0) guardSite(f, id);
+
+    arguments.pass(f);
+    return adopt(f, id, m.invokeIndirect(result, callee, arguments.values));
+}
+
+fn<FunctionRef> directCallee(FunctionLowering f, CallPlan plan, CallReceiver receiver, CallArguments arguments) {
+    return plan.function |plan.kind == CallKind.Function|;
+    if (plan.kind == CallKind.PrimitiveMethod) return f.owner.declare(plan.target.body, receiver.primitive);
+
+    checkCallReceiver(f, plan, receiver, arguments.values);
+    return f.owner.declare(plan.target.body, bySlot = plan.bySlot);
+}
+
+fn<ValueRef> invokeFunction(FunctionLowering f, CallPlan plan, CallReceiver receiver, CallArguments arguments) {
+    def function := directCallee(f, plan, receiver, arguments);
+    return {0, 0} |!f.active()|;
+
+    def program := f.owner.program;
+    def target := plan.target;
+    def id := target.expression;
+    bool exits := !program.expression(f.context, id).fallsThrough;
+    if (exits && program.table.file(program.table.get(target.target).file).standard && arguments.values::size != 0)
+        reportExit(f, id, arguments.values[0]);
+
+    f.effects++ |!target.preservesObjects|;
+
+    // A function value can be rebound to a target with a different guard.
+    bool indirectSite := plan.callback.handle != 0 && program.hasPreconditions;
+    if (plan.signature.precondition != 0 || indirectSite) guardSite(f, id);
+
+    arguments.pass(f);
+    def result := if (plan.callback.handle == 0) f.module.invoke(function, arguments.values)
+                  else f.module.invokeIndirect(f.owner.resultsType(f.context, id, plan.signature.results),
+                                               plan.callback, arguments.values);
+
+    if (indirectSite) f.module.runtime("precondition_site", f.module.pointer(), [f.module.initial(f.module.pointer())]);
+    if (exits) {
+        f.module.unreachable();
+        return {0, 0};
+    }
+
+    return adopt(f, id, result);
+}
+
+pub fn<ValueRef> dispatch(FunctionLowering f, CallPlan plan, CallReceiver receiver, CallArguments arguments) =
+    plan.kind... {
+        when .Constructor = construct(f, plan, arguments);
+        when |(.VirtualMethod, .StateMethod, .NumberState) = dispatchMethod(f, plan, receiver, arguments);
+        when _ = invokeFunction(f, plan, receiver, arguments);
+    };

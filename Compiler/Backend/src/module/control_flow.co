@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using api: appendBlock, positionBlock, insertionBlock, buildUnreachable, deleteBlock, buildCondition,
+           buildJump, buildPhi, startPhi, addIncoming;
+using module.context: ModuleContext;
+using std::strings;
+using value_types: TypeRef, ValueRef;
+
+pub typedef<struct> BlockRef {
+    pub usize context, pub usize handle;
+    pub mt<bool> belongsTo(usize owner) = handle != 0 && context == owner;
+}
+
+pub fn<BlockRef> block(ModuleContext ctx, string name) {
+    def h := ctx.handles;
+    usize block := if (ctx.valid()) appendBlock(h.builder, std::encodeUtf8(name + "\0")) else 0;
+    if (block == 0) ctx.fail("Cannot append a block outside a function");
+    return {h.context, block};
+}
+
+pub fn position(ModuleContext ctx, BlockRef block) {
+    def h := ctx.handles;
+    if (ctx.valid() && block.belongsTo(h.context)) positionBlock(h.builder, block.handle);
+    else ctx.fail("Invalid insertion block");
+}
+
+pub fn<BlockRef> current(ModuleContext ctx) =
+    {ctx.handles.context, if (ctx.valid()) insertionBlock(ctx.handles.builder) else 0};
+
+pub fn unreachable(ModuleContext ctx) {
+    if (current(ctx).handle != 0) buildUnreachable(ctx.handles.builder);
+}
+
+pub fn discardBlock(ModuleContext ctx, BlockRef block) {
+    if (ctx.valid() && block.belongsTo(ctx.handles.context)) deleteBlock(block.handle);
+    else ctx.fail("Invalid unused block");
+}
+
+pub fn branch(ModuleContext ctx, ValueRef condition, BlockRef yes, BlockRef no) {
+    def h := ctx.handles;
+    if (!ctx.valid() || !condition.belongsTo(h.context) || !yes.belongsTo(h.context) || !no.belongsTo(h.context)
+        || !buildCondition(h.builder, condition.handle, yes.handle, no.handle))
+        ctx.fail("Invalid conditional branch");
+}
+
+pub fn<BlockRef> jump(ModuleContext ctx, BlockRef destination) {
+    def h := ctx.handles;
+    usize from := if (ctx.valid() && destination.belongsTo(h.context)) buildJump(h.builder, destination.handle) else 0;
+    if (from == 0) ctx.fail("Invalid branch to a merge block");
+    return {h.context, from};
+}
+
+pub fn<ValueRef> phi(ModuleContext ctx, ValueRef a, BlockRef left, ValueRef b, BlockRef right) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && a.belongsTo(h.context) && left.belongsTo(h.context)
+                       && b.belongsTo(h.context) && right.belongsTo(h.context))
+        buildPhi(h.builder, a.handle, left.handle, b.handle, right.handle) else 0;
+    return ctx.checkedValue(handle, "Invalid conditional result");
+}
+
+pub fn<ValueRef> merge(ModuleContext ctx, TypeRef type) {
+    def h := ctx.handles;
+    usize handle := if (ctx.valid() && type.belongsTo(h.context))
+        startPhi(h.builder, type.handle) else 0;
+    return ctx.checkedValue(handle, "Invalid phi type");
+}
+
+pub fn incoming(ModuleContext ctx, ValueRef phi, ValueRef value, BlockRef predecessor) {
+    def h := ctx.handles;
+    if (!ctx.valid() || !phi.belongsTo(h.context) || !value.belongsTo(h.context) || !predecessor.belongsTo(h.context)
+        || !addIncoming(phi.handle, value.handle, predecessor.handle))
+        ctx.fail("Invalid incoming value");
+}

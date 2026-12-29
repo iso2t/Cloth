@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId;
+using semantic.checked_program: CheckedProgram;
+using semantic.constants.evaluation.context: ConstantArgument, ConstantContext, operandSpan;
+using semantic.constants.evaluation.dispatch: evaluate;
+using semantic.constants.floats: negated;
+using semantic.constants.integers: arithmetic, compareIntegers, limit, wrap;
+using semantic.constants.values: ConstantValue, asFloat, booleanValue, realValue, textValue;
+using semantic.types: ResolvedType, sameType;
+using token.token: Keyword, Operator, isShift;
+
+pub fn<ConstantValue> converted(CheckedProgram program, ConstantValue value, ResolvedType target) {
+    if (target.name == Keyword.KBoolean) return booleanValue(value.truth());
+    if (target.floating()) return realValue(asFloat(program.floats, value.lower, target.width(0)));
+    return value;
+}
+
+pub fn<ConstantValue?> conversion(ConstantContext ctx, NodeId id, ResolvedType type, final ConstantArgument[] inputs) {
+    def base := ctx.unit.child(id, 0);
+    def source := ctx.program.expression(ctx.body, base).first();
+    ConstantValue? operand := evaluate(ctx, base, inputs);
+    return operand |operand == null || sameType(source, type)|;
+    return converted(ctx.program, operand, type) |type.name == Keyword.KBoolean || type.floating()|;
+    return null |!type.integer()|;
+
+    usize width := type.width(ctx.program.sizeBits);
+    return null |width == 0|;
+    bool sign := !type.unsignedInteger();
+    if (source.floating()) {
+        string? digits := ctx.program.floats.truncated(operand.lower.real, width, sign);
+        return textValue(digits) |digits != null, wrap(digits, width, sign) == digits|;
+        if (ctx.required) ctx.program.table.fail(DiagnosticCode.InvalidCast,
+                                                 "Constant conversion is outside the destination type",
+                                                 operandSpan(ctx.unit, id));
+        return null;
+    }
+    return textValue(wrap(operand.lower.text, width, sign));
+}
+
+fn<ConstantValue?> integerOperation(CheckedProgram program, usize body, NodeId id, ResolvedType type,
+                                    string op, string x, string y, bool required) {
+    usize width := type.width(program.sizeBits);
+    return null |width == 0|;
+    bool sign := !type.unsignedInteger();
+    def unit := program.table.unit(program.symbolFor(body));
+
+    if (op == |(Operator.ODiv, Operator.OMod)) {
+        if (y == "0") {
+            if (required) program.table.fail(DiagnosticCode.IntegerZeroDivisor, "Integer divisor is zero",
+                                             operandSpan(unit, unit.child(id, 1)));
+            return null;
+        }
+        if (sign && y == "-1" && x == limit(width, true, false)) {
+            if (required) program.table.fail(DiagnosticCode.IntegerDivisionOverflow,
+                                             "Signed division exceeds the result type",
+                                             unit.token(unit.childNode(id, 0).pastToken).span);
+            return null;
+        }
+    } else if (isShift(op) && (y.startsWith("-") || compareIntegers(y, width::str) >= 0)) {
+        if (required) program.table.fail(DiagnosticCode.ShiftCountOutOfRange,
+                                         #"Shift count must be between 0 and {width - 1} for {type.name}",
+                                         operandSpan(unit, unit.child(id, 1)));
+        return null;
+    } else if (op == Operator.OMulMul && y.startsWith("-")) {
+        if (required) program.table.fail(DiagnosticCode.NegativeExponent, "An integer exponent must be nonnegative",
+                                         operandSpan(unit, unit.child(id, 1)));
+        return null;
+    }
+    return textValue(arithmetic(op, x, y, width, sign));
+}
+
+pub fn<ConstantValue?> numericOperation(CheckedProgram program, usize body, NodeId id, ResolvedType type,
+                                        string op, ConstantValue x, ConstantValue y, bool required) {
+    if (type.floating()) {
+        usize width := type.width(0);
+        def left, right := asFloat(program.floats, x.lower, width), asFloat(program.floats, y.lower, width);
+        return realValue(program.floats.operation(op, left, right, width));
+    }
+    return null |!type.integer()|;
+    return integerOperation(program, body, id, type, op, x.lower.text, y.lower.text, required);
+}
+
+pub fn<ConstantValue?> unary(ConstantContext ctx, NodeId id, ResolvedType type, final ConstantArgument[] inputs) {
+    def op := ctx.unit.node(id).value;
+    ConstantValue? operand := evaluate(ctx, ctx.unit.child(id, 0), inputs);
+    return operand |operand == null || op == Operator.OPlus|;
+    if (op == Operator.ONot) return booleanValue(!operand.truth());
+    if (op == Operator.OMinus && type.floating()) return realValue(negated(operand.lower.real));
+    if (type.integer() && op == |(Operator.OMinus, Operator.OTilde))
+        return integerOperation(ctx.program, ctx.body, id, type, Operator.OMinus.spelling,
+                                if (op == Operator.OTilde) "-1" else "0", operand.lower.text, ctx.required);
+    return null;
+}

@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Builtins.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, LocalReference, empty;
+using semantic.expressions.calls: call;
+using semantic.expressions.members.arrays: arrayArity, arrayMethod;
+using semantic.expressions.members.lookup: MemberLookup;
+using semantic.expressions.members.receivers: unknownMethod;
+using semantic.operators.operators: numeric;
+using semantic.states.states: stateMethods;
+using semantic.types: ResolvedType, genericParameter, plain;
+using token.token: Keyword;
+using token.type_spellings: ARRAY_SUFFIX;
+
+pub fn<ExpressionInfo> nonReturningCall(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] destinations) {
+    def n := b.node(id);
+    if (n.kind == NodeKind.MemberCallExpression) {
+        ResolvedType? type := b.program.primitives.nonReturningReceiver(b, id);
+        if (type != null) call(b, id, b.members(b.program.primitiveOwner(type), n.value), 1, type, hint, destinations);
+        else if (arrayArity(n.value) != null) arrayMethod(b, id, plain(Keyword.KInteger.spelling + ARRAY_SUFFIX));
+        else unknownMethod(b, id, "a non-returning receiver");
+    }
+    return empty(false);
+}
+
+pub fn<ExpressionInfo> construct(Body b, NodeId id, ResolvedType t, usize owner) {
+    usize scope, NodeId? parameter = genericParameter(b.table, b.context, b.part(id, 0).value);
+    if (parameter != null) {
+        def bounds := b.table.constructorsFor(scope, parameter);
+        if (bounds::size != 0) return call(b, id, bounds, 1, t);
+    }
+    if (owner == 0 || b.table.syntax(owner).kind != NodeKind.ClassDeclaration) {
+        if (parameter != null || t.name == "Object")
+            b.table.fail(DiagnosticCode.InvalidClassLifecycle, "No constructor declared for " + t.spelling(),
+                         b.node(id).span);
+        else b.table.fail(DiagnosticCode.InvalidClassLifecycle, "Construction requires a class type",
+                          b.part(id, 0).span);
+        return empty();
+    }
+    return call(b, id, b.table.find(owner, b.table.get(owner).name), 1, t);
+}
+
+fn<bool> constrainedReceiver(Body b, NodeId id, usize qualifier) {
+    NodeId source := if (qualifier == 0) b.child(id, 0) else b.child(b.child(id, 0), 0);
+    LocalReference? local := b.program.local(b.body, b.program.valueSource(b.body, b.unit, source));
+    return true |local != null, b.program.constraint(b.body, local.declaration) != null|;
+    b.table.fail(DiagnosticCode.InvalidStateDispatch, "This numeric binding has no active Constrained state",
+                 b.unit.nameSpan(id));
+    return false;
+}
+
+pub fn<ExpressionInfo> methodCall(Body b, NodeId id, MemberLookup lookup, usize[] candidates,
+                                  ResolvedType? hint, final ResolvedType[] destinations) {
+    def n := b.node(id);
+    ResolvedType t = lookup.type;
+    usize qualifier := lookup.qualifier;
+    ResolvedType? literalType = null;
+    if (n.kind == NodeKind.ScopedCallExpression && (!lookup.typeReceiver || qualifier != 0)) {
+        bool binding := b.program.numberState != 0 && numeric(b, t);
+        if (binding) {
+            literalType = t |t.numeric()|;
+            t = b.program.signature(b.program.numberState).parents[0];
+        }
+        if (t.symbol != 0 && b.program.isObject(t)) {
+            candidates = stateMethods(b, id, t, qualifier);
+            return empty() |b.failed()|;
+            return empty() |literalType != null, !constrainedReceiver(b, id, qualifier)|;
+        }
+    }
+
+    if (candidates::size == 0) {
+        def source := b.node(b.unit.ungroup(b.child(id, 0)));
+        if (source.kind == NodeKind.NameExpression && source.value == Keyword.KSelf && !lookup.typeReceiver)
+            b.table.fail(DiagnosticCode.UnknownMember, #"Type '{t.spelling()}' has no member method '{n.value}'",
+                         b.unit.nameSpan(id), "here");
+        else unknownMethod(b, id, t.name);
+        return empty();
+    }
+
+    usize before := b.narrowed::size;
+    NodeId[] proofs = [];
+    proofs = b.receiverProofs(id) |b.program.isStruct(t)|;
+    ExpressionInfo result := call(b, id, candidates, 1, t, hint, destinations, qualifier, literalType);
+    if (result.fallsThrough) b.requireReceiverProofs(proofs);
+    if (n.kind == NodeKind.SafeMemberCallExpression) b.restore(before);
+    return result;
+}

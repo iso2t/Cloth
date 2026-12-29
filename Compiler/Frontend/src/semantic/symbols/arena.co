@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId, SourceUnit;
+using semantic.symbols.model: Entry, Symbol, SymbolKind;
+using token.token: Keyword;
+using util.unicode_identifier: asciiName;
+
+typedef<struct> ScopeInfo {
+    pub usize head, pub usize tail;
+    pub usize nextOrdinal, pub usize invariant;
+}
+
+// Symbol and entry IDs start at one. Zero means no owner or lookup result.
+// Each file starts a separate tree of scopes in the same arena.
+pub final typedef<class> SymbolArena {
+    def<Symbol[]> symbols = [];
+    def<ScopeInfo[]> scopes = [];
+    def<Entry[]> entries = [];
+    def<usize[]> constructorBounds = [];
+
+    pub mt<usize> size() = symbols::size;
+
+    // Allocate a scope even for hidden symbols. Adding a name to its
+    // owner's entry chain is a separate step.
+    pub mt<usize> append(Symbol item) {
+        symbols.append(item);
+        scopes.append({0, 0, 0, 0});
+        return symbols::size;
+    }
+
+    // Compute offsets before indexing. A computed subscript snapshots
+    // the growable array because evaluating it could rebind the field.
+    pub mt<Symbol> get(usize id) |id != 0, id <= symbols::size| {
+        usize index := id - 1;
+        return symbols[index];
+    }
+
+    pub mt<usize> head(usize scope) |scope != 0, scope <= scopes::size| {
+        usize index := scope - 1;
+        return scopes[index].head;
+    }
+
+    pub mt<Entry> entry(usize index) |index != 0, index <= entries::size| {
+        usize offset := index - 1;
+        return entries[offset];
+    }
+
+    pub mt bind(usize scope, string name, usize target, bool exported, bool local) {
+        entries.append({name, target, exported, local, asciiName(name), 0});
+
+        usize index := scope - 1;
+        usize tail := scopes[index].tail;
+        if (tail == 0) scopes[index].head = entries::size;
+        else entries[tail - 1].next = entries::size;
+        scopes[index].tail = entries::size;
+    }
+
+    pub mt retarget(usize index, usize target) {
+        entries[index - 1].target = target;
+    }
+
+    pub mt<usize> nextOrdinal(usize owner) {
+        usize index := owner - 1;
+        usize ordinal := scopes[index].nextOrdinal;
+        scopes[index].nextOrdinal++;
+        return ordinal;
+    }
+
+    // A type guard has a private receiver scope, outside member lookup.
+    pub mt setInvariant(usize owner, usize guard) {
+        scopes[owner - 1].invariant = guard;
+    }
+
+    pub mt<usize> invariant(usize owner) {
+        return 0 |owner == 0 || owner > scopes::size|;
+        usize index := owner - 1;
+        return scopes[index].invariant;
+    }
+
+    // A constructor bound owns its parameter names and default expressions.
+    // Give it a callable body without adding "new" to the lexical scope.
+    pub mt addConstructorBound(usize scope, NodeId node, SourceUnit source) {
+        def span := source.token(source.node(node).firstToken).span;
+        usize bound := append({SymbolKind.Function, Keyword.KNew.spelling, span, get(scope).file,
+                               scope, node, false, null, false, 0});
+        constructorBounds.append(bound);
+    }
+
+    pub mt<usize[]> constructorsFor(usize scope, NodeId parameter, SourceUnit source) {
+        usize[] result = [];
+
+        for (def id <- constructorBounds) |get(id).owner == scope| {
+            for (def i <- 0..source.node(parameter).childCount)
+                |source.child(parameter, i).index == get(id).declaration.index|
+                result.append(id);
+        }
+
+        return result;
+    }
+}

@@ -2,9 +2,11 @@
 
 using Frontend: LoopFlow, NodeId, NodeKind, ResolvedType;
 using lowered_module: BlockRef;
-using lowering.array_storage: snapshot;
+using lowering.arrays.storage: snapshot;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.ownership.scope: cleanup;
+using lowering.storage.bindings: bind, parameterValue;
 using lowering.results: ResultExit, lowerValues, resultExit, yieldResults;
 using lowering.statements: statement;
 using value_types: ValueRef;
@@ -77,7 +79,7 @@ fn<ValueRef[]> armValues(FunctionLowering f, ResultExit exit, NodeId branch) {
 }
 
 fn arm(FunctionLowering f, NodeId id, NodeId branch, bool required, ResultExit exit) {
-    usize locals := f.bindingMark();
+    usize locals := f.bindings.mark();
     if (required) {
         def values := armValues(f, exit, branch);
         if (f.active() && exit.phi.handle != 0) yieldResults(f, id, exit, values);
@@ -85,21 +87,21 @@ fn arm(FunctionLowering f, NodeId id, NodeId branch, bool required, ResultExit e
                && !f.unit.node(branch).isJump())
         expression(f, branch);
     else statement(f, branch);
-    f.cleanup(exit.mark);
-    f.restoreBindings(locals);
+    cleanup(f, exit.mark);
+    f.bindings.restore(locals);
     if (f.active()) transfer(f, exit.end);
 }
 
 fn<ValueRef> testValue(FunctionLowering f, NodeId id) {
-    usize mark := f.mark();
+    usize mark := f.ownership.mark();
     def value := expression(f, id);
-    f.cleanup(mark, true);
+    cleanup(f, mark, true);
     return value;
 }
 
 pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, ResolvedType? destination ?: null) {
     if (f.unit.node(id).kind != NodeKind.MatchExpression) return branches(f, id, required, destination);
-    usize locals := f.bindingMark();
+    usize locals := f.bindings.mark();
     def subject := f.unit.child(id, 0);
     def source := f.unit.matchOperand(id);
     def operand := expression(f, source);
@@ -108,11 +110,11 @@ pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, Resol
     def type := f.typeOf(source);
     if (subject != source) {
         // Both explicit reads and implicit pattern tests use this copy.
-        f.bind(subject, type, operand, immutable = true, temporary = true);
-        f.comparisonSubject = f.parameterValue(subject, type);
+        bind(f, subject, type, operand, immutable = true, temporary = true);
+        f.comparisonSubject = parameterValue(f, subject, type);
     } else f.comparisonSubject = snapshot(f, source, type, operand);
     def result := branches(f, id, required, destination);
-    f.restoreBindings(locals);
+    f.bindings.restore(locals);
     f.comparisonSubject = outer;
     return result;
 }
@@ -150,10 +152,10 @@ fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType
 }
 
 pub fn loopBody(FunctionLowering f, NodeId body, BlockRef next, BlockRef exit, usize? start ?: null) {
-    usize mark := start ?: f.mark();
+    usize mark := start ?: f.ownership.mark();
     f.loops.append({next, exit, mark});
     statement(f, body);
-    f.cleanup(mark);
+    cleanup(f, mark);
     f.loops.removeAt(f.loops::size - 1);
     if (f.active()) transfer(f, next);
 }
@@ -164,7 +166,7 @@ pub fn loopJump(FunctionLowering f, NodeId id) {
         return;
     }
     def target := f.loops[f.loops::size - 1];
-    f.cleanup(target.mark, false, false);
+    cleanup(f, target.mark, false, false);
     transfer(f, if (f.unit.node(id).kind == NodeKind.BreakStatement) target.exit else target.next);
 }
 

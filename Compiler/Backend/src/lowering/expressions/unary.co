@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: CallTarget, Keyword, NodeId, NodeKind, Operator;
+using lowering.conversions: lowerAs;
+using lowering.expressions: expression, unsupported;
+using lowering.expressions.binary: binary;
+using lowering.function: FunctionLowering;
+using lowering.nullable.value: typeTest;
+using lowering.numerics.software_float: floatSign;
+using lowering.objects.states: stateExpression;
+using lowering.operators.operators: unaryOperator;
+using lowering.ranges.value: rangeComparison;
+using lowering.storage.references: readIndirect, referenceArgument;
+using value_types: TypeRef, ValueRef;
+
+// A selected overload takes precedence over state and built-in operations.
+pub fn<ValueRef?> selectedOperation(FunctionLowering f, NodeId id) {
+    def n := f.unit.node(id);
+    if (n.kind == |(.UnaryExpression, .CastExpression, .TypeCheck)) {
+        CallTarget? selected := f.owner.program.callTarget(f.context, id);
+        if (selected != null) {
+            if (selected.parameterForArgument::size != 0) return binary(f, id, n.value);
+            return unaryOperator(f, f.unit.child(id, 0), selected.body);
+        }
+    }
+
+    if (n.kind == |(.TypeCheck, .StateTransition, .CastExpression)) {
+        usize target := f.owner.program.expression(f.context, id).target;
+        if (target != 0) {
+            def kind := f.owner.program.table.get(target).kind;
+            if (kind == |(.State, .StateAttachment)) return stateExpression(f, id, target);
+        }
+    }
+
+    return null;
+}
+
+pub fn<ValueRef> unary(FunctionLowering f, NodeId id, string op) {
+    NodeId child := f.unit.child(id, 0);
+
+    return op... {
+        when Operator.OAmpersand.spelling = referenceArgument(f, child);
+        when Operator.OMul.spelling = readIndirect(f, id, expression(f, child));
+        when Operator.OPlus.spelling = expression(f, child);
+        when |(Operator.OMinus.spelling, Operator.ONot.spelling, Operator.OTilde.spelling) = {
+            // The checker validates a negated literal as one signed value.
+            TypeRef type := f.llvmType(id);
+            return {0, 0} |!f.valid()|;
+
+            def operand := f.unit.node(child);
+            ValueRef value := if (op == Operator.OMinus && operand.kind == NodeKind.IntegerLiteral)
+                f.module.decimal(type, operand.value) else expression(f, child);
+            return {0, 0} |!f.active()|;
+
+            if (f.typeOf(id).softwareFloat()) return floatSign(f, f.typeOf(id), value, false);
+            f.module.unary(op, value);
+        };
+        when _ = unsupported(f, id);
+    };
+}
+
+pub fn<ValueRef> cast(FunctionLowering f, NodeId id) {
+    def operand := f.unit.child(id, 0);
+    def type := f.typeOf(id);
+    if (type.name == Keyword.KVoid) {
+        expression(f, operand);
+        return {0, 0};
+    }
+
+    return lowerAs(f, operand, type);
+}
+
+pub fn<ValueRef> typeCheck(FunctionLowering f, NodeId id) {
+    def right := f.unit.child(id, 1);
+    if (f.owner.program.expression(f.context, right).receiver) return typeTest(f, id);
+    if (f.unit.node(id).value == Keyword.KIs && f.owner.program.isRange(f.typeOf(right)))
+        return rangeComparison(f, id, Operator.OColon.spelling);
+
+    return unsupported(f, id);
+}

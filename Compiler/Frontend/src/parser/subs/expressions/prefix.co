@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeKind;
+using parser.cursor: Mark, Parser, found;
+using parser.subs.expressions.infix: parseExpression;
+using parser.subs.expressions.lists: items, parseStructLiteral;
+using parser.subs.expressions.postfix: indexedName, member, postfix;
+using parser.subs.literal_parser: parseCharacter, parseString, stringAhead;
+using parser.subs.pipeline_parser: parsePipelineInput;
+using parser.subs.statement_parser: parseIf;
+using parser.subs.type_parser: namedReceiver, parseType, primitive;
+using token.numeric_literals: floatingLiteralText, integerLiteralValue;
+using token.token: Keyword, Operator, Token, TokenType;
+using token.type_spellings: ARRAY_SUFFIX;
+
+pub fn unary(Parser p, bool stopRange) {
+    Mark start := p.mark();
+    if (p.at(Operator.OAmpersand) || p.at(Operator.OMul) || p.at(Operator.OMulMul) || p.at(Operator.ONot)) {
+        string op := p.advance().lexeme;
+        unary(p, stopRange);
+        // In prefix position the two stars share a token but have separate spans.
+        if (op == Operator.OMulMul) p.finish(start, NodeKind.UnaryExpression, Operator.OMul.spelling, 1);
+        p.finish(start, NodeKind.UnaryExpression, if (op == Operator.OMulMul) Operator.OMul.spelling else op);
+    } else if (p.at(Operator.OPlus) || p.at(Operator.OMinus) || p.at(Operator.OTilde)) {
+        string op := p.advance().lexeme;
+        parseExpression(p, 30, false, stopRange);
+        p.finish(start, NodeKind.UnaryExpression, op);
+    } else {
+        primary(p, start);
+        postfix(p, start);
+    }
+}
+
+fn primary(Parser p, Mark start) {
+    if (namedReceiver(p)) {
+        // Keep both readings of Row[2]::size until name lookup. Empty
+        // brackets and nullable suffixes can only belong to a type.
+        usize end = 1;
+        while (p.at(Operator.OColonColon, end) && p.isToken(TokenType.Identifier, end + 1)) end += 2;
+        bool candidate := p.at(Operator.OBracketOpen, end);
+        string annotation := parseType(p, NodeKind.TypeExpression);
+        if (candidate && !p.failed && !annotation.contains(ARRAY_SUFFIX)
+            && !annotation.contains(Operator.OQuestion.spelling)) {
+            indexedName(p, start, annotation);
+        }
+        return;
+    }
+
+    Token t := p.peek();
+    t.type... {
+        when .Identifier = member(p, start, "");
+        when .Keyword |primitive(t.lexeme) || t.lexeme == Keyword.KUnsigned| = parseType(p, NodeKind.TypeExpression);
+        when .Keyword |t.lexeme == Keyword.KSelf| = p.leaf(NodeKind.NameExpression);
+        when .Keyword |p.inState, t.lexeme == Keyword.KState| = p.leaf(NodeKind.StateExpression);
+        when .Keyword |t.lexeme == Keyword.KIf| = parseIf(p, false);
+        when .Keyword |t.lexeme == |(Keyword.KTrue, Keyword.KFalse)| = p.leaf(NodeKind.BooleanLiteral);
+        when .Keyword |t.lexeme == Keyword.KNull| = p.leaf(NodeKind.NullLiteral);
+        when .Operator |t.op == Operator.OUnderscore| = parsePipelineInput(p);
+        when .Operator |t.op == Operator.OParenOpen| = {
+            p.advance();
+            parseExpression(p);
+            p.expect(Operator.OParenClose);
+            p.finish(start, NodeKind.GroupExpression);
+        };
+        when .Operator |t.op == Operator.OBracketOpen| = {
+            p.advance();
+            items(p, Operator.OBracketClose, false);
+            p.finish(start, NodeKind.ArrayLiteral);
+        };
+        when .Operator |t.op == Operator.OBraceOpen| = parseStructLiteral(p);
+        when .IntegerLiteral = {
+            p.advance();
+            string? number := integerLiteralValue(t.lexeme);
+            if (number == null)
+                p.fail(DiagnosticCode.InvalidInteger, #"Invalid or out-of-range int '{t.lexeme}'", t.span);
+            else p.finish(start, NodeKind.IntegerLiteral, number);
+        };
+        when .FloatingPointLiteral = {
+            p.advance();
+            p.finish(start, NodeKind.FloatLiteral, floatingLiteralText(t.lexeme));
+        };
+        when .CharacterLiteral = parseCharacter(p);
+        when _ |stringAhead(p)| = parseString(p);
+        when _ = p.fail(DiagnosticCode.ExpectedExpression, #"Unexpected token {found(t)}", t.span);
+    }
+}

@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: CallTarget, DeclarationInfo, LocalReference, NodeId, NodeKind, SymbolKind, directFunction;
+using function_abi: FunctionRef;
+using lowering.function: FunctionLowering;
+using lowering.storage.bindings: parameterValue;
+using native_module: exported;
+using value_types: ValueRef;
+
+pub typedef<enum> CallKind {
+    pub { Function, Constructor, StructMethod, PrimitiveMethod, ObjectMethod, VirtualMethod, StateMethod, NumberState; }
+}
+
+pub final typedef<class> CallPlan(pub CallTarget target, pub DeclarationInfo signature, pub CallKind kind,
+                                  pub bool bySlot, bool acceptsOwners, pub FunctionRef function,
+                                  pub ValueRef callback) {
+    pub mt<bool> hasReceiver() = kind != &(.Function, .Constructor);
+
+    pub mt<bool> stateMethod() = kind == |(.StateMethod, .NumberState);
+
+    pub mt<bool> objectMethod() = kind == |(.ObjectMethod, .VirtualMethod) || stateMethod();
+
+    pub mt<bool> receivesOwner(FunctionLowering f, usize slot) =
+        acceptsOwners && f.owner.program.ownership.receivesOwner(target.target, slot);
+}
+
+fn<CallKind> callKind(FunctionLowering f, final CallTarget target, SymbolKind kind) {
+    def program := f.owner.program;
+    if (program.stateMethod(target.target)) {
+        if (program.isNumber(program.receiver(target.body))) return CallKind.NumberState;
+        return CallKind.StateMethod;
+    }
+
+    if (f.owner.objectMethod(target.target)) {
+        if (program.virtualMethod(target.target)) return CallKind.VirtualMethod;
+        return CallKind.ObjectMethod;
+    }
+
+    return CallKind.StructMethod |f.owner.structMethod(target.target)|;
+    return CallKind.PrimitiveMethod |kind == |(.Method, .Operator)|;
+    return CallKind.Constructor |kind == SymbolKind.Constructor|;
+    return CallKind.Function;
+}
+
+pub fn<NodeId> writtenArgument(FunctionLowering f, NodeId id, usize index) {
+    def arg := f.unit.child(id, index);
+    return f.unit.child(arg, 0) |f.unit.node(arg).kind == NodeKind.NamedArgument|;
+    return arg;
+}
+
+// Only a statically selected body can use a private slot signature.
+// Function values, virtual dispatch and exported calls keep their ABI.
+fn<bool> usesSlots(FunctionLowering f, final CallTarget target, final DeclarationInfo signature, bool directMethod) {
+    def program := f.owner.program;
+    def ownership := program.ownership;
+
+    return false |ownership.operations::size == 0|;
+    return false |!directMethod && !directFunction(program, target.target)|;
+    return false |program.local(f.context, target.expression) != null || exported(program, target.body)|;
+
+    for (def i <- 0..target.parameterForArgument::size) {
+        usize slot := target.parameterForArgument[i];
+        continue |target.collection == slot|;
+
+        def item := f.unit.ungroup(writtenArgument(f, target.expression, target.firstArgument + i));
+        def type := signature.parameters[slot].boundType();
+        return true |ownership.aggregateMove(program, f.context, item, type) != null|;
+    }
+
+    return false;
+}
+
+// A terminating argument still runs, but does not require the callee's
+// symbol. Check the written arguments and then the omitted defaults.
+fn<bool> reachesCall(FunctionLowering f, final CallTarget target) {
+    def program := f.owner.program;
+    if (!program.expression(f.context, target.expression).fallsThrough) {
+        for (def i <- 0..target.parameterForArgument::size) {
+            def arg := writtenArgument(f, target.expression, target.firstArgument + i);
+            return false |!program.expression(f.context, arg).fallsThrough|;
+        }
+    }
+
+    def info := program.signature(target.defaults);
+    return true |target.parameterForArgument::size >= info.parameters::size|;
+
+    for (def i <- 0..info.parameters::size) |info.parameters[i].optional| {
+        bool supplied = false;
+        for (def slot <- target.parameterForArgument) |slot == i| supplied = true;
+        return false |!supplied, program.terminatingDefault(target.defaults, i)|;
+    }
+
+    return true;
+}
+
+pub fn<CallPlan> prepareCall(FunctionLowering f, CallTarget target) {
+    def program := f.owner.program;
+    def id := target.expression;
+    def signature := program.signature(target.body);
+    def symbol := program.table.get(target.target).kind;
+    def kind := callKind(f, target, symbol);
+
+    bool directMethod := symbol == SymbolKind.Method && kind == |(.StructMethod, .ObjectMethod)
+        && signature.intrinsic == "" && !program.virtualMethod(target.target);
+    bool bySlot := usesSlots(f, target, signature, directMethod);
+    bool acceptsOwners := symbol == |(.Function, .Method, .StateMethodContract, .Constructor)
+        && signature.intrinsic == "";
+
+    FunctionRef function = {0, 0};
+    ValueRef callback = {0, 0};
+
+    if (kind == CallKind.Function) {
+        // Capture the current function pointer before evaluating arguments.
+        LocalReference? local := program.local(f.context, id);
+        if (local != null && local.type.name == "function") callback = parameterValue(f, id, local.type);
+        else if (reachesCall(f, target)) function = f.owner.declare(target.body, bySlot = bySlot);
+    }
+
+    if (f.active() && f.unit.node(id).childCount != target.parameterForArgument::size + target.firstArgument)
+        f.fail(id, "Expected a checked argument mapping");
+
+    return CallPlan::new(target, signature, kind, bySlot, acceptsOwners, function, callback);
+}

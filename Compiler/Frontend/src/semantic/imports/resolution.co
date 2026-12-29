@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Namespaces.rst
+
+pub using semantic.imports.model: SourceModule;
+pub using semantic.imports.paths: defaultLibrary, directory, directoryOf;
+
+using file.compiler_path: CompilerPaths;
+using semantic.imports.connections: connect;
+using semantic.imports.discovery: discover, markLocalDependencies;
+using semantic.imports.model: ImportEdge, ImportPass;
+using semantic.imports.prelude: applyPrelude, loadDefaults;
+using semantic.imports.sources: loadExternalModules, sourceOwner;
+using semantic.symbol_table: SymbolTable;
+
+// Public selections can cross cycles. Repeat until no original symbol
+// reaches a new scope, then report any missing names in the local pass.
+fn publishImports(SymbolTable table, final ImportEdge[] imports) {
+    bool changed = true;
+    while (changed && !table.failed) {
+        changed = false;
+        for (def edge <- imports) {
+            if (edge.path.published && connect(table, edge, ImportPass.Publish)) changed = true;
+        }
+    }
+}
+
+// Bind whole modules and parent namespaces before extending children.
+fn bindImports(SymbolTable table, final ImportEdge[] imports, usize maxDepth) {
+    for (def depth <- 0..=maxDepth) {
+        for (def edge <- imports) {
+            return |table.failed|;
+            if (edge.depth == depth && edge.headerImport()) connect(table, edge, ImportPass.Local);
+        }
+    }
+}
+
+fn openNamespacesAndQualifiedNames(SymbolTable table, final ImportEdge[] imports) {
+    for (def edge <- imports) {
+        return |table.failed|;
+        if (!edge.headerImport()) connect(table, edge, ImportPass.Local);
+    }
+}
+
+pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool record,
+                   final SourceModule[] mappings) {
+    def paths := CompilerPaths::new(table.file(0).unit.end().span.source.path);
+    string library := directory(paths.resolve(libraryRoot));
+    if (sourceOwner(mappings, "") != null) table.setSourceOwner(0, "");
+
+    usize prelude := loadDefaults(table, paths, library);
+    return |table.failed|;
+
+    // Only interface recording needs every external module up front.
+    // Other builds preserve discovery order for C adapter IDs.
+    if (record) loadExternalModules(table, paths, modules, mappings);
+    return |table.failed|;
+
+    def imports, maxDepth := discover(table, paths, library, modules, mappings);
+    return |table.failed|;
+
+    markLocalDependencies(table, imports);
+    publishImports(table, imports);
+    if (!table.failed) bindImports(table, imports, maxDepth);
+    if (!table.failed) openNamespacesAndQualifiedNames(table, imports);
+    if (!table.failed) applyPrelude(table, prelude);
+}

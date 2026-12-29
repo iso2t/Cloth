@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: SourceUnit;
+using file.compiler_path: CompilerPaths;
+using file.source_file: SourceFile, readSource;
+using parser.parser: parse;
+using semantic.imports.model: SourceModule;
+using semantic.imports.paths: directoryOf;
+using semantic.symbol_table: SourceScope, SymbolTable;
+using std::memory;
+
+// Only split the identity of files reached through differently scoped
+// source mappings. Ordinary imports continue to share a single source unit.
+pub fn<string?> sourceOwner(final SourceModule[] mappings, string name) {
+    for (def mapping <- mappings) |mapping.owner == name| return name;
+    return null;
+}
+
+pub fn<usize> loadSource(SymbolTable table, CompilerPaths paths, string requested, string root,
+                         string libraryPath, string? owner ?: null) {
+    string path := paths.resolve(requested);
+    for (def i <- 0..table.fileCount()) {
+        SourceScope file := table.file(i);
+        continue |file.sourceOwner != owner|;
+        string prior := file.unit.end().span.source.path;
+        if (prior == path || (i == 0 && paths.entry == path)) {
+            if (libraryPath != "") table.markLibrary(i, libraryPath);
+            return file.globals;
+        }
+    }
+
+    SourceFile? source = readSource(paths, path);
+    if (source == null) {
+        table.failed = true;
+        return 0;
+    }
+    SourceUnit? unit := parse(source, table.identifiers);
+    if (unit == null) {
+        table.failed = true;
+        return 0;
+    }
+
+    usize result := table.collect(unit, root);
+    table.imports.append(std::move(unit));
+    table.imports.append(std::move(source));
+    if (libraryPath != "") table.markLibrary(table.get(result).file, libraryPath);
+    if (owner != null) table.setSourceOwner(table.get(result).file, owner);
+    return result;
+}
+
+pub fn<string, string> externalMapping(string mapping) {
+    usize split := mapping.indexOf("=") ?: 0;
+    return mapping.substring(0, split), mapping.substring(split + 1, mapping::size);
+}
+
+pub fn<usize> loadExternal(SymbolTable table, CompilerPaths paths, string name, string path,
+                           final SourceModule[] mappings) {
+    usize root := loadSource(table, paths, path, directoryOf(path), "", sourceOwner(mappings, name));
+    if (!table.failed) table.nameModule(table.get(root).file, name);
+    return root;
+}
+
+// A prebuilt module may still need the native interface of an unused dependency.
+pub fn loadExternalModules(SymbolTable table, CompilerPaths paths, final string[] modules,
+                           final SourceModule[] mappings) {
+    for (def mapping <- modules) {
+        def name, path := externalMapping(mapping);
+        loadExternal(table, paths, name, path, mappings);
+        return |table.failed|;
+    }
+}

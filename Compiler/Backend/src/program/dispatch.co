@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: ResolvedType, SymbolKind;
+using class_objects: finishObject;
+using function_abi: FunctionRef;
+using lowering.operators.reference_equality: comparisonBody;
+using program_lowering: ProgramLowering;
+
+typedef<struct> MethodSlot {
+    pub ResolvedType receiver, pub usize contract, pub usize qualifier, pub string comparison, pub bool format;
+}
+
+typedef<struct> Comparison { pub usize layout, pub string op, pub FunctionRef function; }
+
+pub final typedef<class> MethodDispatch {
+    def<usize[]> dispatchOrder = [];
+    def<MethodSlot[]> slots = [];
+    def<Comparison[]> comparisons = [];
+
+    // A base class can have a layout long before its first allocation.
+    pub mt registerClass(usize index) = dispatchOrder.append(index);
+
+    pub mt<usize> methodSlot(ResolvedType receiver, usize contract, usize qualifier,
+                             string comparison ?: "", bool format ?: false) {
+        for (def i <- 0..slots::size) {
+            def slot := slots[i];
+            if (slot.receiver.symbol == receiver.symbol && slot.receiver.name == receiver.name
+                && slot.contract == contract && slot.qualifier == qualifier
+                && slot.comparison == comparison && slot.format == format) return i;
+        }
+
+        slots.append({receiver, contract, qualifier, comparison, format});
+        return slots::size - 1;
+    }
+
+    mt<FunctionRef> formatter(ProgramLowering owner, ResolvedType type) {
+        def program := owner.program;
+        ResolvedType? view = type;
+        while (view != null) {
+            usize provider := program.table.member(view.symbol, "str", SymbolKind.Operator);
+            if (provider != 0) return owner.declare(program.findBody(provider, view, []));
+            view = program.classBase(view);
+        }
+
+        def module := owner.module;
+        def function := module.declareFunction("cloth.format.type", module.textType(), [module.integer(64)]);
+        module.begin(function);
+        module.ret(module.textLiteral(type.spelling()));
+        return function;
+    }
+
+    mt<FunctionRef> comparison(ProgramLowering owner, usize index, string op) {
+        for (def prior <- comparisons) |prior.layout == index, prior.op == op| return prior.function;
+
+        def function := comparisonBody(owner, owner.classes.typeAt(index), op);
+        comparisons.append({index, op, function});
+        return function;
+    }
+
+    mt<FunctionRef> resolveMethod(ProgramLowering owner, usize index, MethodSlot slot, bool compatible, bool scoped) {
+        def type := owner.classes.typeAt(index);
+        if (slot.format || slot.comparison != "") {
+            return {0, 0} |!compatible, slot.receiver.name != "Object"|;
+            return if (slot.format) formatter(owner, type) else comparison(owner, index, slot.comparison);
+        }
+        return {0, 0} |!compatible || scoped|;
+
+        def program := owner.program;
+        usize target := program.dispatchBody(type, slot.contract);
+        if (target == 0) {
+            def contract := program.table.get(program.symbolFor(slot.contract));
+            owner.unsupported(slot.contract, contract.declaration, #"Missing method '{contract.name}' on {type.name}");
+            return {0, 0};
+        }
+
+        return owner.declare(target);
+    }
+
+    // The Number contract shares the host's slot only through a public
+    // attachment of Constrained.
+    mt<bool> hasNumberState(ProgramLowering owner, usize index) {
+        def program := owner.program;
+        for (def i <- 0..owner.classes.rowCount(index)) {
+            def selection := owner.classes.selection(index, i);
+            if (program.stateIdentity(selection.symbol) == program.numberState) return true;
+        }
+        return false;
+    }
+
+    mt resolveStates(ProgramLowering owner, usize index, MethodSlot slot, bool eligible) {
+        def program := owner.program;
+        if (eligible && program.isNumber(slot.receiver)) eligible = hasNumberState(owner, index);
+
+        // Every row needs a position, even when the state supplies no body.
+        for (def i <- 0..owner.classes.rowCount(index)) {
+            def selection := owner.classes.selection(index, i);
+            FunctionRef body = {0, 0};
+            if (eligible && (slot.qualifier == 0
+                || program.stateIdentity(slot.qualifier) == program.stateIdentity(selection.symbol))) {
+                usize target := program.stateTarget(selection, slot.contract);
+                body = owner.declare(target) |target != 0|;
+            }
+            owner.classes.addStateMethod(index, i, owner.module.functionPointer(body));
+        }
+    }
+
+    // Reached implementations can introduce more classes and method slots.
+    // Extend each dispatch row only where it has no entry yet.
+    pub mt resolveMethods(ProgramLowering owner) {
+        def program := owner.program;
+        def classes := owner.classes;
+        for (def index <- dispatchOrder) {
+            def type := classes.typeAt(index);
+            while (owner.valid() && classes.methodCount(index) < slots::size) {
+                def slot := slots[classes.methodCount(index)];
+                def view := program.nominalView(type, slot.receiver.symbol);
+                bool compatible := view.symbol != 0 && view.name == slot.receiver.name;
+                bool scoped := slot.contract != 0 && program.stateMethod(program.symbolFor(slot.contract));
+
+                def method := resolveMethod(owner, index, slot, compatible, scoped);
+                return |!owner.valid()|;
+                classes.addMethod(index, owner.module.functionPointer(method));
+                resolveStates(owner, index, slot, compatible && scoped);
+            }
+        }
+    }
+
+    pub mt finishTables(ProgramLowering owner) {
+        for (def index <- dispatchOrder) finishObject(owner, owner.classes.at(index));
+    }
+}

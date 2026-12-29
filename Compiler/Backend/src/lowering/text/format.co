@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: BYTE_ARRAY, FormatCall, Keyword, NodeId, NodeKind, Operator, ResolvedType, SymbolKind;
+using class_objects: objectData;
+using lowering.arrays.storage: snapshot, word;
+using lowering.conversions: lowerAs;
+using lowering.enum_value: enumName;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.objects.value: directSelf;
+using lowering.operators.operators: operatorFunction;
+using lowering.ownership.results: adoptValue;
+using lowering.ownership.scope: cleanup, ownArray;
+using lowering.storage.aggregates: allocateLocal, readSlot;
+using lowering.structs.receiver: checkReceiver, pack;
+using lowering.text.writer: PatternWriter, appendScalar, appendText, builtinScalar, finishText;
+using value_types: Scalar, ValueRef;
+
+pub fn<ValueRef> formatCall(FunctionLowering f, FormatCall pack) {
+    def program := f.owner.program;
+    ResolvedType text := {Keyword.KString.spelling, 0};
+    ValueRef pattern = {0, 0};
+    ValueRef[] values = [];
+
+    for (def i <- 0..pack.operands::size) {
+        def operand := pack.operands[i];
+        return expression(f, operand) |!program.expression(f.context, operand).fallsThrough|;
+
+        def type := if (i == pack.pattern) text else if (pack.spread) f.typeOf(operand)
+                    else program.signature(pack.renderers[values::size]).parameters[2].type;
+        def input := lowerAs(f, operand, type);
+        return {0, 0} |!f.active()|;
+
+        // A later pattern expression can mutate an array supplied first.
+        def value := if (pack.spread && i > pack.pattern) input else snapshot(f, operand, type, input);
+        return {0, 0} |!f.active()|;
+
+        if (i == pack.pattern) pattern = value;
+        else values.append(value);
+    }
+
+    return renderFormat(f, pack, pattern, values);
+}
+
+pub fn<ValueRef> renderFormat(FunctionLowering f, FormatCall pack, ValueRef pattern, final ValueRef[] values) {
+    if (pack.spread) {
+        def array := pack.operands[1 - pack.pattern];
+        return formatArray(f, pack.site, f.typeOf(array), values[0], pattern, pack.renderers[0]);
+    }
+
+    def buffer := ownArray(f, pack.site, {BYTE_ARRAY, 0}, true);
+    def writer := PatternWriter::start(f, buffer, pattern, word(f, values::size));
+    for (def i <- 0..values::size) writer.field(f, pack.site, pack.renderers[i], word(f, i + 1), values[i]);
+    writer.next(f);
+    return finishText(f, pack.site, buffer);
+}
+
+// A scalar intrinsic cannot change its source array. Preserve a snapshot
+// across user-defined providers, which may mutate the original through aliases.
+fn<ValueRef> formatArray(FunctionLowering f, NodeId site, ResolvedType type, ValueRef input,
+                         ValueRef? pattern ?: null, usize renderer ?: 0) {
+    def m := f.module;
+    def dynamic := type.dynamicArray();
+    def element := if (dynamic) type.element().openArray() else type.element();
+    bool direct := builtinScalar(f, element);
+    def value := if (direct) input else snapshot(f, site, type, input);
+    def data := if (dynamic) m.extract(value, 0) else m.spill(f.owner.valueType(f.context, site, type), value);
+    def length := if (dynamic) m.extract(value, 1) else word(f, type.length() ?: 0);
+
+    def buffer := ownArray(f, site, {BYTE_ARRAY, 0}, true);
+    PatternWriter? writer = null;
+    if (pattern == null) appendText(f, buffer, m.textLiteral("["));
+    else writer = PatternWriter::start(f, buffer, pattern, length);
+
+    def test, body, done := m.block("format.index"), m.block("format.element"), m.block("format.end");
+    def start := m.jump(test);
+
+    m.position(test);
+    def index := m.merge(m.scalar(Scalar.Size));
+    m.incoming(index, word(f, 0), start);
+    m.branch(m.compare(Operator.OLess, index, length, false), body, done);
+
+    m.position(body);
+    def scope := f.ownership.mark();
+    if (writer == null) {
+        def first := m.compare(Operator.OEqual, index, word(f, 0), false);
+        appendText(f, buffer, m.select(first, m.initial(m.textType()), m.textLiteral(", ")));
+    }
+
+    def storage := if (dynamic) f.owner.slotType(f.context, site, element)
+                   else f.owner.valueType(f.context, site, element);
+    def address := m.cell(storage, data, index, true);
+    def item := if (dynamic) readSlot(f, site, element, address) else m.loadBuffer(storage, address);
+    def step := m.binary(Operator.OPlus, index, word(f, 1), false);
+
+    if (writer != null) writer.field(f, site, renderer, step, item);
+    else if (direct) appendScalar(f, site, buffer, element, item, m.initial(m.pointer()), index);
+    else {
+        def text := formatValue(f, site, element, item);
+        return {0, 0} |!f.active()|;
+        appendText(f, buffer, text);
+    }
+
+    cleanup(f, scope);
+    m.incoming(index, step, m.current());
+    m.jump(test);
+
+    m.position(done);
+    if (writer != null) writer.next(f);
+    else appendText(f, buffer, m.textLiteral("]"));
+    return finishText(f, site, buffer);
+}
+
+fn<ValueRef> providerText(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool receiver) {
+    def m := f.module;
+    def program := f.owner.program;
+    bool structure := program.isStruct(type);
+    def owner := if (type.symbol != 0) type.symbol else program.primitiveOwner(type);
+    usize target := if (owner != 0) program.table.member(owner, "str", SymbolKind.Operator) else 0;
+
+    if (type.name == "Object" && type.symbol == 0) {
+        usize slot := f.owner.dispatch.methodSlot(type, 0, 0, "", true);
+        def direct := m.constant(m.integer(8), if (directSelf(f, site)) 1 else 0);
+        def method := m.runtime("object_method", m.pointer(), [value, word(f, slot), direct]);
+        f.effects++;
+        return adoptValue(f, site, {Keyword.KString.spelling, 0}, m.invokeIndirect(m.textType(), method, [value]));
+    }
+
+    if (target == 0 && owner != 0 && program.table.syntax(owner).kind == NodeKind.EnumDeclaration)
+        return enumName(f, owner, value);
+    if (target == 0) {
+        f.fail(site, #"Cannot format '{type.name}' without a ::str provider");
+        return {0, 0};
+    }
+
+    ValueRef operand = value;
+    if (structure) {
+        operand = pack(f, allocateLocal(f, site, type, value)) |!receiver|;
+        checkReceiver(f, operand);
+    } else if (program.isObject(type)) objectData(f, operand, false);
+
+    def method := operatorFunction(f, program.findBody(target, type, []), type);
+    return {0, 0} |!f.active()|;
+    f.effects++;
+    return adoptValue(f, site, {Keyword.KString.spelling, 0}, m.invoke(method, [operand]));
+}
+
+pub fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value,
+                             bool receiver ?: false, string absentText ?: "null") {
+    def m := f.module;
+    if (type.name == Keyword.KNull) return m.textLiteral(absentText);
+
+    if (type.nullable()) {
+        def absent := m.current();
+        def present, done := m.block("format.present"), m.block("format.done");
+        m.branch(m.extract(value, 0), present, done);
+
+        m.position(present);
+        def formatted := formatValue(f, site, type.payload(), m.extract(value, 1));
+        return {0, 0} |!f.active()|;
+        def exit := m.jump(done);
+
+        m.position(done);
+        return m.phi(m.textLiteral(absentText), absent, formatted, exit);
+    }
+
+    if (type.array()) return formatArray(f, site, type, value);
+    if (type.name == Keyword.KTypeinfo) return m.loadBuffer(m.textType(), value);
+    return providerText(f, site, type, value, receiver);
+}
