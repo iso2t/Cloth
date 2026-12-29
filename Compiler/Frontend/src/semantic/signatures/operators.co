@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeKind;
+using parser.subs.expression_parser: assignment, precedence;
+using semantic.checked_program: DeclarationInfo, Parameter;
+using semantic.symbol_table: SymbolTable;
+using semantic.types: ResolvedType, plain, sameType;
+using token.token: Keyword, Operator, isComparison, isConditionalAssignment, isStep;
+using token.type_spellings: AUTO_WIDTH, SNAPSHOT_PREFIX;
+
+typedef<struct> OperatorForm {
+    pub string op, pub string selector;
+    pub usize arity;
+    pub bool provider, pub bool reverse;
+
+    pub mt<bool> unary() = op == |(Operator.OPlus, Operator.OMinus, Operator.OTilde, Operator.ONot);
+
+    pub mt<bool> binary() =
+        precedence(op) >= 0 && op != &(Operator.OPointerRight, Operator.OPointerLeft);
+
+    pub mt<bool> update() = op == Operator.OIndexWrite
+        || (assignment(op) && op != &(Operator.OAssign, Operator.OFinalAssign));
+}
+
+fn<OperatorForm> operatorForm(SymbolTable table, usize id, DeclarationInfo info) {
+    bool provider := table.syntax(id).value.startsWith(Operator.OColonColon.spelling);
+    return {table.get(id).name, info.value.name, info.parameters::size, provider, table.rightReceiver(id)};
+}
+
+fn<string> checkSelector(OperatorForm form) {
+    def selector := form.selector;
+    if (form.reverse || form.arity != 0 || (form.provider && selector != ""))
+        return "requires an empty parameter list and an implicit receiver";
+    if (!form.provider && !form.binary() && form.op != Operator.OPointerRight)
+        return "does not take a type selector";
+    if (selector.contains(AUTO_WIDTH)
+        && selector != &(Keyword.KInteger.spelling + AUTO_WIDTH, Keyword.KFloat.spelling + AUTO_WIDTH))
+        return "requires a scalar signed integer or floating-point type for a captured width";
+
+    return "requires a value type as its selector" |selector == Keyword.KVoid|;
+    return "";
+}
+
+fn<string> checkOperands(OperatorForm form, final Parameter[] parameters) {
+    def op := form.op;
+    for (def parameter <- parameters) |parameter.optional| return "requires explicit operands";
+    if (isConditionalAssignment(op)) return "is a built-in conditional assignment and cannot be overloaded";
+    if (op == Operator.OPipeline) return "is built in and cannot be overloaded";
+    if (form.provider || form.selector != "") return checkSelector(form);
+
+    if (form.update() || op == |(Operator.OIndexRead, Operator.OIndexValidate, Operator.OForeach)) {
+        usize required := if (op == Operator.OIndexWrite) 2 else if (isStep(op) || op == Operator.OForeach) 0 else 1;
+        if (form.reverse || form.arity != required) return "has the wrong operand count or receiver position";
+    } else if ((form.arity == 0 && (!form.unary() || form.reverse))
+        || (form.arity == 1 && !form.binary()) || form.arity > 1)
+        return "has no expression form with these operands";
+
+    return "";
+}
+
+fn<ResolvedType?> fixedResult(OperatorForm form, ResolvedType target) {
+    return form.op... {
+        when Operator.OPointerRight.spelling = target;
+        when Keyword.KIs.spelling = plain(Keyword.KBoolean);
+        when "str" |form.provider| = plain(Keyword.KString);
+        when |(Operator.ONot.spelling, Operator.OColon.spelling, Operator.OIndexValidate.spelling)
+            |form.selector == ""| = plain(Keyword.KBoolean);
+        when _ |form.selector == "", isComparison(form.op)| = plain(Keyword.KBoolean);
+        when _ = null;
+    };
+}
+
+fn<ResolvedType[], string> resolveResult(SymbolTable table, usize id, OperatorForm form, DeclarationInfo info) {
+    ResolvedType? fixed := fixedResult(form, info.value);
+    if (fixed != null) {
+        if (info.results::size == 0) info.results.append(fixed);
+        else if (!sameType(info.results[0], fixed)) return info.results, "must return " + fixed.name;
+    } else if (form.update()) {
+        if (info.results::size != 0 && info.results[0].name != Keyword.KVoid) return info.results, "must return void";
+    } else if (info.results::size != 0) {
+        if (info.results[0].name == Keyword.KVoid) return info.results, "must produce a value";
+    } else if (form.op == Operator.OForeach
+        || table.unit(id).first(table.get(id).declaration, NodeKind.ExpressionBody) == null)
+        return info.results, "requires an explicit result type";
+    else info.results.append(plain(Keyword.KAuto));
+
+    return info.results, "";
+}
+
+fn checkForeach(SymbolTable table, usize id, OperatorForm form, final ResolvedType[] results) {
+    def result := if (results::size == 1) results[0] else plain("");
+    if (form.arity != 0 || result.symbol == 0 || !table.libraryFile(table.get(result.symbol).file, "std/collections.co")
+        || !result.name.startsWith(SNAPSHOT_PREFIX) || !result.name.endsWith(Operator.OGreater.spelling))
+        table.fail(DiagnosticCode.InvalidOperatorDeclaration,
+                   "Collection iteration requires a parameterless operator returning the standard library Snapshot",
+                   table.syntax(id).span);
+}
+
+pub fn<DeclarationInfo> operatorSignature(SymbolTable table, usize id, DeclarationInfo info) {
+    def form := operatorForm(table, id, info);
+    string problem = checkOperands(form, info.parameters);
+    if (problem == "") info.results, problem = resolveResult(table, id, form, info);
+
+    // Report an invalid iteration protocol before the general operator diagnostic.
+    if (form.op == Operator.OForeach) checkForeach(table, id, form, info.results);
+    if (problem != "")
+        table.fail(DiagnosticCode.InvalidOperatorDeclaration,
+                   #"Operator '{form.op}' {problem}", table.syntax(id).span);
+    return info;
+}

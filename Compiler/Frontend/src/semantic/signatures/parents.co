@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using semantic.declarations.intrinsic_bindings: primitiveParent;
+using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
+using semantic.types: ResolvedType, resolveType;
+
+fn checkParentArguments(SymbolTable table, SourceUnit unit, NodeId child, NodeId part, ResolvedType parent) {
+    def n := unit.node(child);
+    def clause = n.span;
+    clause.start = unit.token(n.firstToken - 1).span.start;
+
+    if (parent.name == "Object" && n.childCount > 1)
+        table.fail(DiagnosticCode.InvalidClassMember, "Object takes no base arguments", clause);
+    if (parent.symbol != 0 && table.syntax(parent.symbol).kind == NodeKind.InterfaceDeclaration
+        && n.pastToken > unit.node(part).pastToken)
+        table.fail(DiagnosticCode.InvalidInterfaceHeader, "An interface clause takes no constructor arguments",
+                   clause, "", table.get(parent.symbol).span);
+}
+
+fn checkStateHost(SymbolTable table, Symbol symbol, ResolvedType parent) {
+    if (parent.symbol == 0 || parent.nullable() || parent.array())
+        table.fail(DiagnosticCode.InvalidStateAttachment, "Expected a named parent type", symbol.span);
+    else if (table.syntax(parent.symbol).kind != &(.ClassDeclaration, .InterfaceDeclaration))
+        table.fail(DiagnosticCode.InvalidStateAttachment, "A state needs a class or interface host",
+                   symbol.span, "", table.get(parent.symbol).span);
+}
+
+pub fn<ResolvedType> parentType(SymbolTable table, usize id, NodeId child) {
+    def unit := table.unit(id);
+    NodeId? part := unit.first(child, NodeKind.TypeReference);
+    ResolvedType parent := if (table.syntax(id).kind == NodeKind.IntrinsicDeclaration)
+        primitiveParent(table, id, child) else resolveType(table, id, part ?: child);
+
+    if (unit.node(child).kind == NodeKind.ParentType && part != null)
+        checkParentArguments(table, unit, child, part, parent);
+    def symbol := table.get(id);
+    if (symbol.kind == SymbolKind.State) checkStateHost(table, symbol, parent);
+    return parent;
+}

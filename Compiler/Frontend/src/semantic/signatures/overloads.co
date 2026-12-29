@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using semantic.checked_program: CheckedProgram, DeclarationInfo, sameSignature;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, sameType;
+using token.token: Operator;
+
+fn checkIndexValidator(CheckedProgram program, usize id, usize owner, ResolvedType indexType) {
+    def table := program.table;
+    for (def op <- table.find(owner, Operator.OIndexValidate.spelling)) {
+        def validator := program.signature(op);
+        return |validator.parameters::size == 1, sameType(validator.parameters[0].type, indexType)|;
+    }
+
+    table.fail(DiagnosticCode.InvalidOperatorDeclaration,
+               "An index setter requires a validator with the same index type in its declaring type",
+               table.syntax(id).span, "", table.get(owner).span);
+}
+
+pub fn checkOverloads(CheckedProgram program, usize id) {
+    def table := program.table;
+    def symbol := table.get(id);
+    DeclarationInfo info := program.signature(id);
+    if (symbol.kind == SymbolKind.Operator && symbol.name == Operator.OIndexWrite && info.parameters::size != 0)
+        checkIndexValidator(program, id, symbol.owner, info.parameters[0].type);
+
+    for (def previous <- table.find(symbol.owner, symbol.name)) {
+        return |previous == id|;
+        def other := table.get(previous);
+        continue |symbol.kind != other.kind || symbol.owner != other.owner || previous > id|;
+
+        def earlier := program.signature(previous);
+        if (symbol.kind == SymbolKind.Operator && (!sameType(info.value, earlier.value)
+            || table.rightReceiver(id) != table.rightReceiver(previous))) continue;
+        continue |!sameSignature(info, earlier)|;
+
+        DiagnosticCode code := if (symbol.kind == SymbolKind.Function) DiagnosticCode.DuplicateFunction
+                               else DiagnosticCode.DuplicateMethod;
+        table.fail(code, #"Duplicate signature for '{symbol.name}'", symbol.span, "", other.span);
+        return;
+    }
+}

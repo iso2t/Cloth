@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.checked_program: Parameter;
+using semantic.symbol_table: SymbolKind, SymbolTable;
+using semantic.types: ResolvedType, plain, resolveType, valueType;
+using token.token: Keyword, Operator;
+
+fn<bool> clothFunction(SymbolTable table, usize id) {
+    def symbol := table.get(id);
+    def unit := table.unit(id);
+
+    return symbol.kind == SymbolKind.Function && (unit.first(symbol.declaration, NodeKind.Block) != null
+        || unit.first(symbol.declaration, NodeKind.ExpressionBody) != null);
+}
+
+pub fn<Parameter> parameter(SymbolTable table, usize scope, NodeId id, final Parameter[] previous ?: []) {
+    def unit := table.unit(scope);
+    Node n := unit.node(id);
+    for (def other <- previous) |table.identifiers.same(n.value, other.name)|
+        table.fail(DiagnosticCode.DuplicateBinding, #"Duplicate parameter '{n.value}'", unit.nameSpan(id));
+
+    NodeId? type := unit.first(id, NodeKind.TypeReference);
+    ResolvedType t = plain(Keyword.KSelf);
+    t = resolveType(table, scope, type) |type != null|;
+
+    if (t.name == Keyword.KVoid) table.fail(DiagnosticCode.VoidType, "A value needs a non-void type", n.span);
+
+    bool immutable := unit.modifier(id, Keyword.KFinal)
+        || (n.kind == NodeKind.HeaderField && !unit.modifier(id, Keyword.KDef));
+    bool optional := unit.first(id, NodeKind.DefaultArgument) != null;
+    bool variadic := unit.modifier(id, Operator.OEllipsis);
+
+    if (type != null && t.borrowed()) {
+        def where := unit.node(type).span;
+
+        if (variadic)
+            table.fail(DiagnosticCode.InvalidStorageReference,
+                       "A variadic array cannot store a borrowed address", n.span);
+        else if (!clothFunction(table, scope))
+            table.fail(DiagnosticCode.InvalidStorageReference,
+                       "Pointer and reference parameters require an ordinary Cloth function", where);
+        else if (t.reference() && optional)
+            table.fail(DiagnosticCode.InvalidStorageReference,
+                       "A reference parameter requires an explicit argument", where);
+        else if (t.reference() && !immutable && valueType(t).pointer())
+            table.fail(DiagnosticCode.InvalidStorageReference,
+                       "A writable pointer reference parameter requires a nullable pointer slot", where);
+    }
+
+    return {n.value, t, id, immutable, optional, variadic, null};
+}
+
+pub fn<Parameter[]> primaryParameters(SymbolTable table, usize id) {
+    def unit := table.unit(id);
+    Parameter[] parameters = [];
+    usize index = table.head(table.get(id).owner);
+    while (index != 0) {
+        def field := table.get(table.entry(index).target);
+        if (field.kind == SymbolKind.Field && unit.node(field.declaration).kind == NodeKind.HeaderField)
+            parameters.append(parameter(table, id, field.declaration));
+        index = table.entry(index).next;
+    }
+    return parameters;
+}
+
+pub fn<ResolvedType> returnType(SymbolTable table, usize id, NodeId child, usize prior) {
+    def result := resolveType(table, id, child);
+    if (result.name == Keyword.KVoid && prior > 0)
+        table.fail(DiagnosticCode.VoidType, "void must be the only result", table.unit(id).node(child).span);
+    return result;
+}
+
+// Operators may supply a result that wasn't written in the declaration.
+pub fn<ResolvedType[]> checkResults(SymbolTable table, usize id, ResolvedType[] results, bool generic) {
+    for (def t <- results) {
+        if (t.reference() || t.payload().pointer()) {
+            if (!clothFunction(table, id) || generic || results::size != 1)
+                table.fail(DiagnosticCode.PointerLifetime,
+                           "A borrowed result requires a single result on a concrete Cloth function",
+                           table.syntax(id).span);
+            else if (t.reference() && valueType(t).payload().pointer())
+                table.fail(DiagnosticCode.PointerLifetime, "A returned reference requires a scalar target",
+                           table.syntax(id).span);
+        }
+
+        continue |t.name != Keyword.KVoid|;
+        if (results::size > 1) {
+            def unit := table.unit(id);
+            NodeId? first := unit.first(table.get(id).declaration, NodeKind.ReturnType);
+            if (first != null)
+                table.fail(DiagnosticCode.VoidType, "void must be the only result", unit.node(first).span);
+        }
+        return [];
+    }
+    return results;
+}

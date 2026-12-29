@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using semantic.checked_program: CheckedProgram;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType;
+using token.token: Keyword;
+
+// Range construction, membership and iteration address these fields by
+// position. Validate the declaration even if no range is constructed.
+pub fn checkRangeLayout(CheckedProgram program) {
+    def table := program.table;
+    usize range := table.rangeStruct;
+    return |range == 0|;
+    def parameters := program.signature(range).generics;
+    string[] names = [];
+    string[] types = [];
+    usize entry = table.head(range);
+    while (entry != 0) {
+        usize id := table.entry(entry).target;
+        entry = table.entry(entry).next;
+        def field := table.get(id);
+        continue |field.kind != SymbolKind.Field|;
+        names.append(field.name);
+        types.append(program.signature(id).value.name);
+    }
+
+    if (parameters::size != 1 || names != ["start", "end", "inclusive"]
+        || types != [parameters[0], parameters[0], Keyword.KBoolean.spelling])
+        table.fail(DiagnosticCode.InvalidRangeValue,
+                   "std::Range<T> requires fields T start, T end, and bool inclusive in that order",
+                   table.get(range).span);
+}
+
+// The runtime stores the payload of std::Constrained in this layout.
+// Check it before making the state available on numeric bindings.
+pub fn numberConstraint(CheckedProgram program) {
+    def table := program.table;
+    usize owner := table.numberInterface;
+    return |owner == 0|;
+
+    usize target := table.member(table.get(owner).owner, "Constrained", SymbolKind.State);
+    return |target == 0 || table.get(target).file != table.get(owner).file|;
+
+    def info := program.signature(target);
+    return |info.parents::size != 1 || !program.isNumber(info.parents[0])|;
+
+    def bounds := info.value;
+    ResolvedType[] fields = [];
+    fields = program.structFields(target, bounds) |program.isStruct(bounds), !program.generic(bounds.symbol)|;
+    if (fields::size != 3 || !program.isNumber(fields[0]) || !program.isNumber(fields[1])
+        || fields[2].name != Keyword.KBoolean) {
+        table.fail(DiagnosticCode.InvalidStatePayload,
+            "The numeric constraint state requires lower and upper Number bounds and a boolean inclusion flag",
+            table.get(target).span);
+        return;
+    }
+    program.numberState = target;
+}
