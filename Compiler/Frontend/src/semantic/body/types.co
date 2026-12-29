@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.constants.array_indices: resolveExtents;
+using semantic.signatures: checkAppliedType;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, argumentName, compatible, concretePrimitive, genericBound, genericParameter,
+                      numericWidthBound, resolveType;
+using token.token: Keyword, Operator, TokenSpan;
+using token.type_spellings: AUTO_WIDTH;
+
+pub typedef<struct> CallSite { pub TokenSpan site, pub usize method, pub NodeId? inference; }
+
+// Resolve names in the declaration's scope, then apply this body's arguments.
+pub fn<ResolvedType> resolve(Body b, NodeId id) {
+    def type := b.program.specializeType(b.body, resolveType(b.table, b.context, id));
+    checkAppliedType(b.program, b.context, type, b.node(id).span);
+    return resolveExtents(b.program, b.context, type, id, b);
+}
+
+pub fn<bool> accepts(Body b, ResolvedType expected, ResolvedType actual) {
+    return true |compatible(expected, actual)|;
+    if (expected.nullable() || !actual.nullable()) {
+        return true |b.program.isNumber(expected.payload()), actual.payload().numeric()|;
+        if (expected.payload().name == "Object" && (b.program.isObject(actual.payload()) ||
+            (actual.symbol == 0 && genericBound(b.table, b.context, actual.payload().name) == "Object"))) return true;
+    }
+    if (actual.name == Keyword.KNull
+        && genericBound(b.table, b.context, expected.name).endsWith(Operator.OQuestion.spelling)) return true;
+    if (expected.name == "function" && actual.name == "function")
+        return b.program.sameFunctionType(expected.symbol, actual.symbol);
+    if (actual.symbol == 0 && (expected.name == |("Number", "Object") || expected.symbol != 0)) {
+        string bound := genericBound(b.table, b.context, actual.name);
+        if (bound != "" && (bound == expected.name || (b.program.isNumber(expected) && numericWidthBound(bound))))
+            return true;
+    }
+    if (expected.symbol != 0 && actual.symbol != 0 && expected.symbol != actual.symbol
+        && !expected.array() && !actual.array() && b.program.inherits(actual.symbol, expected.symbol)) return true;
+    return false;
+}
+
+pub fn require(Body b, ResolvedType expected, ResolvedType actual, TokenSpan where, bool returning) {
+    return |b.failed() || accepts(b, expected, actual)|;
+    string wanted, found = expected.name, actual.name;
+    if (wanted == found && expected.symbol != actual.symbol) {
+        wanted = argumentName(b.table, expected, wanted);
+        found = argumentName(b.table, actual, found);
+    }
+    string message := #"Expected {wanted}, found {found}";
+    if (returning) b.table.fail(DiagnosticCode.ReturnType, message, where, "", b.returnSite());
+    else b.table.fail(DiagnosticCode.TypeMismatch, message, where);
+}
+
+// An open element can itself be nullable unless a type or
+// constructor bound guarantees that it has a value.
+pub fn checkInferred(Body b, ResolvedType type, TokenSpan where, bool eager) {
+    if (eager && type.name == Keyword.KNull) {
+        b.table.fail(DiagnosticCode.ExplicitNullableType,
+                     "Cannot infer a type from null. Specify a nullable type", where);
+        return;
+    }
+    // An eager local can keep a known outer nullable type. Element
+    // inference, borrowed storage and open type parameters stay strict.
+    ResolvedType leaf = if (eager && !type.borrowed()) type.payload() else type;
+    while (leaf.array()) leaf = leaf.element();
+    if (!leaf.nullable() && leaf.name != Keyword.KNull) {
+        return |leaf.symbol != 0 || leaf.pointer()|;
+        usize owner, NodeId? parameter = genericParameter(b.table, b.context, leaf.name);
+        if (parameter == null || b.program.parameterBound(b.context, leaf.name) != ""
+            || b.table.constructorsFor(owner, parameter)::size != 0) return;
+    }
+    b.table.fail(DiagnosticCode.ExplicitNullableType, "A nullable value requires an explicit destination type", where);
+}
+
+// A literal that cannot inhabit the receiver's numeric type rules
+// out the candidate before binding the argument as a Number.
+pub fn rejectNumericArgument(Body b, bool operation) {
+    CallSite? argument := b.numericArgument;
+    return |argument == null|;
+    // An invalid operation cannot supply a type for an open parameter.
+    // A literal outside its contextual width rejects the overload itself.
+    NodeId? parameter := argument.inference;
+    if (operation && parameter != null) {
+        def source := b.table.unit(argument.method);
+        string name := source.node(parameter).value;
+        b.table.fail(DiagnosticCode.GenericInferenceFailed, #"Cannot infer type argument '{name}'",
+                     argument.site, "", source.nameSpan(parameter));
+        return;
+    }
+    def method := b.table.get(argument.method);
+    b.table.fail(DiagnosticCode.NoMatchingCall, #"No overload of '{method.name}' accepts these arguments",
+                 argument.site, "", method.span);
+}
+
+// The body of a primitive family is checked against its scalar type.
+// Call sites substitute the receiver's actual signedness and width.
+pub fn<ResolvedType> concrete(Body b, ResolvedType t) {
+    if (b.body == b.context && t.name.contains(AUTO_WIDTH) && b.declaration().kind == SymbolKind.Operator)
+        return t.widestCapture();
+    return t |t.symbol == 0 || b.table.syntax(t.symbol).kind != NodeKind.IntrinsicDeclaration|;
+    return concretePrimitive(b.table, t, true);
+}

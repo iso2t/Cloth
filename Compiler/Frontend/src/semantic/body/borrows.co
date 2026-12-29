@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.types: ResolvedType, valueType;
+
+// Zero depth denotes storage supplied by a caller. A local slot and
+// the address it currently contains can have different lifetimes. A
+// conditional address can designate more than one such slot. In a loop
+// or deferred block, reads counts indirections from a captured slot.
+pub typedef<struct> Origin { pub usize depth, pub usize root, pub usize caller, pub usize reads; }
+
+pub typedef<struct> BorrowBinding { pub usize declaration, pub bool alias, pub Origin[] targets; }
+
+pub typedef<struct> ReturnedBorrow { pub NodeId site, pub usize index, pub Origin[] targets; }
+
+pub typedef<struct> BorrowEffect {
+    pub NodeId site, pub Origin[] slots, pub Origin[] targets, pub bool returning;
+}
+
+pub typedef<struct> DeferredBorrows { pub usize declaration, pub BorrowEffect[] effects; }
+
+// A reference to a known local has already resolved to that local's
+// key. A remaining reference key may denote several different slots.
+pub fn<bool> unresolvedReference(Body b, string key) {
+    for (def item <- b.borrows) |item.alias, item.declaration::str == key| return true;
+    return false;
+}
+
+// The first pointer value is captured with its argument. Later
+// indirections follow slots after all arguments have run, including
+// writable pointers behind a read-only outer pointer.
+pub fn argumentWrites(Body b, ResolvedType type, bool immutable, string key, string pointee, NodeId? argument) {
+    bool writable = type.reference() && !immutable;
+    ResolvedType pointer = valueType(type).payload();
+    string slot = pointee;
+    if (type.reference()) {
+        slot = b.pointerTarget(key);
+        if (!immutable) b.borrowedWrite(valueType(type), key);
+    }
+    while (pointer.pointer()) {
+        string next := b.pointerTarget(slot);
+        if (!pointer.readOnlyPointer()) {
+            writable = true;
+            b.borrowedWrite(pointer.pointed(), slot);
+        }
+        pointer = pointer.pointed().payload();
+        slot = next;
+    }
+    if (b.inDefault() && writable && argument != null && b.node(b.unit.ungroup(argument)).kind != NodeKind.NullLiteral)
+        b.defaultError(b.node(argument).span, "A default cannot pass a writable borrow to another function");
+}

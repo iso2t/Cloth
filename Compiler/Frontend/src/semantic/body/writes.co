@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body.borrows: unresolvedReference;
+using semantic.body.paths: directSlot;
+using semantic.body_checker: Body;
+using semantic.states.states: unknownStates;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, plain;
+using std::strings;
+using token.token: Keyword, Operator;
+
+// A deferred block can invalidate facts about a captured name, field or
+// array cell. Paths identify declarations even when a read shadows a name.
+pub typedef<struct> DeferredWrite {
+    pub string key, pub string captured, pub bool cells, pub int<64>? first;
+}
+
+// Inserting or removing a cell preserves proofs for earlier indices.
+// Clearing the buffer or shifting at an unknown index invalidates all.
+pub fn forgetCells(Body b, NodeId array, int<64>? first) {
+    return |b.narrowed::size == 0, b.deferredBinding == null, b.borrows::size == 0|;
+    string key := b.path(array);
+    return |key == ""|;
+    invalidate(b, {key, "", true, first});
+
+    // A reference follows the cell as it shifts to a different index.
+    for (def i <- 0..b.locals::size) |b.locals[i].alias.startsWith(key + "[")| b.locals[i].alias = key + "[*]";
+}
+
+// An alias has its own presence proof. Replacing the original aggregate
+// invalidates that proof. A write through the alias may invalidate the
+// proof for the original slot as well.
+fn invalidateAliases(Body b, string key, string prefix) {
+    for (def binding <- b.locals) |binding.alias != ""| {
+        string alias := binding.declaration.index::str;
+        bool parent := binding.alias.startsWith(prefix) || binding.alias.startsWith(key + ".");
+        continue |alias != key, binding.alias != key, !parent|;
+
+        string other := if (alias == key) binding.alias else alias;
+        for (def i <- 0..b.narrowed::size) |b.narrowed[i].key == other| b.narrowed[i].key = "";
+    }
+}
+
+fn invalidate(Body b, DeferredWrite write, bool remains ?: false) {
+    if (b.deferredBinding != null) b.writes.append(write);
+    return |b.narrowed::size == 0|;
+
+    string key := write.key;
+    int<64>? first := write.first;
+    string prefix := key + "[";
+    invalidateAliases(b, key, prefix);
+
+    for (def i <- 0..b.narrowed::size) {
+        string entry = b.narrowed[i].key;
+
+        // Object handles can alias even if their local names differ.
+        // Match the field path, retaining distinct fields and indices.
+        if (b.narrowed[i].shared) {
+            usize? field := key.indexOf(".");
+            usize? other := entry.indexOf(".");
+            if (field != null && other != null)
+                entry = key.substring(0, field) + entry.substring(other, entry::size);
+        }
+        // Leave invalidated entries in place so enclosing scope marks stay valid.
+        if (!write.cells) {
+            bool lost := !remains || b.narrowed[i].view.symbol != 0 || !b.narrowed[i].presence();
+            if ((lost && (entry == key || entry == write.captured))
+                || entry.startsWith(key + ".") || entry.startsWith(prefix)) b.narrowed[i].key = "";
+            continue;
+        }
+
+        continue |!entry.startsWith(prefix)|;
+        // An object field can have a second handle, so a shift
+        // preserves earlier coordinates only on unshared storage.
+        if (first != null && !b.narrowed[i].shared) {
+            string suffix := entry.substring(prefix::size, entry::size);
+            int<64>? position := std::parse<int<64>>(suffix.substring(0, suffix.indexOf("]") ?: 0));
+            continue |position != null, position < first|;
+        }
+        b.narrowed[i].key = "";
+    }
+}
+
+pub fn applyWrites(Body b, final DeferredWrite[] effects) {
+    for (def effect <- effects) invalidate(b, effect);
+}
+
+// A dereference with no known target may alias any exposed slot of
+// the same type, even after two pointer values merge at a branch.
+fn invalidateDereferences(Body b, ResolvedType type) {
+    for (def binding <- b.locals) {
+        ResolvedType t = binding.type.payload();
+        continue |!t.pointer()|;
+        string key = b.storageKey(binding.declaration);
+        while (t.pointer()) {
+            key += ".*";
+            if (t.pointed().name == type.name) invalidate(b, {key, "", false, null});
+            t = t.pointed().payload();
+        }
+    }
+}
+
+pub fn borrowedWrite(Body b, ResolvedType type, string destination, bool parameterOnly) {
+    b.sharedWrites++;
+    return |b.narrowed::size == 0, b.deferredBinding == null|;
+    invalidateDereferences(b, type);
+    if (directSlot(destination)) {
+        invalidate(b, {destination, "", false, null});
+        return |!unresolvedReference(b, destination)|;
+    }
+    for (def binding <- b.locals) |binding.type.name == type.name| {
+        bool slot := b.program.needsSlot(b.body, binding.declaration, b.inDefault());
+        if ((slot && !parameterOnly) || (binding.parameter && b.declaration().kind == SymbolKind.Function))
+            invalidate(b, {b.storageKey(binding.declaration), "", false, null});
+    }
+}
+
+pub fn assigned(Body b, NodeId id, ResolvedType target, ResolvedType actual, bool mayRedirect, string destination) {
+    b.sharedWrites++ |target.payload().pointer()|;
+    return |b.narrowed::size == 0, !target.nullable(), b.deferredBinding == null|;
+
+    if (b.node(id).kind == NodeKind.UnaryExpression && b.node(id).value == Operator.OMul) {
+        if (destination == "" || unresolvedReference(b, destination)) borrowedWrite(b, target, "", false);
+        else invalidateDereferences(b, target);
+    }
+
+    if (b.node(id).kind == NodeKind.NameExpression && (b.narrowed::size != 0 || b.deferredBinding != null)) {
+        usize index := b.local(b.node(id).value);
+        if (index != 0) {
+            def binding := b.locals[index - 1];
+            if (binding.alias.endsWith("[*]")) invalidate(b, {binding.alias.removeSuffix("[*]"), "", true, null});
+            if (unresolvedReference(b, b.path(id))) borrowedWrite(b, target, "", binding.parameter);
+            else if (binding.alias != "" || b.program.needsSlot(b.body, binding.declaration, b.inDefault()))
+                invalidateDereferences(b, target);
+        }
+    }
+
+    string key := if (destination != "") destination else b.path(id);
+    bool redirected := mayRedirect && destination == "" && b.sharedAddress(id);
+    bool remains := target.nullable() && !actual.nullable() && actual.name != Keyword.KNull && !redirected;
+    string captured = "";
+    if (b.node(id).kind == NodeKind.IndexExpression) {
+        if (key == "") {
+            if (!remains) forgetCells(b, b.child(id, 0), null);
+            return;
+        }
+        captured = b.path(b.child(id, 0)) + "[*]";
+    }
+    return |key == ""|;
+    invalidate(b, {key, captured, false, null}, remains);
+    if (remains && (destination != "" || !b.present(id)))
+        b.narrowed.append({key, plain(""), b.sharedAddress(id, true), "", null, null});
+}
+
+// A call can end the lifetime of a receiver. Its identity
+// is still useful for diagnostics, but subsequent uses need checks.
+pub fn unknownEffect(Body b, bool tracksObjects) {
+    b.sharedWrites++;
+    // A call can replace a shared field through another reference,
+    // even when the root binding itself remains unchanged.
+    for (def i <- 0..b.narrowed::size) |b.narrowed[i].shared| b.narrowed[i].key = "";
+    return |!tracksObjects, !b.tracksStates|;
+    for (def i <- 0..b.locals::size) {
+        b.locals[i].live = false |b.locals[i].live|;
+        b.locals[i].states = unknownStates() |b.tracksStates|;
+    }
+}

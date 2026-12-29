@@ -333,12 +333,39 @@ source bytes survive later scans and output writes.
 Bodies, defaults, and instances
 -------------------------------
 
-The checker resolves names throughout a body, including code after an
-unconditional transfer. It checks defaults in their declaration's
-scope even when every caller supplies the argument explicitly. For
-a call it records the chosen declaration and the mapping from actual
-arguments to parameters. The mapping preserves the caller's written
-evaluation order, including when named arguments appear out of order.
+The `body pass <../../../Compiler/Frontend/src/semantic/bodies.co>`_ creates a
+`Body <../../../Compiler/Frontend/src/semantic/body_checker.co>`_ with two IDs.
+``context`` identifies the declaration whose scope supplies the names.
+``body`` selects the `specialized types
+<../../../Compiler/Frontend/src/semantic/body/types.co>`_ and expression facts.
+The checker resolves names even after an unconditional transfer. It can
+save the `exit flow <../../../Compiler/Frontend/src/semantic/body/flow.co>`_
+before checking an unreachable operand and restore it afterward so the
+operand's writes and jumps cannot change the exit.
+
+`Local bindings <../../../Compiler/Frontend/src/semantic/body/bindings.co>`_
+carry identity and lifetime information. The checker also tracks
+`array dimensions and type metadata
+<../../../Compiler/Frontend/src/semantic/body/values.co>`_ when known.
+The `narrowing rules <../../../Compiler/Frontend/src/semantic/body/narrowing.co>`_
+associate each proof with a `storage path
+<../../../Compiler/Frontend/src/semantic/body/paths.co>`_. For example, if
+``items[2] != null`` holds for a local array, the
+`write checker <../../../Compiler/Frontend/src/semantic/body/writes.co>`_
+keeps the proof after ``items.removeAt(3)``. It discards the proof after
+``items.removeAt(0)`` because the indices have shifted. See the
+`array slot test <../../../Compiler/Tests/Frontend/Driver/array-slot-presence.co>`_.
+
+The checker applies the `access rules
+<../../../Compiler/Frontend/src/semantic/body/access.co>`_ to defaults in
+their declaration's scope even when every caller supplies the argument
+explicitly. For a call it records the chosen declaration and the
+mapping from actual arguments to parameters. Arguments run in written
+order, even when named arguments appear out of order. A nested call can
+write through a `borrow <../../../Compiler/Frontend/src/semantic/body/borrows.co>`_.
+After checking the arguments, verify that the method's
+`receiver proofs <../../../Compiler/Frontend/src/semantic/body/receivers.co>`_
+still hold.
 
 The `storage lifetime checker
 <../../../Compiler/Frontend/src/semantic/ownership/storage_borrows.co>`_ tracks

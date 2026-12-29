@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId;
+using semantic.body.bindings: Local;
+using semantic.body.borrows: BorrowBinding, BorrowEffect;
+using semantic.body.narrowing: ReadProof;
+using semantic.body.writes: DeferredWrite;
+using semantic.body_checker: Body;
+using semantic.states.states: unknownStates;
+
+pub typedef<struct> LoopJumps { pub bool breaks, pub bool continues; }
+
+// An operand after an unconditional exit still needs name and type
+// checking. Its writes and jumps cannot change the flow at the exit.
+pub typedef<struct> ExitFlow {
+    pub Local[] locals, pub ReadProof[] narrowed, pub BorrowBinding[] borrows;
+    pub BorrowEffect[] borrowEffects, pub DeferredWrite[] writes, pub usize sharedWrites, pub LoopJumps jumps;
+    pub bool stopped;
+}
+
+pub typedef<struct> Pipeline {
+    pub NodeId source, pub NodeId operation, pub usize argument, pub ExitFlow? exit;
+}
+
+pub fn<ExitFlow> saveExit(Body b) {
+    ExitFlow saved := {b.locals, b.narrowed, b.borrows, b.borrowEffects, b.writes, b.sharedWrites, b.jumps, b.stopped};
+    b.stopped = false;
+    return saved;
+}
+
+pub fn restoreExit(Body b, final ExitFlow saved) {
+    b.locals, b.narrowed, b.borrows = saved.locals, saved.narrowed, saved.borrows;
+    b.borrowEffects, b.writes = saved.borrowEffects, saved.writes;
+    b.sharedWrites, b.jumps, b.stopped = saved.sharedWrites, saved.jumps, saved.stopped;
+}
+
+// A guard can call a helper that writes through a reference or changes
+// the receiver. Record which left-hand proofs survived the right side.
+// Use offsets so an override can replay them with different parameter IDs.
+pub fn guardEffects(Body b, NodeId id, usize before, usize afterLeft, usize writesBefore, usize item) {
+    usize[] lost = [];
+    for (def i <- before..afterLeft) |i >= b.narrowed::size || b.narrowed[i].key == ""|
+        lost.append(i - before);
+    bool changed := b.tracksStates && b.sharedWrites != writesBefore;
+    if (lost::size != 0 || changed) b.program.guardEffects.append({b.body, id, item, lost, changed});
+}
+
+pub fn applyGuardEffects(Body b, NodeId id, usize before, usize item) {
+    for (def effect <- b.program.guardEffects) |effect.body == b.body, effect.expression == id, effect.item == item| {
+        for (def offset <- effect.invalidated) |before + offset < b.narrowed::size|
+            b.narrowed[before + offset].key = "";
+        if (effect.states) for (def i <- 0..b.locals::size) b.locals[i].states = unknownStates();
+    }
+}

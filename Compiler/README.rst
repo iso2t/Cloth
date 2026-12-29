@@ -177,10 +177,12 @@ the runtime checks the call after evaluating its arguments and defaults.
 In the `Number type tests <Tests/Frontend/Driver/number-type-tests.co>`_,
 a successful ``x is Amount`` lets the checker resolve ``x.n`` on that
 path. A successful ``x is Readable`` gives access to the interface
-method ``x.read()``. The `body checker <Frontend/src/semantic/body_checker.co>`_
-keeps only the proofs shared by all paths that reach a join. Reassigning
-``x`` discards its previous view. The ``x::type`` provider still reports
-the declared type, including the nullable suffix.
+method ``x.read()``. The `branch checker <Frontend/src/semantic/control_flow/branches.co>`_
+keeps only the proofs shared by all paths that reach a join.
+The `narrowing rules <Frontend/src/semantic/body/narrowing.co>`_ use
+those proofs to select the type of a read. Reassigning ``x`` discards
+its previous view. The ``x::type`` provider still reports the declared
+type, including the nullable suffix.
 
 The `operator checker <Frontend/src/semantic/operators/selection.co>`_
 considers both receiver positions. For example, ``operator -(int n, self)``

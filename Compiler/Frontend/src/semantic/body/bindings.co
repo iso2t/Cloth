@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body.values: checkColumns;
+using semantic.body.writes: DeferredWrite;
+using semantic.body_checker: Body;
+using semantic.states.states: StateFacts, changeState, newInstance, unknownStates;
+using semantic.types: ResolvedType, plain;
+using token.token: Keyword, TokenSpan;
+
+pub typedef<struct> Local {
+    pub string name, pub ResolvedType type, pub TokenSpan span,
+    pub bool immutable, pub bool parameter,
+    pub usize identity, pub usize? length, pub usize? columns, pub StateFacts states,
+    pub ResolvedType receiver, pub NodeId declaration, pub DeferredWrite[]? deferred, pub bool live;
+    pub usize depth, pub string alias, pub ResolvedType? represented;
+}
+
+pub typedef<struct> Scope |start <= size| { pub usize start, pub usize size; }
+
+pub final typedef<class> BodyBindings {
+    def<usize> nextIdentity = 1;
+    pub def<bool> tracksObjects = false;
+
+    pub mt<usize> local(Body b, string name) = localBefore(b, name, b.locals::size);
+
+    mt<usize> localBefore(Body b, string name, usize i) {
+        while (i != 0) {
+            i--;
+            if (b.table.identifiers.same(b.locals[i].name, name)) return i + 1;
+        }
+        return 0;
+    }
+
+    // State methods have an implicit receiver. Track aliases and tests on
+    // self without recording a source-level parameter for the backend.
+    pub mt stateReceiver(Body b, ResolvedType host, usize active) {
+        def s := b.declaration();
+        b.locals.append({Keyword.KSelf.spelling, host, s.span, true, true, nextIdentity, null, null,
+                         unknownStates(), plain(""), s.declaration, null, false, 1, "", null});
+        nextIdentity++;
+        changeState(b, b.locals::size, active, true);
+    }
+
+    pub mt bind(Body b, NodeId id, ResolvedType type, bool immutable, bool parameter, DeferredWrite[]? deferred) {
+        string name := b.node(id).value;
+        usize prior, depth := local(b, name), b.bindingDepth();
+        TokenSpan where := b.unit.nameSpan(id);
+        if (prior >= depth) {
+            b.table.fail(DiagnosticCode.DuplicateBinding, #"Binding '{name}' is already declared in this scope",
+                         b.locals[prior - 1].span, "first declared here", where, "declared again here");
+            return;
+        }
+
+        b.locals.append({name, type, where, immutable, parameter, nextIdentity, null, null,
+                         unknownStates(), plain(""), id, deferred, false, depth, "", null});
+        b.program.recordLocal(b.body, id, id, type);
+        nextIdentity++;
+    }
+
+    pub mt assignLocal(Body b, usize slot, NodeId source, usize? length) {
+        if (b.node(source).kind == |(.PipelineInput, .PipelineExpression))
+            source = b.program.valueSource(b.body, b.unit, source);
+
+        Local binding := b.locals[slot - 1];
+        Node n := b.node(source);
+        if (binding.type.growable()) b.locals[slot - 1].length = length;
+        if (binding.type.name == Keyword.KTypeinfo) {
+            b.tracksMetadata = true;
+            ResolvedType? subject := b.representedType(source);
+            b.locals[slot - 1].represented = subject;
+        }
+
+        if (b.tracksStates) b.locals[slot - 1].states = unknownStates();
+        bool live := n.kind == NodeKind.NewExpression && b.program.liveObject(b.body, source);
+        b.locals[slot - 1].live = live;
+        tracksObjects = true |live|;
+        b.locals[slot - 1].identity = nextIdentity;
+        nextIdentity++;
+
+        if (binding.type.name == "function" && n.kind == NodeKind.MemberExpression)
+            b.locals[slot - 1].receiver = b.program.expression(b.body, b.child(source, 0)).first();
+
+        if (n.kind == NodeKind.NameExpression) {
+            usize from := if (b.node(binding.declaration).kind == NodeKind.MatchSubject)
+                localBefore(b, n.value, slot - 1) else local(b, n.value);
+            if (from != 0) {
+                if (binding.type.array() && binding.columns == null)
+                    b.locals[slot - 1].columns = b.locals[from - 1].columns;
+                b.locals[slot - 1].identity = b.locals[from - 1].identity;
+                b.locals[slot - 1].live = b.locals[from - 1].live;
+                b.locals[slot - 1].receiver = b.locals[from - 1].receiver;
+                b.locals[slot - 1].states = b.locals[from - 1].states;
+            }
+        } else if (live && binding.type.symbol != 0 && n.value != "") {
+            newInstance(b, slot, b.program.expression(b.body, source).first());
+        }
+
+        if (n.kind == NodeKind.ArrayLiteral && binding.type.array() && binding.type.element().payload().array())
+            checkColumns(b, slot, source, binding.columns);
+    }
+}
