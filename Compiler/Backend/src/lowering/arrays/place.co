@@ -39,7 +39,11 @@ fn checkBuffer(FunctionLowering f, NodeId array) {
 }
 
 fn<Buffer> writableBuffer(FunctionLowering f, NodeId array, SlotAddress base, TypeRef type) {
-    return elements(f, f.view(array, f.module.loadBuffer(f.owner.slotType(f.context, array, f.declaredType(array)), base.operand)), type);
+    return f.owner.slotType(f.context, array, f.declaredType(array)) {
+        |> f.module.loadBuffer(_, base.operand)
+        |> f.view(array, _)
+        |> elements(f, _, type)
+    };
 }
 
 // A safe field keeps its parent's captured path. Its payload and

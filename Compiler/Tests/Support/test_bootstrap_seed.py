@@ -27,7 +27,7 @@ class SeedTests(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         self.metadata = dict(
             format=1, host=seed.host(), target="test-unknown-linux-gnu",
-            version="Cloth Compiler v0.1.5", llvm="18.1.8", revision="a" * 40
+            version="Cloth Compiler v0.1.6", llvm="18.1.8", revision="a" * 40
         )
         self.stage = self.root / "source"
         self.runtime = seed.runtime(self.metadata["target"])
@@ -254,9 +254,9 @@ class SeedTests(unittest.TestCase):
             seed.manifest(index)
 
     def test_manifest_rejects_old_compilers(self):
-        with patch.dict(self.metadata, version="Cloth Compiler v0.1.4"):
+        with patch.dict(self.metadata, version="Cloth Compiler v0.1.5"):
             self.release()
-        with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.5"):
+        with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.6"):
             seed.manifest(SimpleNamespace(tag="test-release", directory=self.root))
 
     def test_offline_fetch_requires_both_inputs(self):
@@ -335,13 +335,13 @@ class SeedTests(unittest.TestCase):
         self.smoke.assert_called_once()
 
     def test_seed_version_floor(self):
-        for version in ("0.1.5", "0.1.5+local.3", "0.1.10", "0.2.0", "1.0.0"):
+        for version in ("0.1.6", "0.1.6+local.3", "0.1.10", "0.2.0", "1.0.0"):
             with self.subTest(version=version):
                 seed.require_seed_version(f"Cloth Compiler v{version}")
-        for version in ("0.0.99", "0.1.4", "0.1.4+local.3", "0.1.5-rc.1", "0.1", "unknown"):
+        for version in ("0.0.99", "0.1.5", "0.1.5+local.3", "0.1.6-rc.1", "0.1", "unknown"):
             with self.subTest(version=version), self.assertRaisesRegex(
                     ValueError,
-                    r"cloth-0\.1\.5.*make seed"
+                    r"cloth-0\.1\.6.*make seed"
             ):
                 seed.require_seed_version(f"Cloth Compiler v{version}")
 
@@ -358,7 +358,7 @@ class SeedTests(unittest.TestCase):
                 seed,
                 "build"
         ) as build, \
-                patch.dict(self.metadata, version="Cloth Compiler v0.1.4"):
+                patch.dict(self.metadata, version="Cloth Compiler v0.1.5"):
             for action, compiler in ((seed.rebuild, None), (seed.rebuild, previous),
                                      (seed.package, None), (seed.package, previous),
                                      (seed.verify, None)):
@@ -367,7 +367,7 @@ class SeedTests(unittest.TestCase):
                     self.output.reset_mock()
                     with self.assertRaisesRegex(
                             ValueError,
-                            r"cloth-0\.1\.5.*0\.1\.4.*make seed"
+                            r"cloth-0\.1\.6.*0\.1\.5.*make seed"
                     ):
                         action(args)
                     self.output.assert_called_once_with(
@@ -387,7 +387,7 @@ class SeedTests(unittest.TestCase):
             seed.seed_target(self.stage / seed.COMPILER)
 
     def test_cached_old_seed_can_still_be_upgraded(self):
-        with patch.dict(self.metadata, version="Cloth Compiler v0.1.4"):
+        with patch.dict(self.metadata, version="Cloth Compiler v0.1.5"):
             old, release = self.release()
             self.dest.mkdir()
             (self.dest / seed.COMPILER).write_bytes(b"old compiler")
@@ -396,7 +396,7 @@ class SeedTests(unittest.TestCase):
                 release["hosts"][seed.host()]["seed_sha256"]
             )
         old.update = True
-        with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.5"):
+        with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.6"):
             seed.fetch(old)
         with patch.dict(self.metadata, revision="b" * 40):
             new, _ = self.release()
@@ -414,13 +414,13 @@ class SeedTests(unittest.TestCase):
         original = (self.dest / "seed.json").read_bytes()
         with patch.dict(
                 self.metadata,
-                version="Cloth Compiler v0.1.4",
+                version="Cloth Compiler v0.1.5",
                 revision="b" * 40
         ):
             old, _ = self.release()
         old.update = True
         self.smoke.reset_mock()
-        with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.5"):
+        with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.6"):
             seed.fetch(old)
         self.smoke.assert_not_called()
         self.assertEqual((self.dest / "seed.json").read_bytes(), original)

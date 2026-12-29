@@ -3,9 +3,10 @@
 How To Build
 ============
 
-Run GNU Make from the repository root. Building Cloth 0.1.6 requires
-the ``cloth-0.1.5`` seed or newer. If you have an older seed, run ``make seed``
-to update it before rebuilding.
+Run GNU Make from the repository root. The compiler uses
+`pipeline expressions <../language/expressions/Pipelines.rst>`_, so this
+checkout requires the ``cloth-0.1.6`` seed or newer. If you have an older
+seed, run ``make seed`` to update it before rebuilding.
 
 A clean build installs the latest verified release seed, builds Shuttle
 and the C runtime, then uses the seed to compile the

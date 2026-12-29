@@ -111,7 +111,12 @@ pub fn<IndexPlace?> captureIndex(FunctionLowering f, IndexedAccess access) {
     check(f, type, receiver, direct);
     def signature := program.signature(if (access.setter == 0) access.getter else access.setter);
     def parameter := signature.parameters[0].type;
-    def index := snapshot(f, key, parameter, convert(f, key, expression(f, key), parameter));
+
+    def index := expression(f, key) {
+        |> convert(f, key, _, parameter)
+        |> snapshot(f, key, parameter, _)
+    };
+
     return null |!f.active()|;
     return {access, type, receiver, index, direct};
 }
@@ -176,7 +181,11 @@ pub fn<ValueRef> indexed(FunctionLowering f, IndexedAccess access, NodeId? write
             value = copy;
             pending.append(owner);
         } else {
-            value = snapshot(f, site, destination, convert(f, rhs, expression(f, rhs), destination));
+            value = expression(f, rhs) {
+                |> convert(f, rhs, _, destination)
+                |> snapshot(f, site, destination, _)
+            };
+
             return {0, 0} |!f.active()|;
             if (forward && program.ownership.instanceArgument(program, f.context, f.unit.ungroup(rhs)))
                 pending.append(instanceArgument(f, temporaryObjectOwner(f, rhs), handleOf(f, value, destination.nullable()), 1, 2));

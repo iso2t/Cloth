@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 pub fn<bool> ready() = true;
+fn<string> text() = "é⚡🌍";
 
 // RUN: %expect_exit --empty-stdout --empty-stderr 0xD00001 %cloth -l --src "%/s"
 // RUN: %expect_exit --empty-stderr 0xD00002 %cloth -L --src "%/s" > "%t.tokens"
@@ -8,6 +9,10 @@ pub fn<bool> ready() = true;
 // CHECK: "pub" Keyword 3:1-3:4
 // CHECK: "bool" Keyword 3:8-3:12
 // CHECK: "ready" Identifier 3:14-3:19
+// CHECK: "\"\xC3\xA9\xE2\x9A\xA1\xF0\x9F\x8C\x8D\"" StringLiteral 4:21-4:32
+
+// RUN: %cloth -P --src "%/s" | %filecheck "%/s" --check-prefix=TREE
+// TREE: StringLiteral: "\xC3\xA9\xE2\x9A\xA1\xF0\x9F\x8C\x8D" [4:21-4:32]
 
 // RUN: echo 0b2 > "%t.invalid.co"
 // RUN: %expect_exit --empty-stdout 1 %cloth -l --src "%t.invalid.co" 2> "%t.err"
