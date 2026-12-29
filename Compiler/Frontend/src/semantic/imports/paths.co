@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using file.compiler_path: CompilerPaths;
+using file.source_file: normalizeSeparators, sourceExists;
+
+pub fn<string> directoryOf(string path) {
+    string normalized := normalizeSeparators(path);
+    usize? pos := normalized.lastIndexOf("/");
+    return "" |pos == null|;
+    return normalized.substring(0, pos + 1);
+}
+
+// Windows preserves a trailing backslash for "./" but not for ".".
+// Use the same spelling for both roots without changing diagnostic paths.
+pub fn<string> directory(string path) {
+    string normalized := normalizeSeparators(path);
+    return if (normalized == "" || normalized.endsWith("/")) normalized else normalized + "/";
+}
+
+pub fn<string> defaultLibrary(CompilerPaths paths) {
+    string root = directoryOf(paths.executable());
+
+    // A bundled library may provide individual modules without a prelude.
+    if (root != "" && sourceExists(paths, root + "lib/cloth/stdlib", true)) return root + "lib/cloth/stdlib/";
+
+    // Shuttle places development builds below Compiler/build/<triple>.
+    string development := "Stdlib/StandardLibrary/src/";
+    while (root::size > 1) {
+        if (sourceExists(paths, root + development + "std/prelude.co")) return root + development;
+        root = directoryOf(root.substring(0, root::size - 1));
+    }
+
+    for (def prefix <- ["Compiler/", "", "../"]) {
+        string candidate := prefix + development;
+        if (sourceExists(paths, candidate + "std/prelude.co")) return candidate;
+    }
+    return "";
+}

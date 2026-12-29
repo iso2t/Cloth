@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Namespaces.rst
+
+using ast.source_unit: NodeKind;
+using file.compiler_path: CompilerPaths;
+using file.source_file: normalizeSeparators, sourceExists;
+using semantic.imports.sources: loadSource;
+using semantic.symbol_table: Entry, SymbolKind, SymbolTable;
+
+fn<usize> standardType(SymbolTable table, usize root, string name) {
+    usize space := table.member(root, "std", SymbolKind.Namespace);
+    return table.member(space, name, SymbolKind.Type, true);
+}
+
+// Identify the original declarations before imports add names to their
+// scopes. The entry file itself may be one of the standard library files.
+pub fn<usize> loadDefaults(SymbolTable table, CompilerPaths paths, string library) {
+    return 0 |library == ""|;
+    if (normalizeSeparators(paths.entry) == library + "std/console.co")
+        table.markLibrary(0, "std/console.co");
+
+    usize prelude = 0;
+    string[] defaults := ["std/numeric.co", "std/primitive.co", "std/range.co", "std/prelude.co"];
+    for (def source <- defaults) |sourceExists(paths, library + source)| {
+        usize loaded := loadSource(table, paths, library + source, library, source);
+        return 0 |table.failed|;
+
+        source... {
+            when "std/numeric.co" = {
+                usize number := standardType(table, loaded, "Number");
+                if (number != 0 && table.syntax(number).kind == NodeKind.InterfaceDeclaration
+                    && table.unit(number).first(table.get(number).declaration, NodeKind.TypeParameter) == null)
+                    table.numberInterface = number;
+            };
+            when "std/range.co" = {
+                usize range := standardType(table, loaded, "Range");
+                table.rangeStruct = range |range != 0, table.syntax(range).kind == NodeKind.StructDeclaration|;
+            };
+            when "std/prelude.co" = {
+                prelude = loaded;
+                table.markLocal(table.get(loaded).file);
+            };
+            when _ = {};
+        }
+    }
+    return prelude;
+}
+
+// Local declarations and explicit imports take precedence over the prelude.
+pub fn applyPrelude(SymbolTable table, usize prelude) {
+    return |prelude == 0|;
+    for (def file <- 0..table.fileCount()) {
+        usize scope := table.file(file).globals;
+        usize index = table.head(prelude);
+        while (index != 0) {
+            Entry entry := table.entry(index);
+            if (entry.local && entry.name != "std" && table.find(scope, entry.name)::size == 0) {
+                for (def target <- table.find(prelude, entry.name)) |table.get(target).visible || table.isScope(target)|
+                    table.bind(scope, entry.name, target, false);
+            }
+            index = entry.next;
+        }
+    }
+}

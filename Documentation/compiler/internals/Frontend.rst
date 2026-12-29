@@ -56,8 +56,14 @@ are separated. Each path records whether the directive was public.
 
 The parser attaches ``fs`` as an ``ImportAlias`` child of the declaration
 and ``FilePath`` as an ``ImportAlias`` child of the ``Path`` selection.
-The resolver looks up ``Path`` and installs that symbol as ``fs::FilePath``
-in the consuming file. Public selections forward the source spelling.
+The resolver `walks the namespace path
+<../../../Compiler/Frontend/src/semantic/imports/connections.co>`_ to build
+an `ImportScope <../../../Compiler/Frontend/src/semantic/imports/model.co>`_.
+It records the source and destination scopes, where to look for forwarded
+names and whether the import can see private declarations.
+`selectName <../../../Compiler/Frontend/src/semantic/imports/bindings.co>`_ looks up
+``Path`` and installs it as ``fs::FilePath`` in the consuming file.
+Public selections forward the source spelling.
 `TypeNames <../../../Compiler/Frontend/src/semantic/symbols/type_names.co>`_
 records the file-qualified names of types reached through either alias.
 
@@ -355,13 +361,27 @@ binds a name to a symbol. `Scope lookup
 in insertion order and checks whether each binding is local or exported.
 Overloads share a name and retain their own signatures.
 
-The checker follows imports from the entry file. It reuses
-a source by canonical path and, when a native module supplies generated
-imports, by owning module. This lets two libraries share a source file
-and resolve its generated imports independently. After resolving each
-file's declarations and explicit imports, the checker adds each public
-name from the selected library's ``std/prelude.co`` wherever the
-file has no binding for it. See the
+During `import discovery
+<../../../Compiler/Frontend/src/semantic/imports/discovery.co>`_, the checker
+follows imports from the entry file. One `ModuleLocator
+<../../../Compiler/Frontend/src/semantic/imports/lookup.co>`_ caches directory
+entries for the duration of discovery. It checks module mappings and searches
+the source directory and the selected `standard library directory
+<../../../Compiler/Frontend/src/semantic/imports/paths.co>`_.
+The `source loader <../../../Compiler/Frontend/src/semantic/imports/sources.co>`_
+reuses a source by canonical path and, when a native module supplies
+generated imports, by owning module. This lets two libraries share a
+source file and resolve its generated imports independently.
+
+The resolver repeats public selections until no file gains another
+export. In the `public import tests
+<../../../Compiler/Tests/Frontend/Semantic/public-imports.test>`_,
+``Left`` and ``Right`` import each other. Both paths to ``Item`` lead to
+the same declaration. The resolver then binds local imports in order
+of namespace depth before opening namespaces and resolving ``#`` names.
+Finally, the `prelude pass
+<../../../Compiler/Frontend/src/semantic/imports/prelude.co>`_ adds names from
+``std/prelude.co`` wherever the file has no binding for them. See the
 `prelude lookup rules <../../language/source/Namespaces.rst#standard-library-prelude>`_.
 Resolving signatures across these scopes before checking bodies
 allows a call to a later declaration and mutually recursive functions.

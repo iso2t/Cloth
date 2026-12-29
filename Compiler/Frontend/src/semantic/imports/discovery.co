@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: ModulePath, NodeKind;
+using file.compiler_path: CompilerPaths;
+using semantic.imports.lookup: ModuleLocator;
+using semantic.imports.model: ImportEdge, SourceModule;
+using semantic.symbol_table: SourceScope, SymbolTable;
+using token.token: Operator;
+
+fn<ImportEdge> discoverEdge(ModuleLocator locator, usize index, SourceScope file, ModulePath path) {
+    def header := path.header;
+    bool opening := header != null && file.unit.node(header).kind == NodeKind.NamespaceOpening;
+
+    // Openings have only namespace names. A rooted path starts with
+    // an empty part, and an external path ends with its module.
+    string[] parts := path.value.split(Operator.OColonColon.spelling);
+    usize depth := if (opening) parts::size else parts::size - 1;
+    bool component := !opening && depth == 1 && parts[0] == "std";
+    ImportEdge edge = {index, file.globals, path, depth, component, opening};
+    if (!opening && !edge.rooted()) edge.target = locator.locate(file, edge, parts[depth]);
+    return edge;
+}
+
+pub fn<ImportEdge[], usize> discover(SymbolTable table, CompilerPaths paths, string library,
+                                     final string[] modules, final SourceModule[] mappings) {
+    // The directory cache is only needed while locating source files.
+    def locator = ModuleLocator::new(table, paths, library, modules, mappings);
+    ImportEdge[] imports = [];
+    usize maxDepth = 0;
+
+    // Loading a module can append files. Each file is already registered
+    // when we follow its edges, including edges back to the entry file.
+    usize index = 0;
+    while (index < table.fileCount()) {
+        SourceScope file := table.file(index);
+        for (def path <- file.unit.modulePaths) {
+            def edge := discoverEdge(locator, index, file, path);
+            if (table.failed) return imports, maxDepth;
+            maxDepth = edge.depth |edge.depth > maxDepth|;
+            imports.append(edge);
+        }
+        index++;
+    }
+    return imports, maxDepth;
+}
+
+// C preambles belong to the module that compiles the source. Walk
+// local edges even if a file was first seen through an external API.
+pub fn markLocalDependencies(SymbolTable table, final ImportEdge[] imports) {
+    bool more = true;
+    while (more) {
+        more = false;
+        for (def edge <- imports) {
+            usize target := table.get(edge.target).file;
+            continue |!table.file(edge.file).local|;
+            continue |table.file(target).local || table.file(target).nativeModule != ""|;
+            table.markLocal(target);
+            more = true;
+        }
+    }
+}
