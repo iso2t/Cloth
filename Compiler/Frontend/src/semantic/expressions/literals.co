@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Types.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.constants.evaluation: checkFiniteRangeBound;
+using semantic.constants.floats: finite;
+using semantic.expressions.checking: scalar;
+using semantic.generics.substitution: memberType;
+using semantic.operators.operators: integer;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, plain;
+using token.token: Keyword, Operator;
+using token.type_spellings: FLOAT_BOUND;
+
+pub fn<ExpressionInfo> floatingLiteral(Body b, NodeId id, ResolvedType? hint) {
+    Node n := b.node(id);
+    ResolvedType type = plain(Keyword.KFloat);
+    if (hint != null && (hint.payload().floating()
+        || b.program.parameterBound(b.context, hint.payload().name) == FLOAT_BOUND)) type = hint.payload();
+
+    if (type.floating() && !finite(b.program.floats.parse(n.value, type.width(0)))) {
+        if (b.numericArgument != null) b.rejectNumericArgument();
+        else b.table.fail(DiagnosticCode.FloatRange, #"Floating-point literal is outside {type.name}", n.span);
+    }
+    return value(type);
+}
+
+// Literals have no intrinsic width. Check every broadcast context without
+// rechecking a source expression that could have effects or move an owner.
+pub fn<ResolvedType> broadcastType(Body b, NodeId source, ResolvedType actual, ResolvedType hint) {
+    def root := b.unit.ungroup(source);
+    def n := b.node(root);
+    bool signed := n.kind == NodeKind.UnaryExpression && n.value == |(Operator.OMinus, Operator.OPlus);
+    def item := if (signed) b.child(root, 0) else root;
+    def kind := b.node(item).kind;
+    if (kind == NodeKind.IntegerLiteral) return integer(b, item, hint, signed && n.value == Operator.OMinus).first();
+    if (kind == NodeKind.FloatLiteral) return floatingLiteral(b, item, hint).first();
+    return actual;
+}
+
+pub fn<ExpressionInfo> interpolatedString(Body b, NodeId id) {
+    Node n := b.node(id);
+    for (def i <- 0..n.childCount) {
+        def part := b.child(id, i);
+        def type := scalar(b, part);
+        continue |b.failed() || b.node(part).kind != NodeKind.Interpolation || type.name == "never"|;
+        if (!b.program.printable(type))
+            b.table.fail(DiagnosticCode.UnsupportedInterpolationType,
+                         #"No text conversion for {type.name}", b.part(part, 0).span);
+        else b.program.useFormatter(b.body, part, type);
+    }
+    return value(plain(Keyword.KString));
+}
+
+pub fn<ExpressionInfo> structLiteral(Body b, NodeId id, ResolvedType? hint) {
+    Node n := b.node(id);
+    if (hint == null || hint.symbol == 0 || b.table.syntax(hint.symbol).kind != NodeKind.StructDeclaration) {
+        b.table.fail(DiagnosticCode.InvalidStructLiteral,
+                     "Struct literal needs a matching struct type and field count", n.span);
+        return empty();
+    }
+
+    usize index = b.table.head(hint.symbol);
+    usize field = 0;
+    bool falls = true;
+    while (index != 0) {
+        usize target := b.table.entry(index).target;
+        index = b.table.entry(index).next;
+        continue |b.table.get(target).kind != SymbolKind.Field|;
+        if (field < n.childCount) {
+            return empty() |!b.access(target, b.child(id, field))|;
+            ResolvedType expected := memberType(b, b.program.signature(target).value, hint, hint.symbol);
+            ResolvedType actual := scalar(b, b.child(id, field), expected);
+            falls = false |b.stopped|;
+            b.require(expected, actual, b.part(id, field).span);
+            if (expected.floating() && b.program.isRange(hint.payload()))
+                checkFiniteRangeBound(b, b.child(id, field), DiagnosticCode.InvalidRangeValue);
+        }
+        field++;
+    }
+
+    if (field != n.childCount)
+        b.table.fail(DiagnosticCode.InvalidStructLiteral,
+                     "Struct literal needs a matching struct type and field count", n.span);
+    if (!b.failed()) b.program.useInvariant(b.body, id, hint.payload());
+
+    ExpressionInfo result = value(hint.payload());
+    result.fallsThrough = falls;
+    return result;
+}

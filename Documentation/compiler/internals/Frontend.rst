@@ -120,8 +120,10 @@ See the `precedence test
 A ``QuantifiedComparison`` stores the source expression once. The
 `pattern parser <../../../Compiler/Frontend/src/parser/subs/expressions/patterns.co>`_
 builds the second child by joining comparisons with short-circuit ``||`` or
-``&&`` nodes. Each site reads a ``ComparisonSubject`` linked to the original
-expression in the local reference table. This gives each comparison its own
+``&&`` nodes. The `comparison checker
+<../../../Compiler/Frontend/src/semantic/expressions/conditions.co>`_
+links each ``ComparisonSubject`` to the original expression in the
+local reference table. This gives each comparison its own
 overload and operand contexts. Lowering saves the value before the first
 test and restores the enclosing subject after a nested comparison.
 A write to the original slot can invalidate a presence proof about that
@@ -476,6 +478,41 @@ operation. See the `compile-time condition checks
 <../../../Compiler/Frontend/src/semantic/checked/constants.co>`_ and the
 `body-checking tests <../../../Compiler/Tests/Frontend/Semantic/body-overload.co>`_.
 
+Checking expressions
+~~~~~~~~~~~~~~~~~~~~
+
+The `expression checker
+<../../../Compiler/Frontend/src/semantic/expressions/expressions.co>`_
+exposes ``expression`` for an ordered list of results and ``scalar`` for
+a single value. Both use the same `dispatcher
+<../../../Compiler/Frontend/src/semantic/expressions/checking.co>`_
+to select a check by node kind. If narrowing changes the type seen
+by a read, ``expression`` records both the narrowed type and the
+original storage type.
+
+For an unqualified name, `name lookup
+<../../../Compiler/Frontend/src/semantic/expressions/names.co>`_ checks
+``self`` and local bindings first. In a parameter default, the
+`local binding checker
+<../../../Compiler/Frontend/src/semantic/expressions/locals.co>`_
+allows references to earlier parameters. The current parameter and
+later parameters still hide outer declarations with the same name.
+See the `parameter default cases
+<../../../Compiler/Tests/Frontend/Semantic/value-semantics-cases.test>`_.
+
+The `array literal checker
+<../../../Compiler/Frontend/src/semantic/expressions/arrays.co>`_
+looks for an element type before evaluating the elements in source
+order. In ``[[1], [2, n]]`` with ``n`` of type ``int<64>``, the second
+row supplies the type ``int<64>[2]``. The checker reports the length
+mismatch at ``[1]``. See the `array diagnostics
+<../../../Compiler/Tests/Frontend/Semantic/diagnostic-output.test>`_.
+For a `struct literal
+<../../../Compiler/Frontend/src/semantic/expressions/literals.co>`_,
+each field's declared type supplies the hint for that position.
+See the `array of structs tests
+<../../../Compiler/Tests/Frontend/Driver/array-of-structs.test>`_.
+
 Checking binary operators
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -537,8 +574,8 @@ the receiver. It follows declared method results, indexed elements
 and conditional arms with a common type. Array methods use the same
 element and ``usize`` parameter types as ordinary calls.
 
-The `expression checker
-<../../../Compiler/Frontend/src/semantic/expressions/expressions.co>`_ uses
+The `pipeline checker
+<../../../Compiler/Frontend/src/semantic/expressions/pipeline.co>`_ uses
 ``capturePipelineInput`` to check for one result and record a local
 reference from the placeholder to the input in the current body.
 Visiting the argument then reads its saved type. For a generic array
@@ -571,7 +608,7 @@ In ``words[i][7..4]``, the parser builds two ``IndexExpression`` nodes.
 The outer selector is a ``BinaryExpression`` with operator ``..`` and a
 source span for each endpoint. See the
 `bit slice parse tree <../../../Compiler/Tests/Frontend/Parser/bit-slicing.co>`_.
-The `subscript checker <../../../Compiler/Frontend/src/semantic/expressions/expressions.co>`_
+The `subscript checker <../../../Compiler/Frontend/src/semantic/expressions/access.co>`_
 resolves the base first. The inner access checks an array index. The
 outer access selects bits because the element is a number. An overloaded
 indexer still receives an ordinary range.

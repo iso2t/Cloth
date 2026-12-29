@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body, CallSite;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.control_flow.branches: conditional;
+using semantic.control_flow.match_patterns: checkPattern;
+using semantic.expressions.access: guardedAccess, indexExpression, typeReceiver;
+using semantic.expressions.arrays: arrayLiteral;
+using semantic.expressions.conditions: comparisonSubject, guardCondition, inferredCase, quantified;
+using semantic.expressions.literals: floatingLiteral, interpolatedString, structLiteral;
+using semantic.expressions.members: member;
+using semantic.expressions.names: name;
+using semantic.expressions.pipeline: capturePipelineInput, pipeline;
+using semantic.operators.operators: binary, cast, integer, unary;
+using semantic.ownership.storage_borrows: origin, recordOrigins;
+using semantic.states.states: stateHost, stateTarget, transition;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, plain;
+using token.token: Keyword, Operator;
+
+pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null, final ResolvedType[] expected ?: [],
+                                  bool qualifier ?: false) {
+    return empty() |b.failed()|;
+    ExpressionInfo result = evaluate(b, id, hint, expected);
+
+    if (!qualifier && result.receiver && b.node(id).kind == NodeKind.NameExpression
+        && b.node(id).value == Keyword.KSelf) {
+        b.table.fail(DiagnosticCode.ReceiverOutsideMethod, "self requires a member body", b.node(id).span);
+        return empty();
+    }
+    if (!qualifier && result.receiver && b.table.isScope(result.target)) {
+        string name := b.node(id).value;
+        if (b.table.syntax(result.target).kind == NodeKind.NamespaceDeclaration)
+            b.table.fail(DiagnosticCode.ExpectedBinding, #"Select a declaration from namespace '{name}' with '::'",
+                         b.unit.nameSpan(id), "", b.table.get(result.target).span);
+        else b.unknown(id);
+        return empty();
+    }
+
+    ResolvedType? storage = null;
+    if (!b.failed() && !result.receiver && result.results::size == 1 && b.narrowed::size != 0) {
+        def declared := result.first();
+        def view := b.readType(id, declared);
+        if (view != declared) {
+            storage = declared;
+            result.results[0] = view;
+        }
+    }
+    if (!b.failed()) b.program.record(b.body, id, result, storage);
+    return result;
+}
+
+pub fn<ResolvedType> scalar(Body b, NodeId id, ResolvedType? hint ?: null, CallSite? argument ?: null) {
+    ExpressionInfo info := expression(b, id, hint);
+    if (!info.fallsThrough) {
+        b.stopped = true;
+        return if (hint == null) plain("never") else hint;
+    }
+
+    if (!b.failed()) {
+        if (info.receiver)
+            b.table.fail(DiagnosticCode.TypeReceiverValue, "Expected a value expression", b.node(id).span);
+        if (info.results::size == 0 && argument != null) {
+            def target := b.table.get(argument.method);
+            b.table.fail(DiagnosticCode.NoMatchingCall,
+                         #"No overload of '{target.name}' accepts an argument that produces no value",
+                         argument.site, "", target.span);
+        } else if (info.results::size != 1) {
+            DiagnosticCode code := if (info.results::size == 0) DiagnosticCode.VoidValue
+                                   else DiagnosticCode.MultipleResultsInScalar;
+            b.table.fail(code, "Expected one value", b.node(id).span);
+        }
+    }
+    return info.first();
+}
+
+fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] expected) {
+    Node n := b.node(id);
+    return n.kind... {
+        when .PipelineExpression = pipeline(b, id, hint, expected);
+        when .PipelineInput = capturePipelineInput(b, id, hint);
+        when .QuantifiedComparison = quantified(b, id);
+        when .MatchPattern = checkPattern(b, id);
+        when .ComparisonSubject = comparisonSubject(b, id);
+        when .InferredCase = inferredCase(b, id, hint);
+
+        when |(.NameExpression, .CallExpression) = name(b, id, n.kind == NodeKind.CallExpression, hint, expected);
+        when |(.TypeExpression, .TypeReference) = typeReceiver(b, id);
+        when .StateExpression = statePayload(b, id);
+
+        when .IntegerLiteral = integer(b, id, hint, false);
+        when .FloatLiteral = floatingLiteral(b, id, hint);
+        when .CharacterLiteral = value(plain(Keyword.KCharacter));
+        when .BooleanLiteral = value(plain(Keyword.KBoolean));
+        when .NullLiteral = value(if (hint != null && hint.nullable()) hint else plain(Keyword.KNull));
+        when |(.StringLiteral, .StringSegment) = value(plain(Keyword.KString));
+        when .InterpolatedString = interpolatedString(b, id);
+        when .ArrayLiteral = arrayLiteral(b, id, hint);
+        when .StructLiteral = structLiteral(b, id, hint);
+
+        when .GroupExpression |n.value == |(Operator.OPipe, Operator.OComma)| = guardCondition(b, id);
+        when |(.ExpressionStatement, .GroupExpression, .Interpolation, .NamedArgument) =
+            expression(b, b.child(id, 0), hint, expected);
+        when .GuardedAccessExpression = guardedAccess(b, id, hint);
+        when .IndexExpression = indexExpression(b, id);
+
+        when .UnaryExpression = unary(b, id, hint);
+        when |(.BinaryExpression, .ElvisExpression, .TypeCheck) = binary(b, id, hint);
+        when .CastExpression = cast(b, id);
+        when |(.IfExpression, .MatchExpression) = conditional(b, id, true, hint, expected);
+        when .ResultList = resultList(b, id, expected);
+        when .StateTransition = stateTransition(b, id);
+        when _ = member(b, id, hint, expected);
+    };
+}
+
+fn<ExpressionInfo> resultList(Body b, NodeId id, final ResolvedType[] expected) {
+    ResolvedType[] types = [];
+    for (def i <- 0..b.node(id).childCount) {
+        ResolvedType? item = null;
+        item = expected[i] |i < expected::size, expected[i].name != ""|;
+        types.append(scalar(b, b.child(id, i), item));
+        return empty(false) |b.failed()|;
+        if (types[i].payload().pointer()) recordOrigins(b, id, i, origin(b, b.child(id, i), false));
+    }
+    return {types, 0, false, !b.stopped};
+}
+
+fn<ExpressionInfo> statePayload(Body b, NodeId id) {
+    usize owner := b.table.enclosing(b.context, SymbolKind.State);
+    return empty() |owner == 0|;
+
+    def payload := b.program.specializeType(b.body, b.program.signature(owner).value);
+    if (payload.name == Keyword.KVoid)
+        b.table.fail(DiagnosticCode.UnknownName, "This state has no payload to read",
+                     b.node(id).span, "", b.table.get(owner).span);
+    return value(payload, owner);
+}
+
+fn<ExpressionInfo> stateTransition(Body b, NodeId id) {
+    Node n := b.node(id);
+    ResolvedType host := stateHost(b, b.child(id, 0), scalar(b, b.child(id, 0)));
+    string target := n.value.substring(3, n.value::size);
+    return transition(b, id, host, stateTarget(b, host, target), target);
+}

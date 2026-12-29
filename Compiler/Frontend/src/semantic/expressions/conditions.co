@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Operators.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, LocalReference, empty, value;
+using semantic.expressions.checking: expression, scalar;
+using semantic.operators.operators: subjectHint;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType;
+using token.token: Keyword, Operator;
+
+pub fn<ExpressionInfo> quantified(Body b, NodeId id) {
+    def source, tests := b.child(id, 0), b.child(id, 1);
+    def type := scalar(b, source, subjectHint(b, source, tests));
+    return empty(false) |b.failed() || b.stopped|;
+
+    usize before := b.narrowed::size;
+    if (type.nullable() || b.node(id).value == Keyword.KIs) b.watchSubject(source);
+
+    def outer := b.comparisonSubject;
+    b.comparisonSubject = source;
+    def result := expression(b, tests);
+    b.comparisonSubject = outer;
+    b.finishSubject(before);
+    return result;
+}
+
+pub fn<ExpressionInfo> comparisonSubject(Body b, NodeId id) {
+    // A match sets the view for each pattern before checking the
+    // operator. Quantified comparisons use the entire captured value.
+    LocalReference? read := b.program.local(b.body, id);
+    return value(read.type) |read != null|;
+    def type := b.program.expression(b.body, b.comparisonSubject).first();
+    b.program.recordLocal(b.body, id, b.comparisonSubject, type);
+    return value(type);
+}
+
+pub fn<ExpressionInfo> inferredCase(Body b, NodeId id, ResolvedType? hint) {
+    Node n := b.node(id);
+    if (hint == null || hint.symbol == 0 || hint.array() || hint.borrowed()
+        || b.table.syntax(hint.symbol).kind != NodeKind.EnumDeclaration) {
+        b.table.fail(DiagnosticCode.InvalidEnumMember, "A leading '.' requires an enum on the left", n.span);
+        return empty();
+    }
+
+    usize target := b.table.member(hint.symbol, n.value, SymbolKind.EnumCase);
+    if (target == 0) {
+        b.table.fail(DiagnosticCode.InvalidEnumMember, #"Unknown case '{n.value}' on {hint.name}", b.unit.nameSpan(id));
+        return empty();
+    }
+    return empty() |!b.access(target, id)|;
+    return value(hint, target);
+}
+
+pub fn<ExpressionInfo> guardCondition(Body b, NodeId id) {
+    def guard := b.child(id, 0);
+    def type := scalar(b, guard);
+    if (type.name != &(Keyword.KBoolean, "never")) {
+        def message := if (b.node(id).value == Operator.OPipe) "A match guard must have type bool"
+                       else "Each guard condition must have type bool";
+        b.table.fail(DiagnosticCode.NonBooleanCondition, message, b.node(guard).span);
+    }
+    return b.program.expression(b.body, guard);
+}
