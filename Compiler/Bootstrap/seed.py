@@ -97,7 +97,7 @@ def seed_target(compiler=None):
     return output(compiler, "--print-target")
 
 
-def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
+def build(shuttle, compiler, target, stdlib=None, runtime_dir=None, *, output_dir):
     # Keep Shuttle's project graph, native includes and runtime lookup authoritative.
     env = os.environ.copy()
     for name in ("CLOTHC", "CLOTH_RUNTIME_DIR", "CLOTH_STDLIB"):
@@ -108,7 +108,7 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
     env["C_INCLUDE_PATH"] = os.pathsep.join(dict.fromkeys(includes))
     env["CLOTH_BOOTSTRAP_TARGET"] = target
 
-    args = [shuttle, "build", "--manifest-path", PROJECT, "--cc", LINKER]
+    args = [shuttle, "build", "--manifest-path", PROJECT, "--cc", LINKER, "--output-dir", output_dir]
     if compiler:
         args.extend(["--compiler", compiler])
     if stdlib:
@@ -121,7 +121,10 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
     bundled = stdlib or (compiler or SEED / COMPILER).parent / STDLIB
     env["CLOTH_BOOTSTRAP_SOURCE_PREFIX"] = str(ROOT) + os.sep
     env["CLOTH_BOOTSTRAP_STDLIB_PREFIX"] = str(bundled.resolve()) + os.sep
-    return Path(output(*args, env=env))
+    built = Path(output(*args, env=env))
+    if built.resolve().parent != output_dir.resolve() / target:
+        raise ValueError(f"Shuttle returned a compiler outside the stage output directory: {built}")
+    return built
 
 
 def write_package(stage, metadata, directory):
@@ -152,13 +155,19 @@ def write_package(stage, metadata, directory):
 
 
 @contextmanager
-def staged_compiler(built, stage, target):
-    # Shuttle reuses its output path. Take a private copy beside the bundled
-    # libraries before comparing, running or publishing this compiler.
+def staged_compiler(shuttle, compiler, target, stage, number=None):
+    # Shuttle releases its publication lock before returning the path. Give
+    # each invocation its own output tree, then stage the driver beside its libraries.
+    libraries = (stage / STDLIB, stage / "lib/cloth") if number == 1 else ()
     with tempfile.NamedTemporaryFile(dir=stage, suffix=Path(COMPILER).suffix, delete=False) as tmp:
         saved = Path(tmp.name)
     try:
-        shutil.copy2(built, saved)
+        with tempfile.TemporaryDirectory(dir=stage) as directory:
+            start = time.perf_counter()
+            built = build(shuttle, compiler, target, *libraries, output_dir=Path(directory))
+            if number is not None:
+                print(f"Built stage {number} in {time.perf_counter() - start:.2f}s", flush=True)
+            shutil.copy2(built, saved)
         if output(saved, "--print-target") != target:
             raise ValueError(f"rebuilt compiler does not target {target}")
         yield saved
@@ -172,10 +181,7 @@ def verify_stages(shuttle, saved, target):
     expected = digest(saved)
     for number in (2, 3):
         print(f"Rebuilding with stage {number - 1} and its bundled libraries", flush=True)
-        start = time.perf_counter()
-        rebuilt = build(shuttle, saved, target)
-        print(f"Built stage {number} in {time.perf_counter() - start:.2f}s", flush=True)
-        with staged_compiler(rebuilt, saved.parent, target) as candidate:
+        with staged_compiler(shuttle, saved, target, saved.parent, number) as candidate:
             checksum = digest(candidate)
             if digest(saved) != expected:
                 raise ValueError(f"stage {number - 1} executable changed during rebuild")
@@ -193,10 +199,7 @@ def verify_stages(shuttle, saved, target):
 
 def build_stages(shuttle, compiler, target, stage, *, name=COMPILER, single_stage=False):
     print(f"Building stage 1 with {compiler or SEED / COMPILER}", flush=True)
-    start = time.perf_counter()
-    first = build(shuttle, compiler, target, stage / STDLIB, stage / "lib/cloth")
-    print(f"Built stage 1 in {time.perf_counter() - start:.2f}s", flush=True)
-    with staged_compiler(first, stage, target) as saved:
+    with staged_compiler(shuttle, compiler, target, stage, 1) as saved:
         if not single_stage:
             verify_stages(shuttle, saved, target)
         saved.replace(stage / name)
@@ -486,8 +489,7 @@ def verify(args):
     target = seed_target()
     expected = digest(compiler)
     # Leave compiler selection to bootstrap-seed in build.k, just as on a fresh checkout.
-    rebuilt = build(args.shuttle, None, target)
-    with staged_compiler(rebuilt, rebuilt.parent, target) as saved:
+    with staged_compiler(args.shuttle, None, target, SEED.parent) as saved:
         if digest(saved) != expected or digest(compiler) != expected:
             raise ValueError("the installed seed and rebuild differ")
     print(f"Verified {target} rebuild: {expected}")

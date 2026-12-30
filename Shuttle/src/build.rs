@@ -372,7 +372,12 @@ pub fn project(mut options: Options, action: Action) -> Result<Artifact> {
         Some(path) if action == Action::Run && path.is_dir() => project::enclosing_manifest(&path)?,
         Some(path) => path,
     };
-    let (graph, root) = Graph::load(&manifest, options.target.as_deref(), action)?;
+    let (mut graph, root) = Graph::load(&manifest, options.target.as_deref(), action)?;
+    if let Some(directory) = options.output_dir.take() {
+        // Only the selected build target is published. Prebuilt providers
+        // still resolve their inputs relative to their own manifests.
+        graph.projects[root].output = directory;
+    }
     let options = Toolchain::resolve(options, &graph, root)?;
     let target = target(&options)?;
     let selected = &graph.projects[root];

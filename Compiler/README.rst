@@ -1133,9 +1133,11 @@ Build from the release
 
 Run ``make`` to produce ``build/cloth``. The `Shuttle project <build.k>`_
 selects the installed seed. The build passes the current standard library
-and C runtime to Shuttle. Its intermediate executable goes under
-``Compiler/build/<target>/``. The `linker driver <Bootstrap/llvm-link>`_
-links against the selected LLVM installation and embeds the target triple.
+and C runtime to Shuttle. Each bootstrap stage runs
+``shuttle build --output-dir`` with a fresh temporary directory so another
+build in the same checkout cannot replace its result before verification.
+The `linker driver <Bootstrap/llvm-link>`_ links against the selected LLVM
+installation and embeds the target triple.
 
 Shuttle builds the compiler directly from the checkout. Both the installed
 seed and a starter passed with ``--compiler`` must support the

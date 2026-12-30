@@ -40,6 +40,7 @@ Examples
 
 Project options
   --manifest-path PATH   Use a build.k file or a project directory
+  --output-dir DIR       Override the output directory for shuttle build
   --target-bits 32|64    Build for 32-bit or 64-bit x86
   --target NAME          Select the executable to launch with shuttle run
 
@@ -57,6 +58,7 @@ enum Action {
 
 struct Options {
     manifest: Option<PathBuf>,
+    output_dir: Option<PathBuf>,
     target: Option<String>,
     compiler: Option<PathBuf>,
     linker: PathBuf,
@@ -76,6 +78,7 @@ impl Options {
     fn parse(action: Action, args: &mut impl Iterator<Item = OsString>) -> Result<Option<Self>> {
         let mut options = Self {
             manifest: None,
+            output_dir: None,
             target: None,
             compiler: env::var_os("CLOTHC").map(PathBuf::from),
             linker: env::var_os("CC").map_or_else(
@@ -101,6 +104,9 @@ impl Options {
                 Some("-h" | "--help") => return Ok(None),
                 Some("--") if action == Action::Run => break,
                 Some("--manifest-path") => options.set_manifest(value()?, action)?,
+                Some("--output-dir") if action == Action::Build => {
+                    options.output_dir = Some(std::path::absolute(value()?)?);
+                }
                 Some("--target") if action == Action::Run => {
                     let name = value()?
                         .into_string()

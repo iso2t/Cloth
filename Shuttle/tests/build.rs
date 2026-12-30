@@ -2104,6 +2104,33 @@ fn prebuilt_library_keeps_the_interfaces_of_its_native_dependencies() {
 }
 
 #[test]
+fn private_build_keeps_its_executable_after_another_build_publishes() {
+    let work = Directory::new("private build");
+    let project = work.0.join("project");
+    write(
+        &project,
+        "build.k",
+        r#"project "check" {
+            output "shared"
+            target "executable" entry="src/main.co"
+        }"#,
+    );
+    write(&project, "src/main.co", "pub fn<int> main() = 42;\n");
+    let private =
+        artifact(build(&work.0).args(["--manifest-path", "project", "--output-dir", "stage 3"]));
+    let shared_dir = project.join("shared");
+    assert!(!shared_dir.exists());
+
+    // Publish a different executable before the first caller reads its result.
+    write(&project, "src/main.co", "pub fn<int> main() = 7;\n");
+    let shared = artifact(&mut build(&project));
+    let relative = shared.strip_prefix(shared_dir).unwrap();
+    assert_eq!(private, work.0.join("stage 3").join(relative));
+    run(&private, 42, "");
+    run(&shared, 7, "");
+}
+
+#[test]
 fn separate_objects_rebuild_and_preserve_the_previous_executable_on_failure() {
     let work = Directory::new("native projects π");
     let api = work.0.join("api");

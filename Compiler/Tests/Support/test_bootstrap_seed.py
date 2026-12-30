@@ -13,7 +13,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -428,11 +428,12 @@ class SeedTests(unittest.TestCase):
     def test_build_uses_project_sources_and_relative_diagnostic_paths(self):
         target = self.metadata["target"]
         starter = self.root / "stage 1" / seed.COMPILER
-        built = self.root / "cloth"
+        output_dir = self.root / "stage output"
+        built = output_dir / target / seed.DRIVER
         library = self.stage / seed.STDLIB
         runtime = self.stage / "lib/cloth"
         common = ("shuttle", "build", "--manifest-path", seed.PROJECT, "--cc",
-                  seed.LINKER)
+                  seed.LINKER, "--output-dir", output_dir)
         extra = ("--stdlib", library, "--runtime-dir", runtime)
         for compiler, paths in ((None, extra), (starter, ("--compiler", starter))):
             responses = ["sdk/include", "sdk", str(built)]
@@ -442,10 +443,10 @@ class SeedTests(unittest.TestCase):
                     side_effect=responses
             ) as output:
                 if compiler:
-                    result = seed.build("shuttle", compiler, target)
+                    result = seed.build("shuttle", compiler, target, output_dir=output_dir)
                     bundled = compiler.parent / seed.STDLIB
                 else:
-                    result = seed.build("shuttle", None, target, library, runtime)
+                    result = seed.build("shuttle", None, target, library, runtime, output_dir=output_dir)
                     bundled = library
                 self.assertEqual(result, built)
                 invocation = output.call_args_list[2]
@@ -475,7 +476,7 @@ class SeedTests(unittest.TestCase):
             seed.main()
         build.assert_called_once_with(
             "shuttle", None, self.metadata["target"],
-            self.dest / seed.STDLIB, self.dest / "lib/cloth"
+            self.dest / seed.STDLIB, self.dest / "lib/cloth", output_dir=ANY
         )
         self.assertEqual((self.dest / seed.DRIVER).read_bytes(), built.read_bytes())
         self.assertEqual(
@@ -511,7 +512,7 @@ class SeedTests(unittest.TestCase):
         self.output.assert_any_call(previous, "--print-target")
         build.assert_called_with(
             "shuttle", previous, self.metadata["target"], self.dest / seed.STDLIB,
-                                                          self.dest / "lib/cloth"
+            self.dest / "lib/cloth", output_dir=ANY
         )
         self.assertEqual(previous.read_bytes(), built.read_bytes())
 
@@ -553,7 +554,7 @@ class SeedTests(unittest.TestCase):
         starters = []
         executables = []
 
-        def build(shuttle, compiler, target, *libraries):
+        def build(shuttle, compiler, target, *libraries, output_dir):
             starters.append(compiler.read_bytes() if compiler else None)
             if compiler:
                 self.assertEqual(compiler.parent, self.dest)
@@ -572,6 +573,54 @@ class SeedTests(unittest.TestCase):
         self.assertEqual(installed.read_bytes(), b"new")
         self.assertEqual(list(self.dest.iterdir()), [installed])
 
+    def test_concurrent_publication_cannot_hide_a_divergent_third_stage(self):
+        self.dest.mkdir()
+        previous = self.dest / seed.DRIVER
+        previous.write_bytes(b"previous")
+        target = self.metadata["target"]
+        shared = self.root / "build" / target / seed.DRIVER
+        shared.parent.mkdir(parents=True)
+        results = iter((b"first", b"second", b"third"))
+        outputs = []
+
+        def publish(tool, *args, **kwargs):
+            if tool != "shuttle":
+                return self.tool_output(tool, *args)
+            built = shared
+            if "--output-dir" in args:
+                directory = Path(args[args.index("--output-dir") + 1])
+                built = directory / target / seed.DRIVER
+                built.parent.mkdir(parents=True, exist_ok=True)
+            built.write_bytes(next(results))
+            outputs.append(built)
+            if len(outputs) == 3:
+                # A second Shuttle publishes stage 2 again after the first
+                # releases its lock, before Python can open the result.
+                other = self.root / "other"
+                other.write_bytes(b"second")
+                other.replace(shared)
+            return str(built)
+
+        self.output.side_effect = publish
+        with self.assertRaisesRegex(ValueError, "stage 2 and stage 3 executables differ"):
+            seed.build_stages("shuttle", None, target, self.dest, name=seed.DRIVER)
+        self.assertEqual(shared.read_bytes(), b"second")
+        self.assertEqual(previous.read_bytes(), b"previous")
+        self.assertEqual(len(set(outputs)), 3)
+        self.assertFalse(any(path.exists() for path in outputs))
+        self.assertEqual(list(self.dest.iterdir()), [previous])
+
+    def test_shuttle_must_return_the_private_output(self):
+        self.dest.mkdir()
+        shared = self.root / "build" / self.metadata["target"] / seed.DRIVER
+        shared.parent.mkdir(parents=True)
+        shared.write_bytes(b"other build")
+        self.output.side_effect = ["sdk/include", "sdk", str(shared)]
+        with self.assertRaisesRegex(ValueError, "outside the stage output directory"):
+            seed.build_stages("shuttle", None, self.metadata["target"], self.dest, single_stage=True)
+        self.assertEqual(shared.read_bytes(), b"other build")
+        self.assertEqual(list(self.dest.iterdir()), [])
+
     def test_replacing_shuttle_output_after_hash_cannot_change_stage_3_input(self):
         self.dest.mkdir()
         previous = self.dest / seed.DRIVER
@@ -583,7 +632,7 @@ class SeedTests(unittest.TestCase):
         starters = []
         digest = seed.digest
 
-        def build(shuttle, compiler, target, *libraries):
+        def build(shuttle, compiler, target, *libraries, output_dir):
             starters.append(compiler.read_bytes() if compiler else None)
             built.write_bytes(next(results))
             return built
@@ -608,7 +657,7 @@ class SeedTests(unittest.TestCase):
         self.dest.mkdir()
         built = self.root / "shuttle-output"
 
-        def build(shuttle, compiler, target, *libraries):
+        def build(shuttle, compiler, target, *libraries, output_dir):
             if compiler:
                 compiler.write_bytes(b"changed")
             built.write_bytes(b"changed" if compiler else b"first")
