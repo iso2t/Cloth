@@ -18,9 +18,10 @@ with the current ``build/cloth``. This lets you use compiler speedups before
 the next seed release. If the driver is missing, Make uses the installed
 seed. A failed rebuild leaves the previous driver in place.
 
-Run ``make bootstrap`` to start from the seed and compare two stages.
-The build reports the elapsed time for each stage separately. Both
-commands leave the installed seed intact.
+Run ``make bootstrap`` to start from the seed and verify that two consecutive
+builds match byte for byte. If the first two differ, the second compiler
+must reproduce itself in a third build. The build reports the elapsed time
+for each stage. Both commands leave the installed seed intact.
 
 Toolchain
 ---------

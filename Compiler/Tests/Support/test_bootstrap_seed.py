@@ -435,7 +435,7 @@ class SeedTests(unittest.TestCase):
                   seed.LINKER)
         extra = ("--stdlib", library, "--runtime-dir", runtime)
         for compiler, paths in ((None, extra), (starter, ("--compiler", starter))):
-            responses = ["sdk/include", "sdk", str(built), target]
+            responses = ["sdk/include", "sdk", str(built)]
             with self.subTest(compiler=compiler), patch.object(
                     seed,
                     "output",
@@ -508,7 +508,7 @@ class SeedTests(unittest.TestCase):
             self.assertEqual(previous.read_bytes(), b"previous")
             seed.main()
         self.assertEqual(build.call_count, 2)
-        self.output.assert_called_with(previous, "--print-target")
+        self.output.assert_any_call(previous, "--print-target")
         build.assert_called_with(
             "shuttle", previous, self.metadata["target"], self.dest / seed.STDLIB,
                                                           self.dest / "lib/cloth"
@@ -547,6 +547,103 @@ class SeedTests(unittest.TestCase):
             seed.COMPILER.encode()
         )
 
+    def test_codegen_change_installs_the_reproduced_stage(self):
+        self.dest.mkdir()
+        built = self.root / "shuttle-output"
+        starters = []
+        executables = []
+
+        def build(shuttle, compiler, target, *libraries):
+            starters.append(compiler.read_bytes() if compiler else None)
+            if compiler:
+                self.assertEqual(compiler.parent, self.dest)
+                executables.append(compiler.stat())
+            built.write_bytes(b"new" if compiler else b"old")
+            return built
+
+        with patch.object(seed, "build", side_effect=build):
+            seed.build_stages("shuttle", None, self.metadata["target"], self.dest)
+        self.assertEqual(starters, [None, b"old", b"new"])
+        # Overwriting a signed executable in place can invalidate its cached signature on macOS.
+        first, second = executables
+        self.assertFalse(os.path.samestat(first, second))
+        installed = self.dest / seed.COMPILER
+        self.assertTrue(os.path.samestat(second, installed.stat()))
+        self.assertEqual(installed.read_bytes(), b"new")
+        self.assertEqual(list(self.dest.iterdir()), [installed])
+
+    def test_replacing_shuttle_output_after_hash_cannot_change_stage_3_input(self):
+        self.dest.mkdir()
+        previous = self.dest / seed.DRIVER
+        previous.write_bytes(b"previous")
+        built = self.root / "shuttle-output"
+        replacement = self.root / "replacement"
+        replacement.write_bytes(b"third")
+        results = iter((b"first", b"second", b"third"))
+        starters = []
+        digest = seed.digest
+
+        def build(shuttle, compiler, target, *libraries):
+            starters.append(compiler.read_bytes() if compiler else None)
+            built.write_bytes(next(results))
+            return built
+
+        def republish_after_hash(path):
+            checksum = digest(path)
+            # Another build publishes a different compiler at Shuttle's shared path.
+            if path.read_bytes() == b"second" and replacement.exists():
+                replacement.replace(built)
+            return checksum
+
+        with patch.object(seed, "build", side_effect=build), \
+                patch.object(seed, "digest", side_effect=republish_after_hash):
+            with self.assertRaisesRegex(ValueError, "stage 2 and stage 3 executables differ"):
+                seed.build_stages("shuttle", None, self.metadata["target"], self.dest, name=seed.DRIVER)
+        self.assertFalse(replacement.exists())
+        self.assertEqual(starters, [None, b"first", b"second"])
+        self.assertEqual(previous.read_bytes(), b"previous")
+        self.assertEqual(list(self.dest.iterdir()), [previous])
+
+    def test_changed_stage_cannot_verify_itself(self):
+        self.dest.mkdir()
+        built = self.root / "shuttle-output"
+
+        def build(shuttle, compiler, target, *libraries):
+            if compiler:
+                compiler.write_bytes(b"changed")
+            built.write_bytes(b"changed" if compiler else b"first")
+            return built
+
+        with patch.object(seed, "build", side_effect=build):
+            with self.assertRaisesRegex(ValueError, "stage 1 executable changed"):
+                seed.build_stages("shuttle", None, self.metadata["target"], self.dest)
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_verify_compares_the_executable_it_checked_for_target(self):
+        installed = self.stage / seed.COMPILER
+        built = self.root / "shuttle-output"
+        built.write_bytes(b"different")
+
+        def probe(compiler, *args):
+            if compiler != installed:
+                self.assertEqual(args, ("--print-target",))
+                self.assertEqual(compiler.read_bytes(), b"different")
+                built.write_bytes(installed.read_bytes())
+            return self.tool_output(compiler, *args)
+
+        self.output.side_effect = probe
+        with patch.object(seed, "SEED", self.stage), patch.object(seed, "build", return_value=built):
+            with self.assertRaisesRegex(ValueError, "installed seed and rebuild differ"):
+                seed.verify(SimpleNamespace(shuttle="shuttle"))
+        self.assertEqual(built.read_bytes(), installed.read_bytes())
+
+    def test_wrong_target_discards_the_staged_compiler(self):
+        self.dest.mkdir()
+        with patch.object(seed, "build", return_value=self.stage / seed.COMPILER):
+            with self.assertRaisesRegex(ValueError, "rebuilt compiler does not target other-target"):
+                seed.build_stages("shuttle", None, "other-target", self.dest, single_stage=True)
+        self.assertEqual(list(self.dest.iterdir()), [])
+
     def test_rebuild_preserves_installed_seed_and_previous_compiler(self):
         previous = self.dest / seed.DRIVER
         self.dest.mkdir()
@@ -560,12 +657,12 @@ class SeedTests(unittest.TestCase):
             single_stage=False
         )
         with patch.object(seed, "SEED", self.stage), \
-                patch.object(seed, "build", side_effect=[starter, previous]) as build:
+                patch.object(seed, "build", side_effect=[starter, previous, starter]) as build:
             with self.assertRaisesRegex(ValueError, "separate"):
                 seed.rebuild(args)
             build.assert_not_called()
             args.output = self.dest
-            with self.assertRaisesRegex(ValueError, "executables differ"):
+            with self.assertRaisesRegex(ValueError, "stage 2 and stage 3 executables differ"):
                 seed.rebuild(args)
         self.assertEqual(previous.read_bytes(), b"previous")
         self.assertEqual(starter.read_bytes(), seed.COMPILER.encode())
@@ -686,8 +783,10 @@ class SeedTests(unittest.TestCase):
             shuttle="shuttle",
             runtime=self.stage / self.runtime
         )
-        with patch.object(seed, "build", side_effect=[first, second]):
-            with self.assertRaisesRegex(ValueError, "executables differ"):
+        third = self.root / "third"
+        third.write_bytes(b"still different")
+        with patch.object(seed, "build", side_effect=[first, second, third]):
+            with self.assertRaisesRegex(ValueError, "stage 2 and stage 3 executables differ"):
                 seed.package(args)
         self.assertEqual(list(self.root.glob("*.zip*")), [])
 

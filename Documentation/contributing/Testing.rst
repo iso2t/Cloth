@@ -14,8 +14,8 @@ from the repository root. Use ``mingw32-make`` on Windows or ``gmake`` on macOS.
 This builds the current compiler if necessary and runs LLVM lit, Shuttle's
 Cargo tests and the seed installer tests. The quick suite skips two fixtures
 that compile the compiler modules again. Omit ``BOOTSTRAP_QUICK=1`` to run
-them too. Use ``make -j2 test-bootstrap`` to force a fresh build, compare the
-two stages byte for byte and run the full suite.
+them too. Use ``make -j2 test-bootstrap`` to force a fresh build, verify
+two consecutive stages byte for byte and run the full suite.
 
 The recursive driver fixture compares selected programs across compiler
 stages. For a broader comparison, use the `bootstrap parity tool
@@ -163,7 +163,7 @@ Continuous integration
 The `Tests workflow <../../.github/workflows/tests.yml>`_ runs on Linux
 x86-64 and ARM64, macOS ARM64 and Windows x86-64. Pull requests build one
 stage from the latest verified release and run the quick suite. Pushes to ``master``
-and manual runs compare both stages and run every fixture. On every trigger,
+and manual runs verify the bootstrap and run every fixture. On every trigger,
 including pull requests, both Linux runners repeat the quick lit suite
 with the C runtime built under UBSan, reusing the tested compiler.
 They also run the quick suite with a separate ASan and UBSan runtime. In

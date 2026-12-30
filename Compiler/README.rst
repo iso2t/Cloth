@@ -1154,17 +1154,19 @@ This keeps the seed reproducible when another checkout builds it again.
 Rebuild the compiler with itself
 --------------------------------
 
-Run ``make bootstrap`` to build from the installed seed, use the resulting
-compiler to build itself again, and compare the executables. Only matching
-stages replace the normal compiler. The installed seed stays unchanged.
+Run ``make bootstrap`` to build stage 1 from the installed seed and use
+stage 1 to build stage 2. A change to code generation can make these
+executables differ. In that case stage 2 builds stage 3, which must match
+stage 2 byte for byte. Only two consecutive matching builds can replace
+the normal compiler. The installed seed stays unchanged.
 Use ``make test-bootstrap`` to run the `regression suite
 <../Documentation/contributing/Testing.rst>`_ after the comparison.
 
 Build a seed archive
 --------------------
 
-Run ``make package-seed`` from a Git checkout. This always compares both
-stages and packages the resulting compiler with this revision's runtime,
+Run ``make package-seed`` from a Git checkout. This applies the same
+bootstrap comparison and packages the verified compiler with this revision's runtime,
 standard library, licenses and file hashes. Look in ``build/seeds/`` for
 the inner ZIP and its ``.sha256`` sidecar. The manifest identifies the
 current Git commit. Use a clean revision for distribution.
@@ -1176,7 +1178,7 @@ Open `Bootstrap seeds <https://github.com/iso2t/Cloth/actions/workflows/bootstra
 choose **Run workflow** on ``master`` and enter a new release tag. Leave the
 tag blank to build and verify the archives without publishing.
 
-The `workflow <../.github/workflows/bootstrap-seeds.yml>`_ builds both stages
+The `workflow <../.github/workflows/bootstrap-seeds.yml>`_ bootstraps the compiler
 for each host, installs each archive in a fresh checkout of the same commit
 and runs ``python Compiler/Bootstrap/seed.py verify`` with the freshly built
 Shuttle. The rebuild must match the packaged executable byte for byte.

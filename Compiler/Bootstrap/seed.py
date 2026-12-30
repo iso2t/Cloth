@@ -121,10 +121,7 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
     bundled = stdlib or (compiler or SEED / COMPILER).parent / STDLIB
     env["CLOTH_BOOTSTRAP_SOURCE_PREFIX"] = str(ROOT) + os.sep
     env["CLOTH_BOOTSTRAP_STDLIB_PREFIX"] = str(bundled.resolve()) + os.sep
-    built = Path(output(*args, env=env))
-    if output(built, "--print-target") != target:
-        raise ValueError(f"rebuilt compiler does not target {target}")
-    return built
+    return Path(output(*args, env=env))
 
 
 def write_package(stage, metadata, directory):
@@ -154,29 +151,55 @@ def write_package(stage, metadata, directory):
     return archive
 
 
+@contextmanager
+def staged_compiler(built, stage, target):
+    # Shuttle reuses its output path. Take a private copy beside the bundled
+    # libraries before comparing, running or publishing this compiler.
+    with tempfile.NamedTemporaryFile(dir=stage, suffix=Path(COMPILER).suffix, delete=False) as tmp:
+        saved = Path(tmp.name)
+    try:
+        shutil.copy2(built, saved)
+        if output(saved, "--print-target") != target:
+            raise ValueError(f"rebuilt compiler does not target {target}")
+        yield saved
+    finally:
+        saved.unlink(missing_ok=True)
+
+
+def verify_stages(shuttle, saved, target):
+    # A release seed can emit different code for the compiler's own sources.
+    # Allow one transition, then require two consecutive identical builds.
+    expected = digest(saved)
+    for number in (2, 3):
+        print(f"Rebuilding with stage {number - 1} and its bundled libraries", flush=True)
+        start = time.perf_counter()
+        rebuilt = build(shuttle, saved, target)
+        print(f"Built stage {number} in {time.perf_counter() - start:.2f}s", flush=True)
+        with staged_compiler(rebuilt, saved.parent, target) as candidate:
+            checksum = digest(candidate)
+            if digest(saved) != expected:
+                raise ValueError(f"stage {number - 1} executable changed during rebuild")
+            if checksum == expected:
+                print(f"Verified {target} stage {number - 1} and stage {number}: {checksum}")
+                return
+            if number == 3:
+                raise ValueError("stage 2 and stage 3 executables differ")
+            print("Stage 1 and stage 2 differ. Checking that stage 2 reproduces itself.", flush=True)
+            # macOS caches code signatures by file. Replace the executable
+            # instead of writing over the file that just ran.
+            candidate.replace(saved)
+            expected = checksum
+
+
 def build_stages(shuttle, compiler, target, stage, *, name=COMPILER, single_stage=False):
     print(f"Building stage 1 with {compiler or SEED / COMPILER}", flush=True)
     start = time.perf_counter()
     first = build(shuttle, compiler, target, stage / STDLIB, stage / "lib/cloth")
     print(f"Built stage 1 in {time.perf_counter() - start:.2f}s", flush=True)
-    # Shuttle reuses the same output path. Keep stage 1 alongside the freshly
-    # built libraries so it can discover both of them during the second build.
-    with tempfile.NamedTemporaryFile(dir=stage, suffix=Path(COMPILER).suffix, delete=False) as tmp:
-        saved = Path(tmp.name)
-    try:
-        shutil.copy2(first, saved)
+    with staged_compiler(first, stage, target) as saved:
         if not single_stage:
-            print("Rebuilding with stage 1 and its bundled libraries", flush=True)
-            start = time.perf_counter()
-            second = build(shuttle, saved, target)
-            print(f"Built stage 2 in {time.perf_counter() - start:.2f}s", flush=True)
-            checksum = digest(second)
-            if digest(saved) != checksum:
-                raise ValueError("stage 1 and stage 2 executables differ")
-            print(f"Verified {target} stage 1 and stage 2: {checksum}")
+            verify_stages(shuttle, saved, target)
         saved.replace(stage / name)
-    finally:
-        saved.unlink(missing_ok=True)
 
 
 def rebuild(args):
@@ -464,15 +487,16 @@ def verify(args):
     expected = digest(compiler)
     # Leave compiler selection to bootstrap-seed in build.k, just as on a fresh checkout.
     rebuilt = build(args.shuttle, None, target)
-    if digest(rebuilt) != expected or digest(compiler) != expected:
-        raise ValueError("the installed seed and rebuild differ")
+    with staged_compiler(rebuilt, rebuilt.parent, target) as saved:
+        if digest(saved) != expected or digest(compiler) != expected:
+            raise ValueError("the installed seed and rebuild differ")
     print(f"Verified {target} rebuild: {expected}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    pack = commands.add_parser("package", help="bootstrap twice and package matching executables")
+    pack = commands.add_parser("package", help="bootstrap and package a byte-for-byte reproducible compiler")
     pack.add_argument("--compiler", type=Path, help="starter compiler (default: installed seed)")
     pack.add_argument("--runtime", type=Path, required=True, help="freshly built C runtime archive")
     pack.add_argument("--shuttle", default="shuttle")

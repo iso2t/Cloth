@@ -955,13 +955,25 @@ the box carries the old value and its constraint even after ``change``
 writes to ``x``. See the `pipeline context tests
 <../../../Compiler/Tests/Frontend/Driver/pipeline-context.co>`_.
 
-Use `snapshot <../../../Compiler/Backend/src/lowering/arrays/storage.co>`_
+Mark the `ownership stack <../../../Compiler/Backend/src/lowering/ownership/scope.co>`_
+before evaluating the input. When the last temporary added since that mark
+owns the exact result, use its value directly. Its cleanup slot stays live
+through the stage, including a skipped call or an early exit. The argument
+still follows the usual parameter passing rules. The
+`capture test <../../../Compiler/Tests/Frontend/Driver/pipeline-captures.co>`_
+checks the generated copies for a string, a struct and a growable array.
+
+For borrowed inputs, use `snapshot <../../../Compiler/Backend/src/lowering/arrays/storage.co>`_
 before the receiver or other arguments can change a buffer. For example,
 in ``meter.samples |> first(meter.replace(), _)`` the call reads the
 original elements even though ``replace`` overwrites the first one.
 ``holdPointer`` keeps a borrowed pointer's descriptor available until
 ``releasePointers`` restores the previous mark. See the
 `buffer and control flow tests <../../../Compiler/Tests/Frontend/Driver/pipeline-flow.co>`_.
+
+When a pipeline initializes a class binding, ``valueSource`` identifies
+the final stage. If it produced the only temporary owner, the binding
+can keep that slot directly.
 
 For an owned class argument, ``temporaryObjectOwner`` finds the
 producer's cleanup slot through ``ownerSource``. The `dispatch code
