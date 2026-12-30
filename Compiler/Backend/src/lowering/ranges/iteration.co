@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/Ranges.rst
+
 using Frontend: CallTarget, LocalReference, LoopFlow, NodeId, NodeKind, Operator, ResolvedType, isBitwise, isShift,
                 isStep, updateOperation;
 using lowered_module: BlockRef;

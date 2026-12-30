@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/shuttle/Dependencies.rst
+// See Documentation/shuttle/Targets.rst
+
 use crate::manifest::{Kind, Manifest, Module, NativeC, Target, Uses};
 use crate::{Action, Result};
 use std::collections::{BTreeMap, BTreeSet};

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/types/Arrays.rst
+// See Documentation/language/arrays/Growable.rst
+// See Documentation/language/arrays/Nullable.rst
 
 using Frontend: NodeId, Operator, ResolvedType;
 using lowering.arrays.storage: snapshot, word;

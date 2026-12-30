@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/language/interop/Declarations.rst
+// See Documentation/language/interop/CallingC.rst
+
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId;
 using semantic.checked_program: CheckedProgram;

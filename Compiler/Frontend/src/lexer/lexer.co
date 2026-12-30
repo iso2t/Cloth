@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/source/Source.rst
+// See Documentation/language/lexical/index.rst
+// See Documentation/language/lexical/Comments.rst
 
 using Diagnostics: DiagnosticCode, report;
 using file.source_file: SourceFile;

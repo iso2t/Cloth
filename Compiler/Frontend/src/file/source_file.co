@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/source/Source.rst
+// See Documentation/language/lexical/SourceFiles.rst
 
 using Diagnostics: DiagnosticCode, error;
 using file.compiler_path: CompilerPaths, windowsPaths;

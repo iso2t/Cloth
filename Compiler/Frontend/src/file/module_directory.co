@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/frontend/Imports.rst
+
 using file.compiler_path: CompilerPaths;
 using file.source_file: directoryNames, sameFile, sourceExists;
 using util.unicode_identifier: Identifiers;

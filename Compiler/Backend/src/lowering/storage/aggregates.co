@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/Transfers.rst
+// See Documentation/language/arrays/Copying.rst
+
 using Frontend: NodeId, NodeKind, Operator, ResolvedType;
 using lowered_module: BlockRef;
 using lowering.arrays.shape: capacityIndex, childBounds, fixedBounds, fixedShape, sharedShape, storeFixedWitness, tracksShape;

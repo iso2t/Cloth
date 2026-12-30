@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/source/Visibility.rst
-// See Documentation/language/source/Namespaces.rst
+// See Documentation/language/names/Visibility.rst
+// See Documentation/language/declarations/index.rst
+// See Documentation/language/declarations/Classes.rst
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeKind;

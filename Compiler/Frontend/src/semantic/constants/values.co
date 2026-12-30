@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/frontend/Constants.rst
+
 using semantic.constants.floats: FloatConstants, FloatValue, compareReals;
 using semantic.constants.integers: compareIntegers;
 using semantic.types: ResolvedType;

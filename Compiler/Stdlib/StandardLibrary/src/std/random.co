@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Stdlib/README.rst
+// See Documentation/stdlib/random/index.rst
 
 using std::hash: mix64;
 using std::system: exit;

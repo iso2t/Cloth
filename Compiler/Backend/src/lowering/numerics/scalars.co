@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/Target.rst
+
 using Frontend: Keyword, NodeId, Operator, ResolvedType, isEquality, isOrdering, isShift;
 using lowering.function: FunctionLowering;
 using lowering.numerics.software_float: floatSign, softwareBinary;

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/frontend/Lifetime.rst
+
 // A reference binds to
 // physical storage, including its nullable tag even on a narrowed read.
 using Diagnostics: DiagnosticCode;

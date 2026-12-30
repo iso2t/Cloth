@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/stdlib/prelude/index.rst
+// See Documentation/language/names/Imports.rst
+
 using std::numeric: Number, Constrained;
 using std::range: Range;
 using namespace std;

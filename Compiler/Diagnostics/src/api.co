@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/diagnostics/index.rst
+
 using Support: NativeBuffer;
 using std::console;
 using std::strings;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/types/Types.rst
+// See Documentation/language/types/FloatingPoint.rst
+// See Documentation/internals/backend/Numbers.rst
 
 #include <cloth/float.h>
 

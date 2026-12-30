@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/driver/Objects.rst#runtime-compatibility
+// See Documentation/internals/runtime/Interface.rst
 
 #pragma once
 

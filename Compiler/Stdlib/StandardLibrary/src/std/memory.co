@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/stdlib/memory/index.rst
+// See Documentation/language/ownership/Moving.rst
+
 namespace std {
     // Consume a class instance, array or struct. A nullable field or element is left empty.
     pub fn<T> move<T>(T type) = intrinsic "memory.move";

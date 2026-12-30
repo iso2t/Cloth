@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Frontend.rst
+// See Documentation/internals/frontend/Bodies.rst
 
 pub using semantic.body.checking: checkBorrowContract, checkInstance;
 pub using semantic.body.constants: checkConstant;

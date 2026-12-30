@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/ControlFlow.rst
+
 using Frontend: Keyword, NodeId, NodeKind;
 using lowered_module: BlockRef;
 using lowering.storage.aggregates: allocateLocal, fieldData, readSlot;

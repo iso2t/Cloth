@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/stdlib/index.rst
+// See Documentation/contributing/StandardLibrary.rst
+
 // Check every public component together in the standard library smoke test.
 using std::collections;
 using std::console;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/driver/Objects.rst
-// See Documentation/language/expressions/Builtins.rst
+// See Documentation/compiler/driver/Linking.rst
+// See Documentation/stdlib/system/index.rst
 
 #include <runtime.h>
 #include <stdint.h>

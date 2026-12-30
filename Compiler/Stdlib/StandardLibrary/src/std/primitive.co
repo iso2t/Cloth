@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/stdlib/primitive/index.rst
+
 namespace std {
     fn<string> reserveText(usize capacity) = intrinsic "string.writer.reserve";
     fn<usize> writeScalar(string target, usize offset, char scalar) = intrinsic "string.writer.scalar";

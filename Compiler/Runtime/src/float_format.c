@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/expressions/Builtins.rst
+// See Documentation/stdlib/numeric/index.rst
 
 #include <runtime.h>
 #include <stdbool.h>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Frontend.rst
+// See Documentation/internals/frontend/Program.rst
 
 pub using semantic.checked.declarations: DeclarationInfo, Parameter, matchingResults, sameSignature;
 pub using semantic.checked.facts: CallTarget, ExpressionInfo, Fact, FormatCall, LocalReference, LoopFlow, empty, value;

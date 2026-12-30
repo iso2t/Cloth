@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/runtime/Buffers.rst
+
 #ifndef CLOTH_SUPPORT_NATIVE_BUFFER_H
 #define CLOTH_SUPPORT_NATIVE_BUFFER_H
 

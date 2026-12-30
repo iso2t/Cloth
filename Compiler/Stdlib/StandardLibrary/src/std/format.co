@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/expressions/Builtins.rst
+// See Documentation/stdlib/format/index.rst
 
 namespace std {
     // Even parts hold literal text. Odd parts hold one checked conversion each.

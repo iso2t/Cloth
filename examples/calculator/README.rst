@@ -1,3 +1,5 @@
+.. SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
 Calculator
 ==========
 
@@ -27,3 +29,6 @@ An unknown operator takes the ``when _`` arm and exits ``main`` with
 status 2. For division by zero, `divide <Arithmetic/src/api.co>`_ returns
 ``null``. The guard after the match catches that result and exits with
 status 1. A successful calculation prints the result and exits with status 0.
+
+See `building both targets <../../Documentation/shuttle/Targets.rst>`__
+for the manifest and the separately compiled arithmetic library.

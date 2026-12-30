@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/expressions/Operators.rst
+// See Documentation/language/operators/index.rst
 
 pub using semantic.operators.arithmetic: numeric;
 pub using semantic.operators.binary: binary;

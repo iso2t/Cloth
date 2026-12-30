@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/Intrinsics.rst
+
 using Frontend: NodeId, Operator, SymbolKind;
 using lowering.function: FunctionLowering;
 using lowering.nullable.value: packNullable;

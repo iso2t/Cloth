@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Backend.rst
+// See Documentation/internals/backend/Target.rst
+// See Documentation/internals/backend/BitSlices.rst
 
 interop<C> {
     #include "guards.h"

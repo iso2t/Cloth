@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/Output.rst
+// See Documentation/compiler/driver/Output.rst
+
 using Diagnostics: DiagnosticCode, error;
 using file.compiler_path: CompilerPaths;
 using std::strings;

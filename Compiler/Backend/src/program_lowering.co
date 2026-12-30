@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Backend.rst
+// See Documentation/internals/backend/Calls.rst
+// See Documentation/compiler/driver/Support.rst
 
 using Diagnostics: DiagnosticCode, error;
 using Frontend: CheckedProgram, NodeId, ResolvedType;

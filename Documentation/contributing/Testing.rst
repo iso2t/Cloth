@@ -3,7 +3,7 @@
 Running Cloth tests
 ===================
 
-Start with the `build guide <../building/Building.rst>`_. Run GNU Make
+Start with the `build guide <Building.rst>`_. Run GNU Make
 from the repository root. Use ``mingw32-make`` on Windows or ``gmake`` on macOS.
 
 .. code-block:: console
@@ -11,17 +11,11 @@ from the repository root. Use ``mingw32-make`` on Windows or ``gmake`` on macOS.
    python3 -m pip install -r Compiler/Tests/Support/requirements-ci.txt
    make -j2 test BOOTSTRAP_QUICK=1
 
-This builds the current compiler if necessary and runs LLVM lit, Shuttle's
-Cargo tests and the seed installer tests. The quick suite skips two fixtures
-that compile the compiler modules again. Omit ``BOOTSTRAP_QUICK=1`` to run
-them too. Use ``make -j2 test-bootstrap`` to force a fresh build, verify
-two consecutive stages byte for byte and run the full suite.
-
-The recursive driver fixture compares selected programs across compiler
-stages. For a broader comparison, use the `bootstrap parity tool
-<../../Compiler/Tests/Support/bootstrap_parity.py>`_. It compares LLVM IR,
-assembly and objects for standalone driver examples. Pass ``--strict`` to
-make output differences fail the comparison.
+The quick suite builds the current compiler if necessary, then runs LLVM lit,
+Shuttle's Cargo tests and the seed installer tests. Omit ``BOOTSTRAP_QUICK=1``
+to include the two tests that recompile the compiler modules. Use
+``make -j2 test-bootstrap`` for a fresh build, a byte-for-byte comparison of
+two consecutive stages and the full suite.
 
 .. list-table::
    :header-rows: 1
@@ -41,6 +35,12 @@ make output differences fail the comparison.
    * - Offline seed tool tests
      - ``make test-seed``
 
+The recursive driver fixture compares selected programs across compiler
+stages. For a broader comparison, use the `bootstrap parity tool
+<../../Compiler/Tests/Support/bootstrap_parity.py>`_. It compares LLVM IR,
+assembly and objects for standalone driver examples. Pass ``--strict`` to
+make output differences fail the comparison.
+
 Checking semantic compatibility
 -------------------------------
 
@@ -58,12 +58,12 @@ a diagnostic starting with that code. The diagnostic must include the
 source filename, a line number and a column number. The optional ``bare``
 suffix selects an empty library directory.
 
-Each lit fixture can check many examples. These counts describe the
-examples in this suite. A matching code and a source location still
-allow differences in wording, coordinates, highlights and related labels.
-The `diagnostic output tests
+One lit fixture can contain many programs. These counts refer to individual
+programs. Matching the code and finding a source location still allows
+differences in wording, coordinates, highlights and related labels. The
+`diagnostic output tests
 <../../Compiler/Tests/Frontend/Semantic/diagnostic-output.test>`_ use
-FileCheck to verify these details for selected examples.
+FileCheck to verify those details for selected examples.
 
 To compare the complete output of two builds, set ``PARITY_REFERENCE``
 to the path of a saved compiler executable.
@@ -162,17 +162,20 @@ Continuous integration
 
 The `Tests workflow <../../.github/workflows/tests.yml>`_ runs on Linux
 x86-64 and ARM64, macOS ARM64 and Windows x86-64. Pull requests build one
-stage from the latest verified release and run the quick suite. Pushes to ``master``
-and manual runs verify the bootstrap and run every fixture. On every trigger,
-including pull requests, both Linux runners repeat the quick lit suite
-with the C runtime built under UBSan, reusing the tested compiler.
-They also run the quick suite with a separate ASan and UBSan runtime. In
-that pass, the `sanitizer model fixture
+stage from the latest verified release and run the quick suite. Pushes to
+``master`` and manual runs verify the bootstrap and run every fixture.
+
+Both Linux runners repeat the quick lit suite with the C runtime built under
+UBSan, reusing the same compiler. They repeat it again with a separate ASan
+and UBSan runtime.
+
+In that last run, the `sanitizer model fixture
 <../../Compiler/Tests/Frontend/Driver/sanitizer-model.test>`_ marks generated
-Cloth IR for ASan instrumentation and checks deterministic array operation
-sequences against a Python list model. It checks expected bounds, stale
-visitor and reentrant cleanup errors. Successful paths enable leak detection;
-expected failure paths disable it because the runtime exits before cleanup.
+Cloth IR for ASan instrumentation and compares deterministic array operations
+against a Python list model. It checks bounds errors, stale visitors and
+attempts to mutate an array during cleanup. Leak detection runs on successful
+paths. Expected failure paths disable it because the runtime exits before
+cleanup.
 
 The x86-64 Linux job also runs the bit-slicing fixtures, the relocated
 compiler and the semantic case runner with a 32-bit target. To repeat
@@ -188,7 +191,8 @@ Make builds the matching runtime and selects the same width for
 ``%cloth``, ``%cc``, ``%clang``, ``%llvm_mc`` and ``%native_bits``. This run skips
 the extra ``cross-target`` commands already covered by the host suite.
 
-After building ``build/cloth``, run the sanitizer pass locally on Linux:
+On Linux, use the following command to run the sanitizer checks with
+an existing ``build/cloth``.
 
 .. code-block:: console
 
@@ -221,3 +225,5 @@ three runs. The shard commands can run concurrently after the build finishes.
 Compare the ``name`` fields under ``tests`` in the JSON reports. Every
 name in the complete run should occur exactly once across the two shard
 reports. Each lit invocation creates its own scratch directory.
+
+`Contributing to Cloth <index.rst>`__

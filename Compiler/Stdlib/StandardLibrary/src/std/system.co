@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/stdlib/system/index.rst
+
 namespace std {
     // Accept any integer width. A nonzero exit status reports the call site on standard error.
     // A present reason is written verbatim to standard output for any status.

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Frontend.rst
-// See Documentation/language/objects/Ownership.rst
+// See Documentation/language/ownership/Lifetimes.rst
 
 pub using semantic.ownership.objects.handles: Handle;
 pub using semantic.ownership.objects.paths: ObjectPath;

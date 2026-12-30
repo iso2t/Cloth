@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/expressions/Operators.rst
+// See Documentation/language/operators/Logical.rst
 
 using Diagnostics: DiagnosticCode;
 using semantic.body_checker: Body;

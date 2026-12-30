@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/objects/Ownership.rst
-// See Documentation/language/objects/States.rst
-// See Documentation/compiler/internals/Backend.rst
+// See Documentation/language/ownership/Lifetimes.rst
+// See Documentation/language/states/Transitions.rst
+// See Documentation/internals/backend/Objects.rst
+// See Documentation/language/ownership/ThreadBoundaries.rst
 
 #include "runtime_internal.h"
 #include <cloth/array.h>

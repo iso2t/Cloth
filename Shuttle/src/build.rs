@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/shuttle/Build.rst
+// See Documentation/shuttle/Toolchain.rst
+
 use crate::interface::Interfaces;
 use crate::manifest::Kind;
 use crate::project::{self, Graph, Project};

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/Transfers.rst
+
 using Frontend: Keyword, NodeId, Operator, ResolvedType;
 using function_abi: FunctionRef;
 using lowering.arrays.cells: assignCells, dropCells;

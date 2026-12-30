@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-namespace std {
-    // See Documentation/language/expressions/Builtins.rst
+// See Documentation/stdlib/strings/index.rst
 
+namespace std {
     pub fn<string?> decodeUtf8(unsigned int<8>[] bytes) = intrinsic "text.utf8.decode";
 
     pub fn<T?> parse<T: int<_>>(string text) {

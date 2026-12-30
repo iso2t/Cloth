@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/Dispatch.rst
+
 using Frontend: Operator, ResolvedType, moreSpecific, referenceEquality;
 using class_objects: objectData, typeTag;
 using function_abi: FunctionRef;

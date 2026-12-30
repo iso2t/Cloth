@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Frontend.rst
-// See Documentation/language/statements/Bindings.rst
+// See Documentation/internals/frontend/Bodies.rst
+// See Documentation/language/bindings/Variables.rst
 
 pub using semantic.body.bindings: Local, Scope;
 pub using semantic.body.borrows: BorrowBinding, BorrowEffect, DeferredBorrows, Origin, ReturnedBorrow;

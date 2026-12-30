@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/ControlFlow.rst
+
 using Frontend: CallTarget, Keyword, NodeId, NodeKind, Operator, ResolvedType;
 using lowering.storage.aggregates: allocateLocal, readSlot;
 using lowering.operators.operators: operatorFunction;

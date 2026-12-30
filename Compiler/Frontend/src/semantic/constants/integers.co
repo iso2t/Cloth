@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/frontend/Constants.rst
+
 using std::strings;
 using token.numeric_literals: integerWords, decimalDigits;
 using token.token: Operator, isShift;

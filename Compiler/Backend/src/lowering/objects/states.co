@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/Dispatch.rst
+
 using Frontend: Keyword, NodeId, NodeKind, Operator, ResolvedType, StateSelection, initialArgument;
 using class_objects: stateTag, typeTag;
 using lowering.ownership.aggregates: MemberAction, aggregateDisposer, members, visitor;

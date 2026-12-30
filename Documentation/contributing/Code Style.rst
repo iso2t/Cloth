@@ -9,12 +9,14 @@ library use Cloth, the runtime uses C, and Shuttle uses Rust.
 Compiler modules
 ----------------
 
-Use four spaces for indentation in Cloth source. Start a type name with
-an uppercase letter and use lower camel case for functions, fields and
-parameters. Choose names that describe a value's role. Keep exported
-module declarations in ``src/api.co`` and list module dependencies in
-``module.k``. Keep related implementation files together, as in the
-`expression parser <../../Compiler/Frontend/src/parser/subs/expression_parser.co>`_.
+Use four spaces for indentation in Cloth source. Start type names with an
+uppercase letter. Use lower camel case for functions, fields and parameters.
+Choose names that describe each value's role.
+
+Keep exported module declarations in ``src/api.co`` and list dependencies in
+``module.k``. Group related implementation files together, as in the
+`expression parser
+<../../Compiler/Frontend/src/parser/subs/expression_parser.co>`_.
 
 Use the `token definitions <../../Compiler/Frontend/src/token/token.co>`_
 for keyword and operator spellings. Preserve original source spans in
@@ -27,7 +29,7 @@ Start a separate declaration when the names serve unrelated purposes.
 Leave a space after each comma and on each side of an assignment
 operator. Keep the characters of an operator together, as in
 ``width, height ?:= 640, 480;``. See `grouped updates
-<../language/statements/Bindings.rst#grouped-updates>`_.
+<../language/bindings/MultipleAssignment.rst#grouped-updates>`_.
 
 C interoperability
 ------------------
@@ -73,3 +75,5 @@ Put the SPDX comment on the first line and leave a blank line below it.
   ``.. SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception``.
 
 Read the license terms in `LICENSE <../../LICENSE>`_.
+
+`Contributing to Cloth <index.rst>`__

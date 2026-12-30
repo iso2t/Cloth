@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/shuttle/index.rst
+// See Documentation/shuttle/Run.rst
+
 mod archive;
 mod bindings;
 mod build;

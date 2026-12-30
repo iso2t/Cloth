@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/language/lexical/Keywords.rst
+// See Documentation/language/Symbols.rst
+
 using file.source_file: SourceFile;
 
 pub typedef<enum> TokenType {

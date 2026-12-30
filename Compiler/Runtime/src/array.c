@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 // See Documentation/compiler/storage/Aggregates.rst
-// See Documentation/compiler/driver/Objects.rst
+// See Documentation/compiler/driver/Arrays.rst
 
 #include <cloth/array.h>
 #include <runtime.h>

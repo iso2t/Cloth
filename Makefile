@@ -38,6 +38,13 @@ all: $(program)
 run: $(program)
 	"$(abspath $(program))" --kind library --stdlib "$(stdlib_source)" --src "$(stdlib_source)/Library.co"
 
+.PHONY: docs-check docs-examples
+docs-check:
+	"$(PYTHON)" -B scripts/docs/check.py
+
+docs-examples: docs-check $(program)
+	"$(PYTHON)" -B scripts/docs/examples.py --compiler "$(program)" --shuttle "$(shuttle)"
+
 # Explicitly requesting a seed checks for updates. Incremental builds stay offline.
 seed: $(seed)
 seed_options :=

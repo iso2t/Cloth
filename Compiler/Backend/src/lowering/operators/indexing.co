@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/Assignments.rst
+
 using Frontend: CallTarget, IndexedAccess, Keyword, NodeId, NodeKind, Operator, ResolvedType, isShift, updateOperation;
 using class_objects: objectData;
 using lowering.storage.aggregates: allocateLocal, readSlot;

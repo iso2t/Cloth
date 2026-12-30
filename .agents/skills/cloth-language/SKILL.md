@@ -9,7 +9,7 @@ description: Write and review Cloth source accepted by the Cloth parser, includi
 
 Use the parser to trace accepted syntax and its `SourceUnit`. The ordinary `--src` invocation also builds the file's `SymbolTable`, resolves declarations and checks bodies across reachable imports. The backend receives the resulting `CheckedProgram`. [Parser](../../../Compiler/Frontend/src/parser/parser.co) · [Semantic checking](../../../Compiler/Frontend/src/semantic/checked_program.co) · [Driver](../../../Compiler/Frontend/src/main.co)
 
-Use the [language reference](../../../Documentation/language/index.rst) for program behavior. [Names and visibility](../../../Documentation/language/source/Visibility.rst) · [Calls and results](../../../Documentation/language/expressions/Calls.rst) · [Operator overloads and equality](../../../Documentation/language/expressions/Operators.rst) · [Arrays](../../../Documentation/language/types/Arrays.rst)
+Use the [language reference](../../../Documentation/language/index.rst) for program behavior. [Names and visibility](../../../Documentation/language/names/index.rst) · [Calls and results](../../../Documentation/language/functions/index.rst) · [Operator overloads](../../../Documentation/language/operators/Overloading.rst) · [Equality](../../../Documentation/language/operators/Equality.rst) · [Arrays](../../../Documentation/language/arrays/index.rst)
 
 ## Source files and functions
 

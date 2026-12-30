@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Frontend.rst
+// See Documentation/internals/frontend/Lifetime.rst
 
 using ast.source_unit: NodeId, NodeKind;
 using semantic.body_checker: Body;
