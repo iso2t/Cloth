@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/expressions/Calls.rst
+// See Documentation/language/functions/Overloading.rst
+// See Documentation/language/generics/Inference.rst
 
 using ast.source_unit: NodeId, NodeKind;
 using semantic.body_checker: Body;

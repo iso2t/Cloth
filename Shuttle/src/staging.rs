@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/shuttle/Build.rst
+
 use crate::Result;
 use std::fs;
 use std::io::{self, ErrorKind};

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/types/Arrays.rst
+// See Documentation/language/arrays/FixedSize.rst
+// See Documentation/language/arrays/Multidimensional.rst
 
 using token.numeric_literals: integerWords;
 using token.token: Operator;

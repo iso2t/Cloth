@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/compiler/Flags.rst
+
 using Backend: EmitKind, hostBits, targetTriple;
 using Diagnostics: DiagnosticCode, error;
 using file.compiler_path: CompilerPaths;

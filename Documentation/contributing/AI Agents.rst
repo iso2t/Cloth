@@ -28,7 +28,7 @@ Reviewing and verifying changes
   the code and documentation. Confirm that test expectations match the
   intended behavior.
 * For code or build changes, build Cloth using the
-  `build instructions <../building/Building.rst>`_ and run relevant tests
+  `build instructions <Building.rst>`_ and run relevant tests
   where available. For changes in compiler behavior, exercise the affected
   path with representative inputs and relevant edge cases. For example,
   run the built compiler with ``-L --src PATH`` for a lexer change and
@@ -43,3 +43,5 @@ If an agent drafted or materially shaped part of your change, describe
 its role and the affected parts in the pull request. List the checks you
 ran and their results. Include the commands and sample inputs reviewers
 need to repeat the checks, and explain any relevant checks you skipped.
+
+`Contributing to Cloth <index.rst>`__

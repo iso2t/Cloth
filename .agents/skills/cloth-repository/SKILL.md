@@ -21,11 +21,11 @@ description: Find Cloth component owners, native build and test commands, the Sh
 
 ## Build and exercise the compiler
 
-Run GNU Make from the repository root. Use `make` on Linux, `gmake` on macOS and `mingw32-make` on Windows. The [Makefile](../../../Makefile) installs the pinned seed when needed and builds the [compiler project](../../../Compiler/build.k) using Shuttle, the current runtime and the standard library. See the [build guide](../../../Documentation/building/Building.rst) and [seed instructions](../../../Compiler/README.rst#install-the-first-seed).
+Run GNU Make from the repository root. Use `make` on Linux, `gmake` on macOS and `mingw32-make` on Windows. The [Makefile](../../../Makefile) installs the pinned seed when needed and builds the [compiler project](../../../Compiler/build.k) using Shuttle, the current runtime and the standard library. See the [build guide](../../../Documentation/contributing/Building.rst) and [seed instructions](../../../Compiler/README.rst#install-the-first-seed).
 
 Plain `--src` checks a UTF-8 `.co` or `.clib` file and its imports. From the repository root, check the `println`
 example, then write its relocatable object and assembly listing under `build/`. All three commands return `0` on
-success. [Example source](../../../Compiler/Tests/Frontend/Driver/Inputs/println.co) · [Native output guide](../../../Documentation/compiler/driver/Objects.rst)
+success. [Example source](../../../Compiler/Tests/Frontend/Driver/Inputs/println.co) · [Native output guide](../../../Documentation/compiler/driver/Output.rst)
 
 ~~~powershell
 .\build\cloth.exe --src Compiler/Tests/Frontend/Driver/Inputs/println.co

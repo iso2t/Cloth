@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Backend.rst
+// See Documentation/internals/backend/Target.rst
 
 using Frontend: CheckedProgram, Keyword, NodeId, NodeKind, ResolvedType, SymbolKind;
 using function_abi: FunctionRef;

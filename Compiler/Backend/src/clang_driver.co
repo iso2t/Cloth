@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/Module.rst
+// See Documentation/compiler/driver/C.rst
+
 // Clang receives an argument
 // vector, never a shell command. Private streams keep concurrent builds
 // independent and let the driver discard failed output before emission.

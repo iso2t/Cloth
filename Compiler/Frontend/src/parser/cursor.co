@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/frontend/Source.rst
+
 using Diagnostics: DiagnosticCode, report;
 using ast.source_unit: Node, NodeKind, SourceUnit;
 using util.unicode_identifier: Identifiers;

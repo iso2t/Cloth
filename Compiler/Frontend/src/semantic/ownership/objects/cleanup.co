@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/objects/Ownership.rst
+// See Documentation/language/ownership/Destruction.rst
 
 using ast.source_unit: NodeId, NodeKind;
 using semantic.checked_program: CallTarget, CheckedProgram;

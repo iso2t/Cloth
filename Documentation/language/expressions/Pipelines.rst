@@ -56,9 +56,8 @@ result.
 With input 80 the scaled value is 140.
 The guarded arm caps it at 100 when ``strict`` is true. Otherwise the
 last arm returns 140. In ``_... n`` the placeholder supplies the
-`match subject <../statements/ControlFlow.rst#naming-the-subject>`_ and
+`match subject <../control-flow/Match.rst#naming-the-subject>`_ and
 ``n`` names its value. The ``_`` in ``when _`` is a wildcard.
-See the `runnable example <../../../Compiler/Tests/Frontend/Driver/pipeline.co>`_.
 
 Where to put the placeholder
 ----------------------------
@@ -67,14 +66,14 @@ Where to put the placeholder
   ``scale(10, _)`` or ``scale(sample = _, offset = 10)``. Both use the
   default gain. Methods, constructors such as ``Item::new(_)``, qualified
   functions and stored functions follow their usual `calling rules
-  <Calls.rst#binding-arguments>`_.
+  <../functions/Arguments.rst>`_.
 * **Method receiver.** Write ``meter |> _.tick(6)``. For a
-  `state method <../objects/States.rst#state-methods>`_, both
+  `state method <../states/Methods.rst>`_, both
   ``meter |> _::Loaded::read(2)`` and ``2 |> meter::Loaded::read(_)``
   require the ``Loaded`` state to be active at the call. Earlier stages
   can change which methods are available.
 * **Conversion.** Write ``bits |> _ -> int<16>``. The usual
-  `conversion rules <Operators.rst#numeric-conversions>`_ apply.
+  `conversion rules <Conversions.rst>`_ apply.
   A state transition cannot serve as a conversion stage.
 * **Match subject.** Start the stage with ``_...``. Name the subject
   when a guard or arm needs to read it, as in ``level`` above.
@@ -82,7 +81,7 @@ Where to put the placeholder
 Each nested pipeline has its own placeholder. In
 ``x |> pair(y |> double(_), _)``, ``double`` receives ``y`` and ``pair``
 receives ``x`` as its second argument. In ``keep<_>(_)`` the first
-underscore requests `type inference <../types/Generics.rst#arguments-and-inference>`_.
+underscore requests `type inference <../generics/Inference.rst>`_.
 Only the second receives a value.
 
 Cloth reports ``C2015`` for an unsupported stage such as ``x |> double``
@@ -119,13 +118,13 @@ evaluates to 2, so the call is ``pair(2, 1)``. Writing
 
 Write ``|>`` as one token. Spaces and line breaks around it are optional.
 It groups from left to right, below ``||`` and above ``?:`` in the
-`precedence table <Operators.rst#grouping>`_. It cannot be overloaded.
+`precedence table <../operators/Precedence.rst>`_. It cannot be overloaded.
 
 Guards and nullable values
 --------------------------
 
 A nullable input stays nullable until an operation handles it. Use
-`guarded access <Access.rst>`_ on a nullable receiver, as in
+`guarded access <MemberAccess.rst>`_ on a nullable receiver, as in
 ``meter |> _?.tick(1) ?: 7``. The fallback applies to the result of
 the pipeline. To supply a fallback input, write ``(raw ?: 0) |> twice(_)``.
 
@@ -136,25 +135,24 @@ the pipeline. To supply a fallback input, write ``(raw ?: 0) |> twice(_)``.
    } ?: fallback() |enabled|;
 
 If ``enabled`` is false, the `assignment guard
-<../statements/Bindings.rst#assignment-guards>`_ skips the entire
+<../guards/Assignments.rst>`_ skips the entire
 assignment, including ``read()``. Otherwise ``read()`` runs before Cloth
 checks ``cache``. An absent cache skips ``options()`` and ``lookup``
 and runs ``fallback()``. In ``cache?.lookup(read(), options())``,
 an absent cache skips both arguments.
 
-A trailing `return guard <../statements/ControlFlow.rst#jump-guards>`_
+A trailing `return guard <../guards/Jumps.rst>`_
 also covers the whole statement. To make one transformation conditional,
 use a match stage. A ``return``, ``break`` or ``continue`` in an arm
 skips the remaining stages. Cloth still checks the names and types
-in those stages. See the `control flow examples
-<../../../Compiler/Tests/Frontend/Driver/pipeline-flow.co>`_.
+in those stages.
 
 Results and types
 -----------------
 
 Each ``|>`` requires exactly one input. The last stage can return
 several results to a `binding or assignment
-<../statements/Bindings.rst#receiving-several-results>`_.
+<../bindings/Variables.rst#receiving-several-results>`_.
 
 .. code-block:: text
 
@@ -182,10 +180,9 @@ Array literals follow the usual inference rules. Given
 ``fn<T> firstOr<T>(T[] values, T fallback)``, the call
 ``[] |> firstOr(_, 42)`` infers ``int`` from the fallback. In
 ``[42] |> first(_)`` with ``fn<T> first<T>(T[] values)``, the element
-itself supplies the type. See the `runnable inference examples
-<../../../Compiler/Tests/Frontend/Driver/pipeline-context.co>`_.
+itself supplies the type.
 
-A `constant initializer <../source/Visibility.rst#file-and-type-constants>`_
+A `constant initializer <../bindings/Constants.rst>`_
 can use a pipeline when the input and every operation it evaluates are
 permitted at compile time. Here ``SAMPLE`` has the signed value ``-5``.
 
@@ -198,14 +195,14 @@ Storage and ownership
 ---------------------
 
 The placeholder supplies a value. It cannot satisfy a
-`reference parameter <Calls.rst#reference-parameters>`_, even a read-only
+`reference parameter <../types/References.rst#reference-parameters>`_, even a read-only
 one. For ``fn increment(int& n)``, call ``increment(count)`` directly.
-A `pointer parameter <Calls.rst#pointer-parameters>`_ can receive an
+A `pointer parameter <../types/Pointers.rst#pointer-parameters>`_ can receive an
 explicit address, as in ``&count |> incrementPointer(_)``.
 The usual lifetime checks apply.
 
 When a numeric binding has an active `Constrained state
-<../statements/Bindings.rst#querying-the-constrained-state>`_,
+<../guards/Constraints.rst#querying-the-constrained-state>`_,
 ``x |> _ -> Number`` preserves its bounds. You can also test a candidate
 directly with ``x |> _::Constrained::accepts(42)``.
 
@@ -213,8 +210,8 @@ An array receiver such as ``items |> _.append(99)`` modifies the captured
 copy. The original array keeps its length. A class handle still refers
 to the same instance. Passing ``item |> inspect(_)`` borrows the instance.
 Use ``std::move(item) |> sink?.consume(_)`` to
-`transfer ownership <../objects/Ownership.rst#passing-ownership-to-a-function>`_.
+`transfer ownership <../ownership/Parameters.rst>`_.
 The move takes effect even when ``sink`` is absent. If a call is skipped
 or an argument exits early, Cloth cleans up the pending owner once.
-See the `destructor trace
-<../../../Compiler/Tests/Frontend/Driver/pipeline-ownership.co>`_.
+
+`Expressions <index.rst>`__

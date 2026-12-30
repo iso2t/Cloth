@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Compiler/README.rst
+// See Documentation/internals/runtime/Buffers.rst
 
 interop<C> {
     #include <cloth/native_buffer.h>

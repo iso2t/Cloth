@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Shuttle/README.rst
+// See Documentation/shuttle/Init.rst
+// See Documentation/shuttle/Modules.rst
 
 use crate::staging::{Staging, lock_directory};
 use crate::{HELP, Result, manifest, project};

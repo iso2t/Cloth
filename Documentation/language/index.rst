@@ -3,55 +3,62 @@
 Cloth language reference
 ========================
 
-Check a source file with ``cloth --src file.co``. For the types and operations
-you can compile and link into an executable, see `Native object support
-<../compiler/driver/Objects.rst#source-checks-and-native-code>`_.
+Look up a `keyword <lexical/Keywords.rst>`_ such as ``def``, a `symbol
+<Symbols.rst>`_ such as ``?:``, or a `term <Glossary.rst>`_ such as *owner*.
+For a first introduction to programming in Cloth, start with `the guide
+<../guide/index.rst>`__.
 
 .. _names-and-functions:
 
 Source files and functions
 --------------------------
 
-* `Source files, comments, and literals <source/Source.rst>`_
-* `Namespaces and imports <source/Namespaces.rst>`_
-* `Names and visibility <source/Visibility.rst>`_
-* `Function calls, arguments, and return values <expressions/Calls.rst>`_
-  and `function and method guards <expressions/Calls.rst#function-and-method-guards>`_
+* `Source text <lexical/index.rst>`__ — File structure, identifiers,
+  comments and literals.
+* `Names and visibility <names/index.rst>`__ — Namespaces, imports and
+  access to declarations.
+* `Functions <functions/index.rst>`__ — Declarations, arguments, defaults
+  and results. See `Overload resolution <functions/Overloading.rst>`__ for
+  calls that match several declarations.
+* `C interoperability <interop/index.rst>`__ — Calling C functions and
+  passing data to native code.
 
 Types
 -----
 
-* `Primitive and nullable types <types/Types.rst>`_
-* `Array types, indexing, and copying <types/Arrays.rst>`_
-* `Struct, enum, class, and interface declarations <types/Declarations.rst>`_
-  and `struct and class guards <types/Declarations.rst#struct-and-class-guards>`_
-* `Generic types, calls, and bounds <types/Generics.rst>`_
+* `Types <types/index.rst>`__ — Numbers, text, nullable values, references,
+  pointers and inference.
+* `Type declarations <declarations/index.rst>`__ — Structs, enums, classes
+  and interfaces.
+* `Arrays <arrays/index.rst>`__ — Dimensions, indexing, copying and
+  borrowing.
+* `Generics <generics/index.rst>`__ — Type parameters, inference and bounds.
 
 Objects
 -------
 
-* `Object ownership and deletion <objects/Ownership.rst>`_ and
-  `thread boundaries <objects/Ownership.rst#thread-boundaries>`_
-* `Named states and transitions <objects/States.rst>`_ and
-  `state guards <objects/States.rst#state-guards>`_
+* `Objects <objects/index.rst>`__ — Constructors, fields, methods and
+  dispatch.
+* `Ownership <ownership/index.rst>`__ — When objects are destroyed and how
+  long aliases remain valid.
+* `Named states <states/index.rst>`__ — Entering and leaving states,
+  carrying data and calling state methods.
 
 Expressions and statements
 --------------------------
 
-* `Local bindings and assignment <statements/Bindings.rst>`_,
-  `declaration guards <statements/Bindings.rst#numeric-binding-constraints>`_, and
-  `assignment guards <statements/Bindings.rst#assignment-guards>`_
-* `Operators, arithmetic, conversions, and equality <expressions/Operators.rst>`_
-* `Pipeline expressions <expressions/Pipelines.rst>`_ pass a value to a
-  call, conversion or match with ``|>`` and ``_``.
-* `Reading bit slices <expressions/Operators.rst#reading-integer-and-floating-point-bits>`_
-  and `writing bit slices <expressions/Operators.rst#writing-integer-and-floating-point-bits>`_
-  on integers and floats
-* `Member access, data providers, and type information <expressions/Access.rst>`_
-* `Console functions, exit, and primitive methods <expressions/Builtins.rst>`_
-* `Control flow <statements/ControlFlow.rst>`_ covers conditionals,
-  `match expressions and statements <statements/ControlFlow.rst#match-expressions-and-statements>`_,
-  `loop guards <statements/ControlFlow.rst#loop-guards>`_, ``break``,
-  ``continue``, and `jump guards <statements/ControlFlow.rst#jump-guards>`_.
-  For ``operator foreach()``, see
-  `Collection iteration <statements/ControlFlow.rst#collection-iteration>`_.
+* `Bindings and assignment <bindings/index.rst>`__ — Declaring variables and
+  updating stored values.
+* `Expressions <expressions/index.rst>`__ — Evaluation order, member access,
+  conversions, interpolation and pipelines.
+* `Operators <operators/index.rst>`__ — Precedence, arithmetic, ranges, bit
+  slices and equality.
+* `Control flow <control-flow/index.rst>`__ — Conditionals, matches, loops
+  and jumps.
+* `Guards <guards/index.rst>`__ — Preconditions, invariants, constraints and
+  conditional operations.
+
+For limits on what the compiler can generate for a particular target, see
+`native code support <../compiler/driver/Support.rst>`__.
+
+`Cloth documentation <../index.rst>`__

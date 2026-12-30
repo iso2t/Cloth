@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Backend.rst
+// See Documentation/internals/backend/ControlFlow.rst
 
 using Frontend: Keyword, NodeId, NodeKind, ResolvedType;
 using lowering.function: FunctionLowering;

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/compiler/driver/index.rst
+
 using compiler_options: COptions, parseOptions, printHelp;
 using driver: runDriver;
 using util.unicode_identifier: Identifiers;

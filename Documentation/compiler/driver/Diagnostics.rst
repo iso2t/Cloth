@@ -3,33 +3,13 @@
 Reading compiler diagnostics
 ============================
 
-Run ``cloth --src file.co`` to check a source file. On a source error,
-Cloth writes to standard error and exits with status 1. The report gives
-a stable Cloth code, a message and, when source is available, the location
-that triggered it. A second label can point into another file, such as an
-imported declaration. The numeric part of a code identifies its entry
-in the `diagnostic code registry <../../../Compiler/Diagnostics/src/api.co>`_.
+Run ``cloth --src file.co`` to check a source file. If Cloth finds an error,
+it writes a diagnostic to standard error and exits with status 1.
 
-Omitting a required option value, such as the path after ``--src``, reports
-``C0002``. An unsupported value for ``--kind``, ``--emit``, or ``--target-bits``
-reports ``C0003``. If the source file is missing or cannot be read, the driver
-reports ``C0010`` and includes its path.
-
-Both ``--module-name NAME`` and ``--extern NAME=SOURCE`` require a single
-Cloth identifier as ``NAME``. If the name is a reserved word such as ``fn``
-or contains an invalid character such as ``@``, the driver reports
-``C0003`` and names the option.
-For ``--extern``, a missing ``=``, an empty module name, or an empty source
-path also reports ``C0003``.
-
-``--module-name`` applies only to library builds. Using it with
-``--kind executable`` reports ``C0017``. If a library binds its own name
-with ``--extern``, the driver reports ``C0017`` and names the library.
-
-Each ``--extern`` module name may appear once. The driver compares names
-case-sensitively after Unicode NFC normalization. A repeated name reports
-``C0017`` with the spelling from the second binding, even when both bindings
-point to the same source file.
+Start with the message and the marked expression. A second label often points
+to the declaration that explains the error, sometimes in another file. Each
+diagnostic has a stable code. Its numeric part identifies an entry in the
+`diagnostic code registry <../../../Compiler/Diagnostics/src/api.co>`_.
 
 A missing semicolon
 -------------------
@@ -55,7 +35,7 @@ to start a new type group at ``c``.
   second update should see the first one's result, split the statements.
 
 See `receiving several results
-<../../language/statements/Bindings.rst#receiving-several-results>`_
+<../../language/bindings/Variables.rst#receiving-several-results>`_
 and the `diagnostic label tests
 <../../../Compiler/Tests/Frontend/Semantic/diagnostic-output.test>`_.
 
@@ -76,23 +56,28 @@ built ``cloth`` executable.
 
    cloth --src Compiler/Tests/Frontend/Semantic/argument-binding.co
 
-The first line reads ``[C3065] Error: Parameter 'start' is supplied twice``.
-The fixture includes a license header, so ``argument-binding.co:4:23``
-points to the named argument on line 4. The label ``declared here``
-points back to the parameter in ``take``. Give each parameter one value.
-For example, this version passes 3 for ``start`` and 2 for ``count``.
+The first line reads ``[C3065] Error: Parameter 'start' is supplied
+twice``. The location ``argument-binding.co:4:23`` points to the named
+argument on line 4 of the file, which starts with a license header. The label
+``declared here`` points back to the parameter in ``take``.
+
+The positional argument ``1`` already supplies ``start``. To pass 3 for
+``start`` and 2 for ``count``, supply both by name.
 
 .. code-block:: text
 
    fn take(int start ?: 0, int count) {}
    fn run() = take(count = 2, start = 3);
 
-With a repeated import such as ``using shapes: Point, Point;``, ``C2010``
-marks the second ``Point`` and labels the first selection. See the
-`import diagnostic <../../../Compiler/Tests/Diagnostics/repeated-import.test>`_.
-Use `lexer mode <../Flags.rst#lexer-modes>`_ to inspect the tokens when a
-literal or a statement boundary is in doubt. A lexer-only run stops
-before parsing the file.
+Repeated imports
+----------------
+
+In ``using shapes: Point, Point;``, ``C2010`` marks the second ``Point`` and
+labels the first selection. Remove the duplicate name. See the `import
+diagnostic <../../../Compiler/Tests/Diagnostics/repeated-import.test>`_.
+
+When a literal or statement boundary is unclear, use `lexer mode
+<../Flags.rst#lexer-modes>`_ to inspect the tokens before parsing.
 
 A name missing from a selection
 -------------------------------
@@ -123,11 +108,35 @@ When several files could supply the missing name, the compiler leaves
 the choice to you. See the `import selection diagnostics
 <../../../Compiler/Tests/Diagnostics/import-selections.test>`_.
 
+Command-line errors
+-------------------
+
+If Cloth stops before reading your source, check the command. A missing option
+value, such as the path after ``--src``, gives ``C0002``. An unsupported value
+for ``--kind``, ``--emit`` or ``--target-bits`` gives ``C0003``. If the source
+file is missing or unreadable, ``C0010`` includes its path.
+
+Both ``--module-name NAME`` and ``--extern NAME=SOURCE`` require a single
+Cloth identifier as ``NAME``. If the name is a reserved word such as ``fn``
+or contains an invalid character such as ``@``, the driver reports
+``C0003`` and names the option.
+For ``--extern``, a missing ``=``, an empty module name, or an empty source
+path also reports ``C0003``.
+
+``--module-name`` applies only to library builds. Using it with
+``--kind executable`` reports ``C0017``. If a library binds its own name
+with ``--extern``, the driver reports ``C0017`` and names the library.
+
+Each ``--extern`` module name may appear once. The driver compares names
+case-sensitively after Unicode NFC normalization. A repeated name reports
+``C0017`` with the spelling from the second binding, even when both bindings
+point to the same source file.
+
 Failed preconditions
 --------------------
 
 Each condition in a `function or method guard
-<../../language/expressions/Calls.rst#function-and-method-guards>`_
+<../../language/guards/Preconditions.rst>`_
 requires a non-nullable ``bool``. A different type gives ``C3014``.
 Cloth reports ``C3156`` for a jump inside the guard or a conflict with
 an inherited precondition.
@@ -141,10 +150,10 @@ Here ``C3157`` marks the zero supplied for ``b`` and labels ``b != 0``
 at its declaration. When the condition depends on several arguments,
 the diagnostic marks the whole call.
 
-For a list, both ``C3157`` and ``C5001`` identify the failing condition
-by its position and highlight that expression. For example, with
-``|a > 0, b > 0|`` the call ``divide(84, 0)`` fails precondition 2 of 2.
-Writing ``|a > 0 && b > 0|`` gives one precondition with a single label.
+When a guard contains several conditions, ``C3157`` and ``C5001`` identify the
+failing condition by position. Change the guard to ``|a > 0, b > 0|`` and
+``divide(84, 0)`` fails precondition 2 of 2. Writing ``|a > 0 && b > 0|``
+gives one precondition with a single label.
 
 When the program discovers the failure at runtime, ``C5001`` names the
 function or method. The first label marks the call when its location is
@@ -156,7 +165,7 @@ with status 1 before entering the body.
 Failed type invariants
 ----------------------
 
-A `struct or class guard <../../language/types/Declarations.rst#struct-and-class-guards>`_
+A `struct or class guard <../../language/guards/Invariants.rst>`_
 requires a non-nullable ``bool`` (``C3014``). Cloth reports ``C3158`` for an
 invalid type guard, such as a call to a helper or a read of another
 object's fields. Use a method precondition for a check that needs to
@@ -188,23 +197,23 @@ Object emission and runtime errors
 ----------------------------------
 
 Source checking reports ``C3029`` on ``void`` in ``1 is void`` because a
-`type test <../../language/expressions/Operators.rst>`_ requires a value
+`type test <../../language/operators/index.rst>`_ requires a value
 type. The same diagnostic appears with ``--emit-object``.
 
-Some errors depend on the target's storage limits. For example, both
-dimensions of ``int[0xffffffff][0xffffffff]?`` fit a 32-bit ``usize``,
-but the array exceeds even a 64-bit address space. In the `object
-emission tests <../../../Compiler/Tests/Frontend/Driver/emit-object-errors.test>`_,
-source checking accepts the declaration. Object emission reports
-``C4040`` where the program reads the oversized enum field. See
-`Emitting and linking object files <Objects.rst>`_.
+Other errors depend on the target's storage limits. Both dimensions of
+``int[0xffffffff][0xffffffff]?`` fit a 32-bit ``usize``, but the array
+exceeds even a 64-bit address space. In the `object emission tests
+<../../../Compiler/Tests/Frontend/Driver/emit-object-errors.test>`_, source
+checking accepts the declaration. Object emission reports ``C4040`` where
+the program reads the oversized enum field. See `Emitting and linking object
+files <index.rst>`_.
 
 A runtime error comes from the linked program. In the `division example
 <../../../Compiler/Tests/Frontend/Driver/zero-divisor.test>`_, the program prints
 ``84`` and ``2``, then writes ``Cloth runtime error: integer division by zero``
 to standard error and exits with status 1. If the C linker reports an
-undefined ``cloth_rt_`` symbol before an executable exists, match the
-operation to its `runtime source <Objects.rst#runtime-dependencies>`_.
+undefined ``cloth_rt_`` symbol before an executable exists, see
+`linking the runtime <Linking.rst#runtime-dependencies>`_.
 
 A nonzero ``std::exit`` call reports ``C5000`` on standard error. The
 location points to the call, including when it occurs in an imported
@@ -212,4 +221,6 @@ function or a default argument. The executable carries the source excerpt
 from compilation. The diagnostic heading includes the requested signed
 32-bit status. Compiler and runtime reports use the same terminal settings
 for color and source markers. Redirected standard error uses plain text.
-See `Ending the process <../../language/expressions/Builtins.rst#ending-the-process>`_.
+See `Ending the process <../../stdlib/system/index.rst>`_.
+
+`Compiler driver <index.rst>`__

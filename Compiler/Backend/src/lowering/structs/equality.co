@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/expressions/Operators.rst
+// See Documentation/language/operators/Equality.rst
 
 using Frontend: Keyword, NodeId, Operator, ResolvedType;
 using lowering.storage.aggregates: allocateLocal, fieldData, readSlot;

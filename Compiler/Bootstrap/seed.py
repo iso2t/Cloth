@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-# See Compiler/README.rst#install-the-first-seed
+# See Documentation/contributing/Bootstrap.rst
+# See Documentation/contributing/Releases.rst
 
 """Build or install a self-hosted Cloth compiler for the current host."""
 

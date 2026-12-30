@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/types/Arrays.rst
-// See Documentation/compiler/internals/Backend.rst
+// See Documentation/language/arrays/Borrowing.rst
+// See Documentation/internals/backend/Checks.rst
+// See Documentation/internals/backend/Threads.rst
 
 #include <cloth/array.h>
 #include <runtime.h>

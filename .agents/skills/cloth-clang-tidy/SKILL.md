@@ -41,6 +41,6 @@ Inspect the resulting diff. Resolve a remaining diagnostic by hand when the requ
 
 The checker uses the root `.clang-tidy` and the compilation database in the repository root or `build/`. Supply another database directory with `-p`. When neither default location has one, the checker derives a temporary database from Cloth's Make recipes. Headers are checked through their direct and transitive C consumers under the recorded compiler flags. The report uses each finding's primary location and surfaces compilation failures that prevent analysis. [Lint configuration](../../../.clang-tidy)
 
-Use `clang-tidy`, `clang-scan-deps` and `clang` from the same LLVM installation. If dependency headers are missing, prepare them with `make test-build` or `mingw32-make test-build` on Windows. [Build guide](../../../Documentation/building/Building.rst)
+Use `clang-tidy`, `clang-scan-deps` and `clang` from the same LLVM installation. If dependency headers are missing, prepare them with `make test-build` or `mingw32-make test-build` on Windows. [Build guide](../../../Documentation/contributing/Building.rst)
 
 Fix mode also uses `clang-apply-replacements` and Python's PyYAML package to keep edits in scope. To install PyYAML for this checkout, run `python -m pip install --target build/clang-tidy-python PyYAML`.

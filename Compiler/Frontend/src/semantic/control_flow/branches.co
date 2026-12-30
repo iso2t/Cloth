@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/statements/ControlFlow.rst
+// See Documentation/language/control-flow/Conditionals.rst
 
 pub using semantic.control_flow.branches.arms: condition;
 pub using semantic.control_flow.branches.facts: commonPresence;

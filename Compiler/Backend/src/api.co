@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Backend.rst
+// See Documentation/internals/backend/Module.rst
 
 pub using lowered_module: LoweredModule, EmitKind, OutputBuffer;
 pub using program_lowering: ProgramLowering;

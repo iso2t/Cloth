@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/diagnostics/index.rst
+
 #pragma once
 
 #include <musubi.h>

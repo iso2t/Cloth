@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/frontend/Source.rst
+
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using util.pstream: quoteLexeme;
 using std::console;

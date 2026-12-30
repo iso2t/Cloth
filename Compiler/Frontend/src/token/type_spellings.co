@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/frontend/Types.rst
+
 using token.token: Keyword, Operator;
 
 // The parser stores compact type names in the AST. Build shared names from

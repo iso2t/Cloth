@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Backend.rst
+// See Documentation/internals/backend/Ranges.rst
 
 using Frontend: Keyword, NodeId, NodeKind, Operator, ResolvedType, isEquality, isRangeOperator;
 using lowering.function: FunctionLowering;

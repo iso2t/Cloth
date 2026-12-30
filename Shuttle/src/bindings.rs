@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/shuttle/Bindings.rst
+
 use crate::Result;
 use crate::manifest::{Bindings, Selection, c_identifier, identifier};
 use clang::source::File;

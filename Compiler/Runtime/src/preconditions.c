@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/expressions/Calls.rst
+// See Documentation/language/guards/Preconditions.rst
 
 #include <runtime.h>
 #include <stdio.h>

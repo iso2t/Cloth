@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/statements/ControlFlow.rst
+// See Documentation/language/control-flow/For.rst
+// See Documentation/language/control-flow/Iteration.rst
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;

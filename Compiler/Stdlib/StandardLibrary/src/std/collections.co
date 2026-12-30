@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/objects/Ownership.rst
+// See Documentation/stdlib/collections/index.rst
+// See Documentation/stdlib/collections/List.rst
+// See Documentation/stdlib/collections/OwningList.rst
+// See Documentation/stdlib/collections/Set.rst
+// See Documentation/stdlib/collections/Map.rst
+// See Documentation/stdlib/collections/Queues.rst
+// See Documentation/stdlib/collections/Snapshot.rst
+// See Documentation/language/ownership/Collections.rst
 
 using std::memory;
 

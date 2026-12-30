@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/stdlib/numeric/index.rst
+
 namespace std {
 
     fn<bool> ordered(Number left, Number right, bool inclusive) = intrinsic "numeric.ordered";

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Shuttle/README.rst
+// See Documentation/shuttle/Manifest.rst
+// See Documentation/shuttle/C.rst
 
 use crate::Result;
 use kdl::{KdlDocument, KdlEntry, KdlNode};

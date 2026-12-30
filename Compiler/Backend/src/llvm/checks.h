@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Backend.rst
+// See Documentation/internals/backend/Module.rst
 
 #ifndef CLOTH_BACKEND_LLVM_CHECKS_H
 #define CLOTH_BACKEND_LLVM_CHECKS_H

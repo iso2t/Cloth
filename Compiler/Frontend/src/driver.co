@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/compiler/driver/index.rst
+
 using ast.source_unit: SourceUnit;
 using compiler_options: COptions, Mode;
 using Diagnostics: DiagnosticCode, error;

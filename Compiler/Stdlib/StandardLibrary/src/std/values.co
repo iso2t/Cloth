@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/stdlib/values/index.rst
+
 namespace std {
 
     // Returns the underlying value, requiring it to be present.

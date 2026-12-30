@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/compiler/storage/Integers.rst
+
 using Diagnostics: DiagnosticCode, error;
 using llvm.core: Message;
 
@@ -42,7 +44,6 @@ fn<usize> alignment64(usize sizeBits) = interop<C> {
     return 8;
 };
 
-// See Documentation/compiler/storage/Integers.rst for the alignment classes.
 fn<bool> checkLayout(usize context, usize layout, usize sizeBits) {
     usize actual := pointerBits(layout);
     if (actual != sizeBits) {

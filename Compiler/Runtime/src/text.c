@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/expressions/Builtins.rst
-// See Documentation/compiler/internals/Backend.rst
+// See Documentation/stdlib/primitive/index.rst
+// See Documentation/internals/backend/Text.rst
 
 #include "runtime_internal.h"
 #include <cloth/array.h>

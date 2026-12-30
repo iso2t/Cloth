@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/types/Declarations.rst
+// See Documentation/language/guards/Invariants.rst
 
 using Frontend: Keyword, NodeId, NodeKind, ResolvedType;
 using lowered_module: RecordIndex;

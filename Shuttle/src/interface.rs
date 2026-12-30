@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/shuttle/Dependencies.rst
+
 use crate::Result;
 use object::{Object, ObjectKind, ObjectSection};
 use std::collections::BTreeMap;

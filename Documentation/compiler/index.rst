@@ -3,26 +3,32 @@
 Cloth compiler manual
 =====================
 
+Run ``cloth --src main.co`` to check a file and its imports. To build a
+complete project from a manifest, use `Shuttle <../shuttle/index.rst>`__.
+
 Building and compiling
 ----------------------
 
-* `Build the compiler <../building/Building.rst>`_
-* `Run your first Cloth program <../getting-started/FirstProgram.rst>`_
-* `Command-line options <Flags.rst>`_
-* `Emit object files, assembly, and LLVM IR <driver/Objects.rst>`_
-* `Read a compiler diagnostic <driver/Diagnostics.rst>`_
+* `Run your first program <../guide/FirstProgram.rst>`__
+* `Command-line options <Flags.rst>`__
+* `Compiler driver <driver/index.rst>`__
+* `Compile and link an executable <driver/Linking.rst>`__
+* `Build a native library <driver/Libraries.rst>`__
+* `Understand a diagnostic <driver/Diagnostics.rst>`__
 
 Target layout
 -------------
 
-* `Integer size, alignment, and array stride <storage/Integers.rst>`_
-* `Structs, enum tags, and nullable storage <storage/Aggregates.rst>`_
+* `Storage layout <storage/index.rst>`__
+* `Supported target widths <Flags.rst#target-width>`__
+* `Native code support and limitations <driver/Support.rst>`__
 
 .. _diagnostics-and-internals:
 
 For compiler contributors
 -------------------------
 
-* `From source to a checked program <internals/Frontend.rst>`_
-* `Lowering a checked program to a native object <internals/Backend.rst>`_
-* `Maintaining diagnostic codes and source labels <../../Compiler/Diagnostics/README.rst>`_
+* `Build the toolchain <../contributing/Building.rst>`__
+* `Compiler internals <../internals/index.rst>`__
+
+`Cloth documentation <../index.rst>`__

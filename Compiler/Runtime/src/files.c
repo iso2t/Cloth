@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Backend.rst
+// See Documentation/internals/backend/Intrinsics.rst
 
 #ifndef _WIN32
 #	define _FILE_OFFSET_BITS 64

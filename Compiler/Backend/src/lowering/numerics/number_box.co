@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/Constraints.rst
+
 using Frontend: Keyword, NodeId, Operator, ResolvedType;
 using lowered_module: BlockRef;
 using class_objects: stateTag, typeTag;

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/compiler/driver/Inspection.rst
+
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
 using std::console;

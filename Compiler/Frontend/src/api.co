@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/frontend/Program.rst
+
 // The executable owns the checked program. Backend borrows this view
 // while the entry unit, imported sources and symbol table are still live.
 pub using ast.source_unit: NodeId, NodeKind, SourceUnit;

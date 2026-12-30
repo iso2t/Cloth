@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Backend.rst
+// See Documentation/internals/backend/Module.rst
 
 using Diagnostics: DiagnosticCode;
 using api: beginFunction, getParam, buildIndirect, buildReturn, finishIndexing;

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/frontend/Constants.rst
+
 using Support: NativeBuffer;
 using token.numeric_literals: decimalDigits;
 using semantic.constants.integers: number;

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/Transfers.rst
+
 using Frontend: Keyword, NodeId, NodeKind, SymbolKind;
 using lowering.storage.aggregates: fieldData, readSlot;
 using lowering.arrays.access: readIndex;

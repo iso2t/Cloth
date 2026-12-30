@@ -17,6 +17,11 @@ For a review, identify where the path breaks and suggest a specific edit to
 the link, heading, or destination. For a requested reorganization, check
 incoming links to any paths and headings that move.
 
+Remove the old file when a page moves. Keep every link in the manual and
+in source comments pointed at the new page. Put URL redirects in the
+website repository. Run `make docs-check` to catch missing links and
+pages that contain only headings and links.
+
 ## Write or update a page
 
 Edit the page that answers the reader's question. When writing a new page,

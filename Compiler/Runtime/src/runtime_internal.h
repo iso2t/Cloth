@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/runtime/Components.rst
+
 #pragma once
 
 #include <cloth/object.h>

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/ControlFlow.rst
+
 using Diagnostics: DiagnosticCode;
 using Frontend: NodeId, NodeKind, ResolvedType, SymbolKind;
 using lowering.arrays.shape: tracksShape;

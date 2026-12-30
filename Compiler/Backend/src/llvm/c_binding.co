@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/internals/backend/Module.rst
+// See Documentation/compiler/driver/C.rst
+
 using Frontend: CBinding, CType;
 using api: buildCAdapter;
 

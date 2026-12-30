@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/statements/Bindings.rst
+// See Documentation/language/bindings/MultipleAssignment.rst
 
 using Frontend: IndexedAccess, Keyword, NodeId, NodeKind, Operator, ResolvedType, UpdateTarget, isConditionalAssignment, isShift, updateOperation;
 using lowered_module: BlockRef;

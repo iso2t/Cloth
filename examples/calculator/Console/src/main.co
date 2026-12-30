@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/shuttle/Targets.rst
+// See Documentation/language/control-flow/Match.rst
+
 using Arithmetic : add, subtract, multiply, divide;
 using std::console;
 using std::strings;

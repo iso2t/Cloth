@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/expressions/Access.rst
+// See Documentation/language/expressions/MemberAccess.rst
+// See Documentation/language/expressions/Indexing.rst
 
 using ast.source_unit: NodeKind;
 using parser.cursor: Mark, Parser;

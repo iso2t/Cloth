@@ -60,3 +60,5 @@ guidelines for AI-assisted changes.
 If the implementation requires a material change to the accepted
 design, bring it back to the RFC issue for discussion and a revised
 decision before merging.
+
+`Contributing to Cloth <index.rst>`__
