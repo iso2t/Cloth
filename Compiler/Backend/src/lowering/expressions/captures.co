@@ -12,13 +12,17 @@ using value_types: ValueRef;
 
 pub fn<ValueRef> pipeline(FunctionLowering f, NodeId id) {
     def source, stage := f.unit.child(id, 0), f.unit.child(id, 1);
+    usize start := f.ownership.mark();
     def operand := expression(f, source);
     return {0, 0} |!f.active()|;
 
     def outer := f.pipelineInput;
     usize pending := f.references.mark();
     def type := f.typeOf(source);
-    f.pipelineInput = snapshot(f, source, type, operand);
+
+    // The producer's temporary stays live even if the stage is skipped
+    // or exits early. Freeze borrowed storage before evaluating the stage.
+    f.pipelineInput = if (f.ownership.ownsResult(start, operand)) operand else snapshot(f, source, type, operand);
     holdPointer(f, f.pipelineInput, type);
 
     bool discarded := f.unit.node(stage).kind == NodeKind.MatchExpression

@@ -15,3 +15,4 @@ build/
 /.venv/
 /Compiler/Tests/Support/__pycache__/
 /Compiler/Bootstrap/__pycache__/
+/AGENTS.md

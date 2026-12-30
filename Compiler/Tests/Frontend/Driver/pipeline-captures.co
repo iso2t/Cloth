@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{build} = %cloth --kind executable --src "%s"
+// RUN: %if cross-target %{ %{build} --target-bits %cross_bits --emit-object "%t.cross.o" %}
+// RUN: %{build} --emit llvm-ir -o "%t.ll"
+// RUN: %filecheck "%s" < "%t.ll"
+// RUN: %{build} --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<struct> Entry { pub string label; }
+typedef<class> Ticket(pub int code);
+
+fn<string> label(int n) = n::str;
+fn<Entry> wrap(string text) = {text};
+fn<int> number(Entry entry) = if (entry.label == "42") 42 else 0;
+
+// Each call still receives its argument copy. The producer already owns
+// the value between stages, including the string inside the struct.
+// CHECK-LABEL: define internal i32 @cloth.capturedText(
+// CHECK: @cloth.label(
+// CHECK: @cloth.copy.buffers
+// CHECK-NOT: @cloth.copy.buffers
+// CHECK: @cloth.replace
+// CHECK: @cloth.copy.buffers
+// CHECK-NOT: @cloth.copy.buffers
+// CHECK: @cloth.wrap(
+// CHECK: @cloth.copy.buffers
+// CHECK-NOT: @cloth.copy.buffers
+// CHECK: @cloth.number(
+fn<int> capturedText() =
+    label(49) {
+        |> _.replace("9", "2")
+        |> wrap(_)
+        |> number(_)
+    };
+
+fn<int[]> cells() = [40, 2];
+fn<int> sum(final int[] values) = values[0] + values[1];
+
+// The constructor's sole owner becomes the local directly.
+// CHECK-LABEL: define internal i32 @cloth.capturedArray(
+// CHECK: @cloth.cells(
+// CHECK: @cloth_rt_array_assign(
+// CHECK-NOT: @cloth_rt_array_assign(
+// CHECK: @cloth.sum(
+// CHECK: @cloth_rt_object_bind(
+// CHECK-NOT: @cloth_rt_object_transfer(
+// CHECK-NOT: @cloth_rt_object_cleanup(
+// CHECK: @cloth_rt_object_data(
+// CHECK: @cloth_rt_object_cleanup(
+fn<int> capturedArray() {
+    def ticket := cells() {
+        |> sum(_)
+        |> Ticket::new(_)
+    };
+    return ticket.code;
+}
+
+fn<int> combine(int offset, final int[] values) = sum(values) + offset;
+fn<int> interrupted(bool stop) = cells() |> combine(if (stop) { return 42; } else 0, _);
+
+typedef<class> Store {
+    pub def<int[]> values = [40, 2];
+    pub mt<int> replace() { values = [1, 2]; return 0; }
+    pub mt<int> read(final int[] items) = sum(items);
+}
+
+fn<int> guarded(Store? store) = cells() |> store?.read(_) ?: -1;
+
+typedef<struct> View { pub Store store; }
+fn<View> view(Store store) = {store};
+
+pub fn<int> main() {
+    if (capturedText() != 42 || capturedArray() != 42) return 1;
+    if (interrupted(true) != 42 || interrupted(false) != 42) return 2;
+
+    def store := Store::new();
+    if (guarded(null) != -1 || guarded(store) != 42) return 3;
+
+    // The temporary owns the view. Its projected array still aliases the store.
+    if ((view(store).store.values |> combine(store.replace(), _)) != 42 || store.values[0] != 1) return 4;
+    return 42;
+}

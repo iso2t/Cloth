@@ -13,7 +13,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -27,7 +27,7 @@ class SeedTests(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         self.metadata = dict(
             format=1, host=seed.host(), target="test-unknown-linux-gnu",
-            version="Cloth Compiler v0.1.5", llvm="18.1.8", revision="a" * 40
+            version="Cloth Compiler v0.1.6", llvm="18.1.8", revision="a" * 40
         )
         self.stage = self.root / "source"
         self.runtime = seed.runtime(self.metadata["target"])
@@ -254,9 +254,9 @@ class SeedTests(unittest.TestCase):
             seed.manifest(index)
 
     def test_manifest_rejects_old_compilers(self):
-        with patch.dict(self.metadata, version="Cloth Compiler v0.1.4"):
+        with patch.dict(self.metadata, version="Cloth Compiler v0.1.5"):
             self.release()
-        with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.5"):
+        with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.6"):
             seed.manifest(SimpleNamespace(tag="test-release", directory=self.root))
 
     def test_offline_fetch_requires_both_inputs(self):
@@ -335,13 +335,13 @@ class SeedTests(unittest.TestCase):
         self.smoke.assert_called_once()
 
     def test_seed_version_floor(self):
-        for version in ("0.1.5", "0.1.5+local.3", "0.1.10", "0.2.0", "1.0.0"):
+        for version in ("0.1.6", "0.1.6+local.3", "0.1.10", "0.2.0", "1.0.0"):
             with self.subTest(version=version):
                 seed.require_seed_version(f"Cloth Compiler v{version}")
-        for version in ("0.0.99", "0.1.4", "0.1.4+local.3", "0.1.5-rc.1", "0.1", "unknown"):
+        for version in ("0.0.99", "0.1.5", "0.1.5+local.3", "0.1.6-rc.1", "0.1", "unknown"):
             with self.subTest(version=version), self.assertRaisesRegex(
                     ValueError,
-                    r"cloth-0\.1\.5.*make seed"
+                    r"cloth-0\.1\.6.*make seed"
             ):
                 seed.require_seed_version(f"Cloth Compiler v{version}")
 
@@ -358,7 +358,7 @@ class SeedTests(unittest.TestCase):
                 seed,
                 "build"
         ) as build, \
-                patch.dict(self.metadata, version="Cloth Compiler v0.1.4"):
+                patch.dict(self.metadata, version="Cloth Compiler v0.1.5"):
             for action, compiler in ((seed.rebuild, None), (seed.rebuild, previous),
                                      (seed.package, None), (seed.package, previous),
                                      (seed.verify, None)):
@@ -367,7 +367,7 @@ class SeedTests(unittest.TestCase):
                     self.output.reset_mock()
                     with self.assertRaisesRegex(
                             ValueError,
-                            r"cloth-0\.1\.5.*0\.1\.4.*make seed"
+                            r"cloth-0\.1\.6.*0\.1\.5.*make seed"
                     ):
                         action(args)
                     self.output.assert_called_once_with(
@@ -387,7 +387,7 @@ class SeedTests(unittest.TestCase):
             seed.seed_target(self.stage / seed.COMPILER)
 
     def test_cached_old_seed_can_still_be_upgraded(self):
-        with patch.dict(self.metadata, version="Cloth Compiler v0.1.4"):
+        with patch.dict(self.metadata, version="Cloth Compiler v0.1.5"):
             old, release = self.release()
             self.dest.mkdir()
             (self.dest / seed.COMPILER).write_bytes(b"old compiler")
@@ -396,7 +396,7 @@ class SeedTests(unittest.TestCase):
                 release["hosts"][seed.host()]["seed_sha256"]
             )
         old.update = True
-        with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.5"):
+        with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.6"):
             seed.fetch(old)
         with patch.dict(self.metadata, revision="b" * 40):
             new, _ = self.release()
@@ -414,13 +414,13 @@ class SeedTests(unittest.TestCase):
         original = (self.dest / "seed.json").read_bytes()
         with patch.dict(
                 self.metadata,
-                version="Cloth Compiler v0.1.4",
+                version="Cloth Compiler v0.1.5",
                 revision="b" * 40
         ):
             old, _ = self.release()
         old.update = True
         self.smoke.reset_mock()
-        with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.5"):
+        with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.6"):
             seed.fetch(old)
         self.smoke.assert_not_called()
         self.assertEqual((self.dest / "seed.json").read_bytes(), original)
@@ -428,24 +428,25 @@ class SeedTests(unittest.TestCase):
     def test_build_uses_project_sources_and_relative_diagnostic_paths(self):
         target = self.metadata["target"]
         starter = self.root / "stage 1" / seed.COMPILER
-        built = self.root / "cloth"
+        output_dir = self.root / "stage output"
+        built = output_dir / target / seed.DRIVER
         library = self.stage / seed.STDLIB
         runtime = self.stage / "lib/cloth"
         common = ("shuttle", "build", "--manifest-path", seed.PROJECT, "--cc",
-                  seed.LINKER)
+                  seed.LINKER, "--output-dir", output_dir)
         extra = ("--stdlib", library, "--runtime-dir", runtime)
         for compiler, paths in ((None, extra), (starter, ("--compiler", starter))):
-            responses = ["sdk/include", "sdk", str(built), target]
+            responses = ["sdk/include", "sdk", str(built)]
             with self.subTest(compiler=compiler), patch.object(
                     seed,
                     "output",
                     side_effect=responses
             ) as output:
                 if compiler:
-                    result = seed.build("shuttle", compiler, target)
+                    result = seed.build("shuttle", compiler, target, output_dir=output_dir)
                     bundled = compiler.parent / seed.STDLIB
                 else:
-                    result = seed.build("shuttle", None, target, library, runtime)
+                    result = seed.build("shuttle", None, target, library, runtime, output_dir=output_dir)
                     bundled = library
                 self.assertEqual(result, built)
                 invocation = output.call_args_list[2]
@@ -475,7 +476,7 @@ class SeedTests(unittest.TestCase):
             seed.main()
         build.assert_called_once_with(
             "shuttle", None, self.metadata["target"],
-            self.dest / seed.STDLIB, self.dest / "lib/cloth"
+            self.dest / seed.STDLIB, self.dest / "lib/cloth", output_dir=ANY
         )
         self.assertEqual((self.dest / seed.DRIVER).read_bytes(), built.read_bytes())
         self.assertEqual(
@@ -508,10 +509,10 @@ class SeedTests(unittest.TestCase):
             self.assertEqual(previous.read_bytes(), b"previous")
             seed.main()
         self.assertEqual(build.call_count, 2)
-        self.output.assert_called_with(previous, "--print-target")
+        self.output.assert_any_call(previous, "--print-target")
         build.assert_called_with(
             "shuttle", previous, self.metadata["target"], self.dest / seed.STDLIB,
-                                                          self.dest / "lib/cloth"
+            self.dest / "lib/cloth", output_dir=ANY
         )
         self.assertEqual(previous.read_bytes(), built.read_bytes())
 
@@ -547,6 +548,151 @@ class SeedTests(unittest.TestCase):
             seed.COMPILER.encode()
         )
 
+    def test_codegen_change_installs_the_reproduced_stage(self):
+        self.dest.mkdir()
+        built = self.root / "shuttle-output"
+        starters = []
+        executables = []
+
+        def build(shuttle, compiler, target, *libraries, output_dir):
+            starters.append(compiler.read_bytes() if compiler else None)
+            if compiler:
+                self.assertEqual(compiler.parent, self.dest)
+                executables.append(compiler.stat())
+            built.write_bytes(b"new" if compiler else b"old")
+            return built
+
+        with patch.object(seed, "build", side_effect=build):
+            seed.build_stages("shuttle", None, self.metadata["target"], self.dest)
+        self.assertEqual(starters, [None, b"old", b"new"])
+        # Overwriting a signed executable in place can invalidate its cached signature on macOS.
+        first, second = executables
+        self.assertFalse(os.path.samestat(first, second))
+        installed = self.dest / seed.COMPILER
+        self.assertTrue(os.path.samestat(second, installed.stat()))
+        self.assertEqual(installed.read_bytes(), b"new")
+        self.assertEqual(list(self.dest.iterdir()), [installed])
+
+    def test_concurrent_publication_cannot_hide_a_divergent_third_stage(self):
+        self.dest.mkdir()
+        previous = self.dest / seed.DRIVER
+        previous.write_bytes(b"previous")
+        target = self.metadata["target"]
+        shared = self.root / "build" / target / seed.DRIVER
+        shared.parent.mkdir(parents=True)
+        results = iter((b"first", b"second", b"third"))
+        outputs = []
+
+        def publish(tool, *args, **kwargs):
+            if tool != "shuttle":
+                return self.tool_output(tool, *args)
+            built = shared
+            if "--output-dir" in args:
+                directory = Path(args[args.index("--output-dir") + 1])
+                built = directory / target / seed.DRIVER
+                built.parent.mkdir(parents=True, exist_ok=True)
+            built.write_bytes(next(results))
+            outputs.append(built)
+            if len(outputs) == 3:
+                # A second Shuttle publishes stage 2 again after the first
+                # releases its lock, before Python can open the result.
+                other = self.root / "other"
+                other.write_bytes(b"second")
+                other.replace(shared)
+            return str(built)
+
+        self.output.side_effect = publish
+        with self.assertRaisesRegex(ValueError, "stage 2 and stage 3 executables differ"):
+            seed.build_stages("shuttle", None, target, self.dest, name=seed.DRIVER)
+        self.assertEqual(shared.read_bytes(), b"second")
+        self.assertEqual(previous.read_bytes(), b"previous")
+        self.assertEqual(len(set(outputs)), 3)
+        self.assertFalse(any(path.exists() for path in outputs))
+        self.assertEqual(list(self.dest.iterdir()), [previous])
+
+    def test_shuttle_must_return_the_private_output(self):
+        self.dest.mkdir()
+        shared = self.root / "build" / self.metadata["target"] / seed.DRIVER
+        shared.parent.mkdir(parents=True)
+        shared.write_bytes(b"other build")
+        self.output.side_effect = ["sdk/include", "sdk", str(shared)]
+        with self.assertRaisesRegex(ValueError, "outside the stage output directory"):
+            seed.build_stages("shuttle", None, self.metadata["target"], self.dest, single_stage=True)
+        self.assertEqual(shared.read_bytes(), b"other build")
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_replacing_shuttle_output_after_hash_cannot_change_stage_3_input(self):
+        self.dest.mkdir()
+        previous = self.dest / seed.DRIVER
+        previous.write_bytes(b"previous")
+        built = self.root / "shuttle-output"
+        replacement = self.root / "replacement"
+        replacement.write_bytes(b"third")
+        results = iter((b"first", b"second", b"third"))
+        starters = []
+        digest = seed.digest
+
+        def build(shuttle, compiler, target, *libraries, output_dir):
+            starters.append(compiler.read_bytes() if compiler else None)
+            built.write_bytes(next(results))
+            return built
+
+        def republish_after_hash(path):
+            checksum = digest(path)
+            # Another build publishes a different compiler at Shuttle's shared path.
+            if path.read_bytes() == b"second" and replacement.exists():
+                replacement.replace(built)
+            return checksum
+
+        with patch.object(seed, "build", side_effect=build), \
+                patch.object(seed, "digest", side_effect=republish_after_hash):
+            with self.assertRaisesRegex(ValueError, "stage 2 and stage 3 executables differ"):
+                seed.build_stages("shuttle", None, self.metadata["target"], self.dest, name=seed.DRIVER)
+        self.assertFalse(replacement.exists())
+        self.assertEqual(starters, [None, b"first", b"second"])
+        self.assertEqual(previous.read_bytes(), b"previous")
+        self.assertEqual(list(self.dest.iterdir()), [previous])
+
+    def test_changed_stage_cannot_verify_itself(self):
+        self.dest.mkdir()
+        built = self.root / "shuttle-output"
+
+        def build(shuttle, compiler, target, *libraries, output_dir):
+            if compiler:
+                compiler.write_bytes(b"changed")
+            built.write_bytes(b"changed" if compiler else b"first")
+            return built
+
+        with patch.object(seed, "build", side_effect=build):
+            with self.assertRaisesRegex(ValueError, "stage 1 executable changed"):
+                seed.build_stages("shuttle", None, self.metadata["target"], self.dest)
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_verify_compares_the_executable_it_checked_for_target(self):
+        installed = self.stage / seed.COMPILER
+        built = self.root / "shuttle-output"
+        built.write_bytes(b"different")
+
+        def probe(compiler, *args):
+            if compiler != installed:
+                self.assertEqual(args, ("--print-target",))
+                self.assertEqual(compiler.read_bytes(), b"different")
+                built.write_bytes(installed.read_bytes())
+            return self.tool_output(compiler, *args)
+
+        self.output.side_effect = probe
+        with patch.object(seed, "SEED", self.stage), patch.object(seed, "build", return_value=built):
+            with self.assertRaisesRegex(ValueError, "installed seed and rebuild differ"):
+                seed.verify(SimpleNamespace(shuttle="shuttle"))
+        self.assertEqual(built.read_bytes(), installed.read_bytes())
+
+    def test_wrong_target_discards_the_staged_compiler(self):
+        self.dest.mkdir()
+        with patch.object(seed, "build", return_value=self.stage / seed.COMPILER):
+            with self.assertRaisesRegex(ValueError, "rebuilt compiler does not target other-target"):
+                seed.build_stages("shuttle", None, "other-target", self.dest, single_stage=True)
+        self.assertEqual(list(self.dest.iterdir()), [])
+
     def test_rebuild_preserves_installed_seed_and_previous_compiler(self):
         previous = self.dest / seed.DRIVER
         self.dest.mkdir()
@@ -560,12 +706,12 @@ class SeedTests(unittest.TestCase):
             single_stage=False
         )
         with patch.object(seed, "SEED", self.stage), \
-                patch.object(seed, "build", side_effect=[starter, previous]) as build:
+                patch.object(seed, "build", side_effect=[starter, previous, starter]) as build:
             with self.assertRaisesRegex(ValueError, "separate"):
                 seed.rebuild(args)
             build.assert_not_called()
             args.output = self.dest
-            with self.assertRaisesRegex(ValueError, "executables differ"):
+            with self.assertRaisesRegex(ValueError, "stage 2 and stage 3 executables differ"):
                 seed.rebuild(args)
         self.assertEqual(previous.read_bytes(), b"previous")
         self.assertEqual(starter.read_bytes(), seed.COMPILER.encode())
@@ -686,8 +832,10 @@ class SeedTests(unittest.TestCase):
             shuttle="shuttle",
             runtime=self.stage / self.runtime
         )
-        with patch.object(seed, "build", side_effect=[first, second]):
-            with self.assertRaisesRegex(ValueError, "executables differ"):
+        third = self.root / "third"
+        third.write_bytes(b"still different")
+        with patch.object(seed, "build", side_effect=[first, second, third]):
+            with self.assertRaisesRegex(ValueError, "stage 2 and stage 3 executables differ"):
                 seed.package(args)
         self.assertEqual(list(self.root.glob("*.zip*")), [])
 

@@ -30,6 +30,12 @@ pub fn<int> main(string[] args) {
     if (wide.leadingZeros() != 129 || wide.trailingZeros() != 129 || wide.toStringRadix(2) != "0") return 7;
     int<1> negative = -1;
     if (negative.signum() != -1 || wide.signum() != 0 || 42.signum() != 1) return 8;
+
+    unsigned int<8> byte, unsigned int<64> word, unsigned int<65> extended := 8;
+    if (byte.leadingZeros() != 4 || byte.trailingZeros() != 3) return 9;
+    if (word.leadingZeros() != 60 || word.trailingZeros() != 3) return 10;
+    if (extended.leadingZeros() != 61 || extended.trailingZeros() != 3) return 11;
+
     println(#"{h::str} {s} {d}");
     println([half(h), half(zero)]);
     return 0;

@@ -149,7 +149,11 @@ pub final typedef<class> BodyNarrowing {
     }
 
     mt narrowTypeTest(Body b, NodeId id, bool truth) {
-        NodeId source := b.unit.ungroup(testedSource(b, b.child(id, 0)));
+        NodeId source := b.child(id, 0) {
+            |> testedSource(b, _)
+            |> b.unit.ungroup(_)
+        };
+
         def operand := b.node(source);
         usize slot := if (operand.kind == |(.NameExpression, .MatchSubject)) b.local(operand.value) else 0;
         usize target := b.program.expression(b.body, id).target;

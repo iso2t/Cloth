@@ -167,11 +167,18 @@ explicitly, pass ``--manifest-path PATH`` with a manifest file or a directory
 containing ``build.k``.
 
 The default output is ``build/<target-triple>/<artifact>``. A project can
-add ``output "out"`` to choose another directory. Shuttle finishes compilation
-and linking before publishing the selected targets. If publication fails, Shuttle
-restores the previous executables and library objects and removes any
-outputs the failed build added. If the filesystem prevents a restore,
-Shuttle reports the affected path and keeps the backups for recovery.
+add ``output "out"`` to choose another directory. For a single build,
+``shuttle build --output-dir DIR`` overrides that setting and prints the path
+to ``DIR/<target-triple>/<artifact>``. Relative paths start at the current
+working directory. Prebuilt dependencies keep their own output locations.
+Use a separate directory for each concurrent build whose result you need
+to keep.
+
+Shuttle finishes compilation and linking before publishing the selected
+targets. If publication fails, Shuttle restores the previous executables
+and library objects and removes any outputs the failed build added. If the
+filesystem prevents a restore, Shuttle reports the affected path and keeps
+the backups for recovery.
 Concurrent builds use ``.shuttle.lock`` in the output directory to publish
 one at a time. If a process stops during publication, the next Shuttle
 build or prebuilt reader for that target restores the previous set before

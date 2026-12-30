@@ -163,7 +163,10 @@ pub fn assignSingle(FunctionLowering f, NodeId id, NodeId site, BitSlice? slice,
     return |!f.active()|;
 
     usize pending := f.references.mark();
-    holdDescriptor(f, borrowDescriptor(f, fieldRoot(f, base)));
+    fieldRoot(f, base) {
+        |> borrowDescriptor(f, _)
+        |> holdDescriptor(f, _)
+    };
 
     if (slice != null) {
         if (f.unit.node(base).kind == NodeKind.UnaryExpression || f.returnsReference(base))

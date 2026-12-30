@@ -33,13 +33,22 @@ pub fn numericIntrinsic(FunctionLowering f, NodeId site, string key) {
                 def bits := m.constant(m.integer(), width -> int<64>);
                 def direction := m.constant(m.integer(8), if (leading) 1 else 0);
                 m.ret(m.runtime("integer_zeros", size, [source, bits, direction]));
-            } else m.ret(m.integerCast(m.unary(if (leading) "ctlz" else "cttz", input), size, false));
+            } else {
+                m.unary(if (leading) "ctlz" else "cttz", input) {
+                    |> m.integerCast(_, size, false)
+                    |> m.ret(_)
+                };
+            }
         };
         when |("math.sin", "math.cos", "math.tan", "math.atan2") = {
             ValueRef[] args = [input];
             if (key == "math.atan2") args.append(m.parameter(1));
             string name := key.removePrefix("math.");
-            m.ret(m.roundFloat(m.nativeCall(name, m.floating(64), args)));
+
+            m.nativeCall(name, m.floating(64), args) {
+                |> m.roundFloat(_)
+                |> m.ret(_)
+            };
         };
         when _ = f.fail(site, #"Unsupported numeric intrinsic {f.unit.node(site).value}");
     }

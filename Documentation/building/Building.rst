@@ -3,9 +3,10 @@
 How To Build
 ============
 
-Run GNU Make from the repository root. Building Cloth 0.1.6 requires
-the ``cloth-0.1.5`` seed or newer. If you have an older seed, run ``make seed``
-to update it before rebuilding.
+Run GNU Make from the repository root. The compiler uses
+`pipeline expressions <../language/expressions/Pipelines.rst>`_, so this
+checkout requires the ``cloth-0.1.6`` seed or newer. If you have an older
+seed, run ``make seed`` to update it before rebuilding.
 
 A clean build installs the latest verified release seed, builds Shuttle
 and the C runtime, then uses the seed to compile the
@@ -17,9 +18,10 @@ with the current ``build/cloth``. This lets you use compiler speedups before
 the next seed release. If the driver is missing, Make uses the installed
 seed. A failed rebuild leaves the previous driver in place.
 
-Run ``make bootstrap`` to start from the seed and compare two stages.
-The build reports the elapsed time for each stage separately. Both
-commands leave the installed seed intact.
+Run ``make bootstrap`` to start from the seed and verify that two consecutive
+builds match byte for byte. If the first two differ, the second compiler
+must reproduce itself in a third build. The build reports the elapsed time
+for each stage. Both commands leave the installed seed intact.
 
 Toolchain
 ---------

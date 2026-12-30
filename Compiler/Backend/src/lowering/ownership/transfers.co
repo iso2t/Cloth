@@ -132,13 +132,12 @@ pub fn<ValueRef, Transfer> lowerOwned(FunctionLowering f, NodeId source, Resolve
     usize start := f.ownership.mark();
     def value := lowerAs(f, source, type);
 
-    if (f.active() && f.ownership.mark() > start && f.owner.program.isAggregate(type) && f.typeOf(site).name == type.name) {
+    if (f.active() && f.ownership.ownsResult(start, value) && f.owner.program.isAggregate(type)
+        && f.typeOf(site).name == type.name) {
         def item := f.ownership.last();
-        if (item.result.handle != 0 && item.result.handle == value.handle) {
-            if (item.visit.handle != 0) members(f, item.slot, item.visit, MemberAction.Pass);
-            f.ownership.forget(f.ownership.mark() - 1);
-            return value, Transfer.Rebind;
-        }
+        if (item.visit.handle != 0) members(f, item.slot, item.visit, MemberAction.Pass);
+        f.ownership.forget(f.ownership.mark() - 1);
+        return value, Transfer.Rebind;
     }
 
     return value, Transfer.Copy;
@@ -172,7 +171,8 @@ pub fn assignObject(FunctionLowering f, NodeId target, ResolvedType type, ValueR
         def count, index := f.ownership.temporaryCandidates();
         if (count == 1) {
             NodeId? source := f.ownership.at(index).instance;
-            if (source != null && source.index == f.unit.ungroup(initializer).index
+            def producer := f.owner.program.valueSource(f.context, f.unit, initializer);
+            if (source != null && source.index == producer.index
                 && f.owner.program.expression(f.context, initializer).results::size == 1) {
                 def promoted := f.ownership.promote(index, target);
                 objectTemporary(f, promoted, false);

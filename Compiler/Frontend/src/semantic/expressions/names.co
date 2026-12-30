@@ -81,14 +81,21 @@ fn<ExpressionInfo> declarationValue(Body b, NodeId id, final usize[] group) {
                 b.initialized(target, id);
                 if (s.owner != b.declaration().owner && b.program.generic(s.owner)) {
                     def field := b.program.signature(target).value;
-                    return value(valueType(memberType(b, field, b.program.receiver(b.body), s.owner)), target);
+                    return memberType(b, field, b.program.receiver(b.body), s.owner) {
+                        |> valueType(_)
+                        |> value(_, target)
+                    };
                 }
             };
             when .Constant = checkConstant(b.program, target, n.span);
             when .EnumCase = {};
             when _ = continue;
         }
-        return value(valueType(b.program.specializeType(b.body, b.program.signature(target).value)), target);
+
+        return b.program.specializeType(b.body, b.program.signature(target).value) {
+            |> valueType(_)
+            |> value(_, target)
+        };
     }
 
     usize type := b.table.enclosing(b.context, SymbolKind.Type);

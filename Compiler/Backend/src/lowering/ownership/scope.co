@@ -41,6 +41,14 @@ pub final typedef<class> OwnershipStack {
         entries[entries::size - 1].result = value;
     }
 
+    // Only the complete result adopted while lowering this expression
+    // has its own cleanup slot. A projection can borrow that slot's data.
+    pub mt<bool> ownsResult(usize start, ValueRef value) {
+        return false |value.handle == 0 || mark() <= start|;
+        def item := last();
+        return item.temporary && item.result.handle == value.handle;
+    }
+
     pub mt<bool> hasMembers(usize start) {
         for (def i <- start..entries::size) |entries[i].visit.handle != 0 || entries[i].instance != null| return true;
 

@@ -63,7 +63,12 @@ pub fn<usize> createMachine(string triple) {
         error(DiagnosticCode.LlvmTarget.code, "Expected a nonempty target triple without null bytes");
         return 0;
     }
-    def name := Message::new(normalize(std::encodeUtf8(triple + "\0")));
+
+    def name := std::encodeUtf8(triple + "\0") {
+        |> normalize(_)
+        |> Message::new(_)
+    };
+
     usize machine := newMachine(name.handle);
     if (machine == 0) error(DiagnosticCode.LlvmTarget.code, #"LLVM could not create a target machine for '{triple}'");
     return machine;

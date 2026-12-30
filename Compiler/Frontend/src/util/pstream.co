@@ -39,7 +39,12 @@ pub fn<string> quoteLexeme(string lexeme) {
     return std::decodeUtf8(quoted) ?: "";
 }
 
-fn<unsigned int<8>> hexDigit(unsigned int<8> digit) = ascii("0123456789ABCDEF".charAt(digit -> usize));
+fn<unsigned int<8>> hexDigit(unsigned int<8> digit) =
+    digit {
+        |> _ -> usize
+        |> "0123456789ABCDEF".charAt(_)
+        |> ascii(_)
+    };
 
 fn<string> repeat(char ch, usize count) {
     unsigned int<8> byte := ascii(ch);

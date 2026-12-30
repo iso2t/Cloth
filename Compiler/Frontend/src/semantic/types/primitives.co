@@ -91,6 +91,9 @@ fn<string> resolveWidth(SymbolTable table, Node n, string base) {
 }
 
 pub fn<ResolvedType> resolvePrimitive(SymbolTable table, Node n, string base) {
-    string name := resolveWidth(table, n, base);
-    return plain(name.replace(INT32, Keyword.KInteger.spelling).replace(FLOAT32, Keyword.KFloat.spelling));
+    return resolveWidth(table, n, base) {
+        |> _.replace(INT32, Keyword.KInteger.spelling)
+        |> _.replace(FLOAT32, Keyword.KFloat.spelling)
+        |> plain(_)
+    };
 }
