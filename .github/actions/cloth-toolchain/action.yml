@@ -34,7 +34,8 @@ runs:
           packages+=("$pkg=1:$LLVM_VERSION~*")
         done
         if [[ "$RUNNER_ARCH" == X64 ]]; then
-          packages+=(libc6-dev-i386 gcc-14-multilib)
+          # gcc-multilib owns /usr/include/asm and is only a recommendation of libc6-dev-i386.
+          packages+=(libc6-dev-i386 gcc-multilib gcc-14-multilib)
         fi
         if [[ -n "$PREVIOUS_SEED" ]]; then
           packages+=(clang-18)

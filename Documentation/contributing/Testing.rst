@@ -108,8 +108,8 @@ Use ``%rt_archive`` to inspect the runtime archive with ``%llvm_readobj``.
 
 On x86-64 Ubuntu, install ``libc6-dev-i386`` so Clang can compile the C
 headers used by ``std::time`` during the 32-bit standard library check.
-To link 32-bit programs, install the multilib package for the selected
-compiler. The Ubuntu 24.04 job uses ``gcc-14-multilib``.
+On Ubuntu 24.04, install ``gcc-multilib`` for the ``/usr/include/asm``
+header link and ``gcc-14-multilib`` to link 32-bit programs with GCC 14.
 
 Adding a fixture
 ----------------
