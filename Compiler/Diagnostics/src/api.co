@@ -208,6 +208,7 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         InvalidValueMove("C3161"),
         InvalidAssembly("C3162"),
         AssemblyTarget("C3163"),
+        InvalidDefault("C3164"),
         UnsupportedTarget("C4000"),
         LlvmTarget("C4020"),
         LlvmEmission("C4021"),

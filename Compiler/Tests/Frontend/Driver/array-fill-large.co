@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{build} = %cloth --kind executable --src "%s"
+// RUN: %if cross-target %{ %{build} --target-bits %cross_bits --emit-object "%t.cross.o" %}
+// RUN: %{build} --emit llvm-ir -o "%t.ll"
+// RUN: %filecheck "%s" --input-file "%t.ll" --implicit-check-not=declare --implicit-check-not="load [65536" --implicit-check-not="store [65536"
+// RUN: %{build} --emit-object "%t.o"
+// RUN: %cc "%t.o" -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+const usize CAP = 65536;
+
+fn<int> next(int& calls) {
+    calls++;
+    return calls;
+}
+
+pub fn<int> main() {
+    unsigned int<8>[CAP] bytes = default;
+    if (bytes[65535] != 0) return 1;
+    bytes = [42; _];
+    if (bytes[65535] != 42) return 2;
+    bytes[1] = 7;
+    // Read both cells before overwriting the first.
+    bytes = [bytes[1], ...bytes[0]];
+    if (bytes[0] != 7 || bytes[65535] != 42) return 3;
+    bytes = default;
+    if (bytes[0] != 0 || bytes[65535] != 0) return 4;
+
+    int calls = 0;
+    int[2][CAP] rows = default;
+    if (rows[1][65535] != 0) return 5;
+    rows = [[next(calls), ...next(calls)]; _];
+    rows[0][0] = 7;
+    if (calls != 2 || rows[1][0] != 1 || rows[1][65535] != 2) return 6;
+    return 42;
+}
+
+// CHECK-LABEL: define i32 @main()
+// CHECK: alloca [65536 x i8]
+// CHECK: fill.body:
+// CHECK: store i8 0
+// CHECK: ret i32 42

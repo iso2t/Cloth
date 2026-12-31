@@ -27,7 +27,7 @@ pub typedef<enum> NodeKind {
         CallExpression, NamedArgument, MemberExpression, SafeMemberExpression, ProviderExpression,
         IndexExpression, NewExpression, GuardedAccessExpression,
         QuantifiedComparison, ComparisonSubject, InferredCase, MatchExpression, MatchSubject, MatchPattern,
-        PipelineExpression, PipelineInput;
+        PipelineExpression, PipelineInput, DefaultLiteral;
     }
 }
 
@@ -49,6 +49,11 @@ pub typedef<struct> Node |firstToken <= pastToken| {
     pub usize firstToken, pub usize pastToken, pub usize firstChild, pub usize childCount;
 
     pub mt<usize> childOffset(usize index) |index < childCount| = firstChild + index;
+
+    // Only written values are children. A fill stores its count, '_' or
+    // '...' in the literal and uses the last child as the shared value.
+    pub mt<bool> arrayFill() = kind == NodeKind.ArrayLiteral && value != "";
+    pub mt<bool> inferredExtent() = arrayFill() && value == |(Operator.OUnderscore, Operator.OEllipsis);
 
     // Conditionals store test/body pairs followed by an optional fallback.
     // A match starts with its subject. Statement guards have one pair.

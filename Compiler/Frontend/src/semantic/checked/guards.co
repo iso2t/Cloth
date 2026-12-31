@@ -3,16 +3,17 @@
 // See Documentation/internals/frontend/Program.rst
 
 using Diagnostics: DiagnosticCode;
-using ast.source_unit: NodeId;
+using ast.source_unit: NodeId, NodeKind;
 using semantic.checked.declarations: ProgramDeclarations;
 using semantic.checked.facts: BodySite, ProgramFacts;
 using semantic.checked.instances: ProgramInstances;
 using semantic.checked_program: CheckedProgram;
-using semantic.contracts.invariants: checkConstruction, checkFieldWrite;
+using semantic.contracts.invariants: checkConstruction, checkFieldWrite, checkStructConstruction;
 using semantic.symbol_table: SymbolTable;
 using semantic.types: ResolvedType;
 
 typedef<struct> GuardLink { pub usize method, pub usize contract, pub bool inherit; }
+typedef<struct> DefaultConstruction { pub usize body, pub NodeId site, pub ResolvedType type; }
 
 pub typedef<struct> GuardEffect {
     pub usize body, pub NodeId expression, pub usize item, pub usize[] invalidated, pub bool states;
@@ -22,6 +23,7 @@ pub final typedef<class> ProgramGuards(ProgramDeclarations declarations, Program
     def<GuardLink[]> guardLinks = [];
     def<BodySite[]> provenStores = [];
     def<BodySite[]> fieldWrites = [];
+    def<DefaultConstruction[]> defaults = [];
 
     // Parent declarations may follow their implementations in the file.
     // Resolve all links after collecting the complete inheritance graph.
@@ -75,7 +77,11 @@ pub final typedef<class> ProgramGuards(ProgramDeclarations declarations, Program
 
     pub mt useInvariant(CheckedProgram program, usize body, NodeId site, ResolvedType type) {
         usize guard := program.table.invariant(type.symbol);
-        if (guard != 0 && program.generic(type.symbol)) program.specialize(body, site, guard, type, []);
+        return |guard == 0|;
+        if (program.generic(type.symbol)) program.specialize(body, site, guard, type, []);
+        // Several nested struct constructions can share the same 'default' node.
+        if (program.table.unit(program.symbolFor(body)).node(site).kind == NodeKind.DefaultLiteral)
+            defaults.append({body, site, type});
     }
 
     pub mt<usize> invariantBody(CheckedProgram program, ResolvedType type) {
@@ -88,6 +94,10 @@ pub final typedef<class> ProgramGuards(ProgramDeclarations declarations, Program
 
     pub mt checkInvariants(CheckedProgram program, ProgramFacts facts) {
         checkConstruction(program, facts.records);
+        for (def item <- defaults) {
+            break |program.table.failed|;
+            checkStructConstruction(program, item.body, item.site, item.type);
+        }
         for (def site <- fieldWrites) {
             break |program.table.failed|;
             checkFieldWrite(program, site.context, site.node);

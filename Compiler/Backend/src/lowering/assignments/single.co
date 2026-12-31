@@ -4,6 +4,7 @@
 
 using Frontend: BitSlice, CallTarget, Keyword, LocalReference, NodeId, NodeKind, Operator, ResolvedType,
                 isShift, updateOperation;
+using lowering.arrays.fill: localFill;
 using lowering.arrays.place: Destination, destination, refresh;
 using lowering.arrays.rectangular: RowWrite, writeRow;
 using lowering.arrays.storage: snapshot;
@@ -156,6 +157,19 @@ fn writeBack(FunctionLowering f, final AssignmentTarget target, ValueRef value, 
     mutated(f, site);
 }
 
+fn<bool> assignFill(FunctionLowering f, NodeId id, final AssignmentTarget target) {
+    def site := target.site;
+    return false |!target.local || f.unit.node(site).kind != NodeKind.NameExpression|;
+    def fill := localFill(f, f.unit.child(id, 1), target.type);
+    return false |fill == null|;
+    if (f.active()) {
+        checkReceiverAccess(f, site);
+        fill.store(f, target.destination.place.operand);
+        mutated(f, site);
+    }
+    return true;
+}
+
 pub fn assignSingle(FunctionLowering f, NodeId id, NodeId site, BitSlice? slice, CallTarget? custom) {
     def n := f.unit.node(id);
     def base := if (slice == null) site else f.unit.ungroup(slice.base);
@@ -180,8 +194,10 @@ pub fn assignSingle(FunctionLowering f, NodeId id, NodeId site, BitSlice? slice,
     } else {
         bool update := n.kind == NodeKind.Update;
         def target := captureTarget(f, site, dest, update || n.value != Operator.OAssign);
-        def value, transfer := assignValue(f, id, target, custom);
-        if (f.active()) writeBack(f, target, value, transfer, update);
+        if (custom != null || n.value != Operator.OAssign || !assignFill(f, id, target)) {
+            def value, transfer := assignValue(f, id, target, custom);
+            if (f.active()) writeBack(f, target, value, transfer, update);
+        }
     }
 
     releasePointers(f, pending);

@@ -10,6 +10,7 @@ Reading values
 --------------
 
 * `Evaluation order and effects <Evaluation.rst>`__
+* `Default values <Defaults.rst>`__
 * `String, character and boolean methods <../../stdlib/primitive/index.rst>`__
 * `Numeric methods <../../stdlib/numeric/index.rst>`__
 * `Member access and nullable receivers <MemberAccess.rst>`__

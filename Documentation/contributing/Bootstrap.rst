@@ -4,8 +4,8 @@ Seeds and self-hosting
 ======================
 
 A seed is the compiler that builds the first copy of Cloth in a checkout. This
-checkout needs the `cloth-0.1.6 seed
-<https://github.com/iso2t/Cloth/releases/tag/cloth-0.1.6>`_ or newer. On a
+checkout needs the `cloth-0.1.7 seed
+<https://github.com/iso2t/Cloth/releases/tag/cloth-0.1.7>`_ or newer. On a
 fresh checkout, ``make`` installs the seed from the `latest full release
 <https://github.com/iso2t/Cloth/releases>`_. For just the seed, run
 ``make seed``. Subsequent builds can reuse it offline.
@@ -26,28 +26,6 @@ installation stops. An update keeps the existing seed in place until the
 checks pass and prints its backup path on success. Only seeds installed
 from a release carry the ``release.sha256`` marker. Move an installation
 without this marker aside before switching to a release.
-
-Starting with cloth-0.1.6
-~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The ``cloth-0.1.6`` release predates the shared
-`23.1.8 toolchain <Building.rst#toolchain>`_. Its compiler loads the
-LLVM library it was linked against and needs the corresponding Clang
-to emit C bitcode. Keep 23.1.8 first on ``PATH``. Before installing
-or using the old seed, set ``CLOTH_SEED_CLANG`` for your host.
-
-* On Ubuntu, install ``clang-18`` and set
-  ``CLOTH_SEED_CLANG=/usr/bin/clang-18`` (18.1.3).
-* On Apple Silicon, install ``llvm@18`` with Homebrew and set
-  ``CLOTH_SEED_CLANG="$(brew --prefix llvm@18)/bin/clang"`` (18.1.8).
-* On Windows, keep the UCRT64 22.1.8 ``clang``, ``clang-libs`` and
-  ``llvm-libs`` packages in a separate directory. Point ``CLOTH_SEED_CLANG``
-  at its ``clang.exe`` and make ``libLLVM-22.dll`` available to the old seed.
-
-Export the variable in the shell that runs Make. Only the old seed uses
-this driver for its smoke test and the first build. That build uses
-23.1.8 headers and links to LLVM 23.1.8. Later stages use Clang 23.1.8.
-Once you install a 23.1.8 seed you can remove the older tools.
 
 Install a seed offline
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -83,14 +61,10 @@ build in the same checkout cannot replace its result before verification.
 The `linker driver <../../Compiler/Bootstrap/llvm-link>`_ links against the selected LLVM
 installation and embeds the target triple.
 
-Shuttle builds the compiler directly from the checkout. Both the installed
-seed and a starter passed with ``--compiler`` must support the
-`pipeline expressions <../language/expressions/Pipelines.rst>`_
-used in the compiler.
-The `bootstrap script <../../Compiler/Bootstrap/seed.py>`_ checks the starter's
-``--version`` before invoking Shuttle. Some development builds reported
-0.1.6 before they supported pipelines. If you have one of these builds,
-run ``make seed`` followed by ``make bootstrap`` to rebuild from the release.
+The `bootstrap script <../../Compiler/Bootstrap/seed.py>`_ checks the
+starter's ``--version`` before invoking Shuttle. The same minimum version
+applies to the installed seed and a compiler selected with ``--compiler``.
+Both stages use the `same LLVM and Clang toolchain <Building.rst#toolchain>`_.
 
 Compiler builds record runtime diagnostic paths relative to the checkout
 or the bundled standard library. For example, a failed AST child lookup

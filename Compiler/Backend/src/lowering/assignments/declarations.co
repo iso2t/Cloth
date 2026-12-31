@@ -3,6 +3,7 @@
 // See Documentation/internals/backend/Assignments.rst
 
 using Frontend: ConstantValue, LocalReference, NodeId, NodeKind, Operator, ResolvedType;
+using lowering.arrays.fill: localFill;
 using lowering.constants: constant;
 using lowering.conversions: convert;
 using lowering.expressions: expression;
@@ -56,6 +57,15 @@ pub fn declareLocal(FunctionLowering f, NodeId id, NodeId target) {
     NodeId? annotation := f.unit.first(target, NodeKind.TypeReference);
     if (annotation != null && f.unit.node(annotation).value.endsWith(Operator.OAmpersand.spelling)) {
         bindReference(f, target, source, immutable);
+        return;
+    }
+
+    def fill := localFill(f, source, local.type);
+    return |!f.active()|;
+    if (fill != null) {
+        def slot := f.module.allocate(fill.storage);
+        fill.store(f, slot);
+        f.bindings.add({target, slot, immutable, false, null, null, {0, 0}});
         return;
     }
 

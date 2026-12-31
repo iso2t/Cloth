@@ -47,7 +47,8 @@ fn payloadOperand(Body b, usize field, NodeId site, bool checked) {
         when |(.ArrayLiteral, .StructLiteral) = {
             for (def i <- 0..n.childCount) payloadOperand(b, field, b.child(site, i), checked);
         };
-        when |(.IntegerLiteral, .FloatLiteral, .BooleanLiteral, .CharacterLiteral, .StringLiteral, .NullLiteral) = {};
+        when |(.IntegerLiteral, .FloatLiteral, .BooleanLiteral, .CharacterLiteral, .StringLiteral,
+               .NullLiteral, .DefaultLiteral) = {};
         when _ |payloadName(k)| = {
             return |!checked|;
             usize target := b.program.expression(b.body, site).target;

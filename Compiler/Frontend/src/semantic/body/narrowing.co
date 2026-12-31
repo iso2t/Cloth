@@ -114,8 +114,13 @@ pub final typedef<class> BodyNarrowing {
         return selected ?: result;
     }
 
-    mt<bool> testsNull(Body b, NodeId test) =
-        b.node(b.unit.ungroup(b.child(test, 1))).kind == NodeKind.NullLiteral;
+    mt<bool> absent(Body b, NodeId id) {
+        def kind := b.node(b.unit.ungroup(id)).kind;
+        return kind == NodeKind.NullLiteral ||
+            (kind == NodeKind.DefaultLiteral && b.program.expression(b.body, id).first().nullable());
+    }
+
+    mt<bool> testsNull(Body b, NodeId test) = absent(b, b.child(test, 1));
 
     // Any-of can prove presence only when every alternative requires it.
     // Leave arbitrary disjunctions alone, including tests in user guards.
@@ -214,8 +219,8 @@ pub final typedef<class> BodyNarrowing {
         else if (n.kind == NodeKind.BinaryExpression) {
             if (isLogical(n.value)) narrowLogical(b, id, truth, n.value == Operator.OAnd);
             else if (n.value == (if (truth) Operator.ONotEqual else Operator.OEqual)) {
-                if (b.part(id, 1).kind == NodeKind.NullLiteral) remember(b, testedSource(b, b.child(id, 0)));
-                if (b.part(id, 0).kind == NodeKind.NullLiteral) remember(b, b.child(id, 1));
+                if (absent(b, b.child(id, 1))) remember(b, testedSource(b, b.child(id, 0)));
+                if (absent(b, b.child(id, 0))) remember(b, b.child(id, 1));
             }
         }
     }

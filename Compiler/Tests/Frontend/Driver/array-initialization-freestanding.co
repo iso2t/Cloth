@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{build} = %cloth --stdlib "%t.empty" --kind executable --src "%s"
+// DEFINE: %{check} = %filecheck "%s" --implicit-check-not=declare --implicit-check-not=insertvalue
+// RUN: mkdir -p "%t.empty"
+// RUN: %if cross-target %{ %{build} --target-bits %cross_bits --emit llvm-ir -o "%t.cross.ll" %}
+// RUN: %if cross-target %{ %{check} --input-file "%t.cross.ll" %}
+// RUN: %{build} --emit llvm-ir -o "%t.ll"
+// RUN: %{check} --input-file "%t.ll"
+// RUN: %{build} --emit-object "%t.o"
+// RUN: %cc "%t.o" -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+const usize LINE_CAPACITY = 128;
+
+pub fn<int> main() {
+    unsigned int<8>[LINE_CAPACITY] line = default;
+    unsigned int<8>& first = line[0];
+    first = 9;
+    line = [0; LINE_CAPACITY];
+    if (first != 0) return 1;
+    first = 7;
+    line[127] = 11;
+    line = default;
+    if (first != 0 || line[127] != 0) return 2;
+    first = 42;
+    return line[0] -> int;
+}
+
+// CHECK-LABEL: define i32 @main()
+// CHECK: [[LINE:%[0-9]+]] = alloca [128 x i8]
+// CHECK-COUNT-3: store [128 x i8] zeroinitializer, ptr [[LINE]]
+// CHECK: ret i32

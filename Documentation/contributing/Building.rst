@@ -5,8 +5,7 @@ Building Cloth from source
 
 Build Cloth with GNU Make from the repository root. Cloth is written in Cloth,
 so the first build needs a released compiler, called a *seed*. This checkout
-uses `pipeline expressions <../language/expressions/Pipelines.rst>`_ and
-requires the ``cloth-0.1.6`` seed or newer. Run ``make seed`` if your
+requires the ``cloth-0.1.7`` seed or newer. Run ``make seed`` if your
 installed seed is older.
 
 A clean build installs the latest verified release seed, builds Shuttle
@@ -26,9 +25,7 @@ Use LLVM, Clang and libclang **23.1.8** on every host. The
 `SDK version <../../Compiler/Bootstrap/llvm-version.txt>`_ applies to
 ``llvm-config``, the development libraries, the C interop driver and the
 LLVM test tools. Override the selected programs with ``CC``, ``CXX``,
-``CLOTH_CLANG`` and ``LLVM_CONFIG``. If you are starting with the
-``cloth-0.1.6`` release, also configure its
-`starter dependencies <Bootstrap.rst#starting-with-cloth-0-1-6>`_.
+``CLOTH_CLANG`` and ``LLVM_CONFIG``.
 
 * On Ubuntu 24.04 x86-64 or ARM64, enable the LLVM 23 repository for
   Noble from `apt.llvm.org <https://apt.llvm.org/>`_. With Rust and

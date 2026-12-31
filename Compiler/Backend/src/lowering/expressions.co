@@ -9,6 +9,7 @@ using lowering.control_flow: conditional, patternTest;
 using lowering.expressions.access: callValue, guardedValue, indexValue;
 using lowering.expressions.binary: binary;
 using lowering.expressions.captures: pipeline, quantified;
+using lowering.expressions.defaults: defaultValue;
 using lowering.expressions.literals: literalValue;
 using lowering.expressions.names: namedValue;
 using lowering.expressions.unary: cast, selectedOperation, typeCheck, unary;
@@ -55,6 +56,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         when |(.StringLiteral, .StringSegment, .NullLiteral, .FloatLiteral, .IntegerLiteral,
                .CharacterLiteral, .BooleanLiteral) = literalValue(f, id);
         when .InterpolatedString = interpolate(f, id);
+        when .DefaultLiteral = defaultValue(f, id, f.typeOf(id));
         when .ArrayLiteral = literal(f, id);
         when .StructLiteral = if (f.owner.program.isRange(f.typeOf(id))) rangeValue(f, id) else structLiteral(f, id);
         when .ResultList = resultList(f, id);

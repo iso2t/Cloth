@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/expressions/Indexing.rst
+// See Documentation/language/arrays/FixedSize.rst
 
 using Diagnostics: DiagnosticCode;
-using ast.source_unit: Node, NodeId;
+using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.body_checker: Body;
 using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.constants.array_indices: resolveExtent;
 using semantic.expressions.checking: scalar;
 using semantic.operators.operators: localHint, numericPeer;
-using semantic.types: ResolvedType, plain, sameType;
+using semantic.types: ResolvedType, baseName, plain, sameType;
+using semantic.types.arrays: extentLength;
 using token.token: Keyword, Operator, isShift;
 using token.type_spellings: arraySuffix;
 
@@ -28,31 +30,33 @@ fn<ResolvedType> refineShape(ResolvedType expected, ResolvedType actual) {
 // Gather evidence without evaluating calls or applying writes twice.
 // An integer literal takes its width from a typed sibling. In particular
 // a row of just integer literals cannot fix the shape of a later typed row.
-fn<ResolvedType?> elementHint(Body b, NodeId id) {
+fn<ResolvedType?> elementHint(Body b, NodeId id, bool integers) {
     def part := b.unit.ungroup(id);
     def n := b.node(part);
     return n.kind... {
         when .NameExpression = localHint(b, part);
         when .NullLiteral = plain(Keyword.KNull);
+        when .IntegerLiteral |integers| = plain(Keyword.KInteger);
         when .FloatLiteral = plain(Keyword.KFloat);
         when .BooleanLiteral = plain(Keyword.KBoolean);
         when .StringLiteral = plain(Keyword.KString);
         when .CharacterLiteral = plain(Keyword.KCharacter);
-        when .UnaryExpression |n.value == |(Operator.OPlus, Operator.OMinus)| = elementHint(b, b.child(part, 0));
+        when .UnaryExpression |n.value == |(Operator.OPlus, Operator.OMinus)| = elementHint(b, b.child(part, 0), integers);
         when .CastExpression = numericPeer(b, part, false);
         when .BinaryExpression |n.value == |(Operator.OPlus, Operator.OMinus, Operator.OMul, Operator.ODiv,
                                              Operator.OMod, Operator.OMulMul) || isShift(n.value)| =
             numericPeer(b, part, false);
-        when .ArrayLiteral = arrayElementHint(b, part)?.withOuterArray(n.childCount);
+        when .ArrayLiteral |!n.inferredExtent()| =
+            arrayElementHint(b, part, integers)?.withOuterArray(literalLength(b, part, null));
         when _ = null;
     };
 }
 
-fn<ResolvedType?> arrayElementHint(Body b, NodeId id) {
+fn<ResolvedType?> arrayElementHint(Body b, NodeId id, bool integers ?: false) {
     ResolvedType? common = null;
     for (def i <- 0..b.node(id).childCount) {
         def child := b.child(id, i);
-        ResolvedType? next := elementHint(b, child);
+        ResolvedType? next := elementHint(b, child, integers);
         return null |b.failed()|;
         continue |next == null|;
 
@@ -71,19 +75,65 @@ fn<ResolvedType?> arrayElementHint(Body b, NodeId id) {
     return common;
 }
 
+fn<usize> literalLength(Body b, NodeId id, usize? expected) {
+    def n := b.node(id);
+    return n.childCount |!n.arrayFill()|;
+    if (n.inferredExtent()) {
+        if (expected == null) {
+            b.table.fail(DiagnosticCode.InvalidArray, "Array fill requires a known fixed length", n.span);
+            return 0;
+        }
+        if (n.childCount - 1 > expected)
+            b.table.fail(DiagnosticCode.InvalidArray, #"Too many explicit elements for an array of length {expected}", n.span);
+        return expected;
+    }
+    def digits := resolveExtent(b.program, b.context, n.value, id, b);
+    return 0 |b.failed()|;
+    usize? count := extentLength(digits);
+    if (count == null) b.table.fail(DiagnosticCode.InvalidArray, "Array length exceeds the host size limit", n.span);
+    return count ?: 0;
+}
+
+// Repeating a value must not replicate an owner. A literal null (including
+// the default of a nullable cell) has no payload to transfer.
+fn checkFill(Body b, NodeId site, ResolvedType type) {
+    def kind := b.node(b.unit.ungroup(site)).kind;
+    return |type.nullable(), kind == |(.DefaultLiteral, .NullLiteral)|;
+    ResolvedType leaf = type.payload();
+    while (leaf.array() && !leaf.growable()) leaf = leaf.element().payload();
+    if (leaf.growable() || b.program.isObject(leaf) || b.program.isStruct(leaf))
+        b.table.fail(DiagnosticCode.InvalidArray, "Array fills require a copyable scalar or a fixed array of such values",
+                     b.node(site).span, #"cannot repeat '{type.spelling()}'");
+}
+
 pub fn<ExpressionInfo> arrayLiteral(Body b, NodeId id, ResolvedType? hint) {
     Node n := b.node(id);
     ResolvedType? element = null;
+    ResolvedType? rowHint = null;
+    usize? size = null;
+    size = hint.payload().length() |hint != null, hint.payload().array()|;
+    usize count := literalLength(b, id, size);
+    return empty() |b.failed()|;
     if (hint != null && hint.payload().array()) {
         ResolvedType array := hint.payload();
-        usize? size := array.length();
-        if (size != null && size != n.childCount) {
+        if (size != null && size != count) {
             b.table.fail(DiagnosticCode.InvalidArray, #"Array literal length does not match {array.name}", n.span);
             return empty();
         }
-        element = array.element();
-    } else {
+        if (baseName(array.name) == Operator.OUnderscore) {
+            rowHint = array.element() |array.element().hasArrayShape()|;
+            hint = null;
+        } else element = array.element();
+    }
+    if (element == null) {
         element = arrayElementHint(b, id);
+        // Only fall back to plain int once no typed sibling is available.
+        // This lets [default, 1] use the same type as [1, default].
+        if (element == null && n.childCount != 0 && !b.failed()) {
+            def first := b.node(b.unit.ungroup(b.child(id, 0)));
+            if (first.kind == NodeKind.DefaultLiteral || first.inferredExtent())
+                element = arrayElementHint(b, id, true);
+        }
         if (element != null && element.name == Keyword.KNull) b.checkInferred(element, n.span);
         return empty() |b.failed()|;
     }
@@ -93,7 +143,11 @@ pub fn<ExpressionInfo> arrayLiteral(Body b, NodeId id, ResolvedType? hint) {
     }
 
     for (def i <- 0..n.childCount) {
-        ResolvedType t := scalar(b, b.child(id, i), element);
+        def child := b.child(id, i);
+        ResolvedType? context = element;
+        if (context == null && b.node(b.unit.ungroup(child)).kind == NodeKind.ArrayLiteral) context = rowHint;
+        ResolvedType t := scalar(b, child, context);
+        return empty() |b.failed()|;
         if (t.payload().pointer()) {
             b.table.fail(DiagnosticCode.PointerLifetime, "This expression does not accept a borrowed pointer",
                          b.part(id, i).span);
@@ -110,11 +164,12 @@ pub fn<ExpressionInfo> arrayLiteral(Body b, NodeId id, ResolvedType? hint) {
         else element = refineShape(element, t);
     }
 
+    return empty() |element == null || b.failed()|;
+    if (n.arrayFill()) checkFill(b, b.child(id, n.childCount - 1), element);
     if (hint != null && hint.payload().array() && !hint.payload().dynamicArray())
         return value(hint.payload());
-    return empty() |element == null|;
 
     // An unannotated literal has a fixed outer dimension. Keep the
     // remaining dimensions in their original order for nested rows.
-    return value(element.withOuterArray(n.childCount));
+    return value(element.withOuterArray(count));
 }

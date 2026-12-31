@@ -11,7 +11,7 @@ using semantic.constants.evaluation.context: ConstantArgument, ConstantContext;
 using semantic.constants.evaluation.numeric: conversion, unary;
 using semantic.constants.evaluation.ranges: rangeValue;
 using semantic.constants.evaluation.references: comparisonSubject, referenceValue;
-using semantic.constants.values: ConstantValue, booleanValue, realValue, textValue;
+using semantic.constants.values: ConstantValue, booleanValue, defaultConstant, realValue, textValue;
 using token.token: Keyword;
 
 // Report the innermost nonconstant expression unless a more specific
@@ -57,6 +57,12 @@ fn<ConstantValue?> fold(ConstantContext ctx, NodeId id, final ConstantArgument[]
     return null |type.nullable() || ctx.program.projection(ctx.body, id) != 0|;
 
     return n.kind... {
+        when .DefaultLiteral |ctx.program.isRange(type)| = {
+            ConstantValue? zero := defaultConstant(ctx.program.floats, type.endpoint());
+            return null |zero == null|;
+            return {zero.lower, zero.lower, false};
+        };
+        when .DefaultLiteral = defaultConstant(ctx.program.floats, type);
         when .FloatLiteral = realValue(ctx.program.floats.parse(n.value, type.width(0)));
         when .ComparisonSubject = comparisonSubject(ctx, id, inputs, membership);
         when |(.NameExpression, .ProviderExpression, .MemberExpression, .InferredCase, .TypeReference) =

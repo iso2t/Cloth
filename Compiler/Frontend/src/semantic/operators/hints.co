@@ -41,10 +41,14 @@ fn<ResolvedType> comparisonRows(Body b, ResolvedType type, final NodeId[] rows) 
     return type |!type.hasArrayShape()|;
     NodeId[] items = [];
     bool present = false;
-    for (def row <- rows) |!type.nullable() || b.node(row).kind != NodeKind.NullLiteral| {
-        if (b.node(row).kind != NodeKind.ArrayLiteral) return type.openArray();
+    for (def item <- rows) {
+        def row := b.unit.ungroup(item);
+        def n := b.node(row);
+        continue |type.nullable(), n.kind == NodeKind.NullLiteral|;
+        if (n.inferredExtent() || n.kind == NodeKind.DefaultLiteral) return type;
+        if (n.kind != NodeKind.ArrayLiteral) return type.openArray();
         present = true;
-        for (def i <- 0..b.node(row).childCount) items.append(b.child(row, i));
+        for (def i <- 0..n.childCount) items.append(b.child(row, i));
     }
     return type |!present|;
     ResolvedType result = comparisonRows(b, type.payload().element(), items).withOuterArray();
@@ -55,12 +59,21 @@ fn<ResolvedType> comparisonRows(Body b, ResolvedType type, final NodeId[] rows) 
 pub fn<ResolvedType> comparisonHint(Body b, NodeId id, ResolvedType peer) =
     comparisonRows(b, peer.payload(), [id]);
 
+// A built-in subscript supplies a row type without evaluating its index.
+pub fn<ResolvedType?> comparisonPeer(Body b, NodeId id) {
+    def source := b.unit.ungroup(id);
+    if (b.node(source).kind != NodeKind.IndexExpression) return localHint(b, source);
+    ResolvedType? parent := comparisonPeer(b, b.child(source, 0));
+    return null |parent == null || !parent.array()|;
+    return parent.element();
+}
+
 // Pick a single type for the captured value without evaluating an
 // alternative early. A typed local can supply the shape of a literal.
 pub fn<ResolvedType?> subjectHint(Body b, NodeId source, NodeId tests) {
     def kind := operand(b, source).kind;
     if (numericLiteral(b, source)) return numericPeer(b, tests, !takesPrecision(b, source));
-    if (kind != &(.ArrayLiteral, .StructLiteral, .IfExpression, .MatchExpression))
+    if (kind != &(.ArrayLiteral, .StructLiteral, .DefaultLiteral, .IfExpression, .MatchExpression))
         return null;
     if (isLogical(b.node(tests).value)) {
         ResolvedType? first := subjectHint(b, source, b.child(tests, 0));
@@ -68,8 +81,9 @@ pub fn<ResolvedType?> subjectHint(Body b, NodeId source, NodeId tests) {
         return subjectHint(b, source, b.child(tests, 1));
     }
     return null |!isEquality(b.node(tests).value)|;
-    ResolvedType? peer := localHint(b, b.child(tests, 1));
+    ResolvedType? peer := comparisonPeer(b, b.child(tests, 1));
     return null |peer == null|;
+    return peer |kind == NodeKind.DefaultLiteral|;
     return comparisonHint(b, source, peer);
 }
 

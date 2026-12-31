@@ -6,6 +6,8 @@ Local bindings
 A local binding gives a value a name inside a function or block. Write the
 type before the name, or use ``def`` to infer it. Choose ``=`` if you want to
 assign another value later and ``:=`` to keep the binding fixed.
+With an explicit type, you can use its
+`default value <../expressions/Defaults.rst>`__ as the initializer.
 
 .. code-block:: text
 

@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn<int[128]> buffer() = default;
+// CHECK-LABEL: FunctionDeclaration: buffer
+// CHECK: DefaultLiteral: default [5:25-5:32]
+
+fn<int[2][3]> rows() = [[next(); Limits.COLS]; _];
+// CHECK-LABEL: FunctionDeclaration: rows
+// CHECK: ArrayLiteral: _
+// CHECK-NEXT: ArrayLiteral: Limits.COLS
+// CHECK-NEXT: CallExpression: next
+// CHECK-NOT: CallExpression: next
+
+fn<int> last(int... items) = items[0];
+fn<int> use(int x) = x |> take(_, [x... { when _ = 1; }, ...default], [0; _]);
+// CHECK-LABEL: FunctionDeclaration: use
+// CHECK: PipelineExpression: |>
+// CHECK: PipelineInput: _
+// CHECK-NEXT: ArrayLiteral: ...
+// CHECK-NEXT: MatchExpression
+// CHECK: DefaultLiteral: default
+// CHECK-NEXT: ArrayLiteral: _
+// CHECK-NEXT: IntegerLiteral: 0
+// CHECK-NOT: PipelineInput

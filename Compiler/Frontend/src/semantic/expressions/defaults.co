@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Defaults.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.types: ResolvedType, numericWidthBound;
+using token.token: Keyword;
+
+// An absent payload or an empty growable array constructs no elements.
+// A fixed array needs only one check of its element type, regardless of size.
+fn checkDefault(Body b, NodeId id, ResolvedType type, ResolvedType[] path, bool construct) {
+    return |b.failed() || type.nullable() || type.growable()|;
+    if (type.array()) {
+        checkDefault(b, id, type.element(), path, construct && type.length() != 0);
+        return;
+    }
+    return |type.numeric() || type.name == |(Keyword.KBoolean, Keyword.KCharacter, Keyword.KString)|;
+    return |numericWidthBound(b.program.parameterBound(b.context, type.name))|;
+    if (!b.program.isStruct(type)) {
+        b.table.fail(DiagnosticCode.InvalidDefault, #"Type '{type.spelling()}' has no default value", b.node(id).span);
+        return;
+    }
+
+    // The layout pass diagnoses recursive structs after body checking.
+    for (def parent <- path) |parent.symbol == type.symbol, parent.name::size <= type.name::size| return;
+    path.append(type);
+    for (def field <- b.program.structFields(b.body, type)) checkDefault(b, id, field, path, construct);
+    if (construct && !b.failed()) b.program.useInvariant(b.body, id, type);
+}
+
+pub fn<ExpressionInfo> defaultLiteral(Body b, NodeId id, ResolvedType? hint) {
+    if (hint == null || hint.name == "" || hint.name == Keyword.KNull) {
+        b.table.fail(DiagnosticCode.InvalidDefault, "An expected type is required for 'default'", b.node(id).span);
+        return empty();
+    }
+    checkDefault(b, id, hint, [], true);
+    return value(hint);
+}

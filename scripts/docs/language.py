@@ -4,7 +4,7 @@
 
 def values(suite):
     checks = {
-        "arrays/FixedSize": ["last() == 12"],
+        "arrays/FixedSize": ["last() == 12", "example() == 7", "calls() == 3"],
         "arrays/Growable": ["takeRow([])[0] == 1 && takeRow([])[1] == 2 && takeRow([[7, 9]])[0] == 7"],
         "bindings/Assignment": ["countDown(10) == 7"],
         "bindings/Constants": [
@@ -19,6 +19,7 @@ def values(suite):
             'permissions(3, true) == "Read and write" && permissions(3, false) == "RW"',
         ],
         "declarations/Interfaces": ["measure(Gauge::new(21)) == 42"],
+        "expressions/Defaults": ["clear() == 0", "read() == 0"],
         "expressions/Interpolation": ['greeting("Ada", "Thursday") == "Hello Ada! It is Thursday."'],
         "expressions/MemberAccess": ['find(null) == null && !hasNeedle(null) && hasNeedle("needle")'],
         "expressions/TypeInformation": [

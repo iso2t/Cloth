@@ -164,6 +164,12 @@ fn qualifiedName(Parser p) {
     while (p.take(Operator.ODot)) p.identifier("a nested type name");
 }
 
+pub fn parseExtent(Parser p) {
+    if (p.isToken(TokenType.IntegerLiteral)) p.advance();
+    else if (p.isToken(TokenType.Identifier)) qualifiedName(p);
+    else p.expected("an integer literal or constant name for the array extent");
+}
+
 fn<bool> widthAhead(Parser p, usize i) =
     p.isToken(TokenType.IntegerLiteral, i) || (p.allowAutoWidth && p.at(Keyword.KAuto, i));
 
@@ -188,9 +194,7 @@ pub fn<string> parseType(Parser p, NodeKind kind ?: NodeKind.TypeReference, bool
     }
     nullable(p);
     while (arrays && p.take(Operator.OBracketOpen)) {
-        if (p.isToken(TokenType.IntegerLiteral)) p.advance();
-        else if (p.isToken(TokenType.Identifier)) qualifiedName(p);
-        else if (!p.at(Operator.OBracketClose)) p.expected("an integer literal or constant name for the array extent");
+        if (!p.at(Operator.OBracketClose)) parseExtent(p);
         p.expect(Operator.OBracketClose);
         nullable(p);
     }

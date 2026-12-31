@@ -6,7 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.body_checker: Body;
 using semantic.constants.evaluation: operandSpan;
-using semantic.operators.hints: comparisonHint, literalHint, localHint, numericLiteral, numericPeer, operand,
+using semantic.operators.hints: comparisonHint, comparisonPeer, literalHint, localHint, numericLiteral, numericPeer, operand,
                                 takesPrecision;
 using semantic.operators.selection: peerHint;
 using semantic.symbol_table: SymbolKind;
@@ -71,10 +71,10 @@ pub fn<ResolvedType?> leftHint(Body b, BinarySite site, ResolvedType? rangeHint)
     ResolvedType? hint = if (compare || site.membership()) rangeHint else site.hint;
     def kind := operand(b, first).kind;
 
-    if (compare && kind == |(.ArrayLiteral, .StructLiteral, .IfExpression, .MatchExpression)
-        && b.node(second).kind == NodeKind.NameExpression) {
-        usize slot := b.local(b.node(second).value);
-        hint = comparisonHint(b, first, b.locals[slot - 1].type) |slot != 0|;
+    if (compare && kind == |(.ArrayLiteral, .StructLiteral, .DefaultLiteral, .IfExpression, .MatchExpression)) {
+        ResolvedType? peer := comparisonPeer(b, second);
+        return peer |peer != null, kind == NodeKind.DefaultLiteral|;
+        hint = comparisonHint(b, first, peer) |peer != null|;
     }
     if (hint == null && !site.membership() && !isShift(op) && kind == NodeKind.CallExpression) {
         ResolvedType? peer := localHint(b, second);
@@ -103,6 +103,7 @@ pub fn<ResolvedType?> rightHint(Body b, BinarySite site, ResolvedType left) {
     def first, second := site.first, site.second;
     def op := site.op;
     def rhs := operand(b, second);
+    return left |isEquality(op), rhs.kind == NodeKind.DefaultLiteral|;
     def payload := left.payload();
     bool compare := isComparison(op);
     ResolvedType? hint = null;

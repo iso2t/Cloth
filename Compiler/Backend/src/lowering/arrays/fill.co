@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/arrays/FixedSize.rst
+
+using Frontend: NodeId, NodeKind, Operator, ResolvedType;
+using lowered_module: BlockRef;
+using lowering.arrays.storage: snapshot, word;
+using lowering.expressions.defaults: defaultValue;
+using lowering.function: FunctionLowering;
+using lowering.ownership.transfers: literalItem;
+using value_types: TypeRef, ValueRef;
+
+// Both stores and runtime row insertions advance from start to count.
+// The caller handles empty ranges before entering this loop.
+typedef<struct> FillLoop {
+    pub ValueRef index, pub BlockRef body, pub BlockRef end;
+
+    pub mt finish(FunctionLowering f, usize count) {
+        def m := f.module;
+        def next := m.binary(Operator.OPlus, index, word(f, 1), false);
+        m.incoming(index, next, m.current());
+        m.branch(m.compare(Operator.OLess, next, word(f, count), false), body, end);
+        m.position(end);
+    }
+}
+
+fn<FillLoop> beginFill(FunctionLowering f, usize start) {
+    def m := f.module;
+    def entry := m.current();
+    def body, end := m.block("fill.body"), m.block("fill.end");
+    m.jump(body);
+    m.position(body);
+    def index := m.merge(m.integer(f.owner.program.sizeBits));
+    m.incoming(index, word(f, start), entry);
+    return {index, body, end};
+}
+
+// Capture all inputs before touching the destination. The fill can
+// read or mutate the array, even when the prefix leaves no cells.
+pub typedef<struct> ArrayFill {
+    pub TypeRef storage, pub usize count, pub ValueRef[] prefix, pub ValueRef shared;
+
+    pub mt store(FunctionLowering f, ValueRef data) {
+        def m := f.module;
+        for (def i <- 0..prefix::size) m.store(prefix[i], m.cell(storage, data, word(f, i)));
+        return |prefix::size == count|;
+        def loop := beginFill(f, prefix::size);
+        m.store(shared, m.cell(storage, data, loop.index));
+        loop.finish(f, count);
+    }
+
+    pub mt<ValueRef> value(FunctionLowering f) {
+        return {0, 0} |!f.active()|;
+        def m := f.module;
+        bool zero := m.isZero(shared);
+        if (!zero && count - prefix::size > 16) {
+            def data := m.allocate(storage);
+            store(f, data);
+            return m.load(data);
+        }
+        ValueRef result = m.initial(storage, zero);
+        for (def i <- 0..prefix::size) result = m.insert(result, i, prefix[i]);
+        if (!zero) for (def i <- prefix::size..count) result = m.insert(result, i, shared);
+        return result;
+    }
+}
+
+pub fn<ArrayFill> prepareFill(FunctionLowering f, NodeId id, ResolvedType type, ValueRef position) {
+    def storage := f.owner.valueType(f.context, id, type);
+    ArrayFill result = {storage, type.length() ?: 0, [], {0, 0}};
+    def element := type.element();
+    def n := f.unit.node(id);
+    for (def i <- 0..n.childCount) {
+        def item := f.unit.child(id, i);
+        def value := literalItem(f, position, item, element);
+        return result |!f.active()|;
+        def cell := snapshot(f, item, element, value);
+        if (i + 1 == n.childCount) result.shared = cell;
+        else result.prefix.append(cell);
+    }
+    return result;
+}
+
+// Nested repetitions can write the same row many times. Its expressions
+// have already been evaluated outside both loops.
+pub typedef<struct> LocalFill {
+    pub TypeRef storage, pub usize rows, pub ArrayFill row;
+
+    pub mt store(FunctionLowering f, ValueRef data) {
+        if (rows == 1) {
+            row.store(f, data);
+            return;
+        }
+        def loop := beginFill(f, 0);
+        row.store(f, f.module.cell(row.storage, data, loop.index, true));
+        loop.finish(f, rows);
+    }
+}
+
+// LLVM's unoptimized instruction selector expands whole-array loads and
+// stores into scalar operations. Avoid that expansion for large local
+// buffers whose elements need no ownership or representation changes.
+fn<bool> largeBuffer(FunctionLowering f, ResolvedType type) {
+    usize cells = 1;
+    ResolvedType leaf = type;
+    while (leaf.array()) {
+        usize length := leaf.length() ?: 0;
+        return false |length == 0 || cells > usize::max / length|;
+        cells *= length;
+        leaf = leaf.element();
+    }
+    return cells > 1024 && !leaf.hasArrayShape() && !f.owner.program.isStruct(leaf.payload())
+        && !f.containsObjects(type) && !f.owner.ownsBuffers(type);
+}
+
+pub fn<LocalFill?> localFill(FunctionLowering f, NodeId source, ResolvedType type) {
+    return null |!type.array()|;
+    NodeId id = f.unit.ungroup(source);
+    def n := f.unit.node(id);
+    return null |!n.arrayFill() && n.kind != NodeKind.DefaultLiteral|;
+    return null |!largeBuffer(f, type) || !f.owner.program.expression(f.context, id).fallsThrough
+                 || f.typeOf(id).name != type.name|;
+
+    def storage := f.owner.valueType(f.context, id, type);
+    usize rows = 1;
+    while (type.element().array()) {
+        if (f.unit.node(id).arrayFill()) {
+            break |f.unit.node(id).childCount != 1|;
+            def child := f.unit.ungroup(f.unit.child(id, 0));
+            def item := f.unit.node(child);
+            break |!item.arrayFill() && item.kind != NodeKind.DefaultLiteral|;
+            id = child;
+        }
+        rows *= type.length() ?: 0;
+        type = type.element();
+    }
+    if (f.unit.node(id).arrayFill()) return {storage, rows, prepareFill(f, id, type, {0, 0})};
+    def row := f.owner.valueType(f.context, id, type);
+    return {storage, rows, {row, type.length() ?: 0, [], defaultValue(f, id, type.element())}};
+}
+
+// A fixed outer dimension can contain open rows. In that case the runtime
+// copies a descriptor per row and maintains the shared rectangular shape.
+pub fn insertRows(FunctionLowering f, ValueRef dest, ValueRef layout, ValueRef row, usize start, usize count) {
+    return |start == count|;
+    def m := f.module;
+    if (start + 1 == count) {
+        m.rowsCall("insert", [dest, word(f, start), row], layout);
+        return;
+    }
+    def loop := beginFill(f, start);
+    m.rowsCall("insert", [dest, loop.index, row], layout);
+    loop.finish(f, count);
+}

@@ -6,7 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeKind;
 using parser.cursor: Mark, Parser, found;
 using parser.subs.expressions.infix: parseExpression;
-using parser.subs.expressions.lists: items, parseStructLiteral;
+using parser.subs.expressions.lists: parseArrayLiteral, parseStructLiteral;
 using parser.subs.expressions.postfix: indexedName, member, postfix;
 using parser.subs.literal_parser: parseCharacter, parseString, stringAhead;
 using parser.subs.pipeline_parser: parsePipelineInput;
@@ -58,6 +58,7 @@ fn primary(Parser p, Mark start) {
         when .Keyword |t.lexeme == Keyword.KIf| = parseIf(p, false);
         when .Keyword |t.lexeme == |(Keyword.KTrue, Keyword.KFalse)| = p.leaf(NodeKind.BooleanLiteral);
         when .Keyword |t.lexeme == Keyword.KNull| = p.leaf(NodeKind.NullLiteral);
+        when .Keyword |t.lexeme == Keyword.KDefault| = p.leaf(NodeKind.DefaultLiteral);
         when .Operator |t.op == Operator.OUnderscore| = parsePipelineInput(p);
         when .Operator |t.op == Operator.OParenOpen| = {
             p.advance();
@@ -65,11 +66,7 @@ fn primary(Parser p, Mark start) {
             p.expect(Operator.OParenClose);
             p.finish(start, NodeKind.GroupExpression);
         };
-        when .Operator |t.op == Operator.OBracketOpen| = {
-            p.advance();
-            items(p, Operator.OBracketClose, false);
-            p.finish(start, NodeKind.ArrayLiteral);
-        };
+        when .Operator |t.op == Operator.OBracketOpen| = parseArrayLiteral(p);
         when .Operator |t.op == Operator.OBraceOpen| = parseStructLiteral(p);
         when .IntegerLiteral = {
             p.advance();

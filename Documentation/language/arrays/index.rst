@@ -11,6 +11,9 @@ Declaring an array
 ------------------
 
 * `Fixed size and constant extents <FixedSize.rst>`__
+* `Repeating a value <FixedSize.rst#repeating-a-value>`__
+* `Filling the remaining cells <FixedSize.rst#filling-the-remaining-cells>`__
+* `Default values <../expressions/Defaults.rst>`__
 * `Growable arrays and their methods <Growable.rst>`__
 * `Rows, rank and dimensions <Multidimensional.rst>`__
 * `Nullable elements, rows and arrays <Nullable.rst>`__

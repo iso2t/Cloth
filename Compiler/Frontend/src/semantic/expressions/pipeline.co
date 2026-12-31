@@ -65,7 +65,7 @@ pub fn<ExpressionInfo> pipeline(Body b, NodeId id, ResolvedType? hint, final Res
         if (kind == |(.CallExpression, .NewExpression)) b.pipeline.argument = position;
         else if (position != 0) {
             def literal := b.node(b.unit.ungroup(source)).kind;
-            if (literal != &(.IntegerLiteral, .FloatLiteral, .NullLiteral, .InferredCase)) {
+            if (literal != &(.IntegerLiteral, .FloatLiteral, .NullLiteral, .DefaultLiteral, .InferredCase)) {
                 NodeId read = b.child(operation, position);
                 read = b.child(read, 0) |b.node(read).kind == NodeKind.NamedArgument|;
                 def context := pipelineHint(b, operation, position, hint);

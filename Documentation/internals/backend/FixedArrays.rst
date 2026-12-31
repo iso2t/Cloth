@@ -26,6 +26,29 @@ See `array storage <../../compiler/storage/Aggregates.rst#array-storage>`_ for t
 placement of the witness and the distinction between an absent field
 and a present array with an empty dimension.
 
+Default values and fills
+------------------------
+
+The `array literal checker
+<../../../Compiler/Frontend/src/semantic/expressions/arrays.co>`_ records
+the full extent in the result type. Only the expressions written in the
+source appear as children of the literal. A repetition has one child.
+A remainder fill has a prefix followed by the shared expression.
+
+`Fill lowering <../../../Compiler/Backend/src/lowering/arrays/fill.co>`_
+captures the prefix and the shared value before writing any cells. A
+fill can therefore read the old contents of its destination. A small
+zero-filled buffer uses a single aggregate store, as checked by the
+`freestanding buffer test
+<../../../Compiler/Tests/Frontend/Driver/array-initialization-freestanding.co>`_.
+
+For large fixed locals with plain cells, counted loops write into the
+existing slot. This prevents LLVM from expanding a large aggregate copy
+into thousands of scalar operations. Nested repeats can share one
+captured row across loop iterations. The `large buffer test
+<../../../Compiler/Tests/Frontend/Driver/array-fill-large.co>`_ checks
+object generation, read order and independent rows.
+
 Addressing elements
 -------------------
 

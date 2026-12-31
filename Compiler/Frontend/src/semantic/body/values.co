@@ -3,7 +3,7 @@
 // See Documentation/internals/frontend/Bodies.rst
 
 using Diagnostics: DiagnosticCode;
-using ast.source_unit: Node, NodeId, NodeKind;
+using ast.source_unit: NodeId, NodeKind;
 using semantic.body_checker: Body;
 using semantic.types: ResolvedType;
 
@@ -53,7 +53,7 @@ pub fn checkRow(Body b, NodeId array, NodeId row, ResolvedType type) {
     return |slot == 0|;
     usize? width := b.locals[slot - 1].columns;
     usize? actual = arrayLength(b, row, type);
-    actual = b.node(row).childCount |b.node(row).kind == NodeKind.ArrayLiteral|;
+    actual = b.program.expression(b.body, row).first().length() |b.node(row).kind == NodeKind.ArrayLiteral|;
     if (width != null && actual != null && width != actual) b.table.fail(DiagnosticCode.InvalidArray,
         #"Array dimension 1 requires [{width}], found [{actual}]", b.node(row).span);
 }
@@ -62,6 +62,7 @@ pub fn checkRow(Body b, NodeId array, NodeId row, ResolvedType type) {
 // A known length never changes a growable array's storage or ABI.
 pub fn<usize?> arrayLength(Body b, NodeId source, ResolvedType type) {
     return type.length() |!type.growable()|;
+    return 0 |b.node(source).kind == NodeKind.DefaultLiteral|;
     if (b.node(source).kind == NodeKind.GroupExpression) return arrayLength(b, b.child(source, 0), type);
     return null |b.node(source).kind != NodeKind.NameExpression|;
     usize slot := b.local(b.node(source).value);
@@ -74,14 +75,31 @@ pub fn forgetArrayLengths(Body b) {
         b.locals[i].length = null;
 }
 
-pub fn checkColumns(Body b, usize slot, NodeId source, usize? columns) {
+fn recordWidth(Body b, usize slot, NodeId source, usize length) {
+    usize? columns := b.locals[slot - 1].columns;
+    if (columns != null && columns != length)
+        b.table.fail(DiagnosticCode.InvalidArray,
+                     #"Array dimension 2 requires [{columns}], found [{length}]", b.node(source).span);
+    else b.locals[slot - 1].columns = length;
+}
+
+pub fn checkColumns(Body b, usize slot, NodeId source) {
     def array := b.node(source);
+    if (array.kind == NodeKind.DefaultLiteral) {
+        // A fixed number of present, empty rows establishes a width of
+        // zero. An empty outer array or absent rows supply no evidence.
+        def type := b.locals[slot - 1].type;
+        if ((type.length() ?: 0) != 0 && type.element().growable()) recordWidth(b, slot, source, 0);
+        return;
+    }
+    return |array.kind != NodeKind.ArrayLiteral|;
     for (def i <- 0..array.childCount) {
-        Node row := b.part(source, i);
-        continue |row.kind != NodeKind.ArrayLiteral|;
-        if (columns != null && columns != row.childCount)
-            b.table.fail(DiagnosticCode.InvalidArray,
-                         #"Array dimension 2 requires [{columns}], found [{row.childCount}]", array.span);
-        else b.locals[slot - 1].columns = row.childCount;
+        def row := b.unit.ungroup(b.child(source, i));
+        continue |b.node(row).kind != &(.ArrayLiteral, .DefaultLiteral)|;
+        if (array.arrayFill() && i + 1 == array.childCount && b.program.expression(b.body, source).first().length() == i)
+            break;
+        def type := b.program.expression(b.body, row).first();
+        usize? length := arrayLength(b, row, type);
+        if (length != null) recordWidth(b, slot, source, length);
     }
 }
