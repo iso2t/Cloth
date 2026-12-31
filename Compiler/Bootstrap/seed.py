@@ -28,7 +28,7 @@ TOOLS = Path(__file__).resolve().parent
 PROJECT = TOOLS.parent
 ROOT = PROJECT.parent
 SEED = PROJECT / "build/self-host"
-MINIMUM_SEED = (0, 1, 6)
+MINIMUM_SEED = (0, 1, 7)
 REPOSITORY = "iso2t/Cloth"
 LATEST = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 WORKFLOW = f"{REPOSITORY}/.github/workflows/bootstrap-seeds.yml"
@@ -78,29 +78,6 @@ def check_seed_sdk(metadata):
                          f"expected both to be {LLVM_VERSION}")
 
 
-def seed_environment(metadata):
-    env = os.environ.copy()
-    # The 0.1.6 executable reads bitcode with its original LLVM library.
-    # Only that executable needs the old Clang. Headers and linking use the new SDK.
-    if metadata["version"] == "Cloth Compiler v0.1.6" and "clang" not in metadata:
-        if metadata["llvm"] == LLVM_VERSION:
-            return env
-        previous = {"linux": "18.1.3", "darwin": "18.1.8", "win32": "22.1.8"}.get(sys.platform)
-        if metadata["llvm"] == previous:
-            driver = env.get("CLOTH_SEED_CLANG")
-            if not driver:
-                raise ValueError(f"the 0.1.6 seed requires LLVM {previous}. "
-                                 f"Set CLOTH_SEED_CLANG to Clang {previous} for the first build.")
-            check_clang(driver, previous)
-            env["CLOTH_CLANG"] = driver
-            if sys.platform == "win32":
-                # The isolated Clang 22 directory has no MinGW system headers.
-                env.setdefault("C_INCLUDE_PATH", output(LLVM_CONFIG, "--includedir"))
-            return env
-    check_seed_sdk(metadata)
-    return env
-
-
 def digest(path):
     with path.open("rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
@@ -148,9 +125,8 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None, *, output_di
     starter = compiler or SEED / COMPILER
     manifest = starter.with_name("seed.json")
     if starter.name == COMPILER and manifest.is_file():
-        env = seed_environment(json.loads(manifest.read_bytes()))
-    else:
-        env = os.environ.copy()
+        check_seed_sdk(json.loads(manifest.read_bytes()))
+    env = os.environ.copy()
     for name in ("CLOTHC", "CLOTH_RUNTIME_DIR", "CLOTH_STDLIB"):
         env.pop(name, None)
     includes = [output(LLVM_CONFIG, "--includedir"), str(Path(output(LLVM_CONFIG, "--prefix")) / "include")]
@@ -372,7 +348,7 @@ def unpack(bundle, stage):
     return metadata
 
 
-def smoke_test(stage, metadata, work, env):
+def smoke_test(stage, metadata, work):
     compiler = stage / COMPILER
     target = metadata["target"]
     if (output(compiler, "--print-target", cwd=work) != target
@@ -382,7 +358,7 @@ def smoke_test(stage, metadata, work, env):
     sample = 'using std::console; pub fn main() { std::println("Cloth seed"); }\n'
     (work / "main.co").write_text(sample, encoding="utf-8")
     subprocess.run([compiler, "--kind", "executable", "--src", "main.co", "--emit-object", "main.o"],
-                   check=True, cwd=work, env=env)
+                   check=True, cwd=work)
     cc = os.environ.get("CC", "gcc" if os.name == "nt" else "cc")
     lib = "-lshell32" if os.name == "nt" else "-lm"
     subprocess.run([cc, "main.o", stage / runtime(target), lib, "-o", "main.exe"], check=True, cwd=work)
@@ -416,9 +392,9 @@ def install_archive(dest, archive, sha256, revision=None, *, update=False):
             if revision and metadata["revision"] != revision:
                 raise ValueError(f"seed does not match release revision {revision}")
             check_toolchain()
-            env = seed_environment(metadata)
+            check_seed_sdk(metadata)
             with tempfile.TemporaryDirectory() as work:
-                smoke_test(stage, metadata, Path(work), env)
+                smoke_test(stage, metadata, Path(work))
             if revision:
                 (stage / "release.sha256").write_text(sha256 + "\n", encoding="ascii")
             if update:
