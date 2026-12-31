@@ -22,10 +22,10 @@ guarantee. See the `native interop safety boundary
 Native interop
 --------------
 
-These ownership and visitor checks apply to Cloth code. ``interop<C>``
-can pass scalars and read-only byte snapshots to C, subject to a trusted
+These ownership and visitor checks apply to Cloth code. Native bindings
+can pass scalars and read-only byte snapshots to C or assembly, subject to a trusted
 native contract for bounds, access and lifetime. See the `native interop
 safety boundary <../interop/Safety.rst>`_
-before writing or importing a C binding.
+before writing or importing a native binding.
 
 `Ownership <index.rst>`__

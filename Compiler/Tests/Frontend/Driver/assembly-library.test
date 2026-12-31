@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: x86, clang
+
+# RUN: echo ".globl other_object" > "%t.s"
+# RUN: echo "other_object:" >> "%t.s"
+# RUN: echo 'movl $21, %eax' >> "%t.s"
+# RUN: echo "ret" >> "%t.s"
+# RUN: %llvm_mc -filetype=obj "%t.s" -o "%t.external.o"
+# DEFINE: %{api} = %S/Inputs/assembly/module.co
+# RUN: %cloth --kind library --module-name Meter --src "%{api}" -o "%t.lib.o"
+# DEFINE: %{client} = %cloth --kind executable --extern "Meter=%{api}" --src "%S/Inputs/assembly/client.co"
+# RUN: env CLOTH_CLANG=cloth-no-local-assembly %{client} --emit llvm-ir -o "%t.ll"
+# RUN: %filecheck "%s" --input-file "%t.ll"
+# RUN: %{client} --emit object -o "%t.client.o"
+# RUN: %cc "%t.client.o" "%t.lib.o" "%t.external.o" -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+# CHECK-NOT: module asm
+# CHECK-NOT: __cloth_asm_
+# CHECK: define {{.*}}@main(
+# CHECK-NOT: cloth_test_asm_answer
+# CHECK-NOT: other_object

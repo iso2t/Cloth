@@ -53,6 +53,7 @@ def run(command, *, stdin="", status=0, output="", diagnostic=None, stderr="", c
 class Examples:
     def __init__(self, compiler, work):
         target = subprocess.check_output([compiler, "--print-target"], text=True).strip()
+        self.target = target
         self.compiler = compiler
         self.runtime = compiler.parent / "lib" / "cloth" / target / "libcloth_runtime.a"
         self.work = work

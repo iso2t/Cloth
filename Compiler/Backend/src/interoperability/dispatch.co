@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/backend/Module.rst
+
+using Frontend: CheckedProgram;
+using function_abi: FunctionRef;
+using interoperability.assembly.emitter: compileAssembly;
+using interoperability.c.compile: compileCFiles;
+using llvm.core: Handles;
+
+// Both driver paths check every local definition. Only emission provides
+// a module and the table of reachable Cloth wrappers.
+pub fn<bool> compileInterop(CheckedProgram program, string target, final string[] includes, final string[] sources,
+                            Handles h, final FunctionRef[] functions) =
+    compileCFiles(program, target, includes, sources, h, functions)
+        && compileAssembly(program, target, h, functions);
+
+pub fn<bool> checkInterop(CheckedProgram program, string target, final string[] includes, final string[] sources) =
+    compileInterop(program, target, includes, sources, {0, 0, 0, 0}, []);

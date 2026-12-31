@@ -5,9 +5,10 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId;
+using interoperability.language: InteropLanguage, bindingCode;
 using semantic.checked_program: CheckedProgram;
 using semantic.types: ResolvedType;
-using token.token: Keyword, Operator;
+using token.token: Keyword;
 using token.type_spellings: BYTE_ARRAY;
 
 pub typedef<enum> CType(pub string spelling) {
@@ -16,15 +17,6 @@ pub typedef<enum> CType(pub string spelling) {
         Int8("__INT8_TYPE__"), Uint8("__UINT8_TYPE__"), Int16("__INT16_TYPE__"), Uint16("__UINT16_TYPE__"),
         Int32("__INT32_TYPE__"), Uint32("__UINT32_TYPE__"), Int64("__INT64_TYPE__"), Uint64("__UINT64_TYPE__"),
         Float32("float"), Float64("double");
-    }
-}
-
-pub typedef<struct> CBinding {
-    pub usize symbol, pub NodeId body, pub string name, pub CType[] parameters, pub CType result;
-    pub mt<bool> uses(CType type) {
-        return true |result == type|;
-        for (def p <- parameters) |p == type| return true;
-        return false;
     }
 }
 
@@ -72,37 +64,24 @@ fn<bool> identifier(string name) {
     return true;
 }
 
-pub fn checkCBinding(CheckedProgram program, usize id, NodeId body) {
+pub fn checkCName(CheckedProgram program, usize id, NodeId body, string name) {
+    def unit := program.table.unit(id);
+    def node := unit.node(body);
+    if (node.value != "" && !identifier(name))
+        program.table.fail(DiagnosticCode.InvalidCBinding, "Expected a C function identifier", unit.token(node.pastToken - 2).span);
+}
+
+pub fn checkNativeSignature(CheckedProgram program, usize id, NodeId body, InteropLanguage language, string name) {
     def table := program.table;
     def symbol := table.get(id);
     def unit := table.unit(id);
-    def node := unit.node(body);
-    if (!table.isScope(symbol.owner)) {
-        table.fail(DiagnosticCode.InvalidCBinding, "Declare a C binding at file scope", unit.token(node.firstToken).span);
-        return;
-    }
-    string name = "";
-    if (node.value != "") {
-        string quote := Operator.ODoubleQuotation.spelling;
-        name = node.value.removePrefix(quote).removeSuffix(quote);
-        if (!identifier(name)) {
-            table.fail(DiagnosticCode.InvalidCBinding, "Expected a C function identifier", unit.token(node.pastToken - 2).span);
-            return;
-        }
-    }
     def info := program.signature(id);
-    bool concrete = info.generics::size == 0;
-    for (def p <- info.parameters) |p.optional| concrete = false;
-    if (!concrete) {
-        table.fail(DiagnosticCode.InvalidCBinding, "A C binding requires a concrete function with required parameters", symbol.span);
-        return;
-    }
     CType[] parameters = [];
     for (def p <- info.parameters) {
         CType? type := classify(p.boundType());
         if (type == null || (type == CType.Bytes && !p.immutable)) {
-            table.fail(DiagnosticCode.InvalidCBinding,
-                       "C parameters require a supported scalar or a read-only byte buffer declared 'final unsigned int<8>[]'",
+            table.fail(bindingCode(language),
+                       #"{language.spelling} parameters require a supported scalar or a read-only byte buffer declared 'final unsigned int<8>[]'",
                        unit.node(p.node).span);
             return;
         }
@@ -112,10 +91,10 @@ pub fn checkCBinding(CheckedProgram program, usize id, NodeId body) {
     if (info.results::size != 0) {
         CType? type := classify(info.results[0]);
         if (info.results::size != 1 || type == null || type == CType.Bytes) {
-            table.fail(DiagnosticCode.InvalidCBinding, "A C binding returns one supported scalar or void", symbol.span);
+            table.fail(bindingCode(language), #"{language.subject} returns one supported scalar or void", symbol.span);
             return;
         }
         result = type;
     }
-    if (table.file(symbol.file).local) program.cBindings.append({id, body, name, parameters, result});
+    if (table.file(symbol.file).local) program.interopBindings.append({language, id, body, name, parameters, result});
 }

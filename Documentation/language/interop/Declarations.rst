@@ -46,9 +46,10 @@ Write C statements inside the body, including the C ``return``. The closing
 C. Each must be a C identifier that keeps its spelling after preprocessing. A
 ``final`` parameter is ``const`` inside C.
 
-All C bodies in a Cloth file share its preamble. Clang checks every binding
-and body in declaration order, including unused functions. Errors inside a
-body point to the original Cloth file.
+All C bodies in a Cloth file share its C preambles in source order.
+You can put `assembly preambles <Assembly.rst>`__ between them. Clang
+checks every C binding and body in declaration order, including unused
+functions. Errors inside a body point to the original Cloth file.
 
 Headers and source files
 ------------------------

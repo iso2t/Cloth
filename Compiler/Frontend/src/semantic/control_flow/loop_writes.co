@@ -102,8 +102,10 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
             }
         }
     }
-    if (n.kind == |(.Assignment, .Update)) {
-        usize count := n.targetCount();
+    if (n.kind == NodeKind.InteropStatement) b.unknownEffect();
+    bool output := n.kind == NodeKind.RegisterBinding && n.value != Operator.OPointerLeft;
+    if (output || n.kind == |(.Assignment, .Update)) {
+        usize count := if (output) 1 else n.targetCount();
         for (def i <- 0..count) {
             NodeId target = b.unit.ungroup(b.child(id, i));
             // This walk precedes type checking, so no BitSlice fact exists

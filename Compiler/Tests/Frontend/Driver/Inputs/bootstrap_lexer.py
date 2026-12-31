@@ -45,6 +45,8 @@ def main():
         "// line\r\n/* comment\r\n */\r\"\"\"é\n\0🐈\"\"\" \t'λ' '\\\\' \"\\n\\t\"",
         '#"{{{1}}} {#"inner {2}"}" /* gap */\n"next { {3} }"',
         'interop\n<C> { char *s = "}"; // }\n /\\\n* } */ if (1) <% int x; %> }',
+        'interop<ASM, AArch64> { ld1 {v0.16b}, [x1], #16 }',
+        'interop<ASM, x86_64>(eax <-> a, flags -> _) { /* } */ inc eax # 1 }\n}',
     ):
         source.write_bytes(text.encode("utf-8"))
         _, table, errors = compare(source)
@@ -58,7 +60,7 @@ def main():
 
     for text in (
         "計算 🐈", "/* open", "𝟜_", '"open', '"""open', '"\\é"', '"a\r\n',
-        "'", "''", "'ab'", '#"a {#"b {1', '#"ok }', "0b2", "interop<C> {",
+        "'", "''", "'ab'", '#"a {#"b {1', '#"ok }', "0b2", "interop<C> {", "interop<ASM> {", "interop<Unknown> {}",
         "1.0E+", "1e2i", "1e_2", "0x𝟜", "foo\r\n// skip\r$",
     ):
         source.write_bytes(text.encode("utf-8"))

@@ -2,8 +2,7 @@
 
 // See Documentation/internals/backend/Calls.rst
 
-using Diagnostics: DiagnosticCode;
-using Frontend: Keyword, NodeId, NodeKind, ResolvedType, SourceUnit, SymbolKind;
+using Frontend: Keyword, NodeId, NodeKind, ResolvedType, SourceUnit, SymbolKind, bindingCode, languageNamed;
 using lowered_module: BlockRef, LoweredModule;
 using lowering.arrays.place: Destination;
 using lowering.arrays.shape: tracksShape;
@@ -147,16 +146,20 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             invariantBody(self, declaration, method);
             return;
         }
-        if (unit.first(declaration, NodeKind.InteropBody) != null) {
+        def implementation := unit.first(declaration, NodeKind.InteropBody);
+        if (implementation != null) {
             if (!owner.program.table.file(symbol.file).local) {
-                owner.program.table.fail(DiagnosticCode.InvalidCBinding,
-                                         "This C binding must be called through its provider's public function",
-                                         symbol.span, "C binding in another native module");
+                string name := unit.childNode(implementation, 0).value;
+                def language := languageNamed(name);
+                return |language == null|;
+                owner.program.table.fail(bindingCode(language),
+                                         #"This {name} binding must be called through its provider's public function",
+                                         symbol.span, #"{name} binding in another native module");
                 return;
             }
 
             // Leave a definition for LLVM's linker. Once Clang supplies
-            // the actual C signature, completeBinding replaces this terminator.
+            // the native signature, completeBinding replaces this terminator.
             module.unreachable();
             return;
         }

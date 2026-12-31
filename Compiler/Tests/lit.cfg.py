@@ -86,6 +86,7 @@ for bits in (32, 64):
             config.substitutions.append(("%cross_bits", str(bits)))
 if native_bits is None:
     lit_config.fatal(f"Neither pointer width matches the compiler's native target '{native_triple}'.")
+config.available_features.add(f"native-{native_bits}")
 # Assembly has no target metadata, and Clang overrides the triple in LLVM IR.
 mc_args = [f"--triple={native_triple}"] if runtime_bits else []
 clang_args = [f"--target={native_triple}"] if runtime_bits else []

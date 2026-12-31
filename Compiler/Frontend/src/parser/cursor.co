@@ -165,12 +165,4 @@ pub final typedef<class> Parser(pub SourceUnit unit, pub Identifiers identifiers
         string value := advance().lexeme;
         finish(start, kind, value);
     }
-
-    pub mt interopTag() {
-        expect(Keyword.KInterop);
-        expect(Operator.OLess);
-        if (!isToken(TokenType.Identifier) || peek().lexeme != "C") expected("'C'");
-        else advance();
-        expect(Operator.OGreater);
-    }
 }

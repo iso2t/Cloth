@@ -44,8 +44,7 @@ A `generic function <../generics/index.rst>`_ declares type parameters
 after its name. In ``fn<T> identity<T>(T value) = value;``, the first
 ``<T>`` describes the result and the second declares the type parameter.
 
-Use ``mt`` for an `instance method <../objects/Methods.rst>`_. For a
-binding to a C function, see `Calling C functions
-<../../compiler/driver/C.rst>`_.
+Use ``mt`` for an `instance method <../objects/Methods.rst>`_. For C and
+assembly functions, see `Native interoperability <../interop/index.rst>`_.
 
 `Functions <index.rst>`__

@@ -4,20 +4,21 @@
 
 pub using lowered_module: LoweredModule, EmitKind, OutputBuffer;
 pub using program_lowering: ProgramLowering;
-pub using c_interop: checkInterop;
+pub using interoperability.dispatch: checkInterop;
 pub using value_types: Scalar, TypeRef, ValueRef;
 pub using function_abi: FunctionRef;
 pub using llvm.core: Handles;
 
 using Diagnostics: DiagnosticCode, error;
 using Frontend: Operator;
-using clang_driver: runClang, linkBitcode;
+using interoperability.c.clang_driver: runClang, linkBitcode;
 using lowered_module: emitBuffer;
 using native_module: PRIVATE_BINDING_PREFIX;
 
 using llvm.aggregates: extract, insert, overflowField, fieldAddress, elementAddress, enumCell;
 using llvm.analysis: verify;
 using llvm.arrays: checkArray, arrayCall, cellLayout, cellBacking, cellsCall, rowLayout, rowsCall;
+using llvm.assembly: appendAssembly, inlineAssembly;
 using llvm.c_binding: complete;
 using llvm.constants: integerConstant, decimalConstant, realBits, patternConstant, floatConstant, realConstant, initial,
                       arrayConstant, isConstant, isZero, boundedIndex;
@@ -82,16 +83,33 @@ pub fn<usize> bufferSize(usize handle, bool ir) = outputSize(handle, ir);
 pub fn releaseBuffer(usize handle, bool ir) = releaseOutput(handle, ir);
 
 pub fn<bool> invokeClang(usize module, string args, string source, usize arguments, usize output) {
-    usize failure = runClang(std::encodeUtf8(args), std::encodeUtf8(source), module != 0, arguments, output);
+    usize failure = runClang(std::encodeUtf8(args), std::encodeUtf8(source), module != 0, false, arguments, output);
     if (failure == 0 && module != 0) failure = linkBitcode(module, output, source != "");
     return true |failure == 0|;
     error(DiagnosticCode.CInteropToolchain.code, takeMessage(failure));
     return false;
 }
 
+// Force the integrated assembler to parse the actual instructions even
+// when the driver is checking source or publishing unassembled IR.
+pub fn<bool> checkAssembly(string triple, string source, usize arguments, usize output) {
+    string args := "--target=" + triple + "\0-x\0assembler\0-c\0-o\0-\0-\0";
+    usize failure := runClang(std::encodeUtf8(args), std::encodeUtf8(source), false, true, arguments, output);
+    return true |failure == 0|;
+    error(DiagnosticCode.AssemblyToolchain.code, takeMessage(failure));
+    return false;
+}
+
+pub fn addAssembly(usize module, string source) = appendAssembly(module, std::encodeUtf8(source));
+
+pub fn<usize> buildAssembly(usize builder, usize result, usize arguments, usize types, usize count,
+                            string source, string constraints, bool readOnly) =
+    inlineAssembly(builder, result, arguments, types, count, std::encodeUtf8(source), std::encodeUtf8(constraints),
+                   readOnly);
+
 pub fn<bool> buildCAdapter(usize wrapper, string name, final unsigned int<8>[] kinds, bool flag,
-                          usize builder, usize scratch) =
-    complete(wrapper, std::encodeUtf8(name + "\0"), kinds, flag, builder, scratch);
+                          bool direct, usize builder, usize scratch) =
+    complete(wrapper, std::encodeUtf8(name + "\0"), kinds, flag, direct, builder, scratch);
 
 pub fn<usize> reserveRefs(usize handle, usize count) = reserveReferences(handle, count);
 pub fn setTypeRef(usize refs, usize index, usize type) = setTypeReference(refs, index, type);

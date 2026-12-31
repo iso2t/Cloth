@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/interop/Registers.rst
+
+using Diagnostics: DiagnosticCode;
+using Frontend: Architecture, CheckedProgram, TokenSpan;
+using std::strings;
+
+// Leave instruction and operand parsing to the assembler. We need the
+// boundaries of symbols, labels and statements to scope inline branches.
+typedef<struct> Word {
+    pub string text, pub usize first, pub usize past;
+}
+
+fn<bool> part(char ch) = ch.isDigit() || ch == |('.', '_') || ch.toInt() == |(65..=90, 97..=122);
+
+fn<bool> numericReference(string text) {
+    return false |text::size < 2 || text.charAt(text::size - 1) != &('b', 'f')|;
+    for (def i <- 0..text::size - 1) |!text.charAt(i).isDigit()| return false;
+    return true;
+}
+
+pub final typedef<class> InlineSource(string text, Architecture arch) {
+    def<Word[]> words = [];
+    def<Word[]> labels = [];
+    def<usize> at = 0;
+    pub def<bool> switchesSection = false;
+
+    mt<char> peek(usize ahead ?: 0) = if (at + ahead < text::size) text.charAt(at + ahead) else '\0';
+
+    mt skipQuote(char quote) {
+        at++;
+        while (at < text::size) {
+            char ch := peek();
+            at++;
+            break |ch == quote|;
+            at++ |ch == '\\', at < text::size|;
+        }
+    }
+
+    mt<bool> lineStart() = words::size == 0 || words[words::size - 1].text == "";
+
+    pub mt scan() {
+        while (at < text::size) {
+            char ch := peek();
+            if (ch == |('"', '\'')) skipQuote(ch);
+            else if ((ch == '#' && (arch != Architecture.Arm64 || lineStart())) || (ch == '/' && peek(1) == '/')) {
+                while (at < text::size && peek() != &('\n', '\r')) at++;
+            } else if (ch == '/' && peek(1) == '*') {
+                at += 2;
+                while (at < text::size && !(peek() == '*' && peek(1) == '/')) at++;
+                at += 2;
+            } else if (part(ch)) {
+                usize first := at;
+                while (part(peek())) at++;
+                string token := text.substring(first, at);
+                if (token == |(".section", ".data", ".bss", ".rodata", ".previous", ".subsection"))
+                    switchesSection = true;
+                words.append({token, first, at});
+            } else {
+                if (ch == ':' && words::size != 0
+                    && (words::size == 1 || words[words::size - 2].text == |("", ":"))) {
+                    def prior := words[words::size - 1];
+                    if (prior.text != "") labels.append(prior);
+                    words.append({":", at, at + 1});
+                } else if (ch == |('\r', '\n', ';')) words.append({"", at, at + 1});
+                at++;
+            }
+        }
+    }
+
+    mt<bool> local(string name) {
+        return false |name == "" || name.charAt(0).isDigit()|;
+        for (def label <- labels) |label.text == name| return true;
+        return false;
+    }
+
+    mt<bool> branchTarget(Word dest) {
+        return local(dest.text) |!numericReference(dest.text)|;
+        string number := dest.text.substring(0, dest.text::size - 1);
+        bool forward := dest.text.endsWith("f");
+        for (def label <- labels) |label.text == number, (label.first > dest.first) == forward| return true;
+        return false;
+    }
+
+    mt<bool> branch(string op) {
+        if (arch == Architecture.Arm64)
+            return op.startsWith("b.") || op == |("b", "br", "tbz", "tbnz", "cbz", "cbnz",
+                "beq", "bne", "bcs", "bhs", "bcc", "blo", "bmi", "bpl", "bvs", "bvc",
+                "bhi", "bls", "bge", "blt", "bgt", "ble", "bal", "bnv");
+        return op.startsWith("j") || op.startsWith("loop") || op == "ljmp";
+    }
+
+    mt report(CheckedProgram program, TokenSpan block, Word word, string message) {
+        def prefix := std::encodeUtf8(text.substring(0, word.first));
+        block.start.offset += 1 + prefix::size;
+        block.end.offset = block.start.offset + word.past - word.first;
+        program.table.fail(DiagnosticCode.InvalidAssembly, message, block);
+    }
+
+    // Diagnose explicit escapes. Arbitrary machine code still has to
+    // obey the native interop contract, including stack preservation.
+    pub mt check(CheckedProgram program, TokenSpan block) {
+        usize i = 0;
+        while (i < words::size) {
+            def head := words[i];
+            i++;
+            continue |head.text == ""|;
+            if (i < words::size && words[i].text == ":") {
+                i++;
+                continue;
+            }
+            string op := head.text.toLowerCase();
+            continue |arch != Architecture.Arm64, op == |("rep", "repz", "repe", "repnz", "repne", "bnd", "notrack")|;
+            if (op.startsWith("ret") || op.startsWith("iret") || op.startsWith("lret")
+                || op.startsWith("call") || op.startsWith("lcall") || op == |("eret", "bl", "blr", "blraa", "blrab")) {
+                report(program, block, head, "Inline assembly cannot call or return from a function");
+                return;
+            }
+            usize start := i;
+            while (i < words::size && words[i].text != "") i++;
+            if (branch(op) && start != i) {
+                def dest := words[i - 1];
+                if (!branchTarget(dest)) {
+                    report(program, block, dest, "An inline assembly branch must target a label inside the block");
+                    return;
+                }
+            }
+        }
+    }
+
+    // LLVM can duplicate an inline block during optimization. Its unique
+    // ID keeps each copy's named labels private. Numeric labels already
+    // refer to the nearest definition in the selected direction.
+    pub mt<string> scoped() {
+        string source = "";
+        usize start = 0;
+        for (def i <- 0..words::size) {
+            def word := words[i];
+            continue |!local(word.text)|;
+            // A label can also spell an opcode, e.g. "loop: ...; loop loop".
+            bool head := i == 0 || words[i - 1].text == |("", ":");
+            continue |head, i + 1 == words::size || words[i + 1].text != ":"|;
+            source += text.substring(start, word.past).replace("$", "$$") + "_${:uid}";
+            start = word.past;
+        }
+        return source + text.substring(start, text::size).replace("$", "$$");
+    }
+}

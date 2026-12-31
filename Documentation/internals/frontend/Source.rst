@@ -33,6 +33,25 @@ nodes. Starting at ``root()``, use ``node(id)`` to read a node and
 ``child(id, index)`` to visit its children in source order. The
 `tree printer <../../../Compiler/Frontend/src/util/ast_printer.co>`_ uses this same interface.
 
+Embedded source
+---------------
+
+The `interop header scanner <../../../Compiler/Frontend/src/lexer/interop_block.co>`_
+recognizes the language, selectors and an optional balanced operand
+list. The `language registry <../../../Compiler/Frontend/src/interoperability/language.co>`_
+selects a scanner. Each ``InteropBlock`` token keeps the original braces,
+contents and byte span. The `interop parser
+<../../../Compiler/Frontend/src/parser/subs/interop_parser.co>`_ recognizes
+``<->`` only in a register list. It leaves other operators unchanged.
+
+``SourceUnit.interopSites`` indexes preambles, function bodies and inline
+statements in source order. Roll it back with the node arena on a failed
+parse. The `binding checker <../../../Compiler/Frontend/src/interoperability/binding.co>`_
+records native signatures in ``CheckedProgram.interopBindings``.
+`Assembly checking <../../../Compiler/Frontend/src/interoperability/assembly.co>`_
+validates selectors even for unused declarations. The `backend
+<../backend/Module.rst>`__ also visits uncalled bodies to check their source.
+
 Normalized identifiers
 ----------------------
 

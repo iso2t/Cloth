@@ -8,6 +8,18 @@ interop<C> {
     #include <stdbool.h>
     #include <stdint.h>
     #include <string.h>
+    #include <stdio.h>
+
+    // Some assembler diagnostics do not set LLVM's emission failure
+    // flag. Never publish a buffer that silently omits an instruction.
+    static void emissionDiagnostic(LLVMDiagnosticInfoRef info, void *opaque) {
+        LLVMDiagnosticSeverity severity = LLVMGetDiagInfoSeverity(info);
+        if (severity == LLVMDSRemark || severity == LLVMDSNote) return;
+        if (severity == LLVMDSError) *(bool *)opaque = true;
+        char *detail = LLVMGetDiagInfoDescription(info);
+        if (detail) fprintf(stderr, "%s\n", detail);
+        LLVMDisposeMessage(detail);
+    }
 }
 
 // The driver publishes a complete buffer. Keep LLVM's storage alive
@@ -16,10 +28,16 @@ pub fn<usize> generateOutput(usize machine, usize module, bool ir, bool assembly
     if (ir) return (uintptr_t)LLVMPrintModuleToString((LLVMModuleRef)module);
     char *message = NULL;
     LLVMMemoryBufferRef buffer = NULL;
+    LLVMContextRef context = LLVMGetModuleContext((LLVMModuleRef)module);
+    LLVMDiagnosticHandler saved = LLVMContextGetDiagnosticHandler(context);
+    void *prior = LLVMContextGetDiagnosticContext(context);
+    bool diagnosed = false;
+    LLVMContextSetDiagnosticHandler(context, emissionDiagnostic, &diagnosed);
     LLVMBool failed = LLVMTargetMachineEmitToMemoryBuffer((LLVMTargetMachineRef)machine, (LLVMModuleRef)module,
         assembly ? LLVMAssemblyFile : LLVMObjectFile, &message, &buffer);
+    LLVMContextSetDiagnosticHandler(context, saved, prior);
     LLVMDisposeMessage(message);
-    if (!failed) return (uintptr_t)buffer;
+    if (!failed && !diagnosed) return (uintptr_t)buffer;
     if (buffer) LLVMDisposeMemoryBuffer(buffer);
     return 0;
 };

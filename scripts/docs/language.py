@@ -237,3 +237,24 @@ def interop(suite):
         }
     }
     """ + empty, check="checksumNonNull([]) == 1")
+
+    add, arm_add, twice = suite.page("language/interop/Assembly")
+    arch = suite.target.split("-")[0]
+    if arch in ("x86_64", "amd64") and "windows" not in suite.target:
+        suite.test(add, status=42)
+        suite.test(twice, status=42)
+    if arch in ("aarch64", "arm64"):
+        suite.test(arm_add, check="add(20, 22) == 42")
+    else:
+        suite.test(arm_add, reject="C3163")
+
+    pause, multiply, swap = suite.page("language/interop/Registers")
+    if arch in ("x86_64", "amd64"):
+        suite.test(pause + "\npub fn main() { spinWait(); }")
+        suite.test(multiply + """
+            pub fn<int> main() {
+                unsigned int<32> low, high = multiplyWide(0xFFFFFFFF, 2);
+                return if (low == 0xFFFFFFFE && high == 1) 42 else 1;
+            }
+        """, status=42)
+        suite.test(swap, check="byteSwap(0x12345678) == 0x78563412")

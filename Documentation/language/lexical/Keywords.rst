@@ -24,7 +24,7 @@ function or type.
   ``for``, ``while``, ``do``, ``break`` and ``continue``.
 * ``operator`` declares an `overload
   <../operators/Overloading.rst>`_.
-  ``interop`` introduces a `native binding <../interop/Declarations.rst>`__.
+  ``interop`` introduces a `native binding or block <../interop/index.rst>`__.
   In an operator declaration, ``foreach`` defines
   `iteration <../control-flow/Iteration.rst#collection-iteration>`__.
 
@@ -42,6 +42,11 @@ the following contexts. Elsewhere you can use them as names.
   the other operand of an `operator <../operators/Overloading.rst#operand-contexts>`__.
 * ``intrinsic`` binds a `library declaration <../../internals/frontend/Library.rst>`__
   to a compiler operation. An ordinary application cannot add one.
+
+``C`` and ``ASM`` select a language inside ``interop<...>``. Register
+names, ``flags`` and ``memory`` have special meaning inside an
+`assembly binding list <../interop/Registers.rst>`__. You can still
+use all of these names for ordinary Cloth declarations.
 
 ``error`` is an ordinary identifier. For example,
 ``fn<int> error(int code) = code;`` is a valid declaration.

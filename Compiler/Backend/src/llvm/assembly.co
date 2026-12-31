@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/backend/Module.rst
+
+using api: buildAssembly;
+using module.context: ModuleContext;
+using value_types: TypeRef, ValueRef;
+
+interop<C> {
+    #include "checks.h"
+    #include <llvm/Config/llvm-config.h>
+
+    // LLVM's C API accepts the encoding of MemoryEffects in ModRef.h.
+    // Ref is 01 for each location. LLVM 21 added errno and LLVM 22
+    // added two target-specific locations. Keep future versions conservative.
+    static void markReadOnly(LLVMValueRef call) {
+    #if LLVM_VERSION_MAJOR <= 23
+        unsigned locations = LLVM_VERSION_MAJOR >= 22 ? 6 : LLVM_VERSION_MAJOR == 21 ? 4 : 3;
+        unsigned reads = ((1u << (2 * locations)) - 1) / 3;
+        LLVMContextRef ctx = LLVMGetTypeContext(LLVMTypeOf(call));
+        unsigned kind = LLVMGetEnumAttributeKindForName("memory", 6);
+        if (kind) LLVMAddCallSiteAttribute(call, LLVMAttributeFunctionIndex,
+                                           LLVMCreateEnumAttribute(ctx, kind, reads));
+    #else
+        (void)call;
+    #endif
+    }
+}
+
+pub fn appendAssembly(usize module, final unsigned int<8>[] source) = interop<C> {
+    LLVMAppendModuleInlineAsm((LLVMModuleRef)module, (const char *)source.data, source.size);
+};
+
+pub fn<usize> inlineAssembly(usize builder, usize result, usize arguments, usize types, usize count,
+                             final unsigned int<8>[] source, final unsigned int<8>[] constraints,
+                             bool readOnly) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef *args = (LLVMValueRef *)arguments;
+    LLVMTypeRef *params = (LLVMTypeRef *)types;
+    if (!currentFunction(b) || count > UINT32_MAX || (count && (!args || !params))) return 0;
+    for (size_t i = 0; i < count; ++i) params[i] = LLVMTypeOf(args[i]);
+    LLVMTypeRef type = LLVMFunctionType((LLVMTypeRef)result, params, (unsigned)count, false);
+    LLVMValueRef code = LLVMGetInlineAsm(type, (char *)source.data, source.size, (char *)constraints.data,
+        constraints.size, true, false, LLVMInlineAsmDialectATT, false);
+    if (!code) return 0;
+    LLVMValueRef call = LLVMBuildCall2(b, type, code, args, (unsigned)count, "");
+    if (readOnly) markReadOnly(call);
+    return (uintptr_t)call;
+};
+
+pub fn<ValueRef> emitInline(ModuleContext ctx, TypeRef result, final ValueRef[] args,
+                            string source, string constraints, bool readOnly) {
+    def h := ctx.handles;
+    usize refs := ctx.packValues(args);
+    usize handle := if (ctx.valid() && result.belongsTo(h.context))
+        buildAssembly(h.builder, result.handle, refs, ctx.argumentTypes(args::size), args::size,
+                      source, constraints, readOnly) else 0;
+    return ctx.checkedValue(handle, "Invalid inline assembly operands");
+}

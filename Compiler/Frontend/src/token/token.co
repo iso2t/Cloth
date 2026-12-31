@@ -17,7 +17,7 @@ pub typedef<enum> TokenType {
         IntegerLiteral,
         StringLiteral,
         RawStringLiteral,
-        CBlock,
+        InteropBlock,
         CharacterLiteral,
         InterpolationStart,
         StringSegment,

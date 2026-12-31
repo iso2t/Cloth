@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: x86, native-64, clang
+// Inspect privileged I/O without linking or executing it.
+// DEFINE: %{compile} = %cloth --kind library --module-name Port --src "%s"
+// RUN: %{compile} --emit assembly -o "%t.s"
+// RUN: %filecheck "%s" --input-file "%t.s"
+// RUN: %{compile} --emit llvm-ir -o "%t.ll"
+// RUN: %clang -O3 -S -x ir "%t.ll" -o "%t.opt.s"
+// RUN: %filecheck "%s" --input-file "%t.opt.s"
+// CHECK-DAG: outb
+// CHECK-DAG: outb
+// CHECK-DAG: rdtsc
+
+pub fn writePort(unsigned int<16> port, unsigned int<8> value) {
+    interop<ASM>(dx <- port, al <- value) {
+        out dx, al
+    }
+}
+
+pub fn debugPuts(final unsigned int<8>[] bytes) {
+    for (def byte <- bytes) {
+        if (byte == 0) break;
+        interop<ASM>(al <- byte) { out 0xE9, al }
+    }
+}
+
+pub fn unusedOutputs() {
+    unsigned int<32> low, high = 0;
+    interop<ASM>(eax -> low, edx -> high, flags <- _, memory <- _) {
+        rdtsc
+    }
+}

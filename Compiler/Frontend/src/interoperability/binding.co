@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/interop/index.rst
+
+using ast.source_unit: NodeId;
+using interoperability.assembly: checkAssemblyName;
+using interoperability.c: CType, checkCName, checkNativeSignature;
+using interoperability.language: InteropLanguage, bindingCode, languageNamed;
+using semantic.checked_program: CheckedProgram;
+
+pub typedef<struct> InteropBinding {
+    pub {
+        InteropLanguage language, usize symbol, NodeId body, string name;
+        CType[] parameters, CType result;
+    }
+
+    pub mt<bool> uses(CType type) {
+        return true |result == type|;
+        for (def p <- parameters) |p == type| return true;
+        return false;
+    }
+}
+
+pub fn checkBinding(CheckedProgram program, usize id, NodeId body) {
+    def table := program.table;
+    def symbol := table.get(id);
+    def unit := table.unit(id);
+    def node := unit.node(body);
+    def language := languageNamed(unit.childNode(body, 0).value);
+    return |language == null|;
+    def code := bindingCode(language);
+    string what := if (language == InteropLanguage.C) "a C binding" else "an assembly binding";
+    if (!table.isScope(symbol.owner)) {
+        table.fail(code, #"Declare {what} at file scope", unit.token(node.firstToken).span);
+        return;
+    }
+    def info := program.signature(id);
+    bool concrete = info.generics::size == 0;
+    for (def p <- info.parameters) |p.optional| concrete = false;
+    if (!concrete) {
+        table.fail(code, #"{language.subject} requires a concrete function with required parameters", symbol.span);
+        return;
+    }
+    string name := node.value.removePrefix("\"").removeSuffix("\"");
+    language... {
+        when .C = checkCName(program, id, body, name);
+        when .Assembly = checkAssemblyName(program, id, body, name);
+    }
+    if (!table.failed) checkNativeSignature(program, id, body, language, name);
+}

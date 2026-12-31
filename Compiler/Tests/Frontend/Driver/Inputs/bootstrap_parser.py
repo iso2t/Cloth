@@ -161,6 +161,8 @@ typedef<class> Derived(int n) : Base(n) |n > 0| {}
 using missing.module: Thing;
 pub using lib: *;
 interop<C> { /* preamble */ }
+interop<ASM> { .text }
+fn increment(int n) { interop<ASM, x86_64>(eax <-> n) { inc eax } }
 pub { namespace test {
     typedef<interface> Contract { pub mt<int> read() = default (1); }
     typedef<enum> Flag(pub int code) { pub Off(0), pub On(1); }
@@ -173,7 +175,8 @@ pub { namespace test {
     typedef<state<int>> Active for Machine { mt<int> value() = state; }
 } }
 """)
-    for name in ("ImportDeclaration: missing.module", "ImportSelection: *", "CPreamble", "PublicBlock",
+    for name in ("ImportDeclaration: missing.module", "ImportSelection: *", "InteropPreamble: C",
+                 "InteropPreamble: ASM", "InteropStatement: ASM", "RegisterBinding: <->", "PublicBlock",
                  "NamespaceDeclaration: test", "InterfaceDeclaration: Contract", "EnumCase: On",
                  "ClassDeclaration: Machine", "StatePrototype: value", "StateExpression: state"):
         assert name in declarations, name

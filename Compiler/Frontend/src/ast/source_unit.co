@@ -8,7 +8,8 @@ using token.token: Keyword, Operator, Token, TokenSpan, TokenType;
 pub typedef<enum> NodeKind {
     pub {
         SourceUnit, ImportGroup, ImportDeclaration, NamespaceOpening, ImportAlias, ImportSelection,
-        CPreamble, NamespaceDeclaration, PublicBlock, Modifier, ConstantDeclaration,
+        InteropPreamble, InteropTag, InteropSelector, InteropStatement, RegisterBinding,
+        NamespaceDeclaration, PublicBlock, Modifier, ConstantDeclaration,
         FunctionDeclaration, MethodDeclaration, ConstructorDeclaration, DestructorDeclaration,
         OperatorDeclaration, StructDeclaration, ClassDeclaration, EnumDeclaration, EnumCase,
         InterfaceDeclaration, StateDeclaration, StateAttachment, StatePrototype, IntrinsicDeclaration,
@@ -64,6 +65,7 @@ pub final typedef<class> SourceUnit |tokens::size != 0| {
     def<NodeId[]> edges = [];
     def<NodeId[]> pending = [];
     pub def<ModulePath[]> modulePaths = [];
+    pub def<NodeId[]> interopSites = [];
 
     pub SourceUnit(Lexer lexer) : () {
         usize count := lexer.tokenCount();
@@ -197,6 +199,8 @@ pub final typedef<class> SourceUnit |tokens::size != 0| {
         while (modulePaths::size != 0 && modulePaths[modulePaths::size - 1].first >= firstToken)
             modulePaths.removeAt(modulePaths::size - 1);
         usize keep := if (base == 0) 0 else pending[base - 1].index + 1;
+        while (interopSites::size != 0 && interopSites[interopSites::size - 1].index >= keep)
+            interopSites.removeAt(interopSites::size - 1);
         while (pending::size > base) pending.removeAt(pending::size - 1);
         while (nodes::size > keep) nodes.removeAt(nodes::size - 1);
         // Every retained node except the pending roots has one incoming edge.
@@ -218,6 +222,9 @@ pub final typedef<class> SourceUnit |tokens::size != 0| {
             edges.append(pending[base]);
         } else for (def i <- base..pending::size) edges.append(pending[i]);
         while (pending::size > base) pending.removeAt(pending::size - 1);
+        // Keep the sites even in unreachable bodies. Interop checking also
+        // runs for --src and must precede native dead-code elimination.
+        if (kind == |(.InteropPreamble, .InteropBody, .InteropStatement)) interopSites.append({nodes::size});
         pending.append({nodes::size});
         nodes.append({kind, value, span, start, past, first, edges::size - first});
     }

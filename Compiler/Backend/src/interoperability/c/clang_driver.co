@@ -111,11 +111,11 @@ interop<C> {
     #endif
 }
 
-pub fn<usize> runClang(final unsigned int<8>[] args, final unsigned int<8>[] source, bool emit,
+pub fn<usize> runClang(final unsigned int<8>[] args, final unsigned int<8>[] source, bool emit, bool assembly,
                        usize arguments, usize scratch) = interop<C> {
     const char *driver = getenv("CLOTH_CLANG");
     if (!driver || !*driver) driver = "clang";
-    char message[1024] = "Could not prepare C compiler input";
+    char message[1024] = "Could not prepare compiler input";
     size_t count = 0;
     for (size_t i = 0; i < args.size; ++i) if (!args.data[i]) ++count;
     if (arguments == scratch || count > SIZE_MAX - 2) return (uintptr_t)LLVMCreateMessage(message);
@@ -133,9 +133,9 @@ pub fn<usize> runClang(final unsigned int<8>[] args, final unsigned int<8>[] sou
     if (fseek(input, 0, SEEK_SET)) goto done;
     int status = launch(argv, input, output, scratch);
     if (status < 0) {
-        snprintf(message, sizeof(message), "Could not run C compiler '%s': %s", driver, strerror(errno));
+        snprintf(message, sizeof(message), "Could not run %s '%s': %s", assembly ? "assembler" : "C compiler", driver, strerror(errno));
     } else if (status) {
-        snprintf(message, sizeof(message), "Clang failed while compiling C interop (exit %d)", status);
+        snprintf(message, sizeof(message), "Clang failed while compiling %s interop (exit %d)", assembly ? "ASM" : "C", status);
     } else if (emit) {
         long size = fseek(output, 0, SEEK_END) ? -1 : ftell(output);
         // The command has finished. Its space can hold the bitcode

@@ -53,6 +53,8 @@ Access, storage and movement
 * ``->`` performs a `conversion <expressions/Conversions.rst>`__ or
   `enters a state <states/Transitions.rst>`__. ``<-`` leaves a state
   or introduces a `loop source <control-flow/Iteration.rst>`__.
+  Inside an `assembly operand list <interop/Registers.rst>`__, ``<-``
+  supplies an input, ``->`` captures an output and ``<->`` does both.
 * ``|>`` passes a value to the next `pipeline stage <expressions/Pipelines.rst>`__.
 
 Operations and conditions

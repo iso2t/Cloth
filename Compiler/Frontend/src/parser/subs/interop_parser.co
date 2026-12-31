@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Source.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeKind;
+using interoperability.language: InteropLanguage, availableLanguages, languageNamed;
+using parser.cursor: Mark, Parser;
+using parser.subs.expression_parser: parseExpression;
+using token.token: Keyword, Operator, TokenType;
+
+fn selector(Parser p, string what) {
+    Mark start := p.mark();
+    string name := p.identifier(what);
+    p.finish(start, NodeKind.InteropSelector, name);
+}
+
+fn<InteropLanguage?> parseTag(Parser p) {
+    p.expect(Keyword.KInterop);
+    p.expect(Operator.OLess);
+    Mark tag := p.mark();
+    def token := p.peek();
+    string name := p.identifier("an interop language");
+    def language := languageNamed(name);
+    if (!p.failed && language == null)
+        p.fail(DiagnosticCode.UnsupportedInterop, #"Unsupported interop language '{name}'", token.span,
+               "Supported languages are " + availableLanguages());
+    if (language != null && language.hasRegisters && p.take(Operator.OComma)) {
+        selector(p, "an assembly architecture");
+        if (p.take(Operator.OComma)) selector(p, "an assembly dialect");
+    }
+    p.finish(tag, NodeKind.InteropTag, name);
+    p.expect(Operator.OGreater);
+    return language;
+}
+
+pub fn parsePreamble(Parser p) {
+    Mark start := p.mark();
+    def language := parseTag(p);
+    return |language == null|;
+    string name := language.spelling;
+    p.require(TokenType.InteropBlock, #"a braced {name} preamble");
+    p.finish(start, NodeKind.InteropPreamble, name);
+}
+
+pub fn parseInteropBody(Parser p, Mark body) {
+    def language := parseTag(p);
+    return |language == null|;
+    string name := language.spelling;
+    string symbol = "";
+    if (p.isToken(TokenType.InteropBlock)) p.advance();
+    else {
+        if (!p.take(Operator.OParenOpen)) p.expected(#"a braced {name} body or a parenthesized {name} function name");
+        symbol = p.require(TokenType.StringLiteral, #"a {name} function name");
+        p.expect(Operator.OParenClose);
+    }
+    p.finish(body, NodeKind.InteropBody, symbol);
+}
+
+fn parseRegister(Parser p) {
+    Mark start := p.mark();
+    p.identifier("a register, 'memory' or 'flags'");
+    string direction = p.peek().lexeme;
+    if (p.take(Operator.OPointerLeft)) {
+        if (p.previous().touches(p.peek()) && p.take(Operator.OGreater)) direction = "<->";
+    } else if (!p.take(Operator.OPointerRight)) p.expected("'<-', '->' or '<->'");
+    if (p.at(Operator.OUnderscore)) p.leaf(NodeKind.Discard);
+    else parseExpression(p);
+    p.finish(start, NodeKind.RegisterBinding, direction);
+}
+
+pub fn parseInteropStatement(Parser p) {
+    Mark start := p.mark();
+    def language := parseTag(p);
+    return |language == null|;
+    string name := language.spelling;
+    if (!p.failed && !language.hasRegisters)
+        p.fail(DiagnosticCode.UnsupportedInterop, #"interop<{name}> cannot be used as a statement", p.last().span);
+    if (p.take(Operator.OParenOpen)) {
+        do {
+            parseRegister(p);
+        } while (p.take(Operator.OComma) && !p.at(Operator.OParenClose));
+        p.expect(Operator.OParenClose);
+    }
+    p.require(TokenType.InteropBlock, "a braced assembly block");
+    p.finish(start, NodeKind.InteropStatement, name);
+}

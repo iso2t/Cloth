@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+// RUN: echo 'interop<missing> { @ }' > "%t.co"
+// RUN: not %cloth --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=UNKNOWN
+// RUN: echo 'fn f() = interop<c>("test");' > "%t.co"
+// RUN: not %cloth --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=LOWER
+// UNKNOWN: [C2017] Error: Unsupported interop language 'missing'
+// UNKNOWN: Supported languages are C, ASM
+// LOWER: [C2017] Error: Unsupported interop language 'c'
+
+interop<C> { const char *str = "{"; }
+interop<C> { /* } */ }
+interop<ASM, AArch64> {
+    .ascii "\\\" }"
+    /* } */ // {
+    ld1 {v0.16b}, [x1], #16
+}
+fn f() = interop<C>("external_f");
+fn g(int ASM, int flags, int memory) {
+    interop<ASM, x86_64, ATT>(
+        ecx <- (ASM -> int<32>),
+        eax <-> flags,
+        edx -> memory,
+        flags -> _,
+        memory <- _
+    ) { movl %ecx, %eax }
+}
+// CHECK: InteropPreamble: C
+// CHECK: InteropPreamble: C
+// CHECK: InteropPreamble: ASM
+// CHECK: InteropSelector: AArch64
+// CHECK: InteropBody: "external_f"
+// CHECK: InteropTag: C
+// CHECK: InteropStatement: ASM
+// CHECK: InteropSelector: x86_64
+// CHECK: InteropSelector: ATT
+// CHECK: RegisterBinding: <-
+// CHECK: RegisterBinding: <->
+// CHECK: RegisterBinding: ->
+// CHECK: RegisterBinding: ->
+// CHECK: RegisterBinding: <-

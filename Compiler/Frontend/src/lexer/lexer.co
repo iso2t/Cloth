@@ -5,7 +5,9 @@
 
 using Diagnostics: DiagnosticCode, report;
 using file.source_file: SourceFile;
-using lexer.c_block: cBlockEnd;
+using interoperability.language: availableLanguages, languageNamed, unterminatedBlock;
+using interoperability.registers: Architecture;
+using lexer.interop_block: blockEnd, blockHeader;
 using std::format;
 using token.numeric_literals: integerLiteralRadix, radixDigit;
 using token.token: Keyword, Operator, Position, Token, TokenSpan, TokenType;
@@ -17,6 +19,7 @@ fn<bool> validEscape(char ch) =
     ch == |(Operator.ODoubleQuotation, Operator.OQuotation, '\\', 'n', 'r', 't', '0');
 
 pub final typedef<class> Lexer(SourceFile source) {
+    def<Architecture> arch = Architecture.Unsupported;
     def<Token[]> tokens = [];
     def<Keyword[]> keywords = Keyword::values;
     def<Operator[]> operators = Operator::values;
@@ -30,7 +33,8 @@ pub final typedef<class> Lexer(SourceFile source) {
     pub mt<usize> tokenCount() = tokens::size;
     pub mt<Token> token(usize i) = tokens[i];
 
-    pub mt<bool> scan() {
+    pub mt<bool> scan(Architecture target ?: Architecture.Unsupported) {
+        arch = target;
         while (!atEnd()) {
             start = current;
             return false |!scanToken()|;
@@ -74,27 +78,16 @@ pub final typedef<class> Lexer(SourceFile source) {
     }
 
     // A computed subscript would snapshot every token scanned so far.
-    mt<Token> tokenBefore(usize before) |before != 0, before <= tokens::size| {
+    pub mt<Token> tokenBefore(usize before) |before != 0, before <= tokens::size| {
         usize offset := before - 1;
         return tokens[offset];
     }
 
     // Skip newline tokens when looking back for an interop header or an
     // adjacent fragment continuing an interpolated string.
-    mt<usize> previous(usize before) {
+    pub mt<usize> previous(usize before) {
         while (before > 0 && tokenBefore(before).type == TokenType.NewLine) before--;
         return before;
-    }
-
-    mt<bool> startsCBlock() {
-        usize before = tokens::size;
-        string[] header := [Operator.OGreater.spelling, "C", Operator.OLess.spelling, Keyword.KInterop.spelling];
-        for (string part <- header) {
-            before = previous(before);
-            return false |before == 0 || tokenBefore(before).lexeme != part|;
-            before--;
-        }
-        return true;
     }
 
     mt<bool> scanToken() {
@@ -104,7 +97,7 @@ pub final typedef<class> Lexer(SourceFile source) {
         }
         return peek()... ch {
             when |(' ', '\t') = { advance(); true; };
-            when '{' |startsCBlock()| = scanCBlock();
+            when '{' = scanBrace();
             when '#' |peek(1) == Operator.ODoubleQuotation| = {
                 advance();
                 advance();
@@ -119,14 +112,22 @@ pub final typedef<class> Lexer(SourceFile source) {
         };
     }
 
-    mt<bool> scanCBlock() {
-        usize? end := cBlockEnd(source, index);
+    mt<bool> scanBrace() {
+        def header := blockHeader(self);
+        return operatorToken('{') |header == null|;
+        string name := header.language.lexeme;
+        def language := languageNamed(name);
+        if (language == null)
+            return fail(DiagnosticCode.UnsupportedInterop,
+                        #"Unsupported interop language '{name}'. Supported languages are {availableLanguages()}",
+                        header.language.span);
+        usize? end := blockEnd(source, index, language, arch, header.selector);
         if (end == null) {
             advance();
-            return fail(DiagnosticCode.UnterminatedCBlock, "Unterminated C interop block", span());
+            return fail(unterminatedBlock(language), #"Unterminated {name} interop block", span());
         }
         while (index < end) advance();
-        add(TokenType.CBlock);
+        add(TokenType.InteropBlock);
         return true;
     }
 

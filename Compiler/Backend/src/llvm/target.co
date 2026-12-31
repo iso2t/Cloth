@@ -14,7 +14,7 @@ interop<C> {
 }
 
 pub fn<bool> initializeNative() = interop<C> {
-    return !LLVMInitializeNativeTarget() && !LLVMInitializeNativeAsmPrinter();
+    return !LLVMInitializeNativeTarget() && !LLVMInitializeNativeAsmPrinter() && !LLVMInitializeNativeAsmParser();
 };
 
 fn<usize> dataLayout(usize machine) = interop<C> {

@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Meter: increment, total;
+
+pub fn<int> main() = total() + increment();

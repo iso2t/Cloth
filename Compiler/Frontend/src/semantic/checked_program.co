@@ -8,6 +8,8 @@ pub using semantic.checked.guards: GuardEffect;
 pub using semantic.checked.operators: BitSlice, IndexedAccess, UpdateTarget;
 
 using ast.source_unit: NodeId, SourceUnit;
+using interoperability.assembly: checkSelectors;
+using interoperability.binding: InteropBinding;
 using semantic.bodies: checkBodies;
 using semantic.checked.constants: ProgramConstants;
 using semantic.checked.declarations: ProgramDeclarations;
@@ -22,7 +24,6 @@ using semantic.checked.types: ProgramTypes;
 using semantic.constants.floats: FloatConstants;
 using semantic.constants.values: ConstantValue;
 using semantic.contracts.preconditions: checkPreconditions;
-using semantic.declarations.c_interop: CBinding;
 using semantic.declarations.struct_storage: checkStorage;
 using semantic.imports.resolution: SourceModule, loadImports;
 using semantic.ownership.move_lifetime: checkLifetime;
@@ -68,7 +69,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub def<IndexedAccess[]> indices = [];
     pub def<CallTarget[]> calls = [];
     pub def<FormatCall[]> formats = [];
-    pub def<CBinding[]> cBindings = [];
+    pub def<InteropBinding[]> interopBindings = [];
 
     // Constants, borrow contracts and inferred operator results are checked on demand.
     pub def<BodyCheckState[]> checkState = [];
@@ -95,6 +96,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             objectBorrows = true;
         }
 
+        if (!table.failed) checkSelectors(self);
         if (!table.failed) resolveSignatures(self);
         if (!table.failed && executable) checkEntry(self);
         if (!table.failed) checkBodies(self);

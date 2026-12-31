@@ -45,11 +45,14 @@ Follow the `library example
 <../Documentation/compiler/driver/Libraries.rst>`__ to compile a library and a
 program that calls it, then link their objects together.
 
-Compile C bindings
-------------------
+Compile native bindings
+-----------------------
 
 Use `the C binding example <../Documentation/compiler/driver/C.rst>`__ to compile
-a companion source file and supply its header search path.
+a companion source file and supply its header search path. For native
+instructions, see `assembly functions and register bindings
+<../Documentation/language/interop/index.rst>`__ and `checking and emitting
+assembly <../Documentation/compiler/driver/Assembly.rst>`__.
 
 Build the LLVM backend
 ----------------------

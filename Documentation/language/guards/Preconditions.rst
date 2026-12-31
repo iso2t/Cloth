@@ -106,7 +106,7 @@ guard shared by several states on the host's `state method prototype
 
 Guards apply to Cloth functions and methods with braced or equals
 bodies, including interface defaults. Constructors, destructors,
-operators, ``interop<C>`` bindings and intrinsic bindings have no
+operators, native interop bindings and intrinsic bindings have no
 signature guard.
 
 `Guards <index.rst>`__

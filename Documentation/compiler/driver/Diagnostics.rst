@@ -223,4 +223,7 @@ from compilation. The diagnostic heading includes the requested signed
 for color and source markers. Redirected standard error uses plain text.
 See `Ending the process <../../stdlib/system/index.rst>`_.
 
+For register conflicts, architecture selectors and assembler messages,
+see `Assembly diagnostics <Assembly.rst#reading-errors>`__.
+
 `Compiler driver <index.rst>`__

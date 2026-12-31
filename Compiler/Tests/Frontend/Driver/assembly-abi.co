@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: linux, x86, native-64, clang
+// DEFINE: %{compile} = %cloth --kind executable --src "%s"
+// RUN: %{compile}
+// RUN: %{compile} --emit llvm-ir -o "%t.ll"
+// RUN: %filecheck "%s" --input-file "%t.ll"
+// RUN: %clang -O3 -c -x ir "%t.ll" -o "%t.opt.o"
+// RUN: %cc "%t.opt.o" %runtime -o "%t.opt.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.opt.exe"
+// RUN: %llvm_as "%t.ll" -o "%t.bc"
+// RUN: %llc -relocation-model=pic -filetype=obj "%t.bc" -o "%t.ir.o"
+// RUN: %cc "%t.ir.o" %runtime -o "%t.ir.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.ir.exe"
+// RUN: %{compile} --emit assembly -o "%t.s"
+// RUN: %llvm_mc -filetype=obj "%t.s" -o "%t.asm.o"
+// RUN: %cc "%t.asm.o" %runtime -o "%t.asm.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.asm.exe"
+// RUN: %{compile} --emit object -o "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+interop<C> {
+    #define SEED 21
+}
+interop<ASM, x86_64, ATT> {
+    .globl asm_double
+asm_double:
+    movl %edi, %eax
+    addl %eax, %eax
+    ret
+    .section .rodata
+    .asciz "quoted } and {"
+    .data
+    .p2align 2
+counter:
+    .long 0
+    .code32
+}
+interop<C> {
+    static int initial(void) { return SEED; }
+}
+interop<ASM> {
+    .globl asm_increment
+asm_increment:
+    mov eax, edi  # 1 }
+    inc eax
+    ret
+}
+
+fn<int> seed() = interop<C>("initial");
+fn<int> doubleValue(int n) = interop<ASM>("asm_double");
+fn<int> plusOne(int n) = interop<ASM>("asm_increment");
+fn<int> unused() = interop<ASM>("unresolved_unused");
+
+fn<int> add(int a, int b) = interop<ASM, x86_64, Intel> {
+    mov eax, edi
+    add eax, esi
+    ret
+};
+
+fn<bool> empty(final unsigned int<8>[] bytes) = interop<ASM> {
+    or rdi, rsi
+    sete al
+    ret
+};
+
+fn<int> checksum(final unsigned int<8>[] bytes, int seed) = interop<ASM> {
+    mov eax, edx
+    test rsi, rsi
+    jz 2f
+1:
+    movzx ecx, byte ptr [rdi]
+    add eax, ecx
+    inc rdi
+    dec rsi
+    jnz 1b
+2:
+    ret
+};
+
+fn<int<8>> negate(int<8> n) = interop<ASM> {
+    mov eax, edi
+    neg eax
+    ret
+};
+
+fn<float<64>> addReal(float<64> a, float<64> b) = interop<ASM> {
+    addsd xmm0, xmm1
+    ret
+};
+
+fn<int> load() {
+    int n = 0;
+    interop<ASM>(eax -> n, memory <- _, flags <- _) {
+        mov eax, dword ptr [rip + counter]
+    }
+    return n;
+}
+
+pub fn<int> main() {
+    interop<ASM> {
+        nop
+        .data
+        .long 10
+    }
+    if (load() != 0) return 4;
+    interop<ASM>(memory -> _) { mov dword ptr [rip + counter], 42 }
+    if (load() != 42) return 5;
+    if (negate(42) != -42 || addReal(20.0, 22.0) != 42.0) return 6;
+    if (doubleValue(seed()) != 42 || plusOne(41) != 42) return 1;
+    unsigned int<8>[] bytes = [10, 0, 30];
+    if (checksum(bytes, if (true) { bytes.clear(); 2; } else 0) != 42) return 2;
+    if (!empty(bytes) || !empty([])) return 3;
+    return add(20, 22);
+}
+
+// CHECK: asm_double:
+// CHECK: asm_increment:
+// CHECK: __cloth_asm_
+// CHECK-NOT: unresolved_unused

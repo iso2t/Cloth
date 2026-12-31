@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/backend/Module.rst
+
+using Frontend: Architecture, NodeId, NodeKind, Operator, ResolvedType, registerInfo;
+using interoperability.assembly.labels: InlineSource;
+using interoperability.assembly.target: inlineTemplate, instructions;
+using lowering.arrays.place: destination;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.storage.stores: store;
+using value_types: Scalar, TypeRef, ValueRef;
+
+typedef<struct> Output {
+    pub NodeId site, pub ResolvedType type;
+}
+
+fn<string> appendConstraint(string constraints, string item) =
+    if (constraints == "") item else constraints + "," + item;
+
+// LLVM groups outputs, inputs and clobbers in that order. Evaluate inputs
+// in source order and tie each read/write input to its output index.
+final typedef<class> Operands {
+    pub def<ValueRef[]> inputs = [];
+    pub def<Output[]> outputs = [];
+    def<TypeRef[]> results = [];
+    def<string> writes = "";
+    def<string> reads = "";
+    def<string> clobbers = "";
+    def<bool> flags = true;
+    def<bool> readOnly = false;
+
+    pub mt add(FunctionLowering f, NodeId id) {
+        def binding := f.unit.node(id);
+        string name := f.unit.token(binding.firstToken).lexeme;
+        if (name == "flags") {
+            flags = binding.value == Operator.OPointerRight;
+            return;
+        }
+        if (name == "memory") {
+            readOnly = binding.value == Operator.OPointerLeft;
+            return;
+        }
+        def site := f.unit.child(id, 0);
+        if (f.unit.node(site).kind == NodeKind.Discard) {
+            def reg := registerInfo(f.owner.program.table.assemblyArch, name);
+            if (reg != null) clobbers = appendConstraint(clobbers, "~{" + reg.family + "}");
+            return;
+        }
+        string fixed := "{" + name + "}";
+        if (binding.value != Operator.OPointerRight) {
+            inputs.append(expression(f, site));
+            return |!f.active()|;
+            string constraint := if (binding.value == "<->") (#"{outputs::size}") else fixed;
+            reads = appendConstraint(reads, constraint);
+        }
+        if (binding.value != Operator.OPointerLeft) {
+            def local := f.owner.program.local(f.context, site);
+            if (local == null) {
+                f.fail(site, "Missing assembly output binding");
+                return;
+            }
+            // A multi-instruction block can overwrite any output before
+            // it has read the last input.
+            writes = appendConstraint(writes, "=&" + fixed);
+            outputs.append({site, local.type});
+            results.append(f.owner.valueType(f.context, site, local.type));
+        }
+    }
+
+    mt<string> constraints(Architecture arch) {
+        string text = writes;
+        text = appendConstraint(text, reads) |reads != ""|;
+        text = appendConstraint(text, clobbers) |clobbers != ""|;
+        if (flags) text = appendConstraint(text, if (arch == Architecture.Arm64) "~{cc}" else "~{flags}");
+        // Even a read-only block can observe memory. Keep the scheduling
+        // barrier and refine the IR call's memory effects separately.
+        return appendConstraint(text, "~{memory}");
+    }
+
+    pub mt emit(FunctionLowering f, NodeId id) {
+        def arch := f.owner.program.table.assemblyArch;
+        def body := InlineSource::new(instructions(f.unit, id), arch);
+        body.scan();
+        string source := inlineTemplate(arch, f.unit, id, body.scoped(), body.switchesSection);
+        def result := if (results::size == 0) f.module.scalar(Scalar.Void)
+                       else if (results::size == 1) results[0] else f.module.structure(results);
+        def call := f.module.assembly(result, inputs, source, constraints(arch), readOnly);
+        return |!f.active()|;
+
+        // Save all results before the first range or mutability check.
+        ValueRef[] values = [];
+        for (def i <- 0..outputs::size)
+            values.append(if (outputs::size == 1) call else f.module.extract(call, i));
+        for (def i <- 0..outputs::size) {
+            def output := outputs[i];
+            def slot := destination(f, output.site, false);
+            store(f, output.site, output.type, slot.place, values[i]);
+            return |!f.active()|;
+        }
+    }
+}
+
+pub fn lowerAssembly(FunctionLowering f, NodeId id) {
+    def operands := Operands::new;
+    for (def i <- 1..f.unit.node(id).childCount) {
+        operands.add(f, f.unit.child(id, i));
+        return |!f.active()|;
+    }
+    operands.emit(f, id);
+}

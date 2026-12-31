@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: x86, native-64, clang
+// DEFINE: %{build} = %cloth --kind executable --src "%s"
+// RUN: %{build} --emit object -o "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %{build} --emit llvm-ir -o "%t.ll"
+// RUN: %clang -O3 -c -x ir "%t.ll" -o "%t.opt.o"
+// RUN: %cc "%t.opt.o" %runtime -o "%t.opt.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.opt.exe"
+
+typedef<struct> Number {
+    pub int value;
+    pub mt<int> next() {
+        int result = value;
+        interop<ASM>(eax <-> result) { inc eax }
+        return result;
+    }
+}
+
+fn<int> live() {
+    int x, y = 0;
+    interop<ASM>(eax -> x, edx -> y) {
+        mov eax, 20
+        mov edx, 22
+    }
+    interop<ASM>(al -> _, edx -> _, memory <- _, flags -> _) {
+        xor eax, eax
+        xor edx, edx
+    }
+    return x + y;
+}
+
+fn<int> order() {
+    int x = 40;
+    int result = 0;
+    interop<ASM>(
+        ecx <- (if (true) { x++; x; } else 0),
+        eax -> result,
+        edx <- (if (true) { x++; x; } else 0)
+    ) {
+        mov eax, edx
+        sub eax, ecx
+    }
+    return if (x == 42) result else 0;
+}
+
+fn<int> branch(int x) {
+    interop<ASM>(eax <-> x) {
+        jmp 2f
+    1:
+        inc eax
+    2:
+        cmp eax, 42
+        jne 1b
+    }
+    return x;
+}
+
+fn<int> named(int x) {
+    interop<ASM>(eax <-> x) { here: inc eax; cmp eax, 41; jne here }
+    interop<ASM>(eax <-> x) { here: inc eax; cmp eax, 42; jne here }
+    return x;
+}
+
+pub fn<int> main() {
+    Number n := {41};
+    if (n.next() != 42 || live() != 42) return 5;
+    if (named(39) != 42) return 4;
+    if (order() != 1) return 1;
+    int<8> a = 41;
+    int<16> b = 41;
+    usize c = 41;
+    interop<ASM>(al <-> a, dx <-> b, r8 <-> c) {
+        inc al
+        inc dx
+        inc r8
+    }
+    if (a != 42 || b != 42 || c != 42) return 2;
+
+    int x = 0;
+    interop<ASM, x86_64, ATT>(eax -> x, edx <- (c -> int<32>)) {
+        movl $1, %eax
+        addl %edx, %eax
+    }
+    interop<ASM>(eax <-> x) { dec eax }
+    if (x != 42) return 3;
+    return branch(37);
+}

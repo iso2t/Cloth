@@ -20,8 +20,8 @@ Source files and functions
 * `Functions <functions/index.rst>`__ — Declarations, arguments, defaults
   and results. See `Overload resolution <functions/Overloading.rst>`__ for
   calls that match several declarations.
-* `C interoperability <interop/index.rst>`__ — Calling C functions and
-  passing data to native code.
+* `Native interoperability <interop/index.rst>`__ — Calling C functions,
+  defining assembly functions and binding registers in inline assembly.
 
 Types
 -----

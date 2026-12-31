@@ -4,6 +4,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
+using interoperability.binding: checkBinding;
 using semantic.body.constructors: checkInitializer, checkPrimary;
 using semantic.body.guards: checkGuard;
 using semantic.body.operators: checkOperatorNames, inferOperatorResult;
@@ -11,7 +12,6 @@ using semantic.body.parameters: bindParameters;
 using semantic.body_checker: Body;
 using semantic.checked_program: DeclarationInfo;
 using semantic.contracts.invariants: checkInvariant;
-using semantic.declarations.c_interop: checkCBinding;
 using semantic.states.states: checkPayload;
 using semantic.states.tables: StateSelection, initialArgument, initialKeyword;
 using semantic.statements.statements: block, checkReturn;
@@ -88,7 +88,7 @@ pub fn checkCallable(Body b) {
     DeclarationInfo signature := b.program.signature(b.body);
     NodeId? implementation := b.unit.first(s.declaration, NodeKind.InteropBody);
     if (implementation != null) {
-        if (b.body == b.context) checkCBinding(b.program, b.context, implementation);
+        if (b.body == b.context) checkBinding(b.program, b.context, implementation);
         return;
     }
 

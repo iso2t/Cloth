@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: clang, x86 || aarch64
+
+# RUN: %python "%S/Inputs/assembly/registers.py" %native_triple %native_bits > "%t.co"
+# RUN: %cloth --kind executable --src "%t.co" --emit object -o "%t.o"
+# RUN: %cc "%t.o" -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+# RUN: %cloth --kind executable --src "%t.co" --emit llvm-ir -o "%t.ll"
+# RUN: %clang -O3 -x ir "%t.ll" -o "%t.opt.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.opt.exe"
