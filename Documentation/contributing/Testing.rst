@@ -90,8 +90,10 @@ the expected result, change that example to ``EXPECT`` and rerun
 Test dependencies
 -----------------
 
-File-based tests require Python 3, LLVM lit (``llvm-lit`` or ``lit``),
-and LLVM FileCheck on ``PATH``. Use ``PYTHON``, ``LIT``, and ``FILECHECK``
+File-based tests require Python 3, lit 23.1.8 and LLVM FileCheck 23.1.8
+on ``PATH``. Install the Python test dependencies with
+``python -m pip install -r Compiler/Tests/Support/requirements-ci.txt``.
+Use ``PYTHON``, ``LIT``, and ``FILECHECK``
 to select specific executables. Each lit run uses a private directory
 under ``BUILD_DIR/Tests/``, which defaults to ``build/Tests/``. A failed
 run prints that directory and keeps its files. Successful runs clean it up.
@@ -106,8 +108,8 @@ Use ``%rt_archive`` to inspect the runtime archive with ``%llvm_readobj``.
 
 On x86-64 Ubuntu, install ``libc6-dev-i386`` so Clang can compile the C
 headers used by ``std::time`` during the 32-bit standard library check.
-To link 32-bit programs, install the multilib package for the selected
-compiler. The Ubuntu 24.04 job uses ``gcc-14-multilib``.
+On Ubuntu 24.04, install ``gcc-multilib`` for the ``/usr/include/asm``
+header link and ``gcc-14-multilib`` to link 32-bit programs with GCC 14.
 
 Adding a fixture
 ----------------

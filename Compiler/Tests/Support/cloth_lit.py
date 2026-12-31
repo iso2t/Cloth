@@ -18,7 +18,7 @@ class ClothShTest(ShTest):
             ("Backend", "bootstrap-llvm.test"),
             ("Frontend", "Driver", "bootstrap-lexer.test"),
         }:
-            # The worker reuses its configuration for subsequent fixtures.
-            litConfig = copy(litConfig)
-            litConfig.maxIndividualTestTime = self.bootstrap_timeout
+            # lit 23 reads timeouts from the suite configuration shared by tests.
+            test.config = copy(test.config)
+            test.config.maxIndividualTestTime = self.bootstrap_timeout
         return super().execute(test, litConfig)

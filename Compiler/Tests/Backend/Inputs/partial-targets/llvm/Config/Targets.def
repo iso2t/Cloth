@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+LLVM_TARGET(ClothParserOnly)
+#include_next <llvm/Config/Targets.def>

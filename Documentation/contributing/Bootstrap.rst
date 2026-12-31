@@ -15,7 +15,7 @@ The `seed tool <../../Compiler/Bootstrap/seed.py>`_ downloads the release's
 <https://cli.github.com/manual/gh_attestation_verify>`_ to verify that the
 Bootstrap seeds workflow on ``master`` signed the manifest at the stated
 commit. It checks both ZIP files against the signed hashes, then verifies
-the packaged files, revision, host and versions of Cloth and LLVM.
+the packaged files, revision, host and versions of Cloth, LLVM and Clang.
 
 Before installing the seed, the tool compiles, links and runs a small program.
 The installed executable is ``Compiler/build/self-host/Bootstrap``, with an
@@ -26,6 +26,28 @@ installation stops. An update keeps the existing seed in place until the
 checks pass and prints its backup path on success. Only seeds installed
 from a release carry the ``release.sha256`` marker. Move an installation
 without this marker aside before switching to a release.
+
+Starting with cloth-0.1.6
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The ``cloth-0.1.6`` release predates the shared
+`23.1.8 toolchain <Building.rst#toolchain>`_. Its compiler loads the
+LLVM library it was linked against and needs the corresponding Clang
+to emit C bitcode. Keep 23.1.8 first on ``PATH``. Before installing
+or using the old seed, set ``CLOTH_SEED_CLANG`` for your host.
+
+* On Ubuntu, install ``clang-18`` and set
+  ``CLOTH_SEED_CLANG=/usr/bin/clang-18`` (18.1.3).
+* On Apple Silicon, install ``llvm@18`` with Homebrew and set
+  ``CLOTH_SEED_CLANG="$(brew --prefix llvm@18)/bin/clang"`` (18.1.8).
+* On Windows, keep the UCRT64 22.1.8 ``clang``, ``clang-libs`` and
+  ``llvm-libs`` packages in a separate directory. Point ``CLOTH_SEED_CLANG``
+  at its ``clang.exe`` and make ``libLLVM-22.dll`` available to the old seed.
+
+Export the variable in the shell that runs Make. Only the old seed uses
+this driver for its smoke test and the first build. That build uses
+23.1.8 headers and links to LLVM 23.1.8. Later stages use Clang 23.1.8.
+Once you install a 23.1.8 seed you can remove the older tools.
 
 Install a seed offline
 ~~~~~~~~~~~~~~~~~~~~~~

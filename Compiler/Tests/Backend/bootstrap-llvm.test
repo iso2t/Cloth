@@ -12,7 +12,8 @@
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Diagnostics --src "%{diag}" \
 # RUN:   %{buffers} --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.diag.o"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Backend --src "%{api}" \
-# RUN:   %{buffers} --extern "Diagnostics=%{diag}" --extern "Frontend=%{front}" --c-include "%{root}/Support/include" %llvm_includes --emit-object "%t.backend.o"
+# RUN:   %{buffers} --extern "Diagnostics=%{diag}" --extern "Frontend=%{front}" --c-include "%{root}/Support/include" \
+# RUN:   --c-include "%S/Inputs/partial-targets" %llvm_includes --emit-object "%t.backend.o"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/bootstrap_llvm.co" \
 # RUN:   %{buffers} --extern "Diagnostics=%{diag}" --extern "Frontend=%{front}" --extern "Backend=%{api}" --emit-object "%t.o"
 # RUN: %llvm_linker "%t.o" "%t.backend.o" "%t.diag.o" "%t.support.o" %runtime %llvm_libs -o "%t.exe"

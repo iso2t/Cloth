@@ -7,6 +7,8 @@ Types and the target
 triple. The `target machine <../../../Compiler/Backend/src/llvm/target_machine.co>`_
 initializes the host assembler. For an explicit non-native target it can
 also register the x86 or AArch64 backend if the LLVM SDK supplies it.
+The backend reads LLVM's target, assembly parser and assembly printer
+lists separately. An SDK can include a parser without a matching printer.
 On x86 the requested width selects the architecture while retaining
 the platform and ABI. Before lowering the entry point, the backend sets
 the module's triple and data layout and checks LLVM's pointer width and

@@ -79,7 +79,8 @@ compiler_tree = $(1) $(wildcard $(1)/*.co $(1)/*.clib $(1)/*.h $(1)/*.inc) \
 compiler_sources := $(foreach dir,Frontend Backend Diagnostics Support Runtime/include ThirdParty,$(call compiler_tree,Compiler/$(dir)))
 compiler_inputs := $(compiler_sources) $(stdlib_source) $(addprefix $(stdlib_source)/,$(filter %/,$(stdlib_entries))) \
                    Compiler/build.k $(wildcard Compiler/*/module.k) \
-                   $(wildcard Compiler/Bootstrap/llvm-link*) Compiler/Bootstrap/toolchain.c $(seed_tool)
+                   $(wildcard Compiler/Bootstrap/llvm-link*) Compiler/Bootstrap/toolchain.c \
+                   Compiler/Bootstrap/llvm-version.txt $(seed_tool)
 
 # Only an explicit development rebuild can reuse the current driver.
 # A bootstrap always starts from the seed, even with both goals requested.

@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// Model LLVM builds that include the Xtensa parser without its printer.
+LLVM_ASM_PARSER(ClothParserOnly)
+#include_next <llvm/Config/AsmParsers.def>
