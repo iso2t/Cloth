@@ -22,37 +22,40 @@ linker driver for LLVM, Clang and the LLVM development files. For online
 installation of signed seeds, install `GitHub CLI <https://cli.github.com/>`_
 with ``gh attestation verify`` support.
 
-Choose matching versions of Clang, the LLVM libraries and ``llvm-config``. The
-LLVM major version must match the seed archive for your host. Each signed
-`release <https://github.com/iso2t/Cloth/releases>`_ includes a ``seeds.json``
-file listing the inner ZIP names with their LLVM versions. You can override
-the tools with ``CC``, ``CXX``, ``CLOTH_CLANG`` and ``LLVM_CONFIG``.
+Use LLVM, Clang and libclang **23.1.8** on every host. The
+`SDK version <../../Compiler/Bootstrap/llvm-version.txt>`_ applies to
+``llvm-config``, the development libraries, the C interop driver and the
+LLVM test tools. Override the selected programs with ``CC``, ``CXX``,
+``CLOTH_CLANG`` and ``LLVM_CONFIG``. If you are starting with the
+``cloth-0.1.6`` release, also configure its
+`starter dependencies <Bootstrap.rst#starting-with-cloth-0-1-6>`_.
 
-* Linux x86-64 and ARM64 use LLVM 18. On Ubuntu 24.04, with Rust and
+* On Ubuntu 24.04 x86-64 or ARM64, enable the LLVM 23 repository for
+  Noble from `apt.llvm.org <https://apt.llvm.org/>`_. With Rust and
   Cargo installed, run the following commands.
 
   .. code-block:: sh
 
-     sudo apt install make python3 gcc-14 g++-14 llvm-18-dev llvm-18-tools clang-18
-     export PATH="$(llvm-config-18 --bindir):$PATH"
+     sudo apt install make python3 gcc-14 g++-14 llvm-23-dev llvm-23-tools clang-23 libclang-23-dev
+     export PATH="$(llvm-config-23 --bindir):$PATH"
      export CC=gcc-14 CXX=g++-14
      make -j2
      make run
 
-* On Apple Silicon, use LLVM 18, GNU Make and the macOS 15 deployment
-  target used by the release seed. With the Homebrew tools installed,
-  run the following commands.
+* On Apple Silicon, use Homebrew and the release seed's macOS 15
+  deployment target.
 
   .. code-block:: sh
 
-     export PATH="$(brew --prefix llvm@18)/bin:$PATH"
-     export MACOSX_DEPLOYMENT_TARGET=15.0
+     brew install make gcc@14 llvm@23
+     export PATH="$(brew --prefix llvm@23)/bin:$PATH"
+     export CC=gcc-14 CXX=g++-14 MACOSX_DEPLOYMENT_TARGET=15.0
      gmake -j2 cloth_toolchain_triple=arm64-apple-macosx15.0.0
 
-* Windows x86-64 uses the MSYS2 UCRT64 GCC, Make, LLVM 22 and Clang
-  tools. Put the UCRT64 binary directory on ``PATH`` so the compiler
-  can load its DLLs. From PowerShell, run ``mingw32-make -j2`` followed
-  by ``mingw32-make run``.
+* On Windows x86-64, install GCC, Make and the LLVM and Clang 23.1.8
+  packages for MSYS2 UCRT64. Put ``ucrt64\bin`` first on ``PATH`` so the
+  compiler can load its DLLs. From PowerShell, run ``mingw32-make -j2``
+  followed by ``mingw32-make run``.
 
 See the `CI setup <../../.github/actions/cloth-toolchain/action.yml>`_
 for the exact tools used on each runner. For a local seed or a previously

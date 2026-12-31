@@ -9,7 +9,10 @@ revision's runtime, standard library, licenses and file hashes. Look in
 ``build/seeds/`` for the inner ZIP and its ``.sha256`` sidecar.
 
 The manifest identifies the current Git commit. Use a clean revision for
-distribution.
+distribution. Packaging checks both ``llvm-config`` and Clang against
+the `pinned version <../../Compiler/Bootstrap/llvm-version.txt>`_ and
+records both versions in ``seed.json``. The release job rejects a set
+if any host used a different LLVM or Clang version.
 
 Publish a seed release
 ----------------------

@@ -27,7 +27,8 @@ class SeedTests(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         self.metadata = dict(
             format=1, host=seed.host(), target="test-unknown-linux-gnu",
-            version="Cloth Compiler v0.1.6", llvm="18.1.8", revision="a" * 40
+            version="Cloth Compiler v0.1.7", llvm=seed.LLVM_VERSION,
+            clang=seed.LLVM_VERSION, revision="a" * 40
         )
         self.stage = self.root / "source"
         self.runtime = seed.runtime(self.metadata["target"])
@@ -46,7 +47,9 @@ class SeedTests(unittest.TestCase):
 
     def tool_output(self, tool, *args):
         if tool == seed.LLVM_CONFIG:
-            return "18.1.3"
+            return seed.LLVM_VERSION
+        if tool == os.environ.get("CLOTH_CLANG", "clang"):
+            return f"clang version {seed.LLVM_VERSION} (test)"
         if tool == "git":
             return self.metadata["revision"]
         if args == ("--version",):
@@ -258,6 +261,13 @@ class SeedTests(unittest.TestCase):
             self.release()
         with self.assertRaisesRegex(ValueError, r"cloth-0\.1\.6"):
             seed.manifest(SimpleNamespace(tag="test-release", directory=self.root))
+
+    def test_manifest_rejects_mixed_toolchains(self):
+        for field in ("llvm", "clang"):
+            with self.subTest(field=field), patch.dict(self.metadata, {field: "23.1.7"}):
+                self.release()
+                with self.assertRaisesRegex(ValueError, "expected both"):
+                    seed.manifest(SimpleNamespace(tag="test-release", directory=self.root))
 
     def test_offline_fetch_requires_both_inputs(self):
         args, _ = self.release()
@@ -674,7 +684,7 @@ class SeedTests(unittest.TestCase):
         built.write_bytes(b"different")
 
         def probe(compiler, *args):
-            if compiler != installed:
+            if compiler != installed and args == ("--print-target",):
                 self.assertEqual(args, ("--print-target",))
                 self.assertEqual(compiler.read_bytes(), b"different")
                 built.write_bytes(installed.read_bytes())
@@ -739,12 +749,68 @@ class SeedTests(unittest.TestCase):
 
     def test_incompatible_host_or_llvm(self):
         for field, value, error in (("host", "another-host", "this host"),
-                                    ("llvm", "19.1", "requires LLVM")):
+                                    ("llvm", "19.1", "requires LLVM"),
+                                    ("llvm", "23.1.7", "requires LLVM"),
+                                    ("clang", "23.1.7", "expected both")):
             with self.subTest(field=field), patch.dict(self.metadata, {field: value}):
                 with self.assertRaisesRegex(ValueError, error):
                     seed.install(self.pack())
         self.smoke.assert_not_called()
         self.assertFalse(self.dest.exists())
+
+    def test_wrong_sdk_stops_before_installation(self):
+        for versions, message in ((["23.1.7"], "expected LLVM"),
+                                  ([seed.LLVM_VERSION, "Apple clang version 17.0.0"], "expected Clang")):
+            with self.subTest(versions=versions), patch.object(seed, "output", side_effect=versions):
+                with self.assertRaisesRegex(ValueError, message):
+                    seed.install(self.pack())
+        self.smoke.assert_not_called()
+        self.assertFalse(self.dest.exists())
+
+    @patch.dict(os.environ, CLOTH_CLANG="current", CLOTH_SEED_CLANG="previous")
+    def test_previous_seed_uses_its_clang_for_stage_one_only(self):
+        self.metadata.pop("clang")
+        self.metadata.update(version="Cloth Compiler v0.1.6", llvm="18.1.3")
+        (self.stage / "seed.json").write_text(json.dumps(self.metadata))
+        target = self.metadata["target"]
+        built = self.root / target / seed.DRIVER
+        with patch.object(seed, "SEED", self.stage), patch.object(sys, "platform", "linux"):
+            self.output.side_effect = ["Ubuntu clang version 18.1.3 (1)", "sdk/include", "sdk", str(built),
+                                       "sdk/include", "sdk", str(built)]
+            seed.build("shuttle", None, target, output_dir=self.root)
+            seed.build("shuttle", built, target, output_dir=self.root)
+            stages = [call.kwargs["env"] for call in self.output.call_args_list if call.args[0] == "shuttle"]
+            self.assertEqual([env["CLOTH_CLANG"] for env in stages], ["previous", "current"])
+            self.assertEqual(stages[0]["C_INCLUDE_PATH"], stages[1]["C_INCLUDE_PATH"])
+            self.assertEqual(os.environ["CLOTH_CLANG"], "current")
+
+    @patch.dict(os.environ, CLOTH_SEED_CLANG="previous")
+    def test_previous_sdk_exception_is_limited_to_the_old_seed(self):
+        self.metadata.pop("clang")
+        with patch.object(sys, "platform", "win32"):
+            self.metadata.update(version="Cloth Compiler v0.1.6", llvm="22.1.8")
+            self.output.return_value = "clang version 23.1.8"
+            self.output.side_effect = None
+            with self.assertRaisesRegex(ValueError, "expected Clang 22.1.8"):
+                seed.seed_environment(self.metadata)
+            self.metadata.update(version="Cloth Compiler v0.1.7")
+            with self.assertRaisesRegex(ValueError, "expected both"):
+                seed.seed_environment(self.metadata)
+
+    @patch.dict(os.environ, CLOTH_SEED_CLANG="previous", CLOTH_CLANG="current")
+    def test_previous_release_needs_its_host_driver(self):
+        self.metadata.pop("clang")
+        self.metadata["version"] = "Cloth Compiler v0.1.6"
+        for platform, version in (("linux", "18.1.3"), ("darwin", "18.1.8"), ("win32", "22.1.8")):
+            with self.subTest(platform=platform), patch.object(sys, "platform", platform):
+                self.metadata["llvm"] = version
+                with patch.dict(os.environ, CLOTH_SEED_CLANG=""), self.assertRaisesRegex(
+                        ValueError, "CLOTH_SEED_CLANG"):
+                    seed.seed_environment(self.metadata)
+                self.output.side_effect = [f"clang version {version}", "sdk/include"]
+                self.assertEqual(seed.seed_environment(self.metadata)["CLOTH_CLANG"], "previous")
+        self.metadata["llvm"] = seed.LLVM_VERSION
+        self.assertEqual(seed.seed_environment(self.metadata)["CLOTH_CLANG"], "current")
 
     def test_incomplete_seed(self):
         (self.stage / self.runtime).unlink()
@@ -811,8 +877,12 @@ class SeedTests(unittest.TestCase):
         self.assertNotEqual(build.call_args_list[1].args[1], starter)
         self.assertEqual(starter.read_bytes(), seed.COMPILER.encode())
         archive, = self.root.glob("*.zip")
+        self.assertIn(f"-llvm{seed.LLVM_VERSION}-", archive.name)
         with zipfile.ZipFile(archive) as bundle:
-            self.assertEqual(json.loads(bundle.read("seed.json"))["version"], self.metadata["version"])
+            metadata = json.loads(bundle.read("seed.json"))
+            self.assertEqual(metadata["version"], self.metadata["version"])
+            self.assertEqual(metadata["llvm"], seed.LLVM_VERSION)
+            self.assertEqual(metadata["clang"], seed.LLVM_VERSION)
             self.assertEqual(bundle.read(seed.COMPILER), rebuilt.read_bytes())
             self.assertEqual(bundle.read(self.runtime), current.read_bytes())
             library = seed.PROJECT / "Stdlib/StandardLibrary/src/Library.co"

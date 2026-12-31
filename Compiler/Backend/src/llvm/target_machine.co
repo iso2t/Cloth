@@ -27,15 +27,24 @@ interop<C> {
         int arm = !strncmp(triple, "aarch64-", 8) || !strncmp(triple, "arm64-", 6);
         int x86 = !strncmp(triple, "x86_64-", 7) || !strncmp(triple, "i386-", 5) ||
                   !strncmp(triple, "i486-", 5) || !strncmp(triple, "i586-", 5) || !strncmp(triple, "i686-", 5);
-        #define LLVM_ASM_PARSER(Name) \
-            if ((!__builtin_strcmp(#Name, "AArch64") && arm) || (!__builtin_strcmp(#Name, "X86") && x86)) { \
+        // LLVM lists parsers and printers independently. A target can
+        // supply just one, even when it is never requested by Cloth.
+        #define CLOTH_REQUESTED(Name) \
+            ((!__builtin_strcmp(#Name, "AArch64") && arm) || (!__builtin_strcmp(#Name, "X86") && x86))
+        #define LLVM_TARGET(Name) \
+            if (CLOTH_REQUESTED(Name)) { \
                 LLVMInitialize##Name##TargetInfo(); \
                 LLVMInitialize##Name##Target(); \
                 LLVMInitialize##Name##TargetMC(); \
-                LLVMInitialize##Name##AsmPrinter(); \
-                LLVMInitialize##Name##AsmParser(); \
             }
+        #include <llvm/Config/Targets.def>
+        #define LLVM_ASM_PRINTER(Name) \
+            if (CLOTH_REQUESTED(Name)) LLVMInitialize##Name##AsmPrinter();
+        #include <llvm/Config/AsmPrinters.def>
+        #define LLVM_ASM_PARSER(Name) \
+            if (CLOTH_REQUESTED(Name)) LLVMInitialize##Name##AsmParser();
         #include <llvm/Config/AsmParsers.def>
+        #undef CLOTH_REQUESTED
     }
 
     // Standalone consumers link only LLVM. Darwin needs a definition even

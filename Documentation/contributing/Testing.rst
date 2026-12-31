@@ -90,8 +90,10 @@ the expected result, change that example to ``EXPECT`` and rerun
 Test dependencies
 -----------------
 
-File-based tests require Python 3, LLVM lit (``llvm-lit`` or ``lit``),
-and LLVM FileCheck on ``PATH``. Use ``PYTHON``, ``LIT``, and ``FILECHECK``
+File-based tests require Python 3, lit 23.1.8 and LLVM FileCheck 23.1.8
+on ``PATH``. Install the Python test dependencies with
+``python -m pip install -r Compiler/Tests/Support/requirements-ci.txt``.
+Use ``PYTHON``, ``LIT``, and ``FILECHECK``
 to select specific executables. Each lit run uses a private directory
 under ``BUILD_DIR/Tests/``, which defaults to ``build/Tests/``. A failed
 run prints that directory and keeps its files. Successful runs clean it up.

@@ -1,47 +1,115 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 name: Cloth toolchain
-description: Select the same compiler, Clang and LLVM SDK for tests and bootstrap seeds.
+description: Select the same Clang and LLVM SDK for tests and bootstrap seeds.
 runs:
   using: composite
   steps:
-    - name: Set up GCC 14 and LLVM 18
+    - name: Select the SDK and identify the starter release
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        version=$(cat Compiler/Bootstrap/llvm-version.txt)
+        echo "LLVM_VERSION=$version" >> "$GITHUB_ENV"
+        echo "LLVM_MAJOR=${version%%.*}" >> "$GITHUB_ENV"
+        # Only the 0.1.6 starter needs a second Clang to produce compatible bitcode.
+        tag=$(gh api repos/iso2t/Cloth/releases/latest --jq .tag_name)
+        if [[ "$tag" == cloth-0.1.6 ]]; then
+          echo "PREVIOUS_SEED=1" >> "$GITHUB_ENV"
+        fi
+    - name: Install GCC 14 and the LLVM SDK from apt.llvm.org
       if: runner.os == 'Linux'
       shell: bash
       run: |
-        llvm_version=1:18.1.3-1ubuntu1
-        packages=(gcc-14 g++-14 "llvm-18-dev=$llvm_version" "llvm-18-tools=$llvm_version" "clang-18=$llvm_version" "libclang-rt-18-dev=$llvm_version")
+        key="$RUNNER_TEMP/llvm.asc"
+        curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o "$key"
+        echo "8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d  $key" | sha256sum -c -
+        sudo install -m 0644 "$key" /usr/share/keyrings/llvm.asc
+        echo "deb [signed-by=/usr/share/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-$LLVM_MAJOR main" |
+          sudo tee /etc/apt/sources.list.d/llvm.list
+        packages=(gcc-14 g++-14)
+        for pkg in llvm-"$LLVM_MAJOR"-dev llvm-"$LLVM_MAJOR"-tools clang-"$LLVM_MAJOR" \
+                   libclang-"$LLVM_MAJOR"-dev libclang-rt-"$LLVM_MAJOR"-dev; do
+          packages+=("$pkg=1:$LLVM_VERSION~*")
+        done
         if [[ "$RUNNER_ARCH" == X64 ]]; then
           packages+=(libc6-dev-i386 gcc-14-multilib)
         fi
-        # Hosted runners usually have these packages already installed.
-        if ! sudo apt-get --no-download install -y "${packages[@]}"; then
-          apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
-          sudo apt-get "${apt_options[@]}" update
-          sudo apt-get "${apt_options[@]}" install -y "${packages[@]}"
+        if [[ -n "$PREVIOUS_SEED" ]]; then
+          packages+=(clang-18)
+          echo "CLOTH_SEED_CLANG=/usr/bin/clang-18" >> "$GITHUB_ENV"
         fi
-        llvm-config-18 --bindir >> "$GITHUB_PATH"
+        apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+        sudo apt-get "${apt_options[@]}" update
+        sudo apt-get "${apt_options[@]}" install --no-install-recommends -y "${packages[@]}"
+        "llvm-config-$LLVM_MAJOR" --bindir >> "$GITHUB_PATH"
         echo "CC=gcc-14" >> "$GITHUB_ENV"
         echo "CXX=g++-14" >> "$GITHUB_ENV"
-    - name: Set up GNU Make, GCC and LLVM 18
+    - name: Install GNU Make, GCC 14 and the Homebrew LLVM SDK
       if: runner.os == 'macOS'
       shell: bash
       run: |
-        brew install make llvm@18
-        echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+        packages=(make gcc@14 "llvm@$LLVM_MAJOR")
+        if [[ -n "$PREVIOUS_SEED" ]]; then
+          packages+=(llvm@18)
+        fi
+        brew install "${packages[@]}"
+        if [[ -n "$PREVIOUS_SEED" ]]; then
+          echo "CLOTH_SEED_CLANG=$(brew --prefix llvm@18)/bin/clang" >> "$GITHUB_ENV"
+        fi
+        echo "$(brew --prefix "llvm@$LLVM_MAJOR")/bin" >> "$GITHUB_PATH"
         echo "CC=gcc-14" >> "$GITHUB_ENV"
         echo "CXX=g++-14" >> "$GITHUB_ENV"
         echo "MACOSX_DEPLOYMENT_TARGET=15.0" >> "$GITHUB_ENV"
-    - name: Install MinGW and LLVM
+    - name: Install MinGW
       if: runner.os == 'Windows'
       uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
       id: msys2
       with:
         msystem: UCRT64
-        install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make mingw-w64-ucrt-x86_64-llvm mingw-w64-ucrt-x86_64-clang
+        install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make tar zstd
+    - name: Install the UCRT64 LLVM SDK
+      if: runner.os == 'Windows'
+      shell: msys2 {0}
+      run: |
+        set -eo pipefail
+        repo=https://repo.msys2.org/mingw/ucrt64
+        packages=()
+        for pkg in llvm-libs llvm-tools llvm clang-libs clang; do
+          packages+=("$repo/$MINGW_PACKAGE_PREFIX-$pkg-$LLVM_VERSION-2-any.pkg.tar.zst")
+        done
+        pacman --noconfirm -U "${packages[@]}"
+        if [[ -n "$PREVIOUS_SEED" ]]; then
+          # Keep the old libclang-cpp.dll beside its own clang.exe, off PATH.
+          mkdir -p /opt/cloth-seed
+          cd /opt/cloth-seed
+          for pkg in llvm-libs clang-libs clang; do
+            file="$MINGW_PACKAGE_PREFIX-$pkg-22.1.8-3-any.pkg.tar.zst"
+            curl -fsSL --retry 3 "$repo/$file" -o "$file"
+            curl -fsSL --retry 3 "$repo/$file.sig" -o "$file.sig"
+            pacman-key --verify "$file.sig" "$file"
+            tar --zstd -xf "$file"
+          done
+          cp ucrt64/bin/libLLVM-22.dll /ucrt64/bin/
+          echo "CLOTH_SEED_CLANG=$(cygpath -m "$PWD/ucrt64/bin/clang.exe")" >> "$GITHUB_ENV"
+        fi
     - name: Select native MinGW tools
       if: runner.os == 'Windows'
       env:
         MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
       shell: pwsh
       run: Add-Content $env:GITHUB_PATH "$env:MSYS2_ROOT\ucrt64\bin"
+    - name: Check LLVM and Clang versions
+      shell: python
+      run: |
+        import os
+        import re
+        import subprocess
+
+        version = os.environ["LLVM_VERSION"]
+        for tool in ("llvm-config", "clang", "FileCheck", "llvm-as", "llvm-mc", "llvm-readobj", "llc"):
+            banner = subprocess.check_output([tool, "--version"], text=True).strip()
+            if not re.search(rf"(?:^|version ){re.escape(version)}(?:\s|$)", banner):
+                raise SystemExit(f"Expected {tool} {version}, found {banner}")
+            print(f"{tool} {version}")
