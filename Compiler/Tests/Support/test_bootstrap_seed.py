@@ -31,6 +31,8 @@ class SeedTests(unittest.TestCase):
             clang=seed.LLVM_VERSION, revision="a" * 40
         )
         self.stage = self.root / "source"
+        # Keep build() from reading the checkout's installed release manifest.
+        self.enterContext(patch.object(seed, "SEED", self.stage))
         self.runtime = seed.runtime(self.metadata["target"])
         for name in (seed.COMPILER, self.runtime, f"{seed.STDLIB}/Library.co",
                      f"{seed.STDLIB}/std/prelude.co",
@@ -364,10 +366,7 @@ class SeedTests(unittest.TestCase):
             runtime=self.stage / self.runtime,
             single_stage=True
         )
-        with patch.object(seed, "SEED", self.stage), patch.object(
-                seed,
-                "build"
-        ) as build, \
+        with patch.object(seed, "build") as build, \
                 patch.dict(self.metadata, version="Cloth Compiler v0.1.5"):
             for action, compiler in ((seed.rebuild, None), (seed.rebuild, previous),
                                      (seed.package, None), (seed.package, previous),
@@ -478,10 +477,7 @@ class SeedTests(unittest.TestCase):
         command = ["seed.py", "rebuild", "--single-stage", "--runtime",
                    str(self.stage / self.runtime),
                    "--output", str(self.dest)]
-        with patch.object(sys, "argv", command), patch.object(
-                seed, "SEED",
-                self.stage
-        ), \
+        with patch.object(sys, "argv", command), \
                 patch.object(seed, "build", return_value=built) as build:
             seed.main()
         build.assert_called_once_with(
@@ -538,11 +534,7 @@ class SeedTests(unittest.TestCase):
         )
         built = self.root / "built"
         built.write_bytes(b"new compiler")
-        with patch.object(seed, "SEED", self.stage), patch.object(
-                seed,
-                "build",
-                return_value=built
-        ) as build:
+        with patch.object(seed, "build", return_value=built) as build:
             seed.rebuild(args)
         first, second = build.call_args_list
         self.assertEqual(
@@ -691,7 +683,7 @@ class SeedTests(unittest.TestCase):
             return self.tool_output(compiler, *args)
 
         self.output.side_effect = probe
-        with patch.object(seed, "SEED", self.stage), patch.object(seed, "build", return_value=built):
+        with patch.object(seed, "build", return_value=built):
             with self.assertRaisesRegex(ValueError, "installed seed and rebuild differ"):
                 seed.verify(SimpleNamespace(shuttle="shuttle"))
         self.assertEqual(built.read_bytes(), installed.read_bytes())
@@ -715,8 +707,7 @@ class SeedTests(unittest.TestCase):
             runtime=self.stage / self.runtime,
             single_stage=False
         )
-        with patch.object(seed, "SEED", self.stage), \
-                patch.object(seed, "build", side_effect=[starter, previous, starter]) as build:
+        with patch.object(seed, "build", side_effect=[starter, previous, starter]) as build:
             with self.assertRaisesRegex(ValueError, "separate"):
                 seed.rebuild(args)
             build.assert_not_called()
@@ -774,7 +765,7 @@ class SeedTests(unittest.TestCase):
         (self.stage / "seed.json").write_text(json.dumps(self.metadata))
         target = self.metadata["target"]
         built = self.root / target / seed.DRIVER
-        with patch.object(seed, "SEED", self.stage), patch.object(sys, "platform", "linux"):
+        with patch.object(sys, "platform", "linux"):
             self.output.side_effect = ["Ubuntu clang version 18.1.3 (1)", "sdk/include", "sdk", str(built),
                                        "sdk/include", "sdk", str(built)]
             seed.build("shuttle", None, target, output_dir=self.root)
@@ -866,11 +857,7 @@ class SeedTests(unittest.TestCase):
             shuttle="shuttle",
             runtime=current
         )
-        with patch.object(seed, "SEED", self.stage), patch.object(
-                seed,
-                "build",
-                return_value=rebuilt
-        ) as build:
+        with patch.object(seed, "build", return_value=rebuilt) as build:
             seed.package(args)
         self.assertEqual(build.call_count, 2)
         self.assertIsNone(build.call_args_list[0].args[1])

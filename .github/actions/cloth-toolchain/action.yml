@@ -50,6 +50,8 @@ runs:
       if: runner.os == 'macOS'
       shell: bash
       run: |
+        # Hosted images can cache a formula older than the pinned patch release.
+        brew update
         packages=(make gcc@14 "llvm@$LLVM_MAJOR")
         if [[ -n "$PREVIOUS_SEED" ]]; then
           packages+=(llvm@18)
@@ -84,13 +86,16 @@ runs:
           # Keep the old libclang-cpp.dll beside its own clang.exe, off PATH.
           mkdir -p /opt/cloth-seed
           cd /opt/cloth-seed
-          for pkg in llvm-libs clang-libs clang; do
-            file="$MINGW_PACKAGE_PREFIX-$pkg-22.1.8-3-any.pkg.tar.zst"
+          # Pin the signed 22.1.8-3 archives without requiring keyring write access.
+          install_seed_package() {
+            local file="$MINGW_PACKAGE_PREFIX-$1-22.1.8-3-any.pkg.tar.zst"
             curl -fsSL --retry 3 "$repo/$file" -o "$file"
-            curl -fsSL --retry 3 "$repo/$file.sig" -o "$file.sig"
-            pacman-key --verify "$file.sig" "$file"
+            echo "$2  $file" | sha256sum -c -
             tar --zstd -xf "$file"
-          done
+          }
+          install_seed_package llvm-libs  b22437a27246bf17447061d5c7faea5f0e457aa9a65b89dad692fe767afb1d6a
+          install_seed_package clang-libs bbe5d9ec99e6c43e8764f4cef4edadb2acf6faa3d851de25e57c87b3e1f21a3b
+          install_seed_package clang      e1ca84375717300f61d3261f4ec0db30416beaa87abdc30ab77fa7d88b2d1f01
           cp ucrt64/bin/libLLVM-22.dll /ucrt64/bin/
           echo "CLOTH_SEED_CLANG=$(cygpath -m "$PWD/ucrt64/bin/clang.exe")" >> "$GITHUB_ENV"
         fi
