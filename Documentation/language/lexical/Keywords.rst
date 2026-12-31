@@ -12,6 +12,8 @@ function or type.
 * `Imports <../names/Imports.rst>`_ begin with ``using``.
 * `Bindings <../bindings/Variables.rst>`_ use ``def``, ``const`` and
   ``final`` in different declaration forms.
+* The `default expression <../expressions/Defaults.rst>`__
+  uses the expected type to choose a value.
 * `Functions <../functions/index.rst>`_ use ``fn`` and ``return``.
   `Methods <../objects/Methods.rst>`_ use ``mt``, ``self``, ``virtual``,
   ``override`` and ``default``. ``new`` selects a constructor.

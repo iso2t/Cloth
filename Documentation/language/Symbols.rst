@@ -19,10 +19,12 @@ Declarations and calls
 * ``?`` marks a `nullable type <types/Nullable.rst>`__.
 * ``?:`` supplies a `parameter default <functions/Parameters.rst>`__
   or a `fallback for a missing value <types/Nullable.rst#fallback-values>`__.
-* ``...`` introduces a `match <control-flow/Match.rst>`__ or declares a
-  `variadic parameter <functions/Variadics.rst>`__.
+* ``...`` introduces a `match <control-flow/Match.rst>`__, declares a
+  `variadic parameter <functions/Variadics.rst>`__ or
+  `fills the remaining cells <arrays/FixedSize.rst#filling-the-remaining-cells>`__.
 * ``_`` discards a `result <functions/ReturnValues.rst>`__, requests
-  `type inference <generics/TypeArguments.rst>`__, matches
+  `type inference <generics/TypeArguments.rst>`__, infers a
+  `repetition count <arrays/FixedSize.rst#repeating-a-value>`__, matches
   `any value <control-flow/Patterns.rst>`__ or supplies a
   `pipeline input <expressions/Pipelines.rst>`__.
 * ``<`` and ``>`` enclose `result types <functions/ReturnValues.rst>`__,
@@ -30,7 +32,8 @@ Declarations and calls
 * ``(`` and ``)`` delimit `calls <functions/Arguments.rst>`__ or group
   expressions. ``,`` separates arguments and results. ``{`` and ``}``
   delimit blocks and `struct values <declarations/Structs.rst>`__.
-  ``;`` ends a `statement <lexical/SourceFiles.rst>`__.
+  ``;`` ends a `statement <lexical/SourceFiles.rst>`__ or separates a
+  `repeated value from its count <arrays/FixedSize.rst#repeating-a-value>`__.
 
 Access, storage and movement
 ----------------------------

@@ -15,7 +15,7 @@ using semantic.ownership.storage_borrows: origin;
 using semantic.types: ResolvedType;
 
 pub typedef<struct> CheckedArguments {
-    pub Argument[] args, pub BorrowArgument[] borrows, pub bool placed;
+    pub Argument[] args, pub BorrowArgument[] borrows, pub bool variadic;
 }
 
 fn<bool, bool> borrowRequirements(Body b, final usize[] choices) {
@@ -35,14 +35,24 @@ fn<bool, bool> borrowRequirements(Body b, final usize[] choices) {
     return mayBorrow, mayReference;
 }
 
-fn<Placement?> variadicPlacement(Body b, final CallCandidates group) {
-    return null |group.choices::size != 1 || group.indirect|;
+fn<Placement?, bool> argumentPlacement(Body b, final CallCandidates group) {
+    return null, false |group.choices::size != 1 || group.indirect|;
     def first := group.first;
-    for (def p <- first.parameters) |p.variadic| {
-        bool tail := first.parameters[first.parameters::size - 1].variadic;
-        return place(b, group.site, group.offset, group.choices[0], first, tail, !tail);
+    bool optional = false;
+    bool skipped = false;
+    for (def p <- first.parameters) {
+        if (p.variadic) {
+            bool tail := first.parameters[first.parameters::size - 1].variadic;
+            def positions := place(b, group.site, group.offset, group.choices[0], first, tail, !tail);
+            return positions, positions != null;
+        }
+        skipped = true |optional, !p.optional|;
+        optional ||= p.optional;
     }
-    return null;
+    // A skipped optional parameter can move the argument to a different
+    // slot. Use that slot's type when checking a contextual initializer.
+    return null, false |!skipped|;
+    return place(b, group.site, group.offset, group.choices[0], first, false, false), false;
 }
 
 fn<ArgumentSite> argumentSite(Body b, final CallCandidates group, Placement? positions, usize i,
@@ -66,7 +76,7 @@ fn<bool> formatArray(Body b, final CallCandidates group, ArgumentSite arg, usize
     return false |renderer == 0 || group.explicit::size != 0 || arg.slot != 1|;
     return false |b.node(group.site).childCount != group.offset + 2|;
     def item := b.node(b.unit.ungroup(arg.child));
-    return item.kind == NodeKind.ArrayLiteral && item.childCount != 0;
+    return item.kind == NodeKind.ArrayLiteral && !item.arrayFill() && item.childCount != 0;
 }
 
 pub fn<CheckedArguments> checkArguments(Body b, final CallCandidates group, ResolvedType? hint,
@@ -75,7 +85,7 @@ pub fn<CheckedArguments> checkArguments(Body b, final CallCandidates group, Reso
     usize count := b.node(id).childCount;
     def initial := argumentTypes(b, id, offset, group.choices, group.scope(), group.first, group.explicit, hint);
     def mayBorrow, mayReference := borrowRequirements(b, group.choices);
-    Placement? positions := variadicPlacement(b, group);
+    def positions, variadic := argumentPlacement(b, group);
     return {[], [], false} |b.failed()|;
 
     Argument[] args = [];
@@ -128,5 +138,5 @@ pub fn<CheckedArguments> checkArguments(Body b, final CallCandidates group, Reso
     }
 
     b.stopped = stopped;
-    return {args, borrows, positions != null};
+    return {args, borrows, variadic};
 }

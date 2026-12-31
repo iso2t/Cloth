@@ -11,6 +11,11 @@ using semantic.constants.values: ConstantValue, booleanValue, compare, rangeMatc
 using semantic.types: ResolvedType, sameType;
 using token.token: Keyword, Operator, isEquality, isLogical, isOrdering;
 
+fn<bool> absent(ConstantContext ctx, NodeId id, ResolvedType type) {
+    def kind := ctx.unit.node(ctx.unit.ungroup(id)).kind;
+    return kind == NodeKind.NullLiteral || (kind == NodeKind.DefaultLiteral && type.nullable());
+}
+
 fn<ConstantValue?> nullComparison(ConstantContext ctx, NodeId operand, string op, final ConstantArgument[] inputs) {
     ConstantArgument? input := parameterFact(ctx, operand, inputs);
     return null |input == null || input.present == null|;
@@ -39,8 +44,8 @@ pub fn<ConstantValue?> binary(ConstantContext ctx, NodeId id, ResolvedType type,
     def left, right := program.expression(ctx.body, a).first(), program.expression(ctx.body, b).first();
 
     if (inputs::size != 0 && isEquality(op)) {
-        if (ctx.unit.node(a).kind == NodeKind.NullLiteral) return nullComparison(ctx, b, op, inputs);
-        if (ctx.unit.node(b).kind == NodeKind.NullLiteral) return nullComparison(ctx, a, op, inputs);
+        if (absent(ctx, a, left)) return nullComparison(ctx, b, op, inputs);
+        if (absent(ctx, b, right)) return nullComparison(ctx, a, op, inputs);
     }
     return null |ctx.testing, !testable(op, type, left, right)|;
     if (left.name == Keyword.KTypeinfo && right.name == Keyword.KTypeinfo && isEquality(op))

@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{build} = %cloth --stdlib "%stdlib" --kind executable --src "%s"
+// RUN: %if cross-target %{ %{build} --target-bits %cross_bits --emit-object "%t.cross.o" %}
+// RUN: %{build} --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+using std::format;
+
+const int<12> ZERO = default;
+const float<14> REAL = default;
+const char NUL = default;
+const string EMPTY = default;
+const bool OFF = default;
+
+typedef<struct> Packet<T> |count <= cells::size| {
+    pub T[3] cells;
+    pub usize count;
+    pub string label;
+}
+
+typedef<struct> State {
+    pub Packet<int> packet;
+    pub int[] indices;
+    pub bool ready;
+    pub int[2]? pair;
+}
+
+typedef<enum> Preset(pub int[25] cells = default) { pub Empty, pub Full([42; _]); }
+typedef<class> Item { pub def<int> index = default; }
+
+fn<int[4]> emptyRow() = default;
+fn<int> get(int[4] cells ?: default) = cells[3];
+fn<T> first<T>(T[3] values) = values[0];
+fn<T> corner<T>(T[2][3] values) = values[0][0];
+fn<int> select(int number, string label) = number;
+fn<int> select(int number, int offset) = number + offset;
+fn<int> unwrap(int? value) {
+    if (value != default) return value;
+    return -1;
+}
+
+pub fn<int> main() {
+    if (ZERO != 0 || REAL != 0.0 || NUL != '\0' || EMPTY != "" || OFF) return 1;
+    if (get() != 0 || get(default) != 0 || get(emptyRow()) != 0) return 2;
+    if ((default |> get(_)) != 0 || get([7; _]) != 7) return 3;
+    def number := first([9; _]);
+    if (number != 9 || unwrap(default) != -1 || unwrap(0) != 0) return 4;
+
+    State data = default;
+    if (data.packet.count != 0 || data.packet.cells[1] != 0 || data.packet.label != "") return 5;
+    if (data.ready || data.indices::size != 0 || data.pair != null) return 6;
+    data.packet.cells[1] = 42;
+    data.indices.append(3);
+    data.pair = [4; _];
+    State saved := data;
+    data = default;
+    if (data.packet.cells[1] != 0 || data.indices::size != 0 || data.pair != null) return 7;
+    if (saved.packet.cells[1] != 42 || saved.indices[0] != 3 || saved.pair == null) return 8;
+
+    int[2]? missing = default;
+    int?[2] present = default;
+    if (missing != null || present[1] != null) return 9;
+    int[2]?[3] rows = default;
+    if (rows[0] != null || rows[1] != null) return 10;
+    int[2][] lists = default;
+    if (lists::size != 2 || lists[0]::size != 0 || lists[1]::size != 0) return 11;
+    int[][3] open = default;
+    open.append([1; 3]);
+    if (open[0][2] != 1) return 12;
+    open = default;
+    if (open::size != 0) return 13;
+    if (Preset.Empty.cells[24] != 0 || Preset.Full.cells[24] != 42) return 14;
+
+    Item?[3] owners = [Item::new(), ...default];
+    if (owners[0] == null || owners[0].index != 0 || owners[2] != null) return 15;
+    owners = default;
+    if (owners[0] != null) return 16;
+    if (std::format("%i/%i", [7; 2]) != "7/7") return 17;
+    def value := corner([[7; _]; _]);
+    if (value != 7 || select(default, "zero") != 0) return 18;
+    string[17] labels = [value::str; _];
+    labels[0] = default;
+    if (labels[0] != "" || labels[16] != "7") return 19;
+    labels = default;
+    if (labels[16] != "") return 20;
+    return 42;
+}

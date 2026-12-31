@@ -32,6 +32,16 @@ pub fn<ExpressionInfo> assignmentValues(Body b, NodeId id, NodeId source, final 
 
     // A shared null must not acquire the first destination's payload type.
     if (count > 1 && b.node(b.unit.ungroup(source)).kind == NodeKind.NullLiteral) hint = null;
+    if (count > 1 && b.node(b.unit.ungroup(source)).kind == NodeKind.DefaultLiteral) {
+        for (def type <- hints) |type.name != ""| {
+            if (hint == null) hint = type;
+            else if (!sameType(hint, type)) {
+                b.table.fail(DiagnosticCode.InvalidDefault, "A shared 'default' requires a single destination type",
+                             b.node(source).span);
+                return {[], 0, false, false};
+            }
+        }
+    }
     def result := expression(b, source, hint, hints);
     return result |b.failed() || !result.fallsThrough|;
 

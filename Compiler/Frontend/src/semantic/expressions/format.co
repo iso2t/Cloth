@@ -151,7 +151,7 @@ pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, Reso
             return false |b.program.expression(b.body, arg).first().name != Keyword.KString|;
         } else {
             def list := b.unit.ungroup(arg);
-            if (count == 2 && !collectOne && b.node(list).kind == NodeKind.ArrayLiteral) {
+            if (count == 2 && !collectOne && b.node(list).kind == NodeKind.ArrayLiteral && !b.node(list).arrayFill()) {
                 for (def j <- 0..b.node(list).childCount) {
                     def element := b.child(list, j);
                     operands.append(element);

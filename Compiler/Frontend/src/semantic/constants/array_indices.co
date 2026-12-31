@@ -19,6 +19,13 @@ using std::strings;
 
 fn<TokenSpan> extentSpan(SourceUnit unit, NodeId site, string name, bool lastOnly ?: false) {
     def node := unit.node(site);
+    if (node.arrayFill()) {
+        def last := unit.token(node.pastToken - 2).span;
+        return last |lastOnly|;
+        TokenSpan span = unit.token(unit.childNode(site, 0).pastToken + 1).span;
+        span.end = last.end;
+        return span;
+    }
     for (def i <- node.firstToken..node.pastToken) |unit.token(i).lexeme == Operator.OBracketOpen| {
         usize end = i + 1;
         string spelling = "";
@@ -100,6 +107,36 @@ fn<usize> extentSymbol(CheckedProgram program, usize context, string name, NodeI
     return id;
 }
 
+// Both type dimensions and repetition counts use declaration lookup,
+// literal normalization and the target's usize limit.
+pub fn<string> resolveExtent(CheckedProgram program, usize context, string count, NodeId source, Body? body) {
+    def table := program.table;
+    if (count.charAt(0).isDigit()) {
+        string digits := integerLiteralValue(count) ?: count;
+        if (digits::size >= 10 && compareIntegers(digits, limit(program.sizeBits, false, true)) > 0)
+            table.fail(DiagnosticCode.InvalidArray, #"Array extent exceeds usize on a {program.sizeBits}-bit target",
+                       extentSpan(table.unit(context), source, count));
+        return digits;
+    }
+
+    def where := extentSpan(table.unit(context), source, count);
+    usize target := extentSymbol(program, context, count, source, where, body);
+    return count |target == 0|;
+    def related := table.get(target).span;
+    if (!program.signature(target).value.integer()) {
+        table.fail(DiagnosticCode.InvalidArray, "An array extent requires an integer constant", where, "", related);
+        return count;
+    }
+    checkConstant(program, target, where);
+    ConstantValue? value := program.constant(target);
+    return count |value == null|;
+    string digits := value.lower.text;
+    if (digits.startsWith("-")) table.fail(DiagnosticCode.InvalidArray, "An array extent must be nonnegative", where, "", related);
+    else if (compareIntegers(digits, limit(program.sizeBits, false, true)) > 0)
+        table.fail(DiagnosticCode.InvalidArray, #"Array extent exceeds usize on a {program.sizeBits}-bit target", where);
+    return digits;
+}
+
 // Extents in a type start as source spellings. Resolve them in the
 // declaration's scope, before signature matching or contextual typing.
 pub fn<ResolvedType> resolveExtents(CheckedProgram program, usize context, ResolvedType type, NodeId? site ?: null, Body? body ?: null) {
@@ -111,31 +148,9 @@ pub fn<ResolvedType> resolveExtents(CheckedProgram program, usize context, Resol
         string count := array.extent();
         row = array.element();
         continue |count == ""|;
-        if (count.charAt(0).isDigit()) {
-            string digits := integerLiteralValue(count) ?: count;
-            if (digits != count) result.name = result.name.replace(arraySuffix(count), arraySuffix(digits));
-            if (digits::size >= 10 && compareIntegers(digits, limit(program.sizeBits, false, true)) > 0)
-                table.fail(DiagnosticCode.InvalidArray, #"Array extent exceeds usize on a {program.sizeBits}-bit target",
-                           extentSpan(table.unit(context), site ?: table.get(context).declaration, count));
-            continue;
-        }
         def source := site ?: table.get(context).declaration;
-        def where := extentSpan(table.unit(context), source, count);
-        usize target := extentSymbol(program, context, count, source, where, body);
-        break |target == 0|;
-        def related := table.get(target).span;
-        if (!program.signature(target).value.integer()) {
-            table.fail(DiagnosticCode.InvalidArray, "An array extent requires an integer constant", where, "", related);
-            break;
-        }
-        checkConstant(program, target, where);
-        ConstantValue? value := program.constant(target);
-        break |value == null|;
-        string digits := value.lower.text;
-        if (digits.startsWith("-")) table.fail(DiagnosticCode.InvalidArray, "An array extent must be nonnegative", where, "", related);
-        else if (compareIntegers(digits, limit(program.sizeBits, false, true)) > 0)
-            table.fail(DiagnosticCode.InvalidArray, #"Array extent exceeds usize on a {program.sizeBits}-bit target", where);
-        else result.name = result.name.replace(arraySuffix(count), arraySuffix(digits));
+        string digits := resolveExtent(program, context, count, source, body);
+        if (!table.failed && digits != count) result.name = result.name.replace(arraySuffix(count), arraySuffix(digits));
     }
     return result;
 }

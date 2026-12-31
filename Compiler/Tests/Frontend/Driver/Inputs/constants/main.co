@@ -29,6 +29,9 @@ pub fn<int> main() {
     int length |0..=Limits.MAX| = 42;
     const int* view = &length;
     Limits packet := {*view};
+    def header := [7; Packet.HEADER_BYTES];
+    def zeros := [0; Build::PAIR_SIZE];
+    if (header::size != 8 || zeros::size != 2) return 7;
     int[PAIR_SIZE] pair = copyPair([10, packet.bytes - 10]);
     return pair[0] + pair[1];
 }

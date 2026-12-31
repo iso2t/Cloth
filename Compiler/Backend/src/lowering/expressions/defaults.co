@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Defaults.rst
+
+using Frontend: Keyword, NodeId, ResolvedType;
+using lowering.arrays.fill: ArrayFill, insertRows;
+using lowering.arrays.shape: fixedShape;
+using lowering.arrays.storage: word;
+using lowering.contracts.invariants: checkLiteral;
+using lowering.conversions: convertValue;
+using lowering.function: FunctionLowering;
+using lowering.ownership.scope: ownArray;
+using value_types: ValueRef;
+
+fn<ValueRef> defaultRows(FunctionLowering f, NodeId id, ResolvedType type) {
+    def m := f.module;
+    usize count := type.length() ?: 0;
+    def shape := fixedShape(f, type);
+    return shape |count == 0|;
+
+    def layout := f.owner.arrays.rowLayout(f, id, type);
+    def dest := ownArray(f, id, type, true);
+    m.store(m.insert(shape, 1, word(f, 0)), dest);
+    m.rowsCall("reserve", [dest, word(f, count)], layout);
+    def element := type.element();
+    def row := defaultValue(f, id, element);
+    def open := element.openArray();
+    def converted := convertValue(f, id, row, element, open);
+    def storage := f.owner.valueType(f.context, id, open);
+    insertRows(f, dest, layout, m.spill(storage, converted), 0, count);
+    return m.load(dest);
+}
+
+pub fn<ValueRef> defaultValue(FunctionLowering f, NodeId id, ResolvedType type) {
+    def m := f.module;
+    def storage := f.owner.valueType(f.context, id, type);
+    return {0, 0} |!f.active()|;
+    return m.initial(storage) |type.nullable()|;
+    return m.textLiteral("") |type.name == Keyword.KString|;
+    if (type.array()) {
+        if (type.dynamicArray()) return defaultRows(f, id, type);
+        usize count := type.length() ?: 0;
+        return m.initial(storage) |count == 0|;
+        ArrayFill fill = {storage, count, [], defaultValue(f, id, type.element())};
+        return fill.value(f);
+    }
+
+    ValueRef result = m.initial(storage);
+    if (f.owner.program.isStruct(type) && !f.owner.program.isRange(type)) {
+        def fields := f.owner.program.structFields(f.context, type);
+        for (def i <- 0..fields::size) {
+            def field := defaultValue(f, id, fields[i]);
+            return {0, 0} |!f.active()|;
+            if (!m.isZero(field)) result = m.insert(result, i, field);
+        }
+        checkLiteral(f, id, type, result);
+    }
+    return result;
+}

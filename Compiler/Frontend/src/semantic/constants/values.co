@@ -5,7 +5,7 @@
 using semantic.constants.floats: FloatConstants, FloatValue, compareReals;
 using semantic.constants.integers: compareIntegers;
 using semantic.types: ResolvedType;
-using token.token: Operator;
+using token.token: Keyword, Operator;
 
 // The checked type determines the representation. Strings keep decoded
 // text, integers (including bool, char and enum tags) keep canonical
@@ -23,6 +23,13 @@ pub fn<ConstantValue> scalarValue(ConstantScalar item) = {item, {"", {0.0, 0, []
 pub fn<ConstantValue> textValue(string text) = scalarValue({text, {0.0, 0, []}});
 pub fn<ConstantValue> realValue(FloatValue x) = scalarValue({"", x});
 pub fn<ConstantValue> booleanValue(bool flag) = textValue(if (flag) "1" else "0");
+
+pub fn<ConstantValue?> defaultConstant(FloatConstants floats, ResolvedType type) {
+    if (type.integer() || type.name == |(Keyword.KBoolean, Keyword.KCharacter)) return textValue("0");
+    if (type.floating()) return realValue(floats.parse("0.0", type.width(0)));
+    if (type.name == Keyword.KString) return textValue("");
+    return null;
+}
 
 pub fn<FloatValue> asFloat(FloatConstants floats, ConstantScalar value, usize width) =
     if (value.text == "") floats.rounded(value.real, width) else floats.parse(value.text, width);

@@ -16,7 +16,7 @@ using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, lookup, numericWidthBound, plain, resolveType,
                       sameType, typeNamed, valueType;
 using token.token: Keyword, Operator, isRangeOperator, isShift;
-using token.type_spellings: ARRAY_SUFFIX, UNSIGNED_INT, UNSIGNED_INT_BOUND;
+using token.type_spellings: UNSIGNED_INT, UNSIGNED_INT_BOUND;
 
 // A constrained primitive supplies its width only to literal expressions.
 // A typed candidate keeps its own tag when passed as a Number.
@@ -281,11 +281,13 @@ fn<ResolvedType?> arrayLiteralHint(Body b, usize scope, ResolvedType expected, N
     if (literal.childCount == 0)
         return if (genericName(b.table, scope, expected.payload().name)) expected.payload().withOuterArray() else expected;
 
-    return expected |!expected.array() || !genericName(b.table, scope, baseName(expected.name))|;
-    if (genericBound(b.table, scope, baseName(expected.name)) == UNSIGNED_INT_BOUND)
-        return plain(UNSIGNED_INT + ARRAY_SUFFIX);
-
-    return null;
+    def name := baseName(expected.name);
+    return expected |!expected.hasArrayShape() || !genericName(b.table, scope, name)|;
+    // The parameter T[3] supplies a count even before the argument tells
+    // us T. Keep the dimensions and infer the leaf from the literal.
+    def suffix := expected.name.substring(name::size, expected.name::size);
+    if (genericBound(b.table, scope, name) == UNSIGNED_INT_BOUND) return plain(UNSIGNED_INT + suffix);
+    return plain(Operator.OUnderscore.spelling + suffix);
 }
 
 // Only a unique signature can supply a provisional parameter context.

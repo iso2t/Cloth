@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" 2> "%t.err"
+// RUN: %filecheck "%s" --input-file "%t.err"
+
+// Indexing a field is outside the constant evaluator. The guard must
+// still run on the implicit elements of a nested default.
+typedef<struct> Nonzero |cells[0] != 0| { pub int[2] cells; }
+typedef<struct> Packet { pub Nonzero[2] rows; }
+
+pub fn<int> main() {
+    Packet packet = default;
+    return 42;
+}
+
+// CHECK: [C5002] Error: Invariant violated in 'Nonzero'
+// CHECK: Packet packet = default;
+// CHECK: invariant violated here
+// CHECK: cells[0] != 0
+// CHECK: invariant declared here

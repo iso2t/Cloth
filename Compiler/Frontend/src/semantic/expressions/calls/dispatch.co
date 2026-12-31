@@ -79,7 +79,7 @@ pub fn<ExpressionInfo> finishCall(Body b, final CallPlan plan, final SelectedCal
 
     // A reference result still identifies the storage targeted by an
     // assignment, even if evaluating its arguments never reaches the write.
-    return empty(false) |b.stopped, (call.stateMethod || plan.console || checked.placed || plan.constructing)|;
+    return empty(false) |b.stopped, (call.stateMethod || plan.console || checked.variadic || plan.constructing)|;
 
     if (call.stateMethod) stateDispatch(b, id, call, info, checked.args::size, qualifier);
     if (plan.constructing) return constructorResult(b, id, call, fresh, preserves);

@@ -5,6 +5,7 @@
 using Frontend: Keyword, NodeId, Operator, ResolvedType;
 using lowering.storage.aggregates: allocateLocal, readSlot;
 using lowering.arrays.cells: assignCells;
+using lowering.arrays.fill: insertRows, prepareFill;
 using lowering.arrays.shape: descriptor, extentEnd, fixedShape;
 using lowering.ownership.buffers: assignStruct, cloneBuffers, replaceBuffers;
 using lowering.function: FunctionLowering;
@@ -185,9 +186,10 @@ pub fn<ValueRef> arrayValue(FunctionLowering f, NodeId id, ResolvedType type, No
         return {0, 0};
     }
     def element := if (type.dynamicArray()) type.element().openArray() else type.element();
-    f.owner.valueType(f.context, id, type);
+    def array := f.owner.valueType(f.context, id, type);
     return {0, 0} |!f.active()|;
-    usize count := items::size;
+    bool fill := f.unit.node(id).arrayFill();
+    usize count := if (fill) type.length() ?: 0 else items::size;
     def storage := f.owner.valueType(f.context, id, element);
     return {0, 0} |!f.active()|;
     def position := literalPositions(f, outer, type, count);
@@ -196,16 +198,18 @@ pub fn<ValueRef> arrayValue(FunctionLowering f, NodeId id, ResolvedType type, No
         def dest := ownArray(f, id, type, true);
         m.store(m.insert(fixedShape(f, type), 1, word(f, 0)), dest);
         if (count != 0) m.rowsCall("reserve", [dest, word(f, count)], layout);
-        for (def i <- 0..count) {
+        for (def i <- 0..items::size) {
             NodeId item := items[i];
             def row := literalItem(f, position, item, element);
             return {0, 0} |!f.active()|;
-            m.rowsCall("insert", [dest, word(f, i), m.spill(storage, row)], layout);
+            usize past := if (i + 1 == items::size) count else i + 1;
+            insertRows(f, dest, layout, m.spill(storage, row), i, past);
         }
         return m.load(dest);
     }
+    if (fill) return prepareFill(f, id, type, position).value(f);
     ValueRef[] cells = [];
-    for (def i <- 0..count) {
+    for (def i <- 0..items::size) {
         NodeId item := items[i];
         def value := if (formatParts) consoleText(f, item) else literalItem(f, position, item, element);
         return {0, 0} |!f.active()|;

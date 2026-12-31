@@ -33,6 +33,7 @@ pub fn<ValueRef> enumName(FunctionLowering f, usize owner, ValueRef tag) {
 fn<bool> needsInitializer(FunctionLowering f, usize body, NodeId site, ResolvedType type) {
     def n := f.unit.node(site);
     return false |n.kind == NodeKind.NullLiteral|;
+    return true |n.arrayFill() || n.kind == NodeKind.DefaultLiteral|;
     def payload := type.payload();
     return true |f.owner.program.isNumber(payload) || payload.dynamicArray()|;
     return true |f.owner.program.table.invariant(payload.symbol) != 0|;

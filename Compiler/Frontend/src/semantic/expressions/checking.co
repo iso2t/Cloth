@@ -11,6 +11,7 @@ using semantic.control_flow.match_patterns: checkPattern;
 using semantic.expressions.access: guardedAccess, indexExpression, typeReceiver;
 using semantic.expressions.arrays: arrayLiteral;
 using semantic.expressions.conditions: comparisonSubject, guardCondition, inferredCase, quantified;
+using semantic.expressions.defaults: defaultLiteral;
 using semantic.expressions.literals: floatingLiteral, interpolatedString, structLiteral;
 using semantic.expressions.members: member;
 using semantic.expressions.names: name;
@@ -97,6 +98,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
         when .CharacterLiteral = value(plain(Keyword.KCharacter));
         when .BooleanLiteral = value(plain(Keyword.KBoolean));
         when .NullLiteral = value(if (hint != null && hint.nullable()) hint else plain(Keyword.KNull));
+        when .DefaultLiteral = defaultLiteral(b, id, hint);
         when |(.StringLiteral, .StringSegment) = value(plain(Keyword.KString));
         when .InterpolatedString = interpolatedString(b, id);
         when .ArrayLiteral = arrayLiteral(b, id, hint);

@@ -6,6 +6,7 @@
 using ast.source_unit: NodeKind;
 using parser.cursor: Mark, Parser;
 using parser.subs.expressions.infix: parseExpression;
+using parser.subs.type_parser: parseExtent;
 using token.token: Operator, TokenType;
 
 pub fn parseResults(Parser p) {
@@ -18,6 +19,39 @@ pub fn finishResults(Parser p, Mark start) {
     return |!p.at(Operator.OComma)|;
     while (p.take(Operator.OComma)) parseExpression(p);
     p.finish(start, NodeKind.ResultList);
+}
+
+pub fn parseArrayLiteral(Parser p) {
+    Mark start := p.mark();
+    p.expect(Operator.OBracketOpen);
+    string fill = "";
+    bool first = true;
+    if (!p.take(Operator.OBracketClose)) {
+        while (!p.failed) {
+            if (p.take(Operator.OEllipsis)) {
+                fill = Operator.OEllipsis.spelling;
+                if (p.at(Operator.OBracketClose) || p.at(Operator.OComma)) {
+                    p.expected("a value after '...' in an array fill");
+                    break;
+                }
+                parseExpression(p);
+                if (p.at(Operator.OComma)) p.expected("']' after the final array fill");
+                break;
+            }
+            parseExpression(p);
+            if (first && p.take(Operator.OSemicolon)) {
+                def count := p.mark();
+                if (!p.take(Operator.OUnderscore)) parseExtent(p);
+                fill = p.spelling(count);
+                break;
+            }
+            break |p.at(Operator.OBracketClose)|;
+            p.expect(Operator.OComma);
+            first = false;
+        }
+        p.expect(Operator.OBracketClose);
+    }
+    p.finish(start, NodeKind.ArrayLiteral, fill);
 }
 
 pub fn parseStructLiteral(Parser p) {

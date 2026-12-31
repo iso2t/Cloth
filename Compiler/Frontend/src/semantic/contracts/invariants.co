@@ -7,7 +7,7 @@ using ast.source_unit: NodeId, NodeKind;
 using semantic.body_checker: Body;
 using semantic.expressions.expressions: scalar;
 using semantic.checked_program: CheckedProgram, Fact, Parameter;
-using semantic.constants.values: ConstantValue;
+using semantic.constants.values: ConstantValue, defaultConstant;
 using semantic.constants.evaluation: ConstantArgument, evaluateConstant;
 using semantic.contracts.preconditions: callInputs, constantInput;
 using semantic.types: ResolvedType;
@@ -58,6 +58,11 @@ fn validate(Body b, NodeId id, bool resolved) {
             if (right.name != Keyword.KNull && (program.equalityEffects(leaf) ?: false))
                 reason = "A type guard cannot invoke a user-defined equality operator";
         }
+        if (k == NodeKind.DefaultLiteral) {
+            ResolvedType type = program.expression(b.body, id).first();
+            while (type.array()) type = type.element();
+            if (program.isStruct(type)) reason = "A type guard cannot construct another struct";
+        }
     }
     if (reason != "") {
         b.table.fail(DiagnosticCode.InvalidInvariant, reason, n.span);
@@ -107,6 +112,32 @@ fn<Parameter> fieldInput(CheckedProgram program, usize field, ResolvedType type)
     return {item.name, type, item.declaration, false, false, false, null};
 }
 
+pub fn checkStructConstruction(CheckedProgram program, usize body, NodeId site, ResolvedType type) {
+    def table := program.table;
+    def unit := table.unit(program.symbolFor(body));
+    def node := unit.node(site);
+    def fields := program.structFields(body, type);
+    ConstantArgument[] inputs = [];
+    usize cursor = table.head(type.symbol);
+    while (cursor != 0) {
+        def entry := table.entry(cursor);
+        cursor = entry.next;
+        def member := table.get(entry.target);
+        continue |member.kind != SymbolKind.Field|;
+        def field := fields[member.ordinal];
+        if (node.kind == NodeKind.StructLiteral) {
+            def parameter := fieldInput(program, entry.target, field);
+            inputs.append(constantInput(program, body, unit.child(site, member.ordinal), parameter));
+            continue;
+        }
+        ConstantArgument input = {member.declaration, defaultConstant(program.floats, field), !field.nullable(), null};
+        if (field.array()) input.length = field.length() ?: 0;
+        if (field.name == Keyword.KString) input.length = 0;
+        inputs.append(input);
+    }
+    prove(program, program.invariantBody(type), inputs, node.span);
+}
+
 pub fn checkConstruction(CheckedProgram program, final Fact[] facts) {
     def table := program.table;
     for (def item <- facts) {
@@ -115,21 +146,8 @@ pub fn checkConstruction(CheckedProgram program, final Fact[] facts) {
         def type := item.info.first();
         continue |table.invariant(type.symbol) == 0|;
         def unit := table.unit(program.symbolFor(item.context));
-        def site := item.expression;
-        def node := unit.node(site);
-        continue |node.kind != NodeKind.StructLiteral|;
-        def fields := program.structFields(item.context, type);
-        ConstantArgument[] inputs = [];
-        usize cursor = table.head(type.symbol);
-        while (cursor != 0) {
-            def entry := table.entry(cursor);
-            cursor = entry.next;
-            def member := table.get(entry.target);
-            continue |member.kind != SymbolKind.Field|;
-            def field := fieldInput(program, entry.target, fields[member.ordinal]);
-            inputs.append(constantInput(program, item.context, unit.child(site, member.ordinal), field));
-        }
-        prove(program, program.invariantBody(type), inputs, node.span);
+        if (unit.node(item.expression).kind == NodeKind.StructLiteral)
+            checkStructConstruction(program, item.context, item.expression, type);
     }
     // A secondary body or entry hook can repair the primary's initial
     // fields. Only speculate about a direct, uncomplicated primary call.

@@ -99,7 +99,7 @@ pub final typedef<class> BodyBindings {
             newInstance(b, slot, b.program.expression(b.body, source).first());
         }
 
-        if (n.kind == NodeKind.ArrayLiteral && binding.type.array() && binding.type.element().payload().array())
-            checkColumns(b, slot, source, binding.columns);
+        if (binding.type.array() && binding.type.element().hasArrayShape())
+            checkColumns(b, slot, b.unit.ungroup(source));
     }
 }
