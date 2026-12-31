@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: x86, clang
+# RUN: %python "%S/Inputs/assembly/check.py" "%cloth_path" "%t" %target_args

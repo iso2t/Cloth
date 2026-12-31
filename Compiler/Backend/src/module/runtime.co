@@ -4,7 +4,7 @@
 
 using Frontend: CheckedProgram;
 using api: buildRuntimeCall, constText, buildReference, errorMessage, exitString, writeInterfaces;
-using c_interop: compileInterop;
+using interoperability.dispatch: compileInterop;
 using function_abi: FunctionRef;
 using module.context: ModuleContext;
 using std::strings;

@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: clang
+// RUN: %cloth --src "%s"
+// RUN: %cloth --kind executable --src "%s" -o "%t.o"
+// RUN: %cc "%t.o" -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: echo 'interop<C> {}' > "%t.co"
+// RUN: echo 'interop<C> { int n = no_such_name; }' >> "%t.co"
+// RUN: not %cloth --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=PREAMBLE
+// PREAMBLE: .co:2:{{[0-9]+}}: error: use of undeclared identifier 'no_such_name'
+
+interop<C> {
+    #define INITIAL 39
+}
+interop
+    <C> {
+    static int increment(int n) { /* } */ return INITIAL + n; }
+}
+
+fn<int<32>> add(int<32> n) = interop<C>("increment");
+fn<int<32>> start() = interop<C> { return INITIAL; };
+pub fn<int> main() = if (start() == 39) add(3) else 1;

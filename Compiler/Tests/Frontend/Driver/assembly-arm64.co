@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: aarch64, clang
+// DEFINE: %{build} = %cloth --kind executable --src "%s"
+// RUN: %{build}
+// RUN: %{build} --emit object -o "%t.o"
+// RUN: %cc "%t.o" -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %{build} --emit llvm-ir -o "%t.ll"
+// RUN: %llvm_as "%t.ll" -o "%t.bc"
+// RUN: %llc -relocation-model=pic -filetype=obj "%t.bc" -o "%t.ir.o"
+// RUN: %cc "%t.ir.o" -o "%t.ir.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.ir.exe"
+// RUN: %{build} --emit assembly -o "%t.s"
+// RUN: %llvm_mc -filetype=obj "%t.s" -o "%t.asm.o"
+// RUN: %cc "%t.asm.o" -o "%t.asm.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.asm.exe"
+
+interop<ASM, AArch64> {
+    .globl asm_double
+asm_double:
+    add w0, w0, w0
+    ret
+}
+
+fn<int> twice(int n) = interop<ASM>("asm_double");
+fn<int> add(int a, int b) = interop<ASM> {
+    add w0, w0, w1
+    ret
+};
+
+pub fn<int> main() {
+    int result = add(19, 21);
+    interop<ASM, AArch64>(w0 <-> result, x1 -> _, flags <- _, memory <- _) { add w0, w0, #2 }
+    interop<ASM>(w0 <-> result) {
+        cbz w0, 1f
+        b finish
+    1:
+        mov w0, #1
+    finish:
+        nop
+    }
+    return if (result == twice(21)) result else 1;
+}

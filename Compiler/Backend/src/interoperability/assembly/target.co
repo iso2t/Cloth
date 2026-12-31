@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/interop/Assembly.rst
+
+using Frontend: Architecture, NodeId, SourceUnit;
+
+fn<bool> intelSyntax(Architecture arch, SourceUnit unit, NodeId site) {
+    def tag := unit.child(site, 0);
+    return arch != Architecture.Arm64 && (unit.node(tag).childCount < 2 || unit.childNode(tag, 1).value == "Intel");
+}
+
+pub fn<string> instructions(SourceUnit unit, NodeId site) =
+    unit.token(unit.node(site).pastToken - 1).lexeme.removePrefix("{").removeSuffix("}");
+
+// Each block starts in the text section and the requested syntax.
+// Restore the assembler's state before compiler-generated instructions.
+fn<string> restoreSyntax(Architecture arch) = arch... {
+    when .X64 = ".code64\n.att_syntax prefix\n";
+    when .X86 = ".code32\n.att_syntax prefix\n";
+    when _ = "";
+};
+
+fn<string> reset(Architecture arch) = ".text\n" + restoreSyntax(arch);
+
+pub fn<string> prepare(Architecture arch, SourceUnit unit, NodeId site, string label, bool mapped) {
+    string text = reset(arch);
+    text += ".intel_syntax noprefix\n" |intelSyntax(arch, unit, site)|;
+    text += ".p2align 4\n" + label + ":\n" |label != ""|;
+    if (mapped) {
+        def start := unit.token(unit.node(site).pastToken - 1).span.start;
+        string path := unit.end().span.source.path.replace("\\", "\\\\").replace("\"", "\\\"")
+            .replace("\n", "\\n").replace("\r", "\\r");
+        text += "# " + start.line::str + " \"" + path + "\"\n";
+        for (def i <- 0..start.column) text += " ";
+    }
+    return text + instructions(unit, site) + "\n" + reset(arch);
+}
+
+// Use the same GNU-style Intel syntax as module assembly and validation.
+// LLVM's Intel inline dialect reads "1b" as a binary literal, breaking
+// the assembler's backward numeric label references.
+pub fn<string> inlineTemplate(Architecture arch, SourceUnit unit, NodeId site, string body, bool switchesSection) {
+    string header := if (intelSyntax(arch, unit, site)) ".intel_syntax noprefix\n" else "";
+    // Preserve the enclosing function's section unless the block
+    // explicitly selected data or another section.
+    string tail := if (switchesSection) reset(arch) else restoreSyntax(arch);
+    return header + body + "\n" + tail;
+}

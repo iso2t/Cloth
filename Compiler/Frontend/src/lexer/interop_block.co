@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Source.rst
+
+using file.source_file: SourceFile;
+using interoperability.language: InteropLanguage;
+using interoperability.registers: Architecture;
+using lexer.assembly_block: assemblyBlockEnd;
+using lexer.c_block: cBlockEnd;
+using lexer.lexer: Lexer;
+using token.token: Keyword, Operator, Token, TokenType;
+
+// A binding can contain calls, casts and nested parentheses. Skip the
+// whole balanced list, leaving the expression grammar to the parser.
+fn<usize> beforeBindings(Lexer lexer, usize past) {
+    usize depth = 1;
+    while (past > 0) {
+        past--;
+        def op := lexer.token(past).op;
+        if (op == Operator.OParenClose) depth++;
+        else if (op == Operator.OParenOpen) {
+            depth--;
+            return lexer.previous(past) |depth == 0|;
+        }
+    }
+    return 0;
+}
+
+pub typedef<struct> BlockHeader {
+    pub Token language, pub string selector;
+}
+
+// Inspect only the header immediately before the brace. Never snapshot
+// the growing token buffer or tokenize the foreign source as Cloth.
+pub fn<BlockHeader?> blockHeader(Lexer lexer) {
+    string selector = "";
+    usize past = lexer.previous(lexer.tokenCount());
+    if (past != 0 && lexer.tokenBefore(past).op == Operator.OParenClose) past = beforeBindings(lexer, past - 1);
+    return null |past == 0 || lexer.tokenBefore(past).op != Operator.OGreater|;
+    while (past != 0) {
+        usize name := lexer.previous(past - 1);
+        return null |name == 0 || lexer.tokenBefore(name).type != TokenType.Identifier|;
+        past = lexer.previous(name - 1);
+        return null |past == 0|;
+        if (lexer.tokenBefore(past).op == Operator.OComma) {
+            selector = lexer.tokenBefore(name).lexeme;
+            continue;
+        }
+        return null |lexer.tokenBefore(past).op != Operator.OLess|;
+        usize tag := lexer.previous(past - 1);
+        return null |tag == 0 || lexer.tokenBefore(tag).lexeme != Keyword.KInterop|;
+        return {lexer.tokenBefore(name), selector};
+    }
+    return null;
+}
+
+pub fn<usize?> blockEnd(SourceFile source, usize opening, InteropLanguage language,
+                        Architecture arch, string selector) =
+    language... {
+        when .C = cBlockEnd(source, opening);
+        when .Assembly = assemblyBlockEnd(source, opening,
+            if (selector == "") arch == Architecture.Arm64 else selector == Architecture.Arm64.spelling);
+    };

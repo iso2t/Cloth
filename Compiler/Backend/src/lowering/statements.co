@@ -3,6 +3,7 @@
 // See Documentation/internals/backend/ControlFlow.rst
 
 using Frontend: NodeId, NodeKind;
+using interoperability.assembly.operands: lowerAssembly;
 using lowering.arrays.iteration: arrayLoop;
 using lowering.assignments: assign;
 using lowering.control_flow: conditional, loop, loopJump;
@@ -45,6 +46,7 @@ pub fn<bool> statement(FunctionLowering f, NodeId id) {
         when |(.WhileStatement, .DoWhileStatement, .ForStatement) = loopStatement(f, id);
         when |(.BreakStatement, .ContinueStatement) = loopJump(f, id);
         when |(.BindingDeclaration, .Assignment, .Update) = assign(f, id);
+        when .InteropStatement = lowerAssembly(f, id);
         when .ExpressionStatement = {
             def site := f.unit.child(id, 0);
             if (f.unit.node(site).kind == NodeKind.MatchExpression) conditional(f, site, false);

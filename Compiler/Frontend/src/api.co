@@ -7,7 +7,10 @@
 pub using ast.source_unit: NodeId, NodeKind, SourceUnit;
 pub using semantic.constants.floats: FloatValue, relationMask;
 pub using semantic.constants.values: ConstantScalar, ConstantValue;
-pub using semantic.declarations.c_interop: CBinding, CType;
+pub using interoperability.binding: InteropBinding;
+pub using interoperability.c: CType;
+pub using interoperability.language: InteropLanguage, bindingCode, languageNamed;
+pub using interoperability.registers: Architecture, registerInfo;
 pub using semantic.checked_program: BitSlice, CheckedProgram, CallTarget, DeclarationInfo, FormatCall, IndexedAccess,
                                     LocalReference, LoopFlow, UpdateTarget;
 pub using semantic.ownership.ownership: Consumption, MemberMove, directFunction;

@@ -9,6 +9,7 @@ using std::strings;
 
 interop<C> {
     #include <llvm-c/Core.h>
+    #include <llvm-c/Target.h>
     #include <llvm-c/TargetMachine.h>
     #include <errno.h>
     #include <stddef.h>
@@ -19,6 +20,23 @@ interop<C> {
     #include <cloth/native_buffer.h>
     #include <windows.h>
     #endif
+
+    // The SDK can contain just the host backend. Register an additional
+    // backend only when a requested assembly target is available in it.
+    static void initializeAssemblyTarget(const char *triple) {
+        int arm = !strncmp(triple, "aarch64-", 8) || !strncmp(triple, "arm64-", 6);
+        int x86 = !strncmp(triple, "x86_64-", 7) || !strncmp(triple, "i386-", 5) ||
+                  !strncmp(triple, "i486-", 5) || !strncmp(triple, "i586-", 5) || !strncmp(triple, "i686-", 5);
+        #define LLVM_ASM_PARSER(Name) \
+            if ((!__builtin_strcmp(#Name, "AArch64") && arm) || (!__builtin_strcmp(#Name, "X86") && x86)) { \
+                LLVMInitialize##Name##TargetInfo(); \
+                LLVMInitialize##Name##Target(); \
+                LLVMInitialize##Name##TargetMC(); \
+                LLVMInitialize##Name##AsmPrinter(); \
+                LLVMInitialize##Name##AsmParser(); \
+            }
+        #include <llvm/Config/AsmParsers.def>
+    }
 
     // Standalone consumers link only LLVM. Darwin needs a definition even
     // when no toolchain provider is linked. The driver overrides this one.
@@ -52,13 +70,16 @@ fn<usize> normalize(final unsigned int<8>[] triple) = interop<C> {
 fn<usize> newMachine(usize triple) = interop<C> {
     const char *name = (const char *)triple;
     LLVMTargetRef target = NULL;
-    if (LLVMGetTargetFromTriple(name, &target, NULL)) return 0;
+    if (LLVMGetTargetFromTriple(name, &target, NULL)) {
+        initializeAssemblyTarget(name);
+        if (LLVMGetTargetFromTriple(name, &target, NULL)) return 0;
+    }
     return (uintptr_t)LLVMCreateTargetMachine(target, name, "", "", LLVMCodeGenLevelNone, LLVMRelocPIC, LLVMCodeModelDefault);
 };
 
 pub fn<usize> createMachine(string triple) {
     if (!initializeNative()) {
-        error(DiagnosticCode.LlvmInitialization.code, "LLVM could not initialize the native target and assembly printer");
+        error(DiagnosticCode.LlvmInitialization.code, "LLVM could not initialize the native target, assembly printer and parser");
         return 0;
     }
     if (triple == "" || triple.contains("\0")) {

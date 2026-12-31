@@ -4,7 +4,10 @@ Types and the target
 ====================
 
 ``LoweredModule`` creates an LLVM target machine using the toolchain's
-triple. On x86 the requested width selects the architecture while retaining
+triple. The `target machine <../../../Compiler/Backend/src/llvm/target_machine.co>`_
+initializes the host assembler. For an explicit non-native target it can
+also register the x86 or AArch64 backend if the LLVM SDK supplies it.
+On x86 the requested width selects the architecture while retaining
 the platform and ABI. Before lowering the entry point, the backend sets
 the module's triple and data layout and checks LLVM's pointer width and
 integer allocation and alignment with `checkLayout

@@ -63,7 +63,7 @@ and restore it before returning. Lowering appends at the end of a block.
 The target layout and LLVM strings such as normalized target triples
 have local owners that release them when setup finishes.
 
-The `C interop pass <../../../Compiler/Backend/src/c_interop.co>`_ owns
+The `C interop pass <../../../Compiler/Backend/src/interoperability/c/compile.co>`_ owns
 a separate pair of buffers for the duration of the pass. The first
 holds Clang's argument pointers. Clear them before the input snapshot
 expires. Between launches, the `C adapter
@@ -72,10 +72,34 @@ the call arguments and then for each attribute list.
 
 On Windows the second buffer holds the quoted command and its UTF-16
 conversion. Once Clang exits, the `Clang driver
-<../../../Compiler/Backend/src/clang_driver.co>`_ reads the bitcode into
+<../../../Compiler/Backend/src/interoperability/c/clang_driver.co>`_ reads the bitcode into
 that buffer on every platform. LLVM borrows the bytes through a scoped
 view. Destroy the view before reusing the buffer for another file.
 Use the current byte count, excluding the trailing NUL, even if a
 previous file required more space.
+
+Native assembly
+---------------
+
+The `interop dispatcher <../../../Compiler/Backend/src/interoperability/dispatch.co>`_
+visits local C and assembly sources for checking and emission. The
+`assembly emitter <../../../Compiler/Backend/src/interoperability/assembly/emitter.co>`_
+sends source-mapped blocks to Clang's assembler before publishing any
+output. It appends file preambles and reachable standalone bodies to
+LLVM module assembly. A private label identifies each standalone body.
+
+For an assembly binding, Clang supplies a native declaration with the
+target's C ABI attributes. The adapter consumes its temporary address
+global and calls the symbol directly. The Cloth wrapper keeps the normal
+linkage and handles Boolean conversion and byte snapshots.
+
+The `operand lowering pass <../../../Compiler/Backend/src/interoperability/assembly/operands.co>`_
+evaluates inputs in source order. LLVM receives early-clobber outputs,
+then inputs and finally clobbers. Each read-write input references its
+output index.
+The `LLVM bridge <../../../Compiler/Backend/src/llvm/assembly.co>`_ always
+marks inline assembly as having side effects. It keeps a memory clobber
+for scheduling and can refine a read-only call's memory effects in IR.
+The lowering pass extracts every result before starting checked stores.
 
 `Backend <index.rst>`__

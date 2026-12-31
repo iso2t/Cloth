@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+interop<ASM> {
+    .globl cloth_test_asm_answer
+cloth_test_asm_answer:
+    mov eax, 20
+    ret
+}
+
+fn<int> base() = interop<ASM>("cloth_test_asm_answer");
+fn<int> external() = interop<ASM>("other_object");
+pub fn<int> increment() = interop<ASM> {
+    mov eax, 1
+    ret
+};
+
+pub fn<int> total() = base() + external();

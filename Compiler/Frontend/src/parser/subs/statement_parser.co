@@ -9,6 +9,7 @@ using ast.source_unit: Node, NodeId, NodeKind;
 using parser.cursor: Mark, Parser;
 using parser.subs.bindings_parser: parseBinding, startsBinding;
 using parser.subs.expression_parser: assignment, continueExpression, finishResults, parseExpression, parseGuard, parseToPipe;
+using parser.subs.interop_parser: parseInteropStatement;
 using parser.subs.loops: parseLoop;
 using token.token: Keyword, Operator, isStep;
 
@@ -146,6 +147,10 @@ pub fn<bool> parseStatement(Parser p, bool valueArm ?: false, bool direct ?: fal
     if (p.at(Operator.OSemicolon)) p.expected("a statement");
     if (p.at(Keyword.KPublic) && p.at(Keyword.KMt, 1)) p.advance();
     rejectMisplaced(p);
+    if (p.at(Keyword.KInterop)) {
+        parseInteropStatement(p);
+        return false;
+    }
     if (startsBinding(p)) parseBinding(p);
     else if (p.at(Keyword.KIf) && !valueArm) {
         parseIf(p, true);

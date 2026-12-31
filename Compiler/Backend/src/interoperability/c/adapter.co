@@ -7,7 +7,7 @@
 // Generate C declarations and
 // wrappers only. Clang determines the target ABI and emits the bitcode.
 
-using Frontend: CBinding, CType, CheckedProgram, NodeId, NodeKind, SourceUnit;
+using Frontend: InteropBinding, CType, CheckedProgram, InteropLanguage, NodeKind, SourceUnit;
 using function_abi: FunctionRef;
 
 pub fn<string> adapterName(CheckedProgram program, usize id) {
@@ -28,13 +28,13 @@ fn<string> mapped(SourceUnit unit, usize line, usize column, string text) {
     return result + text + "\n";
 }
 
-fn<string> assertion(CheckedProgram program, CBinding binding, string condition, string message) {
+fn<string> assertion(CheckedProgram program, InteropBinding binding, string condition, string message) {
     def start := program.table.get(binding.symbol).span.start;
     return mapped(program.table.unit(binding.symbol), start.line, start.column,
                   "_Static_assert(" + condition + ", \"" + message + "\");");
 }
 
-fn<string> targetChecks(CheckedProgram program, final CBinding[] bindings) {
+fn<string> targetChecks(CheckedProgram program, final InteropBinding[] bindings) {
     string text = "";
     for (def type <- [CType.Float32, CType.Float64, CType.Size, CType.Bytes]) {
         for (def b <- bindings) |b.uses(type) || (type == CType.Size && b.uses(CType.Bytes))| {
@@ -59,7 +59,7 @@ fn<string> targetChecks(CheckedProgram program, final CBinding[] bindings) {
     return text;
 }
 
-fn<string> inlineBody(CheckedProgram program, CBinding b, string adapter, bool emit) {
+fn<string> inlineBody(CheckedProgram program, InteropBinding b, string adapter, bool emit) {
     def unit := program.table.unit(b.symbol);
     def params := program.signature(b.symbol).parameters;
     string checks = "";
@@ -97,7 +97,7 @@ fn<string> inlineBody(CheckedProgram program, CBinding b, string adapter, bool e
     return text + "#pragma clang diagnostic pop\n";
 }
 
-fn<string> namedBody(CheckedProgram program, CBinding b, string adapter, bool emit) {
+fn<string> namedBody(CheckedProgram program, InteropBinding b, string adapter, bool emit) {
     def unit := program.table.unit(b.symbol);
     def line := directive(unit, unit.token(unit.node(b.body).pastToken - 2).span.start.line);
     string types, params, args = "";
@@ -140,12 +140,36 @@ fn<string> namedBody(CheckedProgram program, CBinding b, string adapter, bool em
     return text;
 }
 
+// Taking the address retains the exact target ABI, including attributes
+// on narrow integers. The LLVM bridge consumes the temporary global and
+// calls the native symbol directly, without generating an extra C frame.
+pub fn<string> symbolAdapter(CheckedProgram program, InteropBinding binding, string symbol) {
+    string adapter := adapterName(program, binding.symbol);
+    string types = "";
+    for (def type <- binding.parameters) {
+        types += ", " |types != ""|;
+        types += type.spelling;
+        types += ", __SIZE_TYPE__" |type == CType.Bytes|;
+    }
+    types = "void" |types == ""|;
+    string name := adapter + "_symbol";
+    return #"extern {binding.result.spelling} {name}({types}) __asm__(\"{symbol}\");\n"
+        + #"__typeof__(&{name}) {adapter} = &{name};\n";
+}
+
 // Keep each file's macro environment isolated and retain declaration
 // order. Unused inline definitions must still pass Clang's checks.
-pub fn<string> adapterSource(CheckedProgram program, usize file, final CBinding[] bindings, final FunctionRef[] functions) {
+pub fn<string> adapterSource(CheckedProgram program, usize file, final InteropBinding[] bindings, final FunctionRef[] functions) {
     def unit := program.table.file(file).unit;
-    NodeId? preamble := unit.first(unit.root(), NodeKind.CPreamble);
-    return "" |preamble == null, bindings::size == 0|;
+    string preambles = "";
+    for (def site <- unit.interopSites) {
+        def node := unit.node(site);
+        continue |node.kind != NodeKind.InteropPreamble || node.value != InteropLanguage.C.spelling|;
+        def block := unit.token(node.pastToken - 1);
+        def start := block.span.start;
+        preambles += mapped(unit, start.line, start.column + 1, block.lexeme.removePrefix("{").removeSuffix("}"));
+    }
+    return "" |preambles == "", bindings::size == 0|;
     string text = "";
     for (def binding <- bindings) |binding.uses(CType.Bytes)| {
         text = "struct __cloth_c_bytes { const __UINT8_TYPE__ *data; __SIZE_TYPE__ size; };\n";
@@ -154,11 +178,7 @@ pub fn<string> adapterSource(CheckedProgram program, usize file, final CBinding[
     text += "#define __cloth_c_spelling(...) #__VA_ARGS__\n"
         "#define __cloth_c_parameter(p, valid) _Static_assert((valid) && !__builtin_strcmp(#p, __cloth_c_spelling(p)), "
         "\"C interop parameter '\" #p \"' must be a C identifier unchanged by macro expansion\")\n";
-    if (preamble != null) {
-        def block := unit.token(unit.node(preamble).pastToken - 1);
-        def start := block.span.start;
-        text += mapped(unit, start.line, start.column + 1, block.lexeme.removePrefix("{").removeSuffix("}"));
-    }
+    text += preambles;
     text += targetChecks(program, bindings);
     for (def b <- bindings) {
         bool emit := functions::size != 0 && functions[b.symbol].handle != 0;

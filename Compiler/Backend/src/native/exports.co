@@ -6,7 +6,7 @@
 using Frontend: CheckedProgram, NodeKind, SymbolKind;
 
 // Consumers lower concrete members of public types, but only the provider
-// compiles the C preamble. Link the private bindings those members call
+// compiles interop preambles. Link the private bindings those members call
 // without making them visible to Cloth imports. Ignore specializations
 // introduced by a consumer so both objects agree on the interface.
 fn<bool> memberBinding(CheckedProgram program, usize id) {

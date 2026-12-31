@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/interop/Registers.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using interoperability.language: InteropLanguage;
+using interoperability.registers: Architecture, Register, registerInfo;
+using semantic.body_checker: Body;
+using semantic.checked_program: CheckedProgram;
+using semantic.expressions.expressions: scalar;
+using semantic.statements.assignments: writable;
+using semantic.types: ResolvedType;
+using token.token: Operator;
+
+// A symbol is a single assembler identifier. It need not be a C name.
+pub fn checkAssemblyName(CheckedProgram program, usize id, NodeId body, string name) {
+    def unit := program.table.unit(id);
+    def node := unit.node(body);
+    return |node.value == ""|;
+    bool valid = name != "";
+    for (def i <- 0..name::size) {
+        int ch := name.charAt(i).toInt();
+        valid &&= ch == |(65..=90, 97..=122, 95, 46, 36) || (i != 0 && ch >= 48 && ch <= 57);
+    }
+    if (!valid || name == ".") program.table.fail(DiagnosticCode.InvalidAssembly,
+        "Expected an assembly symbol name", unit.token(node.pastToken - 2).span);
+}
+
+pub fn checkSelectors(CheckedProgram program) {
+    def table := program.table;
+    def arch := table.assemblyArch;
+    for (def file <- 0..table.fileCount()) {
+        def unit := table.file(file).unit;
+        for (def site <- unit.interopSites) {
+            def tag := unit.child(site, 0);
+            def n := unit.node(tag);
+            continue |n.value != InteropLanguage.Assembly.spelling|;
+            if (arch == Architecture.Unsupported)
+                table.fail(DiagnosticCode.AssemblyTarget, "Assembly is unavailable for this target", n.span);
+            else if (n.childCount != 0 && unit.childNode(tag, 0).value != arch.spelling)
+                table.fail(DiagnosticCode.AssemblyTarget, #"Expected architecture '{arch.spelling}' for this target",
+                           unit.childNode(tag, 0).span);
+            else if (n.childCount == 2) {
+                def dialect := unit.childNode(tag, 1);
+                if (arch == Architecture.Arm64 || dialect.value != &("Intel", "ATT"))
+                    table.fail(DiagnosticCode.AssemblyTarget, #"Unsupported {arch.spelling} dialect '{dialect.value}'", dialect.span);
+            }
+            return |table.failed|;
+        }
+    }
+}
+
+fn checkWidth(Body b, NodeId site, string name, usize width, ResolvedType type) {
+    return |b.failed() || b.stopped|;
+    if (type.symbol != 0 || type.nullable() || type.borrowed() || !type.integer()
+        || type.width(b.program.sizeBits) != width)
+        b.table.fail(DiagnosticCode.InvalidAssembly, #"Register '{name}' requires a {width}-bit integer operand",
+                     b.node(site).span, #"Received '{type.name}'");
+}
+
+fn<usize> checkOutput(Body b, NodeId site, string name, usize width, final usize[] outputs) {
+    def n := b.node(site);
+    usize slot := b.local(n.value);
+    if (n.kind != NodeKind.NameExpression || slot == 0) {
+        b.table.fail(DiagnosticCode.InvalidAssembly, "An assembly output requires a mutable local or parameter", n.span);
+        return 0;
+    }
+    for (def prior <- outputs) |slot == prior| {
+        b.table.fail(DiagnosticCode.InvalidAssembly, #"Duplicate assembly output '{n.value}'", n.span);
+        return 0;
+    }
+    def type := writable(b, site, Operator.OAssign.spelling);
+    checkWidth(b, site, name, width, type);
+    return slot;
+}
+
+fn<Register?> operandRegister(Body b, NodeId operand, final string[] used) {
+    def token := b.unit.token(b.node(operand).firstToken);
+    string name := token.lexeme;
+    def reg := registerInfo(b.table.assemblyArch, name);
+    if (reg == null || reg.width == 0) {
+        b.table.fail(DiagnosticCode.InvalidAssembly, #"Unknown or unavailable register '{name}' for {b.table.assemblyArch.spelling}",
+                     token.span);
+        return null;
+    }
+    for (string prior <- used) |prior == reg.family| {
+        b.table.fail(DiagnosticCode.InvalidAssembly, #"Overlapping register binding '{name}'", token.span);
+        return null;
+    }
+    return reg;
+}
+
+pub fn checkInline(Body b, NodeId id) {
+    string[] used = [];
+    usize[] outputs = [];
+    NodeId[] targets = [];
+    bool memory, flags = false;
+    for (def i <- 1..b.node(id).childCount) {
+        def operand := b.child(id, i);
+        def binding := b.node(operand);
+        string name := b.unit.token(binding.firstToken).lexeme;
+        def site := b.child(operand, 0);
+        bool discard := b.node(site).kind == NodeKind.Discard;
+        if (name == |("memory", "flags")) {
+            if (!discard || binding.value == "<->" || (if (name == "flags") flags else memory)) {
+                b.table.fail(DiagnosticCode.InvalidAssembly, #"Invalid or duplicate assembly resource '{name}'", binding.span);
+                return;
+            }
+            if (name == "flags") flags = true;
+            else memory = true;
+            continue;
+        }
+        def reg := operandRegister(b, operand, used);
+        return |reg == null|;
+        used.append(reg.family);
+        if (discard) {
+            if (binding.value != Operator.OPointerRight)
+                b.table.fail(DiagnosticCode.InvalidAssembly, "An input register requires a value", binding.span);
+            return |b.failed()|;
+            continue;
+        }
+        if (binding.value != Operator.OPointerRight)
+            checkWidth(b, site, name, reg.width, scalar(b, site));
+        return |b.failed() || b.stopped|;
+        if (binding.value != Operator.OPointerLeft) {
+            usize slot := checkOutput(b, site, name, reg.width, outputs);
+            return |b.failed()|;
+            outputs.append(slot);
+            targets.append(site);
+        }
+    }
+
+    // Register writes become visible only after every input was evaluated.
+    b.unknownEffect();
+    for (def i <- 0..targets::size) {
+        def type := b.locals[outputs[i] - 1].type;
+        b.assigned(targets[i], type, type);
+        b.assignLocal(outputs[i], id, null);
+    }
+}

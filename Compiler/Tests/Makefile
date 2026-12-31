@@ -7,7 +7,8 @@ llvm_libdir := $(call llvm_query,--libdir)
 ifneq ($(findstring -msvc,$(call llvm_query,--host-target)),)
 llvm_link_flags := "$(llvm_libdir)/LLVM-C.lib"
 else
-llvm_link_flags := -L"$(llvm_libdir)" $(call llvm_query,--libs --system-libs core analysis native object bitreader linker)
+llvm_assembly_targets := $(filter X86 AArch64,$(call llvm_query,--targets-built))
+llvm_link_flags := -L"$(llvm_libdir)" $(call llvm_query,--libs --system-libs core analysis native object bitreader linker $(llvm_assembly_targets))
 endif
 
 .PHONY: test test-build test-bootstrap test-shuttle test-seed test-parity test-file test-driver

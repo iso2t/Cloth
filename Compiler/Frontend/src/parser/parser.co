@@ -4,33 +4,30 @@
 
 using ast.source_unit: NodeKind, SourceUnit;
 using file.source_file: SourceFile;
+using interoperability.registers: Architecture;
 using lexer.lexer: Lexer;
 using parser.cursor: Mark, Parser;
+using parser.subs.interop_parser: parsePreamble;
 using parser.subs.declaration_parser: parseItems;
 using parser.subs.import_parser: parseImport;
 using util.unicode_identifier: Identifiers;
-using token.token: Keyword, TokenType;
+using token.token: Keyword;
 
 // The caller owns the source referenced by spans. Only the normalized
 // tokens need to survive into parsing.
-fn<SourceUnit?> scanUnit(SourceFile source) {
+fn<SourceUnit?> scanUnit(SourceFile source, Architecture arch) {
     def lexer := Lexer::new(source);
-    return null |!lexer.scan()|;
+    return null |!lexer.scan(arch)|;
     return SourceUnit::new(lexer);
 }
 
-pub fn<SourceUnit?> parse(SourceFile source, Identifiers identifiers) {
-    SourceUnit? unit := scanUnit(source);
+pub fn<SourceUnit?> parse(SourceFile source, Identifiers identifiers, Architecture arch ?: Architecture.Unsupported) {
+    SourceUnit? unit := scanUnit(source, arch);
     return null |unit == null|;
     def p = Parser::new(unit, identifiers);
     Mark start := p.mark();
     while (p.at(Keyword.KUsing) || (p.at(Keyword.KPublic) && p.at(Keyword.KUsing, 1))) parseImport(p);
-    if (p.at(Keyword.KInterop)) {
-        Mark preamble := p.mark();
-        p.interopTag();
-        p.require(TokenType.CBlock, "a braced C preamble");
-        p.finish(preamble, NodeKind.CPreamble);
-    }
+    while (p.at(Keyword.KInterop)) parsePreamble(p);
     parseItems(p);
     p.finish(start, NodeKind.SourceUnit);
     return null |p.failed|;

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: win32, x86, native-64, clang
+// RUN: %cloth --kind executable --src "%s" -o "%t.o"
+// RUN: %cc "%t.o" -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+fn<int> add(int a, int b) = interop<ASM> {
+    mov eax, ecx
+    add eax, edx
+    ret
+};
+
+pub fn<int> main() {
+    int result = add(20, 21);
+    interop<ASM>(eax <-> result) { inc eax }
+    return result;
+}

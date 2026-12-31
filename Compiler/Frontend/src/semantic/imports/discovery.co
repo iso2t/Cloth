@@ -46,7 +46,7 @@ pub fn<ImportEdge[], usize> discover(SymbolTable table, CompilerPaths paths, str
     return imports, maxDepth;
 }
 
-// C preambles belong to the module that compiles the source. Walk
+// Interop preambles belong to the module that compiles the source. Walk
 // local edges even if a file was first seen through an external API.
 pub fn markLocalDependencies(SymbolTable table, final ImportEdge[] imports) {
     bool more = true;

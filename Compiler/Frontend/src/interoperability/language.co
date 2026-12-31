@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/interop/index.rst
+
+using Diagnostics: DiagnosticCode;
+
+// Interop names are case sensitive and scoped to the angle brackets.
+pub typedef<enum> InteropLanguage(pub string spelling, pub string subject, pub bool hasRegisters) {
+    pub {
+        C("C", "A C binding", false),
+        Assembly("ASM", "An assembly binding", true);
+    }
+}
+
+pub fn<DiagnosticCode> bindingCode(InteropLanguage language) = language... {
+    when .C = DiagnosticCode.InvalidCBinding;
+    when .Assembly = DiagnosticCode.InvalidAssembly;
+};
+
+pub fn<DiagnosticCode> unterminatedBlock(InteropLanguage language) = language... {
+    when .C = DiagnosticCode.UnterminatedCBlock;
+    when .Assembly = DiagnosticCode.UnterminatedAssembly;
+};
+
+pub fn<InteropLanguage?> languageNamed(string name) {
+    for (def language <- InteropLanguage::values) |language.spelling == name| return language;
+    return null;
+}
+
+pub fn<string> availableLanguages() {
+    string names = "";
+    for (def language <- InteropLanguage::values) {
+        names += ", " |names != ""|;
+        names += language.spelling;
+    }
+    return names;
+}

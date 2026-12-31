@@ -5,6 +5,7 @@
 using ast.source_unit: NodeKind;
 using parser.cursor: Mark, Parser;
 using parser.subs.expression_parser: parseExpression, parseGuard, parseResults;
+using parser.subs.interop_parser: parseInteropBody;
 using parser.subs.statement_parser: parseBlock, parseStatement;
 using parser.subs.type_parser: parseType, parseTypeParameters;
 using token.token: Keyword, Operator, TokenType, isStep;
@@ -74,15 +75,7 @@ fn parseBody(Parser p, string what, bool statement, bool intrinsic) {
         return;
     }
     if (what == "function" && p.at(Keyword.KInterop)) {
-        p.interopTag();
-        string symbol = "";
-        if (p.isToken(TokenType.CBlock)) p.advance();
-        else {
-            if (!p.take(Operator.OParenOpen)) p.expected("a braced C body or a parenthesized C function name");
-            symbol = p.require(TokenType.StringLiteral, "a C function name");
-            p.expect(Operator.OParenClose);
-        }
-        p.finish(body, NodeKind.InteropBody, symbol);
+        parseInteropBody(p, body);
     } else if (intrinsic && p.at(Keyword.KIntrinsic) && p.isToken(TokenType.StringLiteral, 1)) {
         p.advance();
         string binding := p.advance().lexeme;

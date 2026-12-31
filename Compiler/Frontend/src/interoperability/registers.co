@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/interop/Registers.rst
+
+// Each alias family occupies one allocation slot, including writes to
+// a 32-bit register that zero the high half of the 64-bit register.
+pub typedef<enum> Architecture(pub string spelling) {
+    pub { X86("x86"), X64("x86_64"), Arm64("AArch64"), Unsupported(""); }
+}
+
+pub fn<Architecture> architecture(string triple, usize bits) {
+    string arch := triple.split("-")[0];
+    if (arch == |("x86_64", "amd64", "x86", "i386", "i486", "i586", "i686"))
+        return if (bits == 64) Architecture.X64 else Architecture.X86;
+    if (arch == |("aarch64", "arm64") && bits == 64) return Architecture.Arm64;
+    return Architecture.Unsupported;
+}
+
+pub typedef<struct> Register {
+    pub string family, pub usize width;
+}
+
+fn<Register?> armRegister(string name) {
+    for (def i <- 0..31) {
+        string full := #"x{i}";
+        if (name == |(full, #"w{i}")) {
+            // Platform, frame and link registers are unavailable.
+            return {full, 0} |i == 18 || i >= 29|;
+            return {full, if (name == full) 64 else 32};
+        }
+    }
+    return null;
+}
+
+pub fn<Register?> registerInfo(Architecture arch, string name) {
+    if (arch == Architecture.Arm64) return armRegister(name);
+    bool wide := arch == Architecture.X64;
+    for (string stem <- ["a", "b", "c", "d", "si", "di"]) {
+        bool low := stem::size == 1;
+        string word := if (low) stem + "x" else stem;
+        string family := (if (wide) "r" else "e") + word;
+        return {family, 64} |wide, name == family|;
+        return {family, 32} |name == "e" + word|;
+        return {family, 16} |name == word|;
+        return {family, 8} |(low || wide), name == stem + "l"|;
+        // High bytes cannot be encoded in instructions with a REX prefix.
+        return {family, 0} |low, name == stem + "h"|;
+    }
+    if (wide) for (def i <- 8..16) {
+        string family := #"r{i}";
+        return {family, 64} |name == family|;
+        return {family, 32} |name == family + "d"|;
+        return {family, 16} |name == family + "w"|;
+        return {family, 8} |name == family + "b"|;
+    }
+    return null;
+}

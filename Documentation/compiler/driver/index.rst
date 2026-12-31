@@ -22,6 +22,7 @@ Build a program
 * `Link an executable and select its runtime <Linking.rst>`__
 * `Compile a library and its client separately <Libraries.rst>`__
 * `Compile and link C code <C.rst>`__
+* `Check and emit assembly blocks <Assembly.rst>`__
 
 Native code support
 -------------------

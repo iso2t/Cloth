@@ -8,6 +8,7 @@ pub using module.output: EmitKind, OutputBuffer, emitBuffer;
 
 using Frontend: CheckedProgram, FloatValue, Operator;
 using function_abi: FunctionRef;
+using llvm.assembly: emitInline;
 using module.context: ModuleContext;
 using module.functions: ModuleFunctions;
 using module.scalar: FloatBitReads;
@@ -44,6 +45,10 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     pub mt<bool> verify() = emission::verify(context);
     pub mt<OutputBuffer?> output(EmitKind kind) = emission::output(context, kind);
     pub mt<bool> emit(EmitKind kind, string path) = emission::emit(context, kind, path);
+
+    pub mt<ValueRef> assembly(TypeRef result, final ValueRef[] args, string source, string constraints,
+                              bool readOnly) =
+        emitInline(context, result, args, source, constraints, readOnly);
 
     pub mt<TypeRef> integer(usize width ?: 32) = types::integer(context, width);
     pub mt<TypeRef> wordBuffer(usize words) = types::wordBuffer(context, words);

@@ -22,7 +22,8 @@ def main():
     if "-msvc" in llvm("--host-target"):
         libs = [str(Path(libdir) / "LLVM-C.lib")]
     else:
-        flags = llvm("--libs", "--system-libs", "core", "analysis", "native", "object", "bitreader", "linker")
+        assembly = [arch for arch in llvm("--targets-built").split() if arch in ("X86", "AArch64")]
+        flags = llvm("--libs", "--system-libs", "core", "analysis", "native", "object", "bitreader", "linker", *assembly)
         libs = ["-L" + libdir, *shlex.split(flags.replace("\\", "/") if os.name == "nt" else flags)]
     if "mingw" in target or "windows" in target:
         # Reserve the same stack as Make and keep the PE timestamp stable across rebuilds.

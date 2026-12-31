@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Source.rst
+
+using file.source_file: SourceFile;
+
+// In x86 syntax # opens a line comment. On AArch64, # introduces
+// an immediate unless it appears at the start of a line.
+fn<bool> hashComment(SourceFile source, usize at, usize opening) {
+    while (at > opening && source.at(at - 1) == |(' ', '\t')) at--;
+    return at == opening || source.at(at - 1) == |('\n', '\r', '{');
+}
+
+pub fn<usize?> assemblyBlockEnd(SourceFile source, usize opening, bool arm) {
+    usize at, depth = opening + 1, 1;
+    while (at < source.size()) {
+        char ch := source.at(at);
+        char next := source.at(at + 1);
+        if ((ch == '/' && next == '/') || (ch == '#' && (!arm || hashComment(source, at, opening)))) {
+            while (at < source.size() && source.at(at) != &('\r', '\n')) at++;
+        } else if (ch == '/' && next == '*') {
+            at += 2;
+            while (at < source.size() && !(source.at(at) == '*' && source.at(at + 1) == '/')) at++;
+            at += 2;
+        } else if (ch == |('"', '\'')) {
+            at++;
+            while (at < source.size()) {
+                char item := source.at(at);
+                at++;
+                break |item == ch|;
+                at++ |item == '\\'|;
+            }
+        } else {
+            at++;
+            if (ch == '{') depth++;
+            else if (ch == '}') {
+                depth--;
+                return at |depth == 0|;
+            }
+        }
+    }
+    return null;
+}

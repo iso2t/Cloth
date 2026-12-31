@@ -36,7 +36,7 @@ pub fn<usize> loadSource(SymbolTable table, CompilerPaths paths, string requeste
         table.failed = true;
         return 0;
     }
-    SourceUnit? unit := parse(source, table.identifiers);
+    SourceUnit? unit := parse(source, table.identifiers, table.assemblyArch);
     if (unit == null) {
         table.failed = true;
         return 0;

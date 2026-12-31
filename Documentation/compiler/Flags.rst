@@ -9,7 +9,7 @@ returns 1. A bare path such as ``cloth main.co`` prints tokens. Use
 ``--src`` for a full check.
 
 ``cloth --help`` lists the supported options and their arguments.
-``cloth --version`` prints ``Cloth Compiler v0.1.6``.
+``cloth --version`` prints ``Cloth Compiler v0.1.7``.
 Both commands write to standard output and return 0 without requiring
 a source file.
 
@@ -148,6 +148,10 @@ and ``--c-source FILE`` to compile a companion C source. Both options can
 be repeated. Paths on the command line are relative to the working
 directory. Source checking invokes Clang for C inputs. Native emission
 also links their bitcode. See `Calling C functions <driver/C.rst>`_.
+
+For ``interop<ASM>``, the driver checks instructions with Clang's
+integrated assembler during source checking and emission. See
+`Checking and emitting assembly <driver/Assembly.rst>`_.
 
 .. _native-values-and-operations:
 

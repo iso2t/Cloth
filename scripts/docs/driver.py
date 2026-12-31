@@ -74,6 +74,12 @@ def commands(suite):
     binding, = recipes("C")
     shell(binding, status=42)
 
+    add, _, _ = suite.page("language/interop/Assembly")
+    assemble, = recipes("Assembly")
+    if suite.target.startswith(("x86_64-", "amd64-")) and "linux" in suite.target:
+        (root / "add.co").write_text(add + "\n", encoding="utf-8")
+        shell(assemble, status=42)
+
     diagnostic, = recipes("Diagnostics")
     suite.run([suite.compiler, *shlex.split(diagnostic)[1:]], cwd=root, diagnostic="C3065", status=1)
     pipeline, = suite.code("internals/backend/Pipelines", "sh")

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: x86, clang
+// DEFINE: %{compile} = %cloth --kind executable --src "%s"
+// RUN: %{compile}
+// RUN: %{compile} --emit object -o "%t.o"
+// RUN: %cc "%t.o" -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %{compile} --emit llvm-ir -o "%t.ll"
+// RUN: %filecheck "%s" --input-file "%t.ll"
+// RUN: %llvm_as "%t.ll" -o "%t.bc"
+// RUN: %clang -O3 -x ir "%t.ll" -o "%t.opt.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.opt.exe"
+// RUN: %{compile} --emit assembly -o "%t.s"
+// RUN: %llvm_mc -filetype=obj "%t.s" -o "%t.asm.o"
+// RUN: %cc "%t.asm.o" -o "%t.asm.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.asm.exe"
+// RUN: %if cross-target %{ %{compile} --target-bits %cross_bits --emit object -o "%t.cross.o" %}
+
+fn pause() {
+    interop<ASM> { pause }
+}
+
+fn<unsigned int<32>> byteSwap(unsigned int<32> value) {
+    interop<ASM>(eax <-> value, flags <- _, memory <- _) {
+        bswap eax
+    }
+    return value;
+}
+
+fn<unsigned int<32>> multiply(unsigned int<32> a, unsigned int<32> b) {
+    interop<ASM>(eax <-> a, ecx <- b, edx -> _) { mul ecx }
+    return a;
+}
+
+fn<unsigned int<32>, unsigned int<32>> multiplyWide(unsigned int<32> a, unsigned int<32> b) {
+    unsigned int<32> high = 0;
+    interop<ASM>(ecx <- b, eax <-> a, edx -> high) { mul ecx }
+    return a, high;
+}
+
+fn<int> answer() {
+    int result = 0;
+    interop<ASM>(eax -> result) { mov eax, 42 }
+    return result;
+}
+
+pub fn<int> main() {
+    pause();
+    if (byteSwap(0x12345678) != 0x78563412) return 1;
+    if (multiply(0xFFFFFFFF, 2) != 0xFFFFFFFE) return 2;
+    unsigned int<32> low, high = multiplyWide(0xFFFFFFFF, 2);
+    if (low != 0xFFFFFFFE || high != 1) return 3;
+    return answer();
+}
+
+// CHECK-DAG: asm sideeffect {{.*}}pause{{.*}} "~{flags},~{memory}"
+// CHECK-DAG: asm sideeffect {{.*}}bswap eax{{.*}} "=&{eax},0,~{memory}"
+// CHECK-DAG: asm sideeffect {{.*}}mul ecx{{.*}} "=&{eax},0,{ecx},~{{[{][er]dx[}]}}
+// CHECK-DAG: asm sideeffect {{.*}}mul ecx{{.*}} "=&{eax},=&{edx},{ecx},0,~{flags},~{memory}"
+// CHECK: memory(read)

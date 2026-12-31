@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/backend/Module.rst
+
+using Frontend: CheckedProgram, InteropBinding, InteropLanguage, NodeId, NodeKind;
+using Support: NativeBuffer;
+using api: addAssembly, checkAssembly, targetTriple;
+using function_abi: FunctionRef;
+using interoperability.assembly.labels: InlineSource;
+using interoperability.assembly.target: instructions, prepare;
+using interoperability.c.adapter: symbolAdapter;
+using interoperability.c.clang_driver: compileC;
+using interoperability.c.compile: finishBindings;
+using llvm.core: Handles;
+
+// The wrapper controls Cloth linkage. Its implementation is local to
+// the object, so identical source coordinates in another library are safe.
+fn<string> label(usize file, NodeId site) = #"__cloth_asm_{file}_{site.index}";
+
+fn<bool> needed(CheckedProgram program, usize file, NodeId site, final FunctionRef[] functions) {
+    for (def b <- program.interopBindings) |b.language == InteropLanguage.Assembly, b.body.index == site.index,
+                                           program.table.get(b.symbol).file == file|
+        return functions[b.symbol].handle != 0;
+    return false;
+}
+
+fn<bool> assembleFile(CheckedProgram program, usize file, string target, Handles h, final FunctionRef[] functions,
+                      NativeBuffer arguments, NativeBuffer output) {
+    def unit := program.table.file(file).unit;
+    def arch := program.table.assemblyArch;
+    string mapped, source = "";
+    for (def site <- unit.interopSites) {
+        def node := unit.node(site);
+        continue |unit.childNode(site, 0).value != InteropLanguage.Assembly.spelling|;
+        continue |node.kind == NodeKind.InteropBody, node.value != ""|;
+        string symbol := if (node.kind == NodeKind.InteropBody) label(file, site) else "";
+        string check := prepare(arch, unit, site, symbol, true);
+        if (node.kind == NodeKind.InteropStatement) {
+            def body := InlineSource::new(instructions(unit, site), arch);
+            body.scan();
+            body.check(program, unit.token(node.pastToken - 1).span);
+            return false |program.table.failed|;
+            // A numeric branch may not resolve against another inline block.
+            if (!checkAssembly(target, check, arguments.handle(), output.handle())) return false;
+        } else {
+            mapped += check;
+            // An uncalled private function can reference an external
+            // symbol. Check its assembly without imposing a link dependency.
+            if (h.module != 0 && (symbol == "" || needed(program, file, site, functions)))
+                source += prepare(arch, unit, site, symbol, false);
+        }
+    }
+    if (mapped != "" && !checkAssembly(target, mapped, arguments.handle(), output.handle())) return false;
+    if (source != "") addAssembly(h.module, source);
+    return true;
+}
+
+pub fn<bool> compileAssembly(CheckedProgram program, string triple, Handles h, final FunctionRef[] functions) {
+    def table := program.table;
+    def arguments, output := NativeBuffer::new, NativeBuffer::new;
+    string target = triple;
+    for (def i <- 0..table.fileCount()) {
+        def file := table.file(i);
+        continue |!file.local|;
+        bool present = false;
+        for (def site <- file.unit.interopSites) |file.unit.childNode(site, 0).value == InteropLanguage.Assembly.spelling| {
+            present = true;
+            break;
+        }
+        continue |!present|;
+        if (target == "") target = targetTriple(program.sizeBits);
+        return false |target == "" || !assembleFile(program, i, target, h, functions, arguments, output)|;
+        continue |h.module == 0|;
+        InteropBinding[] bindings = [];
+        string adapters = "";
+        for (def b <- program.interopBindings) {
+            continue |b.language != InteropLanguage.Assembly || table.get(b.symbol).file != i|;
+            continue |functions[b.symbol].handle == 0|;
+            string symbol := if (b.name != "") b.name else label(i, b.body);
+            adapters += symbolAdapter(program, b, symbol);
+            bindings.append(b);
+        }
+        continue |adapters == ""|;
+        def path := file.unit.end().span.source.path;
+        return false |!compileC(h.module, target, program.sizeBits, [], arguments, output, path, adapters)|;
+        return false |!finishBindings(program, target, bindings, functions, h, arguments)|;
+    }
+    return true;
+}

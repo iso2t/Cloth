@@ -4,6 +4,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
+using interoperability.assembly: checkInline;
 using semantic.body_checker: Body, Scope;
 using semantic.checked_program: ExpressionInfo, empty;
 using semantic.control_flow.branches: conditional;
@@ -60,6 +61,7 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
     Node n := b.node(id);
     n.kind... {
         when .BindingDeclaration = bind(b, id);
+        when .InteropStatement = checkInline(b, id);
         when |(.Assignment, .Update) = {
             if (n.value == Operator.OAssign) assign(b, id);
             else checkUpdates(b, id);

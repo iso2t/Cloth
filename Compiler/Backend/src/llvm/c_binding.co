@@ -3,7 +3,7 @@
 // See Documentation/internals/backend/Module.rst
 // See Documentation/compiler/driver/C.rst
 
-using Frontend: CBinding, CType;
+using Frontend: InteropBinding, InteropLanguage, CType;
 using api: buildCAdapter;
 
 interop<C> {
@@ -36,11 +36,14 @@ interop<C> {
 }
 
 pub fn<bool> complete(usize wrapper, final unsigned int<8>[] name, final unsigned int<8>[] kinds, bool flag,
-                      usize insertion, usize scratch) = interop<C> {
+                      bool direct, usize insertion, usize scratch) = interop<C> {
     LLVMValueRef fn = (LLVMValueRef)wrapper;
     LLVMModuleRef module = LLVMGetGlobalParent(fn);
-    LLVMValueRef adapter = LLVMGetNamedFunction(module, (const char *)name.data);
-    if (!adapter || LLVMIsDeclaration(adapter) || LLVMCountParams(fn) != kinds.size) return false;
+    LLVMValueRef marker = direct ? LLVMGetNamedGlobal(module, (const char *)name.data) : NULL;
+    if (direct && (!marker || LLVMIsDeclaration(marker))) return false;
+    LLVMValueRef adapter = direct ? LLVMGetInitializer(marker) : LLVMGetNamedFunction(module, (const char *)name.data);
+    if (!adapter || !LLVMIsAFunction(adapter) || (!direct && LLVMIsDeclaration(adapter)) ||
+        LLVMCountParams(fn) != kinds.size) return false;
     LLVMTypeRef signature = LLVMGlobalGetValueType(adapter);
     LLVMTypeRef result = LLVMGetReturnType(LLVMGlobalGetValueType(fn));
     bool returns = LLVMGetTypeKind(result) != LLVMVoidTypeKind;
@@ -83,7 +86,8 @@ pub fn<bool> complete(usize wrapper, final unsigned int<8>[] name, final unsigne
         if (!value) goto done;
         LLVMBuildRet(builder, value);
     } else LLVMBuildRetVoid(builder);
-    LLVMSetLinkage(adapter, LLVMInternalLinkage);
+    if (direct) LLVMDeleteGlobal(marker);
+    else LLVMSetLinkage(adapter, LLVMInternalLinkage);
     ok = true;
 done:
     if (saved) LLVMPositionBuilderAtEnd(builder, saved);
@@ -91,7 +95,7 @@ done:
     return ok;
 };
 
-pub fn<bool> completeBinding(usize wrapper, string name, CBinding binding, usize builder, usize scratch) {
+pub fn<bool> completeBinding(usize wrapper, string name, InteropBinding binding, usize builder, usize scratch) {
     unsigned int<8>[] kinds = [];
     for (def type <- binding.parameters)
         kinds.append(type... {
@@ -99,5 +103,6 @@ pub fn<bool> completeBinding(usize wrapper, string name, CBinding binding, usize
             when .Bytes = 2;
             when _ = 0;
         });
-    return buildCAdapter(wrapper, name, kinds, binding.result == CType.Bool, builder, scratch);
+    return buildCAdapter(wrapper, name, kinds, binding.result == CType.Bool,
+                         binding.language == InteropLanguage.Assembly, builder, scratch);
 }
