@@ -33,8 +33,12 @@ pub(crate) fn lock_directory(directory: &Path) -> Result<fs::File> {
 struct Replacement<'a> {
     staged: &'a Path,
     artifact: &'a Path,
-    previous: Option<PathBuf>,
-    changed: bool,
+    undo: Option<Undo>,
+}
+
+enum Undo {
+    Restore(PathBuf),
+    Withdraw(PathBuf),
 }
 
 fn artifact_type(path: &Path) -> io::Result<Option<fs::FileType>> {
@@ -46,12 +50,17 @@ fn artifact_type(path: &Path) -> io::Result<Option<fs::FileType>> {
     }
 }
 
-fn restore(artifact: &Path, previous: Option<&Path>) -> io::Result<()> {
-    let current = artifact_type(artifact)?;
-    match previous {
-        Some(backup) => fs::rename(backup, artifact),
-        None if current.is_some() => fs::remove_file(artifact),
-        None => Ok(()),
+impl Undo {
+    fn apply(&self, artifact: &Path) -> io::Result<()> {
+        let current = artifact_type(artifact)?;
+        match self {
+            Self::Restore(backup) => fs::rename(backup, artifact),
+            // On Windows deleting an open file can leave its name inaccessible
+            // until the last reader closes it. Move it over its own empty record
+            // so the output name is free and a second recovery is harmless.
+            Self::Withdraw(record) if current.is_some() => fs::rename(artifact, record),
+            Self::Withdraw(_) => Ok(()),
+        }
     }
 }
 
@@ -104,7 +113,12 @@ fn recover(directory: &Path) -> Result<()> {
             let entries = fs::read_dir(records)?.collect::<io::Result<Vec<_>>>()?;
             for entry in entries {
                 let artifact = directory.join(entry.file_name());
-                restore(&artifact, existed.then_some(entry.path()).as_deref()).map_err(|e| {
+                let undo = if existed {
+                    Undo::Restore(entry.path())
+                } else {
+                    Undo::Withdraw(entry.path())
+                };
+                undo.apply(&artifact).map_err(|e| {
                     format!(
                         "recovering {} from {}: {e}",
                         artifact.display(),
@@ -142,37 +156,33 @@ impl<'a> Replacement<'a> {
         Ok(Self {
             staged,
             artifact,
-            previous: None,
-            changed: false,
+            undo: None,
         })
     }
 
     fn install(&mut self, backups: &Path, created: &Path) -> io::Result<()> {
-        if let Some(kind) = artifact_type(self.artifact)? {
-            let backup = self
-                .previous
-                .insert(backups.join(self.artifact.file_name().unwrap()))
-                .as_path();
+        let name = self.artifact.file_name().unwrap();
+        let undo = if let Some(kind) = artifact_type(self.artifact)? {
+            let backup = backups.join(name);
             // A hard link keeps the old file visible until replacement. Moving it also
             // preserves symlinks verbatim and works on filesystems without hard links.
-            if !kind.is_file() || fs::hard_link(self.artifact, backup).is_err() {
-                fs::rename(self.artifact, backup)?;
-                self.changed = true;
+            if !kind.is_file() || fs::hard_link(self.artifact, &backup).is_err() {
+                fs::rename(self.artifact, &backup)?;
+                self.undo = Some(Undo::Restore(backup.clone()));
                 // If another writer changed the entry during the move, roll it back before installing anything over it.
-                if fs::symlink_metadata(backup)?.file_type() != kind {
+                if fs::symlink_metadata(&backup)?.file_type() != kind {
                     return Err(io::Error::other("output changed type during publication"));
                 }
             }
+            Undo::Restore(backup)
         } else {
-            fs::File::create_new(created.join(self.artifact.file_name().unwrap()))?;
-        }
+            let record = created.join(name);
+            fs::File::create_new(&record)?;
+            Undo::Withdraw(record)
+        };
         fs::rename(self.staged, self.artifact)?;
-        self.changed = true;
+        self.undo = Some(undo);
         Ok(())
-    }
-
-    fn restore(&self) -> io::Result<()> {
-        restore(self.artifact, self.previous.as_deref())
     }
 }
 
@@ -246,8 +256,9 @@ impl Staging {
         backups: &Path,
         mut message: String,
     ) -> String {
-        for entry in replacements.iter().rev().filter(|entry| entry.changed) {
-            if let Err(e) = entry.restore() {
+        for entry in replacements.iter().rev() {
+            let Some(undo) = &entry.undo else { continue };
+            if let Err(e) = undo.apply(entry.artifact) {
                 self.keep = true;
                 message.push_str(&format!("\nrestoring {}: {e}", entry.artifact.display()));
             }
@@ -272,9 +283,18 @@ impl Drop for Staging {
 
 #[cfg(test)]
 mod tests {
-	use super::*;
+    use super::*;
 
-	#[test]
+    #[track_caller]
+    fn assert_absent(path: &Path) {
+        match path.try_exists() {
+            Ok(false) => {}
+            Ok(true) => panic!("{} still exists", path.display()),
+            Err(e) => panic!("checking {} after rollback: {e}", path.display()),
+        }
+    }
+
+    #[test]
     fn a_prebuilt_reader_recovers_an_interrupted_publication() -> Result<()> {
         const CHILD: &str = "SHUTTLE_TEST_INTERRUPTED_PUBLICATION";
         if let Some(root) = std::env::var_os(CHILD) {
@@ -313,34 +333,67 @@ mod tests {
         assert!(directory.join("new.o").is_file());
         drop(read_published(&directory)?);
         assert_eq!(fs::read(directory.join("old.o"))?, b"published");
-        assert!(!directory.join("new.o").try_exists()?);
+        assert_absent(&directory.join("new.o"));
         assert!(unfinished(&directory)?.is_empty());
         Ok(())
     }
 
     #[test]
-    fn a_late_rename_failure_restores_replacements_and_removes_new_files() -> Result<()> {
-        let work = Staging::create(&std::env::temp_dir())?;
+    fn a_late_rename_failure_restores_replacements_and_removes_new_files() {
+        let work = Staging::create(&std::env::temp_dir()).expect("creating test workspace");
         let directory = work.path.join("target");
-        let staging = Staging::create(&directory)?;
+        let staging = Staging::create(&directory).expect("creating staging directory");
         let staging_path = staging.path.clone();
         let outputs =
             ["old", "new", "last"].map(|name| (staging.path.join(name), directory.join(name)));
-        fs::write(&outputs[0].1, b"previous")?;
-        fs::write(&outputs[2].1, b"last good")?;
-        fs::write(&outputs[0].0, b"replacement")?;
-        fs::write(&outputs[1].0, b"first build")?;
+        fs::write(&outputs[0].1, b"previous").expect("writing old output");
+        fs::write(&outputs[2].1, b"last good").expect("writing last output");
+        fs::write(&outputs[0].0, b"replacement").expect("staging replacement");
+        fs::write(&outputs[1].0, b"first build").expect("staging new output");
         // The last staged file is missing. Its rename fails after the first two succeed.
         let error = staging.publish(&work.path, &outputs).unwrap_err();
         assert!(
             error
                 .to_string()
-                .contains(&outputs[2].1.display().to_string())
+                .contains(&outputs[2].1.display().to_string()),
+            "{error}"
         );
-        assert_eq!(fs::read(&outputs[0].1)?, b"previous");
-        assert!(!outputs[1].1.try_exists()?);
-        assert_eq!(fs::read(&outputs[2].1)?, b"last good");
-        assert!(!staging_path.try_exists()?);
+        assert_eq!(
+            fs::read(&outputs[0].1).expect("reading restored output"),
+            b"previous"
+        );
+        assert_absent(&outputs[1].1);
+        assert_eq!(
+            fs::read(&outputs[2].1).expect("reading last output"),
+            b"last good"
+        );
+        assert_absent(&staging_path);
+    }
+
+    #[test]
+    fn rollback_releases_the_output_name_while_a_reader_is_open() -> Result<()> {
+        let work = Staging::create(&std::env::temp_dir())?;
+        let directory = work.path.join("target");
+        let mut staging = Staging::create(&directory)?;
+        let (backups, created) = staging.begin_publication()?;
+        let staged = staging.path.join("new");
+        let output = directory.join("new");
+        fs::write(&staged, b"unfinished")?;
+        let mut entry = Replacement::prepare(&staged, &output)?;
+        entry.install(&backups, &created)?;
+
+        // A scanner can open the first output before a later rename fails.
+        let reader = fs::File::open(&output)?;
+        let message = staging.rollback(&[entry], &backups, "publish failed".into());
+        assert_eq!(message, "publish failed");
+        assert_absent(&output);
+        assert_eq!(fs::read(created.join("new"))?, b"unfinished");
+        drop(reader);
+
+        // A process exit before the marker is cleared must be recoverable.
+        recover(&directory)?;
+        assert_absent(&staging.path);
+        fs::File::create_new(&output)?;
         Ok(())
     }
 
@@ -376,7 +429,7 @@ mod tests {
         assert!(message.contains(&backups.display().to_string()));
         assert_eq!(fs::read(backups.join("app"))?, b"last good");
         assert_eq!(fs::read(old.join("keep"))?, b"user file");
-        assert!(!new.try_exists()?);
+        assert_absent(&new);
         Ok(())
     }
 
@@ -395,7 +448,7 @@ mod tests {
         fs::create_dir(&artifact)?;
         fs::write(artifact.join("keep"), b"user file")?;
         assert!(entry.install(&backups, &staging.path).is_err());
-        assert!(!entry.changed);
+        assert!(entry.undo.is_none());
         drop(staging);
         assert_eq!(fs::read(artifact.join("keep"))?, b"user file");
         Ok(())
@@ -403,10 +456,10 @@ mod tests {
 
     #[test]
     fn a_failed_publisher_cannot_undo_a_concurrent_single_target_build() -> Result<()> {
-	    use std::sync::{Barrier, mpsc};
-	    use std::time::Duration;
+        use std::sync::{Barrier, mpsc};
+        use std::time::Duration;
 
-	    let work = Staging::create(&std::env::temp_dir())?;
+        let work = Staging::create(&std::env::temp_dir())?;
         let directory = work.path.join("target");
         let shared = directory.join("app");
         let single = Staging::create(&directory)?;
@@ -444,7 +497,7 @@ mod tests {
             assert_eq!(waiting, Err(mpsc::RecvTimeoutError::Timeout));
         });
         assert_eq!(fs::read(shared)?, b"successful build");
-        assert!(!bad[1].1.try_exists()?);
+        assert_absent(&bad[1].1);
         Ok(())
     }
 
