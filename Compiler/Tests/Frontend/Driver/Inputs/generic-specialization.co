@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using std::console;
-using generic_helpers: identity, repeat;
+using generic_helpers: Point, identity, repeat;
 using namespace std;
 
 fn<T> twice<T: Number>(T value) = value + value;
@@ -46,10 +46,12 @@ typedef<class> Gauge {
     pub operator<int<auto>> +() -> int<auto> = 2 -> int<auto>;
     pub operator -(int n, self) -> int = n - 2;
 }
+fn<Box<Point>> boxed(Point point) = Box::new(point, 0);
 fn<int> markValue(int n) { println(n); return n; }
 fn<Gauge> markGauge(Gauge gauge) { println(2); return gauge; }
 
 pub fn<int> main() {
+    if (boxed({42}).value.x != 42) return 20;
     int<12> narrow := identity<int<12>>(21);
     int wide := identity<int>(40);
     if (twice(narrow) != 42 || identity(narrow) != 21 || repeat(wide, 3) != 40) return 1;

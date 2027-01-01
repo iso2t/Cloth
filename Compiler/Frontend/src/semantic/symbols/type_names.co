@@ -40,8 +40,6 @@ pub final typedef<class> TypeNames {
         modules[file] = name |modules[file] == ""|;
     }
 
-    pub mt<bool> hasTypeSelections() = selections::size != 0 || modules::size != 0;
-
     // A nested generic argument is stored as text. Keep a consistent
     // spelling when the same declaration appears in several signatures.
     pub mt<string?> selectedType(SymbolTable table, usize target) {

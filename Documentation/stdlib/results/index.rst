@@ -1,7 +1,7 @@
 .. SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 Results
-=======
+========
 
 Import ``std::results`` when a caller can recover from failure. The
 `variant <../../language/declarations/Variants.rst>`__ ``std::Result<T, E>``
@@ -90,8 +90,12 @@ such a result as a statement handles the error and leaves a ``Unit``.
        return .Ok(42);
    }
 
-A statement like ``check(false);`` silently loses the error and produces
-``C3167``. Use ``_ = check(false);`` only when you intend to discard both
-outcomes.
+Discarding a result
+-------------------
+
+Cloth reports ``C3167`` when a statement such as ``check(false);`` drops a
+result. The rule also applies to ``file?.readResult();`` because the read
+can fail when the file is present. Use ``_ = check(false);`` or
+``_ = file?.readResult();`` to discard the outcome explicitly.
 
 `Standard library <../index.rst>`__

@@ -211,10 +211,55 @@ fn<std::Result<int, int>> test(std::Result<int, int> x) {
     return x;
 }
 
+# Extracting from stored results preserves the owner's class payload.
+EXPECT: C3161
+using std::results;
+using std::memory;
+typedef<class> Item(pub int id);
+fn<std::Result<Item, int>> test(std::Result<Item, int> source) {
+    def item := std::try(source);
+    return .Ok(std::move(item));
+}
+
+EXPECT: C3161
+using std::results;
+using std::memory;
+typedef<class> Item(pub int id);
+typedef<struct> Holder { pub std::Result<Item, int> value; }
+fn<std::Result<Item, int>> test(Holder box) {
+    def item := std::try(result = box.value);
+    return .Ok(std::move(item));
+}
+
+EXPECT: C3161
+using std::results;
+using std::memory;
+typedef<class> Item(pub int id);
+fn<std::Result<Item, int>> test(std::Result<Item, int>[] items) {
+    def item := items[0] |> std::try(_);
+    return .Ok(std::move(item));
+}
+
 # Silent discards
 EXPECT: C3167
 using std::files;
 fn test(std::File file) { file.readResult(); }
+
+EXPECT: C3167
+using std::files;
+fn test(std::File? file) { file?.readResult(); }
+
+EXPECT: OK
+using std::files;
+fn test(std::File? file) { _ = file?.readResult(); }
+
+EXPECT: C3166
+using std::files;
+using std::results;
+fn<std::Result<int, std::FileError>> test(std::File? file) {
+    std::try(file?.readResult());
+    return .Ok(1);
+}
 
 EXPECT: C3167
 using std::results;

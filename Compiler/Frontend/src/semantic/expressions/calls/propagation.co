@@ -51,5 +51,6 @@ pub fn<ExpressionInfo> propagate(Body b, NodeId id, usize target, Argument arg) 
 
     // Only Ok reaches the next expression. All effects of the operand
     // have already been applied once by ordinary argument checking.
+    b.program.ownership.notePayload(b, id, arg.node, args[0]);
     return value(args[0], target);
 }

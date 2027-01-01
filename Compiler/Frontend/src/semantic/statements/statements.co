@@ -58,7 +58,8 @@ pub fn checkReturn(Body b, NodeId id) {
 fn<ExpressionInfo> discarded(Body b, NodeId id) {
     def result := expression(b, id);
     if (!b.failed() && result.fallsThrough && !result.receiver) {
-        for (def type <- result.results) |b.program.isResult(type)| {
+        // Guarded access wraps a present method result in a nullable.
+        for (def type <- result.results) |b.program.isResult(type.payload())| {
             b.table.fail(DiagnosticCode.DiscardedResult, "Discarded std::Result", b.node(id).span,
                          "handle the result or explicitly discard it with '_ ='");
             break;

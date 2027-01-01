@@ -8,9 +8,9 @@ using parser.subs.type_parser: primitive;
 using semantic.symbol_table: SymbolTable;
 using semantic.types.compatibility: valueType;
 using semantic.types.lookup: lookupScope, typeAtPath;
-using semantic.types.names: TypePath, argumentName, baseName, substituteParameters, typePath;
+using semantic.types.names: TypePath, appliedName, baseName, substituteParameters, typePath;
 using semantic.types.parameters: checkTypeArguments, genericName;
-using semantic.types.primitives: FLOAT_PREFIX, concretePrimitive, resolvePrimitive;
+using semantic.types.primitives: concretePrimitive, resolvePrimitive;
 using semantic.types.resolved_type: CONST_PREFIX, ResolvedType, plain;
 using token.token: Keyword, Operator;
 using token.type_spellings: UNSIGNED_PREFIX;
@@ -86,52 +86,29 @@ fn<ResolvedType> resolveArguments(SymbolTable table, usize scope, NodeId id, Res
                                   string shortName, bool receiver) {
     SourceUnit u := table.unit(scope);
     Node n := u.node(id);
-    usize count = 0;
-
-    bool variant := result.symbol != 0 && !receiver
-        && table.syntax(result.symbol).kind == NodeKind.VariantDeclaration;
-    // Propagate normalized float widths and file selections through nested arguments.
-    bool normalize := n.value.contains(FLOAT_PREFIX) || table.hasTypeSelections();
-    string arguments = "";
     ResolvedType[] supplied = [];
     string[] written = [];
     for (def i <- 0..n.childCount) {
         NodeId part := u.child(id, i);
         continue |u.node(part).kind != NodeKind.TypeArgument|;
-        def argument := resolveType(table, scope, part);
-        supplied.append(argument);
+        supplied.append(resolveType(table, scope, part));
         written.append(u.node(part).value);
-        if (normalize && !variant) {
-            arguments += Operator.OComma.spelling |count != 0|;
-            arguments += argumentName(table, argument, u.node(part).value);
-        }
-        count++;
     }
 
-    if (result.symbol != 0 && !receiver) checkTypeArguments(table, result.symbol, count, shortName, n);
-    return result |table.failed|;
-
-    if (variant) {
-        def applied := typeDefaults(table, result.symbol, supplied);
+    if (result.symbol != 0 && !receiver) {
+        checkTypeArguments(table, result.symbol, supplied::size, shortName, n);
         return result |table.failed|;
-        return result |applied::size == 0|;
-        string name = table.get(result.symbol).name + Operator.OLess.spelling;
-        for (def i <- 0..applied::size) {
-            name += Operator.OComma.spelling |i != 0|;
-            name += argumentName(table, applied[i], if (i < written::size) written[i] else applied[i].name);
-        }
-        string suffix = result.name.removePrefix(table.get(result.symbol).name);
-        usize? end := suffix.lastIndexOf(Operator.OGreater.spelling);
-        if (end != null) suffix = suffix.substring(end + 1, suffix::size);
-        result.name = name + Operator.OGreater.spelling + suffix;
-    } else if (count > 0 && normalize) {
-        usize? start := result.name.indexOf(Operator.OLess.spelling);
-        usize? end := result.name.lastIndexOf(Operator.OGreater.spelling);
-        if (start != null && end != null)
-            result.name = result.name.substring(0, start + 1) + arguments
-                + result.name.substring(end, result.name::size);
+        if (table.syntax(result.symbol).kind == NodeKind.VariantDeclaration)
+            supplied = typeDefaults(table, result.symbol, supplied);
     }
+    return result |table.failed || supplied::size == 0|;
 
+    // Preserve array, nullable and address suffixes after the argument list.
+    string base := baseName(result.name);
+    string suffix = result.name.removePrefix(base);
+    usize? end := suffix.lastIndexOf(Operator.OGreater.spelling);
+    if (end != null) suffix = suffix.substring(end + 1, suffix::size);
+    result.name = appliedName(table, base, supplied, written) + suffix;
     return result;
 }
 

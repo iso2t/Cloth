@@ -19,7 +19,7 @@ fn payloadField(Body b, NodeId field, ResolvedType type) {
         b.bind(field, type, true);
         return |b.failed()|;
         b.program.record(b.body, field, value(type));
-        b.program.ownership.notePayload(b, field, type);
+        b.program.ownership.notePayload(b, field, b.comparisonSubject, type);
         return;
     }
     def base := type.payload();

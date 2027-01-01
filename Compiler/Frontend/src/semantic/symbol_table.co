@@ -71,7 +71,6 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
     pub mt<usize> familySymbol(string name) = names.familySymbol(name);
     pub mt<string> familyName(usize id) = names.familyName(id);
 
-    pub mt<bool> hasTypeSelections() = names.hasTypeSelections();
     pub mt recordModule(usize root, string name) = names.recordModule(get(root).file, name);
     pub mt<string?> selectedType(usize target) = names.selectedType(self, target);
     pub mt<usize> selectedSymbol(string name) = names.selectedSymbol(identifiers, name);

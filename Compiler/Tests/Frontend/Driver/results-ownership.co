@@ -42,7 +42,8 @@ fn<std::Result<int, Item>> named() {
         when .Err(_) = return .Ok(0);
     }
     def moved := std::try(std::move(source));
-    return .Ok(moved.id);
+    def owner := std::move(moved);
+    return .Ok(owner.id);
 }
 
 fn<std::Result<Item, Item>> forward(int n, bool fail) {
