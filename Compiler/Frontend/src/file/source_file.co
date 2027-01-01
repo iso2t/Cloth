@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 // See Documentation/language/lexical/SourceFiles.rst
+// See Documentation/internals/frontend/Source.rst
 
 using Diagnostics: DiagnosticCode, error;
 using file.compiler_path: CompilerPaths, windowsPaths;
 using std::files;
+using std::memory;
+using std::results;
 using std::strings;
 using std::console;
 
@@ -195,37 +198,52 @@ fn<string, string> splitName(string path) {
     return file.substring(0, dot), file.substring(dot + 1, file::size).toLowerCase();
 }
 
-pub fn<SourceFile?> readSource(CompilerPaths paths, string path) {
-    string name, suffix = splitName(path);
-    if (name == |("", ".")) {
-        error(DiagnosticCode.InvalidPath.code, #"Invalid source file name '{path}' (expected a nonempty stem other than '.')");
-        return null;
+pub typedef<variant> SourceError {
+    pub {
+        InvalidName, UnsupportedExtension, NotRegular,
+        OpenFailed(std::FileError reason), ReadFailed(std::FileError reason),
+        InvalidUtf8(usize byte);
     }
+}
+
+fn<std::Result<unsigned int<8>[], SourceError>> readBytes(CompilerPaths paths, string path) {
+    return .Err(.NotRegular) |!sourceExists(paths, path)|;
+    def file := std::File::new(path);
+    def openError := file.open();
+    if (openError != null) return .Err(.OpenFailed(openError));
+
+    // Close on both paths. A failed read takes precedence over a failed close.
+    def result := file.readResult();
+    def closeError := file.close();
+    return std::move(result)... {
+        when .Err(reason) = .Err(.ReadFailed(reason));
+        when .Ok(bytes) = if (closeError != null) .Err(.ReadFailed(closeError)) else .Ok(std::move(bytes));
+    };
+}
+
+pub fn<std::Result<SourceFile, SourceError>> readSource(CompilerPaths paths, string path) {
+    string name, suffix = splitName(path);
+    return .Err(.InvalidName) |name == |("", ".")|;
     Extension extension = Extension.ClothObject;
     if (suffix == Extension.Library.suffix) extension = Extension.Library;
-    else if (suffix != Extension.ClothObject.suffix) {
-        std::eprintln(#"Unsupported extension for source file '{path}' (expected .co or .clib)");
-        return null;
-    }
-    if (!sourceExists(paths, path)) {
-        error(DiagnosticCode.SourceRead.code, #"Could not open source file '{path}': expected a regular file");
-        return null;
-    }
-    def file = std::File::new(path);
-    if (file.open() != null) {
-        error(DiagnosticCode.SourceRead.code, #"Could not open source file '{path}'");
-        return null;
-    }
-    unsigned int<8>[]? bytes, std::FileError? failure = file.read();
-    std::FileError? closed := file.close();
-    if (failure != null || bytes == null || closed != null) {
-        error(DiagnosticCode.SourceRead.code, #"Could not read source file '{path}'");
-        return null;
-    }
+    else if (suffix != Extension.ClothObject.suffix) return .Err(.UnsupportedExtension);
+
+    def bytes := std::try(readBytes(paths, path));
     string? text := std::decodeUtf8(bytes);
-    if (text == null) {
-        std::eprintln(#"Invalid UTF-8 in source file '{path}' at byte {validPrefix(bytes) + 1}");
-        return null;
+    if (text == null) return .Err(.InvalidUtf8(validPrefix(bytes) + 1));
+    return .Ok(SourceFile::new(path, name, extension, std::move(bytes), text.toChars()));
+}
+
+pub fn reportSourceError(string path, SourceError failure) {
+    failure... {
+        when .InvalidName = error(DiagnosticCode.InvalidPath.code,
+                                  #"Invalid source file name '{path}' (expected a nonempty stem other than '.')");
+        when .UnsupportedExtension =
+            std::eprintln(#"Unsupported extension for source file '{path}' (expected .co or .clib)");
+        when .NotRegular = error(DiagnosticCode.SourceRead.code,
+                                 #"Could not open source file '{path}': expected a regular file");
+        when .OpenFailed(_) = error(DiagnosticCode.SourceRead.code, #"Could not open source file '{path}'");
+        when .ReadFailed(_) = error(DiagnosticCode.SourceRead.code, #"Could not read source file '{path}'");
+        when .InvalidUtf8(byte) = std::eprintln(#"Invalid UTF-8 in source file '{path}' at byte {byte}");
     }
-    return SourceFile::new(path, name, extension, bytes, text.toChars());
 }
