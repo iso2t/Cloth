@@ -134,6 +134,24 @@
 # POINTER: .co:1:50
 # POINTER: declared here
 
+# The second overload rejects p, but the first stays viable until q.
+# RUN: echo 'fn take(int* a, int b) {}' > "%t.co"
+# RUN: echo 'fn take(int a, int* b) {}' >> "%t.co"
+# RUN: echo 'fn call(int* p, const int* q) { take(p, q); }' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=LAST-POINTER --input-file "%t.err"
+# LAST-POINTER: [C3024] Error: A pointer argument requires a parameter accepting const int*
+# LAST-POINTER: .co:3:41
+
+# One overload accepts the pointer and fails on the ordinary argument.
+# RUN: echo 'fn take(int* a, int b) {}' > "%t.co"
+# RUN: echo 'fn take(int a, bool b) {}' >> "%t.co"
+# RUN: echo 'fn call(int* p) { take(p, false); }' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=MIXED --input-file "%t.err"
+# MIXED: [C3024] Error: No overload of 'take' accepts these arguments
+# MIXED: .co:3:19
+
 # An ambiguous call identifies the first declaration in the overload group.
 # RUN: echo 'fn f(int<8> x) {}' > "%t.co"
 # RUN: echo 'fn f(int<16> x) {}' >> "%t.co"

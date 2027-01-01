@@ -63,9 +63,8 @@ pub fn checkBorrowAccess(FunctionLowering f, NodeId id) {
     return |f.receiver.handle == 0|;
 
     NodeId root := fieldRoot(f, id);
-    if (f.unit.node(root).kind == NodeKind.IndexExpression) {
-        // An address projected through an indexed element retains
-        // its owner's borrow even when the buffer can move.
+    if (f.unit.node(root).kind == |(.IndexExpression, .SafeMemberExpression)) {
+        // An index or guard must preserve the enclosing receiver's borrow.
         checkBorrowAccess(f, f.unit.child(root, 0));
     } else if (f.receiverRoot(root)) f.module.checkBorrow(f.handle, f.permission);
 }

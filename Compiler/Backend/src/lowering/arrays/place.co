@@ -11,6 +11,7 @@ using lowering.contracts.invariants: rememberParent;
 using lowering.function: FunctionLowering;
 using lowering.objects.access: ObjectAccess, checkObjectAccess, checkReceiverAccess;
 using lowering.storage.addresses: resolvePlace;
+using lowering.storage.aggregates: fieldData;
 using lowering.storage.references: checkBorrowAccess;
 using lowering.arrays.rectangular: RowWrite, rowAddress, selectRow;
 using lowering.structs.receiver: ReceiverBorrow;
@@ -61,7 +62,8 @@ fn<SlotAddress> guardedField(FunctionLowering f, NodeId member, ValueRef parent)
     def index := fieldIndex(f, member);
     ValueRef witness = {0, 0};
     witness = m.field(storage, slot, f.owner.types.witness(type, index)) |tracksShape(f.declaredType(member))|;
-    return {m.field(storage, slot, index), witness};
+    def cell := m.field(storage, slot, index);
+    return {fieldData(f, f.declaredType(member), cell), witness};
 }
 
 pub fn<Destination> guardedDestination(FunctionLowering f, NodeId member, Destination parent) {
@@ -95,7 +97,11 @@ fn<SlotAddress> project(FunctionLowering f, SlotAddress base, Projection step, R
         else m.checkArray(m.compare(Operator.OGreaterEqual, offset, data.length, false));
         cell = m.cell(type, data.data, offset, true);
     } else cell = m.cell(f.storageType(array), f.view(array, base.operand, true), step.offset);
-    if (guarded) return guardedField(f, id, cell);
+    if (guarded) {
+        def slot := guardedField(f, id, cell);
+        return slot |id.index == step.target.index|;
+        cell = slot.operand;
+    }
     return field(f, id, step.target, cell);
 }
 
@@ -116,12 +122,32 @@ pub fn<SlotAddress> refresh(FunctionLowering f, Destination dest, ReceiverBorrow
     return current;
 }
 
-pub fn<Destination> destination(FunctionLowering f, NodeId target, bool read, bool guardedFieldPath ?: false) {
-    NodeId id := fieldRoot(f, target);
-    if (f.unit.node(id).kind != NodeKind.IndexExpression) {
+fn<Destination> baseDestination(FunctionLowering f, NodeId root, NodeId target) {
+    if (f.unit.node(root).kind != NodeKind.SafeMemberExpression) {
         def place := resolvePlace(f, target);
         return {place, place, [], null};
     }
+
+    Destination dest = f.guardCapture(root)... {
+        when .Projected(saved) = saved;
+        when _ = {
+            f.fail(root, "Expected a guarded array destination");
+            return default;
+        };
+    };
+    return dest |root.index == target.index|;
+
+    // Replay any ordinary fields after the guard if the parent moves.
+    dest.place = field(f, root, target, dest.place.operand);
+    if (dest.path::size == 0) dest.anchor = dest.place;
+    else dest.path[dest.path::size - 1].target = target;
+    return dest;
+}
+
+pub fn<Destination> destination(FunctionLowering f, NodeId target, bool read, bool guardedFieldPath ?: false) {
+    NodeId id := fieldRoot(f, target);
+    if (f.unit.node(id).kind != NodeKind.IndexExpression) return baseDestination(f, id, target);
+
     bool member := id.index != target.index;
     NodeId array, index := f.unit.child(id, 0), f.unit.child(id, 1);
     NodeId root = array;

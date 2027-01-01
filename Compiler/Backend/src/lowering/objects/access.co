@@ -6,7 +6,7 @@ using Frontend: NodeId, NodeKind, SymbolKind;
 using class_objects: objectData;
 using lowering.function: FunctionLowering;
 using lowering.storage.references: checkBorrowAccess;
-using lowering.structs.value: fieldRoot;
+using lowering.structs.value: ownerRoot;
 using value_types: ValueRef;
 
 pub typedef<struct> ObjectAccess {
@@ -54,9 +54,7 @@ pub fn<bool> tracksReceiver(FunctionLowering f, NodeId source) {
 
 pub fn<bool> checkObjectAccess(FunctionLowering f, NodeId id, bool force ?: false) {
     return false |f.accesses.empty()|;
-    NodeId root = fieldRoot(f, id);
-    while (f.unit.node(root).kind == NodeKind.IndexExpression)
-        root = fieldRoot(f, f.unit.child(root, 0));
+    def root := ownerRoot(f, id);
     ObjectAccess? access := f.accesses.find(root);
     return false |access == null|;
     if (!force) {

@@ -25,9 +25,17 @@ using lowering.structs.receiver: StructPlace;
 using program_lowering: ProgramLowering;
 using value_types: TypeRef, ValueRef;
 
-pub typedef<struct> GuardValue {
-    pub NodeId member, pub ValueRef value, pub Destination? destination, pub StructPlace? receiver;
+// The continuation either reads a value, mutates an array through its
+// saved path, or borrows a stored receiver for a struct method.
+pub typedef<variant> GuardValue {
+    pub {
+        Value(ValueRef value),
+        Projected(Destination destination),
+        Borrowed(StructPlace receiver);
+    }
 }
+
+pub typedef<struct> GuardedMember { pub NodeId member, pub GuardValue capture; }
 
 pub typedef<struct> LoopBlocks { pub BlockRef next, pub BlockRef exit, pub usize mark; }
 
@@ -44,7 +52,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
 
     pub def<LoopBlocks[]> loops = [];
     pub def<usize> loopDepth = 0;
-    pub def<GuardValue[]> guards = [];
+    pub def<GuardedMember[]> guards = [];
     pub def<ValueRef> comparisonSubject = {0, 0};
     pub def<ValueRef> pipelineInput = {0, 0};
     pub def<ResolvedType?> primitive = null;
@@ -66,6 +74,11 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     pub mt<bool> active() = valid() && module.current().handle != 0;
 
     pub mt fail(NodeId id, string message) = owner.unsupported(context, id, message);
+
+    pub mt<GuardValue?> guardCapture(NodeId member) {
+        for (def guard <- guards) |guard.member.index == member.index| return guard.capture;
+        return null;
+    }
 
     pub mt<usize> projection(NodeId id) {
         NodeId? source := projecting;
@@ -97,8 +110,13 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def stored := declaredType(id);
         return operand |!stored.nullable()|;
         if (address) {
+            // Narrowing a fixed array in a struct must follow the embedded
+            // descriptor. A class field already uses ordinary slot storage.
+            def kind := unit.node(id).kind;
             bool embedded := tracksShape(stored)
-                && (unit.node(id).kind == |(.MemberExpression, .IndexExpression) || receiverRoot(id));
+                && (kind == NodeKind.IndexExpression || receiverRoot(id)
+                    || (kind == |(.MemberExpression, .SafeMemberExpression)
+                        && owner.program.isRecord(typeOf(unit.child(id, 0)).payload())));
             def data := module.field(owner.slotType(context, id, stored, embedded), operand, 1);
             return if (embedded) fieldData(self, stored.payload(), data) else data;
         }

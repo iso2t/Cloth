@@ -9,7 +9,7 @@ returns 1. A bare path such as ``cloth main.co`` prints tokens. Use
 ``--src`` for a full check.
 
 ``cloth --help`` lists the supported options and their arguments.
-``cloth --version`` prints ``Cloth Compiler v0.1.8``.
+``cloth --version`` prints ``Cloth Compiler v0.1.9``.
 Both commands write to standard output and return 0 without requiring
 a source file.
 

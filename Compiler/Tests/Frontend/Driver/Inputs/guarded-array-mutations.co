@@ -3,6 +3,44 @@
 typedef<struct> Bag { pub int[]? items; }
 typedef<struct> Grid { pub int[][]? rows; }
 typedef<class> Box(pub def<int[]?> items);
+typedef<struct> Item { pub int value; pub mt<int> next() = value + 1; }
+typedef<struct> List { pub Item[] items; }
+typedef<class> Store(pub def<Item[]> items);
+typedef<struct> Parent { pub Bag? child; }
+typedef<struct> Shelf { pub List list; }
+
+fn<Shelf?> copy(Shelf? shelf) = shelf;
+
+fn<bool> projected(Shelf?[] shelves) {
+    // Only the stored list should change, even if the index moves it.
+    int? saved := copy(shelves[0])?.list.items.removeAt(0).value;
+    if (saved != 42 || shelves[0]?.list.items::size != 1) return false;
+    usize index = { shelves.reserve(64); return 0; };
+    int? value := shelves[0]?.list.items.removeAt(index).value;
+    return value == 42 && shelves[0]?.list.items::size == 0;
+}
+
+fn<bool> remove(List? list, Store? store) {
+    int calls = 0;
+    usize index = { calls++; return 0; };
+    int? first := list?.items.removeAt(index).value;
+    int? second := list?.items.removeAt(index).next();
+    int? third := store?.items.removeAt(index).value;
+    if (list == null || store == null) return calls == 0 && first == null && second == null && third == null;
+    return calls == 3 && first == 42 && second == 42 && third == 42
+        && list.items::size == 0 && store.items::size == 0;
+}
+
+fn<bool> nested() {
+    Parent?[] parents = [null, {null}, {{[]}}];
+    int visits = 0;
+    int index = { visits++; return 2; };
+    int value = { parents.reserve(128); return 42; };
+    parents[0]?.child?.items?.append(value);
+    parents[1]?.child?.items?.append(value);
+    parents[index]?.child?.items?.append(value);
+    return visits == 1 && parents[2]?.child?.items == [42];
+}
 
 fn<bool> mutate(int[]? items) {
     int calls = 0;
@@ -18,6 +56,7 @@ fn<bool> mutate(int[]? items) {
 }
 
 fn<int[]?> take(int[]? items) = items;
+fn<Bag?> copyBag(Bag? bag) = bag;
 
 pub fn<int> main(string[] args) {
     if (args::size != 0) {
@@ -28,6 +67,9 @@ pub fn<int> main(string[] args) {
         return 99;
     }
     if (!mutate([]) || !mutate(null)) return 1;
+    if (!remove({[{42}, {41}]}, Store::new([{42}])) || !remove(null, null)) return 10;
+    if (!nested()) return 11;
+    if (!projected([{{[{42}]}}])) return 12;
 
     Bag bag = {[7]};
     Bag saved := bag;
@@ -62,6 +104,18 @@ pub fn<int> main(string[] args) {
 
     int last = { bags.clear(); return 1; };
     if (bags[last]?.items != [42]) return 7;
+
+    // The outer call writes through the field. Its argument removes from
+    // a temporary, and neither missing receiver should evaluate the index.
+    Box? target = null;
+    int visits = 0;
+    usize first = { visits++; return 0; };
+    target?.items?.append(copyBag(bag)?.items?.removeAt(first) ?: 0);
+    target = Box::new(null);
+    target?.items?.append(copyBag(bag)?.items?.removeAt(first) ?: 0);
+    target = Box::new([]);
+    target?.items?.append(copyBag(bag)?.items?.removeAt(first) ?: 0);
+    if (visits != 1 || target?.items != [42] || bag.items != [42]) return 9;
 
     int? fromTemporary := take([42])?.removeAt(0);
     return fromTemporary ?: 8;
