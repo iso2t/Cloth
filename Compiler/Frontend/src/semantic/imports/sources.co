@@ -4,7 +4,7 @@
 
 using ast.source_unit: SourceUnit;
 using file.compiler_path: CompilerPaths;
-using file.source_file: SourceFile, readSource;
+using file.source_file: readSource, reportSourceError;
 using parser.parser: parse;
 using semantic.imports.model: SourceModule;
 using semantic.imports.paths: directoryOf;
@@ -31,11 +31,14 @@ pub fn<usize> loadSource(SymbolTable table, CompilerPaths paths, string requeste
         }
     }
 
-    SourceFile? source = readSource(paths, path);
-    if (source == null) {
-        table.failed = true;
-        return 0;
-    }
+    def source := readSource(paths, path)... {
+        when .Ok(file) = std::move(file);
+        when .Err(failure) = {
+            reportSourceError(path, failure);
+            table.failed = true;
+            return 0;
+        };
+    };
     SourceUnit? unit := parse(source, table.identifiers, table.assemblyArch);
     if (unit == null) {
         table.failed = true;

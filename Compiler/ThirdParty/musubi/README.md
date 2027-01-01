@@ -6,4 +6,6 @@ The vendored header fixes the Windows default charset symbol and includes exact 
 
 `mu_lslice` leaves the end pointer equal to the start for empty slices. This avoids pointer arithmetic on the null slices used by `mu_reset` during report cleanup.
 
+The renderer frees each cluster's label array before reusing the clusters for another source line, including lines shown only for context.
+
 The build compiles `src/musubi_impl.c` as C and defines `MU_API` to support static linking on Windows.

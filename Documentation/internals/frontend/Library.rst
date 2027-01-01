@@ -16,8 +16,9 @@ Checking result propagation
 The `results component <../../../Compiler/Stdlib/StandardLibrary/src/std/results.co>`_
 re-exports ``Result`` and ``Unit`` and binds ``results.try``. The file
 component imports just the `value declarations
-<../../../Compiler/Stdlib/StandardLibrary/src/std/results/types.co>`_ so an
-older bootstrap compiler can read sources without loading a new intrinsic.
+<../../../Compiler/Stdlib/StandardLibrary/src/std/results/types.co>`_.
+The `source reader <Source.rst>`_ imports ``std::results`` as well to
+propagate read failures with ``std::try``.
 The checker validates the public generic function and both variant cases.
 A user declaration named ``try`` has ordinary call semantics.
 

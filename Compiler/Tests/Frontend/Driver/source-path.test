@@ -6,6 +6,14 @@
 # RUN: echo "fn main() {}" > "%t/source files/main.txt"
 # RUN: echo "pub fn<bool> ready() = true;" > "%t/source files/.hidden.part.CLIB"
 # RUN: echo "fn main() {}" > "%t/source files/..co"
+# The invalid byte follows a three-byte scalar. Both callers report its one-based byte offset.
+# RUN: %python -c "from pathlib import Path; Path(r'%t/source files/broken.co').write_bytes(bytes([47, 47, 32, 226, 130, 172, 32, 255]))"
+# RUN: echo "using broken: value;" > "%t/source files/importer.co"
+# RUN: cd "%t/source files" && %expect_exit --empty-stdout --stderr-line "Invalid UTF-8 in source file 'broken.co' at byte 8" 1 %cloth --src broken.co
+# RUN: cd "%t/source files" && %expect_exit --empty-stdout 1 %cloth --src importer.co 2> "%t.import.err"
+# RUN: %filecheck "%s" --check-prefix=IMPORT --input-file "%t.import.err"
+# IMPORT: Invalid UTF-8 in source file '{{.*}}broken.co' at byte 8
+# IMPORT-NOT: Invalid UTF-8
 # RUN: cd "%t/source files" && %expect_exit --empty-stdout --empty-stderr 0 %cloth --src "-日本語 main.co"
 # RUN: cd "%t/source files" && %expect_exit --empty-stdout --stderr-line "[C0010] Error: Could not open source file 'missing source.co': expected a regular file" 1 %cloth --src "missing source.co"
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --src "%t/source files/helper.clib"

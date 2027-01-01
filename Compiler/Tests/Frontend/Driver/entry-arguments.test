@@ -2,7 +2,8 @@
 
 # RUN: %cloth --kind executable --src "%S/Inputs/entry-arguments.co" --emit object -o "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
-# RUN: %python "%S/Inputs/entry_arguments.py" "%t.exe" array
+# RUN: %if linux && sanitizers %{ env ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86 %} \
+# RUN:   %python "%S/Inputs/entry_arguments.py" "%t.exe" array
 # RUN: %cloth --kind executable --src "%S/Inputs/nullable-entry-arguments.co" --emit object -o "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %python "%S/Inputs/entry_arguments.py" "%t.exe" nullable

@@ -8,9 +8,18 @@ text. ``SourceFile`` owns the UTF-8 bytes and path. A ``TokenSpan`` borrows
 that file, so its owner must keep it alive until diagnostics and code
 generation finish.
 
-The driver owns the entry file and its ``SourceUnit``. For an imported file,
-the loader moves both objects into ``SymbolTable.imports`` after collecting
-declarations.
+The `source reader <../../../Compiler/Frontend/src/file/source_file.co>`_
+returns ``std::Result<SourceFile, SourceError>``. It checks the file name
+and extension before opening a regular file. Once open, it saves the
+outcome of ``readResult()`` and closes the file even if the read failed.
+A read error takes precedence over a close error. Either failure stops
+``std::try`` from passing bytes to the UTF-8 decoder.
+
+The driver and import loader match the result. On failure they report
+the path and, for invalid UTF-8, the one-based byte offset. On success
+the driver owns the entry file and its ``SourceUnit``. For an imported
+file, the loader moves both objects into ``SymbolTable.imports`` after
+collecting declarations.
 
 The token stream
 ----------------
