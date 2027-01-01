@@ -94,7 +94,7 @@ fn checkDeclaration(CheckedProgram program, usize id, usize host ?: 0) {
     }
     // Parameters precede results in diagnostic order, including fields
     // that serve as parameters of a public primary constructor.
-    if (callable(s.kind)) {
+    if (callable(s.kind) || s.kind == SymbolKind.VariantCase) {
         for (def p <- program.signature(id).parameters) parameterType(table, id, p.node);
         return |s.primary|;
     }

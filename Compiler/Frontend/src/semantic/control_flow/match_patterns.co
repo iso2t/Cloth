@@ -11,6 +11,8 @@ using semantic.constants.providers: enumCase;
 using semantic.constants.floats: compareReals, nan;
 using semantic.constants.values: ConstantScalar, ConstantValue, asFloat;
 using semantic.constants.evaluation: evaluateConstant;
+using semantic.control_flow.variant_coverage: PayloadCoverage;
+using semantic.control_flow.variant_patterns: casePattern;
 using semantic.expressions.expressions: expression, scalar;
 using semantic.operators.operators: rangeSource;
 using semantic.symbol_table: SymbolKind;
@@ -44,6 +46,8 @@ pub fn<ExpressionInfo> checkPattern(Body b, NodeId id) {
         return result;
     }
     b.program.record(b.body, read, value(type));
+    if (b.program.isVariant(type) || rhs.kind == NodeKind.VariantPattern)
+        return casePattern(b, test, operand, type);
     bool bounds := rhs.kind == NodeKind.BinaryExpression && isRangeOperator(rhs.value);
     ResolvedType peer := if (bounds && type.numeric())
         rangeSource(b, operand, b.program.rangeOf(type), DiagnosticCode.InvalidPattern)
@@ -126,6 +130,8 @@ typedef<struct> Coverage { pub Space certain, pub Space possible; }
 fn<Coverage> exact(Space values) = {values, values};
 
 final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedValues, Space present) {
+    def<PayloadCoverage> payloads = PayloadCoverage::new(b);
+
     mt<string> step(string x, bool forward) =
         arithmetic(if (forward) Operator.OPlus.spelling else Operator.OMinus.spelling, x, "1", width, signedValues);
 
@@ -173,10 +179,20 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
         };
     }
 
-    mt<Coverage> leaf(NodeId id) {
+    mt<Coverage> leaf(NodeId id, bool guarded) {
         def test := b.child(id, 0);
         def rhs := b.child(test, 1);
         def peer := b.program.expression(b.body, rhs);
+        if (b.node(id).value == "" && peer.target != 0 && b.program.isVariant(type.payload())
+            && b.table.get(peer.target).kind == SymbolKind.VariantCase) {
+            def ordinal := b.table.get(peer.target).ordinal::str;
+            def cases := interval(ordinal, ordinal);
+            if (b.node(rhs).kind == NodeKind.VariantPattern) {
+                def reachable, covered := payloads.add(rhs, {type.payload().name, peer.target}, guarded);
+                return {if (covered) cases else none(), if (reachable) cases else none()};
+            }
+            return exact(cases);
+        }
         string op := b.node(test).value;
         Coverage unknown = {none(), present};
         if (b.program.callTarget(b.body, test) != null || b.program.projection(b.body, rhs) != 0
@@ -229,12 +245,12 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
         return exact(discrete(op, item, range));
     }
 
-    mt<Coverage> pattern(NodeId id) {
+    mt<Coverage> pattern(NodeId id, bool guarded) {
         def n := b.node(id);
-        if (n.kind == NodeKind.MatchPattern) return leaf(id);
-        def left := pattern(b.child(id, 0));
+        if (n.kind == NodeKind.MatchPattern) return leaf(id, guarded);
+        def left := pattern(b.child(id, 0), guarded);
         return left |b.failed()|;
-        def right := pattern(b.child(id, 1));
+        def right := pattern(b.child(id, 1), guarded);
         if (n.value == Operator.OOr) {
             if (remaining(right.possible, left.certain).vacant())
                 b.table.fail(DiagnosticCode.UnreachablePattern, "Unreachable match alternative",
@@ -256,6 +272,16 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
         def gap := rest.spans[0];
         if (type.payload().name == Keyword.KBoolean) return if (gap.low == "0") "Missing 'false'" else "Missing 'true'";
         if (type.symbol != 0) {
+            if (b.program.isVariant(type.payload())) {
+                for (def item <- b.program.variants.cases(type.payload())) {
+                    def symbol := b.table.get(item.symbol);
+                    if (symbol.ordinal::str == gap.low && b.accessible(item.symbol)) {
+                        if (payloads.seen(item.symbol)) return #"Uncovered payloads of '.{symbol.name}'";
+                        return #"Missing case '.{symbol.name}'";
+                    }
+                }
+                return "Add a 'when _' arm to cover private cases";
+            }
             usize tag := enumCase(b.program, type.symbol, gap.low);
             if (tag != 0 && b.accessible(tag)) return #"Missing case '.{b.table.get(tag).name}'";
             return "Add a 'when _' arm to cover private cases";
@@ -286,7 +312,7 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
             bool guarded := b.node(site).kind == NodeKind.BinaryExpression
                 && b.part(site, 1).kind == NodeKind.GroupExpression && b.part(site, 1).value == Operator.OPipe;
             def head := if (guarded) b.child(site, 0) else site;
-            def values := pattern(head);
+            def values := pattern(head, guarded);
             return |b.failed()|;
             if (remaining(values.possible, covered).vacant()) {
                 b.table.fail(DiagnosticCode.UnreachablePattern, "Unreachable match arm", b.node(head).span,
@@ -317,6 +343,7 @@ pub fn checkCoverage(Body b, NodeId id, ResolvedType type) {
             sign = !base.unsignedInteger();
             interval(limit(width, sign, false), limit(width, sign, true));
         };
+        when _ |b.program.isVariant(base)| = interval("0", (b.program.variants.cases(base)::size - 1)::str);
         when _ |base.symbol != 0, !base.array(), !base.borrowed(),
                 b.table.syntax(base.symbol).kind == NodeKind.EnumDeclaration| = {
             usize count = 0;

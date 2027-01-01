@@ -55,7 +55,7 @@ fn validate(Body b, NodeId id, bool resolved) {
             // field even though the top-level comparison is built in.
             ResolvedType leaf = left.payload();
             while (leaf.array()) leaf = leaf.element().payload();
-            if (right.name != Keyword.KNull && (program.equalityEffects(leaf) ?: false))
+            if (right.name != Keyword.KNull && (program.equalityEffects(b.body, leaf) ?: false))
                 reason = "A type guard cannot invoke a user-defined equality operator";
         }
         if (k == NodeKind.DefaultLiteral) {

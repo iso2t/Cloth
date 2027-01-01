@@ -13,6 +13,7 @@ using lowering.function: FunctionLowering;
 using lowering.objects.access: checkReceiverAccess, classField;
 using lowering.ownership.transfers: literalItem, literalPositions;
 using lowering.storage.addresses: localSlot;
+using lowering.variants.value: caseTarget;
 using value_types: ValueRef;
 
 pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id, ValueRef outer ?: {0, 0}) {
@@ -60,7 +61,7 @@ pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id, ValueRef outer ?: 
 pub fn<NodeId> fieldRoot(FunctionLowering f, NodeId id) {
     NodeId root = id;
     while (f.unit.node(root).kind == |(.MemberExpression, .GroupExpression)) {
-        break |classField(f, root) || f.enumField(root) || f.namedConstant(root)|;
+        break |classField(f, root) || f.enumField(root) || f.namedConstant(root) || caseTarget(f, root) != 0|;
         root = f.unit.child(root, 0);
     }
     return root;

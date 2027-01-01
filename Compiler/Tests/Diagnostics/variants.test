@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: echo 'typedef<variant> Token { pub End, pub Integer(int value); } fn<Token> f() = .Integer;' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CONSTRUCT --input-file "%t.err"
+# CONSTRUCT: [C3165] Error: Case 'Integer' requires one argument
+# CONSTRUCT: .co:1:77
+
+# RUN: echo 'typedef<variant> Token { pub End, pub Integer(int value); } fn<int> f(Token t) = t... { when .Integer = 1; when _ = 0; };' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PATTERN --input-file "%t.err"
+# PATTERN: [C3153] Error: Case 'Integer' has one field, found 0 bindings
+# PATTERN: use '_' for an unused field
+
+# RUN: echo 'typedef<variant> Token { pub End, pub Integer(int value); } fn<int> f(Token t) = t... { when .End = 1; };' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=MISSING --input-file "%t.err"
+# MISSING: [C3154] Error: Non-exhaustive match on 'Token'
+# MISSING: Missing case '.Integer'
+
+# RUN: echo 'typedef<variant> Token { pub End, Hidden; } fn<int> f(Token t) = t... { when .End = 1; };' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PRIVATE --input-file "%t.err"
+# PRIVATE: [C3154] Error: Non-exhaustive match on 'Token'
+# PRIVATE: Add a 'when _' arm to cover private cases
+
+# RUN: echo 'typedef<variant> T { pub default A, pub default B; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=DEFAULT --input-file "%t.err"
+# DEFAULT: [C3164] Error: A variant can have only one default case
+# DEFAULT: another default case
+# DEFAULT: first default case
+
+# RUN: echo 'typedef<variant> Inner { pub X, pub Y; } typedef<variant> Outer { pub Ok(Inner i); } fn<int> f(Outer x) = x... { when .Ok(.X) = 1; };' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=NESTED --input-file "%t.err"
+# NESTED: [C3154] Error: Non-exhaustive match on 'Outer'
+# NESTED: Uncovered payloads of '.Ok'

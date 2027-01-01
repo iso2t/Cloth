@@ -101,7 +101,7 @@ fn checkFill(Body b, NodeId site, ResolvedType type) {
     return |type.nullable(), kind == |(.DefaultLiteral, .NullLiteral)|;
     ResolvedType leaf = type.payload();
     while (leaf.array() && !leaf.growable()) leaf = leaf.element().payload();
-    if (leaf.growable() || b.program.isObject(leaf) || b.program.isStruct(leaf))
+    if (leaf.growable() || b.program.isObject(leaf) || b.program.isRecord(leaf))
         b.table.fail(DiagnosticCode.InvalidArray, "Array fills require a copyable scalar or a fixed array of such values",
                      b.node(site).span, #"cannot repeat '{type.spelling()}'");
 }

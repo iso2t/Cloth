@@ -132,7 +132,7 @@ pub fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
         return stringBinary(f, id, a, b, op);
     if (program.isRange(f.typeOf(a)) || program.isRange(f.typeOf(b)))
         return rangeComparison(f, id, if (op == Keyword.KIs) Operator.OColon.spelling else op);
-    if (equality && program.isStruct(f.typeOf(a))) return structEquality(f, id, a, b, op == Operator.ONotEqual);
+    if (equality && program.isRecord(f.typeOf(a))) return structEquality(f, id, a, b, op == Operator.ONotEqual);
 
     return scalarBinary(f, id, a, b, op);
 }

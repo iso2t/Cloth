@@ -13,10 +13,12 @@ pub typedef<struct> FunctionKey {
     pub usize body, pub ResolvedType? primitive, pub usize? defaultParameter, pub bool bySlot;
 }
 
-pub typedef<struct> Initializer { pub NodeId site, pub ResolvedType type; }
+// Synthesized functions keep the source of the concrete type. A type
+// argument can be visible only in the module requesting the operation.
+pub typedef<struct> ValueSite { pub NodeId site, pub ResolvedType type; }
 
 pub typedef<struct> PendingBody {
-    pub FunctionKey key, pub FunctionRef function, pub ResolvedType? equality, pub Initializer? initializer;
+    pub FunctionKey key, pub FunctionRef function, pub ValueSite? equality, pub ValueSite? initializer;
 }
 
 pub final typedef<class> FunctionTable {
@@ -67,14 +69,14 @@ pub final typedef<class> FunctionTable {
         if (!imported) pending.append(task);
     }
 
-    pub mt queueEquality(ResolvedType type, FunctionRef function) {
-        pending.append({{type.symbol, null, null, false}, function, type, null});
+    pub mt queueEquality(usize context, NodeId site, ResolvedType type, FunctionRef function) {
+        pending.append({{context, null, null, false}, function, {site, type}, null});
     }
 
     // A shared enum default has one initializer, but every read receives a fresh value.
     pub mt<ValueRef> enumInitializer(ProgramLowering owner, usize id, NodeId site, ResolvedType type, string name) {
         for (def task <- pending) {
-            Initializer? existing := task.initializer;
+            ValueSite? existing := task.initializer;
             if (task.key.body == id && existing != null && existing.site.index == site.index)
                 return owner.module.functionPointer(task.function);
         }

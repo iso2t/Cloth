@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --stdlib %stdlib --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<class> Item(pub int id) {
+    pub operator ==(Object peer) = false;
+    operator ==(Item peer) = true;
+    pub fn<bool> inside(V a, V b) = a == b;
+}
+
+typedef<variant> V { pub A(Item value); }
+
+pub fn<int> main() {
+    V value := .A(Item::new(1));
+    return 1 |!Item.inside(value, value)|;
+    return if (value == value) 2 else 42;
+}

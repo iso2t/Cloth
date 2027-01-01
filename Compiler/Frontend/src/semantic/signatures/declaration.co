@@ -47,7 +47,7 @@ pub fn<DeclarationInfo> signature(SymbolTable table, usize id) {
             table.fail(DiagnosticCode.InvalidClassMember, "Object is the built-in class root", symbol.span);
         info.value = {symbol.name, id};
     }
-    if (symbol.kind == SymbolKind.EnumCase) info.value = {table.get(symbol.owner).name, symbol.owner};
+    if (symbol.kind == |(.EnumCase, .VariantCase)) info.value = {table.get(symbol.owner).name, symbol.owner};
 
     if (symbol.primary) {
         info.parameters = primaryParameters(table, id);
@@ -62,7 +62,7 @@ pub fn<DeclarationInfo> signature(SymbolTable table, usize id) {
 
         kind... {
             when .CallableGuard = { info.precondition = id; };
-            when .Parameter |symbol.kind != SymbolKind.Operator || n.value != Keyword.KSelf| = {
+            when |(.Parameter, .VariantField) |symbol.kind != SymbolKind.Operator || n.value != Keyword.KSelf| = {
                 def p := parameter(table, id, child, info.parameters);
                 info.parameters.append(p);
             };

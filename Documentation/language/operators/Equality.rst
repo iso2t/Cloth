@@ -30,6 +30,14 @@ right operand once. It visits all stored fields, including private fields,
 in declaration order and stops at the first pair for which ``==`` is false.
 Two values of the same empty struct type compare equal.
 
+For a `variant <../declarations/Variants.rst>`__, generated equality
+requires the same concrete type and comparable fields in every case.
+Cloth evaluates each operand once, left to right, and compares the case
+tags first. Different tags compare unequal. Equal tags select the active
+payload for the same field-by-field comparison, stopping on the first
+mismatch. Two occurrences of the same fieldless case compare equal.
+For example, ``Token.Integer(1) != .Integer(2)`` is true.
+
 .. code-block:: text
 
    typedef<struct> Point { pub int x, pub int y; }

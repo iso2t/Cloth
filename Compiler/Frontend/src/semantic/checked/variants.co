@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/declarations/Variants.rst
+
+using ast.source_unit: NodeId;
+using semantic.checked_program: CheckedProgram;
+using semantic.generics.substitution: specializeMember;
+using semantic.symbol_table: SymbolKind, SymbolTable;
+using semantic.types: ResolvedType;
+using token.token: Keyword;
+
+typedef<struct> Placement { pub usize body, pub NodeId site, pub usize[] slots; }
+
+pub final typedef<class> Variants(SymbolTable table) {
+    def<Placement[]> named = [];
+
+    // A payload is an internal record. Its symbol identifies the case and
+    // its spelling carries the enclosing variant's actual type arguments.
+    pub mt<ResolvedType[]> cases(ResolvedType type) {
+        ResolvedType[] result = [];
+        usize entry = table.head(type.symbol);
+        while (entry != 0) {
+            def item := table.entry(entry);
+            entry = item.next;
+            if (table.get(item.target).kind == SymbolKind.VariantCase) result.append({type.name, item.target});
+        }
+        return result;
+    }
+
+    pub mt<usize> defaultCase(ResolvedType type) {
+        for (def record <- cases(type)) {
+            def target := record.symbol;
+            if (table.unit(target).modifier(table.get(target).declaration, Keyword.KDefault)) return target;
+        }
+        return 0;
+    }
+
+    pub mt<ResolvedType[]> fields(CheckedProgram program, usize context, ResolvedType record) {
+        usize owner := table.get(record.symbol).owner;
+        ResolvedType type = {record.name, owner};
+        ResolvedType[] result = [];
+        def scope := program.applicationScope(context);
+        for (def p <- program.signature(record.symbol).parameters)
+            result.append(specializeMember(program, scope, p.type, type, owner));
+        return result;
+    }
+
+    // Positional arguments already have their final indices.
+    pub mt recordSlots(usize body, NodeId site, usize[] slots) {
+        for (def i <- 0..slots::size) |slots[i] != i| {
+            named.append({body, site, slots});
+            return;
+        }
+    }
+
+    pub mt<usize[]> slots(usize body, NodeId site) {
+        for (def item <- named) |item.body == body, item.site.index == site.index| return item.slots;
+        return [];
+    }
+}

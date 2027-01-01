@@ -36,7 +36,12 @@ pub fn<ExpressionInfo> memberRoot(Body b, NodeId id, bool scoped) {
                      else typeNamed(b.table, b.context, name, b.node(base).span);
         root = value(type, type.symbol, true);
         b.program.record(b.body, base, root);
-    } else root = expression(b, base, qualifier = scoped);
+    } else {
+        bool factory := b.node(base).kind == NodeKind.NameExpression && b.node(base).value == Keyword.KSelf
+            && b.declaration().kind == SymbolKind.Function
+            && b.table.syntax(b.declaration().owner).kind == NodeKind.VariantDeclaration;
+        root = expression(b, base, qualifier = scoped || factory);
+    }
     b.fieldReceiver = false;
     return root |b.failed() || !root.fallsThrough|;
 

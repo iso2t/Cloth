@@ -87,7 +87,7 @@ pub final typedef<class> ProgramInstances(SymbolTable table) {
         // A captured width is an implicit type argument even for an enum.
         bool capture := types::size == 1 && table.get(target).kind == SymbolKind.Operator;
         if (member && !numeric && !capture
-            && table.syntax(parent).kind != &(.StructDeclaration, .ClassDeclaration, .InterfaceDeclaration))
+            && table.syntax(parent).kind != &(.StructDeclaration, .VariantDeclaration, .ClassDeclaration, .InterfaceDeclaration))
             return target;
         bool genericOwner := member && (attached || program.generic(parent));
         return target |!numeric, !genericOwner, types::size == 0|;

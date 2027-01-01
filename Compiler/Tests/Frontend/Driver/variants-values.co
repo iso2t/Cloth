@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --stdlib %stdlib --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<variant> Token {
+    pub End, pub default Number(int n);
+
+    pub mt<int> read() = self... { when .Number(n) = n; when .End = -1; };
+    pub fn<self> make(int n) = .Number(n);
+    pub operator +(int other) -> int = read() + other;
+    pub operator ::str() -> string = #"value {read()}";
+}
+
+typedef<variant> Box<T = string> {
+    pub { Empty, default Item(T item); }
+
+    pub mt<T> unbox(T fallback) = self... { when .Item(x) = x; when .Empty = fallback; };
+    pub fn<self> some(T x) = self.Item(x);
+    pub mt<U> choose<U>(U present, U absent) = self... { when .Item(_) = present; when .Empty = absent; };
+    pub operator ::str() -> string = self... { when .Empty = "empty"; when .Item(x) = #"[{x}]"; };
+}
+
+typedef<variant> Message {
+    pub Text(string s), pub Values(int[2] pair, int[] series), pub default Quit;
+}
+
+typedef<struct> Frame { pub Token[3] tokens, pub Message message; }
+typedef<variant> Packet {
+    pub Quit, pub default Data(Frame frame, string title, Token? optional, int[] items);
+}
+
+fn<bool> same<T: operator ==>(T a, T b) = a == b;
+
+fn<bool> defaults() {
+    Packet packet := default;
+    Packet? absent := default;
+    Token[3] expected := [.Number(0), .Number(0), .Number(0)];
+    Frame f := {expected, .Quit};
+    return absent == null && packet == .Data(f, "", null, []) && packet != .Quit;
+}
+
+typedef<variant> Custom {
+    pub A, pub B;
+    pub operator ==(self other) = true;
+}
+
+fn<int> byCase(Custom input) = input... { when .A = 1; when .B = 2; };
+fn<int> byValue(Custom input) = input... { when == .A = 1; when _ = 2; };
+
+typedef<class> Counter(pub def<int> count) {}
+typedef<struct> Probe {
+    pub Counter calls;
+    pub operator ==(Probe peer) { calls.count++; return true; }
+}
+typedef<variant> Trace { pub End, pub Entry(int n, Probe probe); }
+
+fn<Trace> traced(Counter order, int digit, Trace entry) {
+    order.count = order.count * 10 + digit;
+    return entry;
+}
+
+fn<bool> order() {
+    def log := Counter::new(0);
+    def calls := Counter::new(0);
+    Trace first := .Entry(1, {calls});
+    Trace second := .Entry(2, {calls});
+    if (traced(log, 1, first) == traced(log, 2, second)) return false;
+    if (first == .End || log.count != 12 || calls.count != 0) return false;
+    return first == first && calls.count == 1;
+}
+
+pub fn<int> main() {
+    Token t := default;
+    Token u := Token.make(40);
+    return 1 |t != .Number(0) || t == .End || t == u || .End == u|;
+    return 2 |u.read() != 40 || #"{u}" != "value 40"|;
+    Box<Token> b := default;
+    return 3 |b.unbox(u) != t || !same(b, Box<Token>.some(t)) || #"{b}" != "[value 0]"|;
+    return 4 |!defaults() || !order()|;
+    Message a := .Values([1, 2], [3, 4]);
+    Message c := .Values([1, 2], [3, 4]);
+    return 5 |a != c || a == .Values([1, 2], [3]) || a == .Values([2, 1], [3, 4])|;
+    Message? v = .Text("te" + "xt");
+    return 6 |v != .Text("text") || v == null || [a, c] != [c, a]|;
+    v = null;
+    return 7 |v == a || v != null|;
+    return 8 |byCase(.B) != 2 || byValue(.B) != 1 || Custom.A != .B|;
+    return 9 |Box<Custom>.Item(.A) != .Item(.B) || [Custom.A] != [Custom.B]|;
+    float zero := 0.0;
+    Box<float> nan := .Item(zero / zero);
+    return 10 |nan == nan || Box<float>.Item(-0.0) != .Item(zero)|;
+    return 11 |Token.End.read() != -1 || b.choose<int>(1, 2) != 1|;
+    Token? token = u;
+    return 12 |token?.read() != 40|;
+    token = null;
+    return 13 |token?.read() != null|;
+    return u + 2;
+}

@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/declarations/Variants.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.expressions.arguments: CallCandidates, place;
+using semantic.expressions.calls.operands: checkArguments;
+using semantic.expressions.overloads.completion: completeTypes;
+using semantic.generics.substitution: memberArguments;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, checkTypeArguments;
+using token.token: Operator;
+
+pub fn<usize> resolveCase(Body b, NodeId id, ResolvedType type, DiagnosticCode code) {
+    def name := b.node(id).value;
+    usize target := b.table.member(type.symbol, name, SymbolKind.VariantCase);
+    if (target == 0) {
+        b.table.fail(code, #"Unknown case '{name}' on '{type.name}'", b.unit.nameSpan(id),
+                     "", b.table.get(type.symbol).span);
+        return 0;
+    }
+    return if (b.access(target, id)) target else 0;
+}
+
+// Default expressions and case constructors apply the same concrete
+// arguments to a generic variant.
+pub fn<bool> checkVariantType(Body b, NodeId id, ResolvedType type) {
+    return true |!b.program.generic(type.symbol)|;
+    def args := memberArguments(b.program, b.program.applicationScope(b.body), type);
+    checkTypeArguments(b.table, type.symbol, args::size, type.name, b.node(id));
+    return false |b.failed()|;
+    completeTypes(b, id, type.symbol, type.symbol, {0, args, [], null}, 0, 0, []);
+    return !b.failed();
+}
+
+// Both a type member and a leading dot supply the same concrete receiver.
+// Keep the arguments in source order and record their destination positions.
+pub fn<ExpressionInfo> constructCase(Body b, NodeId id, ResolvedType? hint, usize offset) {
+    def n := b.node(id);
+    if (hint == null || !b.program.isVariant(hint.payload())) {
+        b.table.fail(DiagnosticCode.InvalidVariantCase, "A leading '.' needs an expected variant type", n.span);
+        return empty();
+    }
+    def type := hint.payload();
+    return empty() |!checkVariantType(b, id, type)|;
+    usize target := resolveCase(b, id, type, DiagnosticCode.InvalidVariantCase);
+    return empty() |target == 0|;
+    def info := b.program.signature(target);
+    usize count := n.childCount - offset;
+    if (count != 0 && b.node(b.child(id, offset)).kind == NodeKind.TypeArgument) {
+        b.table.fail(DiagnosticCode.InvalidVariantCase, "Type arguments belong on the variant type",
+                     b.node(b.child(id, offset)).span);
+        return empty();
+    }
+    if (count != info.parameters::size || (count == 0 && b.unit.token(n.pastToken - 1).op == Operator.OParenClose)) {
+        string why := if (info.parameters::size == 0) #"Use '{n.value}' without arguments"
+                      else if (info.parameters::size == 1) #"Case '{n.value}' requires one argument"
+                      else #"Case '{n.value}' requires {info.parameters::size} arguments";
+        b.table.fail(DiagnosticCode.InvalidVariantCase, why, n.span, "", b.table.get(target).span);
+        return empty();
+    }
+    if (count == 0) return value(type, target);
+
+    CallCandidates group = {id, offset, [target], b.table.get(target), info, type, [], 0, false};
+    def checked := checkArguments(b, group, null, null, 0);
+    return empty() |b.failed()|;
+    def placement := place(b, id, offset, target, info, false, true);
+    if (placement == null) {
+        b.table.fail(DiagnosticCode.InvalidArgumentBinding, "Expected one argument per payload field", n.span);
+        return empty();
+    }
+    def fields := b.program.variants.fields(b.program, b.body, {type.name, target});
+    for (def i <- 0..count) {
+        def arg := checked.args[i];
+        b.require(fields[placement.slots[i]], arg.type, b.node(arg.node).span);
+        return empty() |b.failed()|;
+    }
+    b.program.variants.recordSlots(b.body, id, placement.slots);
+    ExpressionInfo result = value(type, target);
+    result.fallsThrough = !b.stopped;
+    return result;
+}

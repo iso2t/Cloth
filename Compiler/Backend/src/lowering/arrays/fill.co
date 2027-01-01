@@ -109,7 +109,7 @@ fn<bool> largeBuffer(FunctionLowering f, ResolvedType type) {
         cells *= length;
         leaf = leaf.element();
     }
-    return cells > 1024 && !leaf.hasArrayShape() && !f.owner.program.isStruct(leaf.payload())
+    return cells > 1024 && !leaf.hasArrayShape() && !f.owner.program.isRecord(leaf.payload())
         && !f.containsObjects(type) && !f.owner.ownsBuffers(type);
 }
 

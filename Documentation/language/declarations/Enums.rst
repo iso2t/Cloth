@@ -18,6 +18,8 @@ carry additional read-only values called its *payload*. In this example,
 
 The tag of ``Mode.On`` is 1. Its ``code`` is 42, so the program returns 42.
 The case ``Mode.Off`` has tag 0 and uses the default code of 7.
+To supply a new payload each time you construct a case, use a
+`variant <Variants.rst>`__.
 
 Declaring cases and fields
 --------------------------

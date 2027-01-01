@@ -13,6 +13,8 @@ using semantic.expressions.members.lookup: lookupScope, memberCandidates, member
 using semantic.expressions.members.methods: construct, methodCall, nonReturningCall;
 using semantic.expressions.members.receivers: memberRoot, receiverType;
 using semantic.expressions.members.values: memberValue;
+using semantic.expressions.variants: constructCase;
+using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType;
 
 fn checkMethodReceiver(Body b, NodeId id) {
@@ -35,6 +37,9 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
     bool invoke := n.kind == |(.MemberCallExpression, .SafeMemberCallExpression, .ScopedCallExpression);
     ResolvedType? type := receiverType(b, id, root, invoke);
     return empty() |type == null|;
+    if (root.receiver && b.program.isVariant(type) && n.kind == |(.MemberExpression, .MemberCallExpression)
+        && b.table.member(type.symbol, n.value, SymbolKind.Function) == 0)
+        return constructCase(b, id, type, 1);
     if (invoke && type.array()) return arrayMethod(b, id, type);
     if (invoke && type.symbol != 0 && !root.receiver) checkMethodReceiver(b, id);
 

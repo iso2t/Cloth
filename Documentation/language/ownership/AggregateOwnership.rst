@@ -173,4 +173,50 @@ Replacing ``target`` invalidates pointers to its previous growable array
 elements. The same applies to pointers into the old array after
 ``std::move(box.rows, [])``.
 
+Variant payloads
+----------------
+
+A `variant <../declarations/Variants.rst>`__ owns only its active payload.
+A fresh instance or an explicitly moved owner becomes an owned field.
+Passing an existing class handle creates an alias. Copying the variant
+copies its value fields and keeps the original owners in place.
+Replacing the variant releases the previous payload's owned resources,
+even when the new value has a different case.
+
+Matching a named variant preserves its owners. Matching a fresh value
+or ``std::move`` of a local lets the selected arm take the owned fields
+it binds. A guard can read a binding. Trying to move it during the
+guard produces ``C3161``. The same rule applies to nested bindings.
+For example, in ``.Ok(.Data(child), 1)`` the child stays in the subject
+until both case tests, the literal test and any guard succeed. A failed
+test or guard leaves the payload available to the next arm.
+
+.. code-block:: text
+
+   using std::console;
+   using std::memory;
+
+   typedef<class> Item(pub int id) {
+       pub ~Item { std::println(id); }
+   }
+   typedef<variant> Packet { pub Data(Item child), pub Empty; }
+
+   fn<Item> take() {
+       Packet p := .Data(Item::new(7));
+       return std::move(p)... {
+           when .Data(x) |x.id < 0| = Item::new(0);
+           when .Data(x) = x;
+           when .Empty = Item::new(1);
+       };
+   }
+
+   pub fn main() {
+       def item := take();
+       std::println(item.id + 10);
+   }
+
+The first guard fails. The second arm returns the item to ``main``,
+which prints 17. Its destructor then prints 7 once. A discarded
+owned field stays with the captured subject until cleanup.
+
 `Ownership <index.rst>`__

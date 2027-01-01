@@ -39,6 +39,8 @@ Access, storage and movement
 ----------------------------
 
 * ``.`` and ``?.`` select `members <expressions/MemberAccess.rst>`__.
+  A leading ``.`` can construct a `variant case <declarations/Variants.rst>`__
+  or name a case in a `pattern <control-flow/Patterns.rst>`__.
 * ``::`` qualifies a `name <names/Namespaces.rst>`__, selects a
   `provider <objects/DataProviders.rst>`__, invokes a
   `constructor <objects/Construction.rst>`__ or calls a

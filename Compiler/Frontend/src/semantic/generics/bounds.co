@@ -72,7 +72,7 @@ fn checkViews(CheckedProgram program, usize owner, NodeId parameter, ResolvedTyp
     }
 }
 
-// A derived struct equality is only available if each field also has
+// A derived record equality is only available if each field also has
 // built-in equality or a single accessible equality overload.
 pub fn<bool> equalityBound(CheckedProgram program, usize scope, ResolvedType type) {
     def table := program.table;
@@ -100,11 +100,14 @@ pub fn<bool> equalityBound(CheckedProgram program, usize scope, ResolvedType typ
             matches++;
         }
         return false |matches > 1|;
-        if (matches == 0 && program.isStruct(leaf)) {
+        if (matches == 0 && program.isRecord(leaf)) {
             // Stay within the instantiation budget while checking open
             // declarations whose storage has yet to be validated.
             return false |seen::size > 4096 || leaf.argumentDepth() > 256|;
-            for (def field <- program.structFields(scope, leaf)) pending.append(field);
+            if (program.isVariant(leaf)) {
+                for (def record <- program.variants.cases(leaf))
+                    for (def field <- program.structFields(scope, record)) pending.append(field);
+            } else for (def field <- program.structFields(scope, leaf)) pending.append(field);
         }
     }
     return true;

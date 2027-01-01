@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub typedef<variant> Either<A, B> {
+    pub { default Left(A value), Right(B value); }
+
+    pub fn<self> fromLeft(A item) = .Left(item);
+    pub mt<A> leftOr(A fallback) = self... {
+        when .Left(item) = item;
+        when .Right(_) = fallback;
+    };
+}
+
+pub fn<Either<A, B>> right<A, B>(B value) = .Right(value);
+pub fn<A> unwrap<A, B>(Either<A, B> result, A fallback) = result... {
+    when .Left(value) = value;
+    when .Right(_) = fallback;
+};
+
+// The importing file has a different Token with the same name.
+pub typedef<variant> Token { pub Word(string text), pub End; }
+pub fn<Either<Token, int>> word() = .Left(.Word("count"));

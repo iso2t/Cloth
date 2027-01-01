@@ -45,8 +45,11 @@ consumer
 <../../../Compiler/Tests/Frontend/Driver/Inputs/native-library/geometry-main.co>`_
 reads ``origin().x`` from a separately compiled library.
 
-An unsupported concrete export is
-diagnosed at its declaration. Ordinary source imports still support
+An unsupported concrete export produces ``C4030`` at its declaration.
+For example, a library can use a `variant
+<../../language/declarations/Variants.rst>`__ internally, but a native
+export cannot accept or return it, even inside a struct. Ordinary
+source imports still support
 the full set of types the backend can lower within one object.
 
 For calls that use the runtime, pass the target's

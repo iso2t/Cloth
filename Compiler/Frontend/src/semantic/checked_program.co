@@ -21,6 +21,7 @@ using semantic.checked.instances: ProgramInstances;
 using semantic.checked.operators: ProgramOperators;
 using semantic.checked.states: ProgramStates;
 using semantic.checked.types: ProgramTypes;
+using semantic.checked.variants: Variants;
 using semantic.constants.floats: FloatConstants;
 using semantic.constants.values: ConstantValue;
 using semantic.contracts.preconditions: checkPreconditions;
@@ -43,6 +44,7 @@ pub typedef<enum> BodyCheckState {
 pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub def<FloatConstants> floats = FloatConstants::new;
     pub def<OwnershipFacts> ownership = OwnershipFacts::new();
+    pub def<Variants> variants = Variants::new(table);
     pub def<PrimitiveFamilies> primitives = PrimitiveFamilies::new();
 
     def<ProgramDeclarations> declarations = ProgramDeclarations::new;
@@ -200,6 +202,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt<ResolvedType> rangeOf(ResolvedType endpoint) = types.rangeOf(endpoint);
     pub mt<bool> isRange(ResolvedType type) = types.isRange(type);
     pub mt<bool> isStruct(ResolvedType type) = types.isStruct(type);
+    pub mt<bool> isVariant(ResolvedType type) = types.isVariant(type);
+    pub mt<bool> isRecord(ResolvedType type) = isStruct(type) || isVariant(type);
     pub mt<bool> isAggregate(ResolvedType type) = types.isAggregate(type);
     pub mt<bool> isObject(ResolvedType type) = types.isObject(type);
     pub mt<bool> containsObjects(usize context, ResolvedType type) = types.containsObjects(self, context, type);
@@ -243,11 +247,11 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt useDispatch(usize caller, NodeId site, usize body, ResolvedType type, bool constructing) =
         dispatch.useDispatch(self, caller, site, body, type, constructing);
 
-    pub mt recordEquality(ResolvedType type, usize body, bool mayCall) =
-        operators.recordEquality(type, body, mayCall);
+    pub mt recordEquality(usize context, ResolvedType type, usize body, bool mayCall) =
+        operators.recordEquality(context, type, body, mayCall);
 
-    pub mt<usize> elementEquality(ResolvedType type) = operators.elementEquality(type);
-    pub mt<bool?> equalityEffects(ResolvedType type) = operators.equalityEffects(type);
+    pub mt<usize> elementEquality(usize context, ResolvedType type) = operators.elementEquality(context, type);
+    pub mt<bool?> equalityEffects(usize context, ResolvedType type) = operators.equalityEffects(context, type);
     pub mt<IndexedAccess?> indexed(usize context, NodeId site) = operators.indexed(self, context, site);
     pub mt recordBitSlice(usize context, NodeId id, BitSlice slice) = facts.recordBitSlice(context, id, slice);
     pub mt<BitSlice?> bitSlice(usize context, NodeId id) = facts.bitSlice(context, id);

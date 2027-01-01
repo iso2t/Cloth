@@ -13,7 +13,9 @@ function or type.
 * `Bindings <../bindings/Variables.rst>`_ use ``def``, ``const`` and
   ``final`` in different declaration forms.
 * The `default expression <../expressions/Defaults.rst>`__
-  uses the expected type to choose a value.
+  uses the expected type to choose a value. In a
+  `variant declaration <../declarations/Variants.rst#choosing-a-default>`__,
+  ``default`` marks the case that supplies that value.
 * `Functions <../functions/index.rst>`_ use ``fn`` and ``return``.
   `Methods <../objects/Methods.rst>`_ use ``mt``, ``self``, ``virtual``,
   ``override`` and ``default``. ``new`` selects a constructor.
@@ -35,11 +37,13 @@ The word ``mod`` is reserved. Use ``%`` for a remainder.
 Contextual words
 ----------------
 
-``namespace``, ``when``, ``auto`` and ``intrinsic`` act as keywords only in
+``namespace``, ``when``, ``variant``, ``auto`` and ``intrinsic`` act as keywords only in
 the following contexts. Elsewhere you can use them as names.
 
 * ``namespace`` groups declarations or `opens a namespace <../names/Namespaces.rst>`__.
 * ``when`` begins a `match arm <../control-flow/Match.rst>`__.
+* ``variant`` in ``typedef<variant>`` declares a
+  `variant type <../declarations/Variants.rst>`__.
 * ``auto`` in ``int<auto>`` or ``float<auto>`` takes a width from
   the other operand of an `operator <../operators/Overloading.rst#operand-contexts>`__.
 * ``intrinsic`` binds a `library declaration <../../internals/frontend/Library.rst>`__

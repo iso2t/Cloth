@@ -1,0 +1,618 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Case declarations and visibility
+EXPECT: OK
+typedef<variant> Either<A, B> { pub { Left(A value), Right(B value); } }
+fn<int> variant(int variant) = variant;
+
+EXPECT: C2000
+typedef<variant> Empty {}
+
+EXPECT: C2000
+typedef<variant> Empty;
+
+EXPECT: C2000
+typedef<variant> Token { pub End(); }
+
+EXPECT: C2000
+typedef<variant> Token { pub Word(string); }
+
+EXPECT: C2000
+typedef<variant> Token { pub X(int& a); }
+
+EXPECT: OK
+typedef<variant> Token { pub End; pub mt<int> id() = 1; }
+
+EXPECT: C3140
+typedef<variant> Token { pub End, End; }
+
+EXPECT: C3001
+typedef<variant> Token { pub Range(int offset, int offset); }
+
+EXPECT: C3012
+typedef<variant> Token { pub Name(Unknown text); }
+
+EXPECT: C3117
+typedef<struct> Detail { pub int n; }
+pub typedef<variant> Token { pub Known(Detail value); }
+
+EXPECT: C3089
+typedef<variant> Token { pub End, Hidden; }
+fn<Token> f() = .Hidden;
+
+EXPECT: C3089
+typedef<variant> Token { pub End, Hidden(int x); }
+fn<Token> f() = Token.Hidden(1);
+
+EXPECT: C3089
+typedef<variant> Token { pub End, Hidden(int x); }
+fn<int> f(Token t) = t... { when .Hidden(x) = x; when _ = 1; };
+
+EXPECT: C3154
+typedef<variant> Token { pub End, Hidden; }
+fn<int> f(Token t) = t... { when .End = 0; };
+
+EXPECT: OK
+typedef<variant> Token { pub End, Hidden; }
+fn<int> f(Token t) = t... { when Token.End = 0; when _ = 1; };
+
+# Construction and generic arguments
+EXPECT: C3165
+fn f() { def token := .End; }
+
+EXPECT: C3165
+typedef<variant> Token { pub End; }
+fn<Token> f() = Token.Missing;
+
+EXPECT: C3165
+typedef<variant> Token { pub End; }
+fn<Token> f() = .End();
+
+EXPECT: C3165
+typedef<variant> Token { pub End; }
+fn<Token> f() = Token.End(1);
+
+EXPECT: C3165
+typedef<variant> Token { pub Integer(int value); }
+fn<Token> f() = .Integer;
+
+EXPECT: C3165
+typedef<variant> Token { pub Integer(int value); }
+fn<Token> f() = Token.Integer<int>();
+
+EXPECT: C3165
+typedef<variant> Token { pub Integer(int value); }
+fn<Token> f() = .Integer(1, 2);
+
+EXPECT: C3003
+typedef<variant> Token { pub Integer(int value); }
+fn<Token> f() = .Integer("bad");
+
+EXPECT: C3065
+typedef<variant> Event { pub Click(int x, int y); }
+fn<Event> f() = .Click(x = 1, x = 2);
+
+EXPECT: C3065
+typedef<variant> Event { pub Click(int x, int y); }
+fn<Event> f() = .Click(y = 1, 2);
+
+EXPECT: C3065
+typedef<variant> Event { pub Click(int x, int y); }
+fn<Event> f() = Event.Click(1, z = 2);
+
+EXPECT: C3079
+typedef<variant> Token { pub Integer(int value); }
+fn<int> f(Token t) = t.value;
+
+EXPECT: C3021
+typedef<variant> Token { pub Integer(int value); }
+fn<Token> f(Token t) = t.Integer(1);
+
+EXPECT: OK
+typedef<variant> Either<A, B = A> { pub Left(A value), pub Right(B value); }
+fn<Either<int>> f() = .Right(1);
+
+EXPECT: C3110
+typedef<variant> Box<T> { pub Value(T value); }
+fn f() { def v := Box.Value(1); }
+
+EXPECT: C3109
+typedef<variant> Box<T> { pub Value(T value); }
+fn<Box<int, bool>> f() = .Value(1);
+
+EXPECT: C3003
+typedef<variant> Box<T> { pub Value(T value); }
+fn<Box<string>> f() = .Value(1);
+
+EXPECT: C3135
+typedef<variant> Box<T: int<_>> { pub Value(T value); }
+fn<Box<string>> f() = .Value("word");
+
+# A guard does not cover a case. Each arm has its own immutable locals.
+EXPECT: OK
+typedef<variant> Token { pub Integer(int value), pub End; }
+fn<int> f(Token t) = t... {
+    when .Integer(n) |n < 0| = -n;
+    when .Integer(n) = n;
+    when .End = 0;
+};
+
+EXPECT: C3154
+typedef<variant> Token { pub Integer(int value), pub End; }
+fn<int> f(Token t) = t... { when .Integer(n) |n < 0| = n; when .End = 0; };
+
+EXPECT: C3154
+typedef<variant> Token { pub Integer(int value), pub End; }
+fn f(Token t) { t... { when .Integer(_) = {}; } }
+
+EXPECT: C3154
+typedef<variant> Token { pub End; }
+fn<int> f(Token? t) = t... { when .End = 0; };
+
+EXPECT: C3155
+typedef<variant> Token { pub Integer(int value), pub End; }
+fn<int> f(Token t) = t... { when .Integer(_) = 0; when .Integer(n) |n < 0| = n; when _ = 1; };
+
+EXPECT: C3155
+typedef<variant> Token { pub Integer(int value); }
+fn<int> f(Token t) = t... { when .Integer(n) = n; when _ = 0; };
+
+EXPECT: C3153
+typedef<variant> Token { pub Integer(int value); }
+fn<int> f(Token t) = t... { when .Integer = 0; };
+
+EXPECT: C3153
+typedef<variant> Token { pub Integer(int value); }
+fn<int> f(Token t) = t... { when .Integer(n, _) = n; };
+
+EXPECT: C3153
+typedef<variant> Token { pub End; }
+fn<int> f(Token t) = t... { when .End(_) = 0; };
+
+EXPECT: C3153
+typedef<variant> Token { pub End; }
+fn<int> f(Token t) = t... { when .Missing = 0; };
+
+EXPECT: C3153
+typedef<variant> Token { pub End; }
+typedef<variant> Other { pub End; }
+fn<int> f(Token t) = t... { when Other.End = 1; when _ = 0; };
+
+EXPECT: C3153
+fn<int> f(int t) = t... { when .Integer(n) = n; when _ = 0; };
+
+EXPECT: C3153
+typedef<enum> Mode { pub Open; }
+fn<int> f(Mode t) = t... { when .Open(n) = n; };
+
+EXPECT: C3001
+typedef<variant> Event { pub Click(int x, int y); }
+fn<int> f(Event e) = e... { when .Click(n, n) = n; };
+
+EXPECT: C3002
+typedef<variant> Token { pub Integer(int value); }
+fn f(Token t) { t... { when .Integer(n) = { n = 1; }; } }
+
+EXPECT: C3020
+typedef<variant> Token { pub Integer(int value), pub End; }
+fn<int> f(Token t) = t... { when .Integer(n) = n; when .End = n; };
+
+EXPECT: C3020
+typedef<variant> Token { pub Integer(int value); }
+fn<int> f(Token t) { t... { when .Integer(n) = {}; } return n; }
+
+EXPECT: C3147
+typedef<variant> Token { pub Integer(int value); }
+fn<int*> f(Token t) = t... { when .Integer(n) = &n; };
+
+EXPECT: OK
+typedef<variant> Token { pub Integer(int value); }
+fn<int> f(Token t, int n) { int x := t... { when .Integer(n) = n; }; return n + x; }
+
+# Recursive storage needs indirection.
+EXPECT: C3080
+typedef<variant> Term { pub Next(Term? child); }
+
+EXPECT: C3080
+typedef<variant> Term { pub Next(Term[2] children); }
+
+EXPECT: C3080
+typedef<variant> First { pub Wrap(Second value); }
+typedef<variant> Second { pub Wrap(First value); }
+
+EXPECT: C3080
+typedef<variant> Expr { pub Binary(Pair pair); }
+typedef<struct> Pair { pub Expr first, pub Expr second; }
+
+EXPECT: C3080
+typedef<variant> Box<T> { pub Inner(T child); }
+typedef<variant> Expr { pub Wrap(Box<Expr> term); }
+
+EXPECT: C3115
+typedef<variant> Tree<T> { pub Leaf(T value), pub Nest(Tree<Tree<T>> child); }
+
+EXPECT: OK
+typedef<variant> Tree<T> { pub Leaf(T value), pub Nest(Box<Tree<T>> child); }
+typedef<class> Box<T>(pub T value) {}
+
+EXPECT: OK
+typedef<variant> Expr { pub Leaf(int n), pub Next(Link link); }
+typedef<class> Link(pub Expr value) {}
+
+# Value capabilities
+EXPECT: C3164
+typedef<variant> Token { pub End; }
+fn<Token> f() = default;
+
+EXPECT: C3164
+typedef<variant> Token { pub End; }
+typedef<struct> Entry { pub Token token; }
+fn<Entry> f() = default;
+
+EXPECT: OK
+typedef<variant> Token { pub End; }
+fn<Token?> f() = default;
+fn<bool> missing(Token? token) = token == null;
+
+EXPECT: C3005
+typedef<variant> Token { pub End; }
+fn<int> f(Token t) = t -> int;
+
+EXPECT: C3005
+typedef<variant> Token { pub End; }
+fn<Token> f() = 0 -> Token;
+
+EXPECT: C3043
+typedef<variant> Token { pub End; }
+fn f() { def v := Token::values; }
+
+EXPECT: C3043
+typedef<variant> Token { pub End; }
+fn<string> f(Token t) = t::name;
+
+EXPECT: OK
+typedef<variant> Token { pub End; }
+fn<bool> f(Token t) = t == Token.End;
+
+EXPECT: OK
+typedef<variant> Token { pub End; }
+fn<bool> f(Token? t, Token? u) = t != u;
+
+EXPECT: C3009
+typedef<variant> Token { pub End; }
+fn<bool> f(Token? t) = t === null;
+
+EXPECT: OK
+typedef<variant> Token { pub End; }
+fn<bool> f(Token[] a, Token[] b) = a == b;
+
+EXPECT: OK
+typedef<variant> Token { pub End; }
+typedef<struct> Entry { pub Token token; }
+fn<bool> f(Entry a, Entry b) = a == b;
+
+EXPECT: C3009
+typedef<variant> Token { pub End; }
+fn<bool> f(Token a, Token b) = a === b;
+
+EXPECT: OK
+typedef<variant> Token { pub End; }
+fn check<T: operator ==>(T value) {}
+fn f() { check(Token.End); }
+
+# Provisional reads, named matches and moved owners
+EXPECT: C3161
+using std::memory;
+typedef<class> Item {}
+typedef<variant> Box { pub Owned(Item item); }
+fn f(Box b) { b... { when .Owned(x) = { def y := std::move(x); }; } }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item {}
+typedef<variant> Box { pub Owned(Item item); }
+fn<bool> probe(Item child) = false;
+fn f() {
+    Box b := .Owned(Item::new);
+    std::move(b)... { when .Owned(x) |probe(std::move(x))| = {}; when _ = {}; }
+}
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item {}
+typedef<variant> Box { pub Owned(Item item); }
+fn f() {
+    Box b := .Owned(Item::new);
+    std::move(b)... { when .Owned(x) = {}; }
+    def copy := b;
+}
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item {}
+typedef<variant> Box { pub Owned(Item item); }
+fn f() {
+    Box b := .Owned(Item::new);
+    std::move(b)... { when .Owned(x) = { def y := std::move(x); def z := x; }; }
+}
+
+# Explicit default cases
+EXPECT: OK
+typedef<variant> State { pub Busy, pub default Idle; }
+typedef<variant> Box<T> { pub { Empty, default Value(T n); } }
+fn<Box<State[3]>> f() = default;
+
+EXPECT: OK
+typedef<class> Handle {}
+typedef<variant> Record { pub default Data(string s, Handle? h, Handle[] many); }
+fn<Record> f() = default;
+
+EXPECT: C3164
+typedef<variant> State { pub default Idle, pub default Running; }
+
+EXPECT: C3164
+typedef<variant> State { default Idle; pub { default Running; } }
+
+EXPECT: C3164
+typedef<class> Handle {}
+typedef<variant> Record { pub default Data(Handle h); }
+
+EXPECT: C3164
+typedef<enum> Mode { pub Open; }
+typedef<struct> Meta { pub Mode mode; }
+typedef<variant> Record { pub default Data(Meta[2] items); }
+
+EXPECT: C3164
+typedef<variant> State { pub Idle; }
+typedef<variant> Record { pub default Data(State current); }
+
+EXPECT: C3164
+typedef<variant> Box<T> { pub default Value(T n); }
+typedef<class> C {}
+fn<Box<C>> f() = default;
+
+EXPECT: OK
+typedef<variant> Box<T> { pub default Value(T n); }
+typedef<class> C {}
+fn<Box<C>> f(C ref) = .Value(ref);
+
+EXPECT: C3089
+typedef<variant> State { default Idle; }
+fn<State> f() = default;
+
+EXPECT: OK
+typedef<variant> State { default Idle; pub fn<self> initial() = default; }
+fn<State> f() = State.initial();
+
+# Overloads, generated equality and specialization
+EXPECT: C3140
+typedef<variant> A { pub End; pub fn<self> End() = .End; }
+
+EXPECT: C3089
+typedef<variant> A { pub End; mt<int> get() = 1; }
+fn<int> f(A a) = a.get();
+
+EXPECT: C3089
+typedef<variant> A { pub End; operator ==(self peer) = true; }
+fn<bool> f(A a) = a == .End;
+
+EXPECT: C3089
+typedef<struct> Key { operator ==(self peer) = true; }
+typedef<variant> A { pub Value(Key key), pub End; }
+fn<bool> f(A a) = a == .End;
+
+EXPECT: C3135
+typedef<struct> Key { operator ==(self peer) = true; }
+typedef<variant> A { pub Value(Key key), pub End; }
+fn check<T: operator ==>(T value) {}
+fn f() { check(A.End); }
+
+EXPECT: OK
+typedef<struct> Key { operator ==(self peer) = true; }
+typedef<variant> A { pub Value(Key key), pub End; pub operator ==(self peer) = true; }
+fn<bool> f(A a) = a == .End;
+
+EXPECT: C3009
+typedef<variant> Box<T> { pub Empty; }
+fn<bool> f(Box<int> a, Box<string> b) = a == b;
+
+EXPECT: C3009
+typedef<variant> A { pub End; }
+typedef<variant> B { pub End; }
+fn<bool> f(A a, B b) = a != b;
+
+EXPECT: OK
+typedef<variant> Box<T> {
+    pub Value(T v), pub Empty;
+    pub fn<self> wrap(T v) = .Value(v);
+    pub mt<U> mapOr<U>(U fallback) = fallback;
+}
+fn<int> f() = Box<string>.wrap("hello").mapOr<int>(1);
+
+EXPECT: C3154
+typedef<variant> A { pub End; pub operator ==(self peer) = false; }
+fn<int> f(A a) = a... { when == .End = 1; };
+
+# Nested patterns and payload coverage
+EXPECT: OK
+typedef<variant> Token { pub Integer(int n), pub End; }
+typedef<variant> Result<T> { pub Ok(T value), pub Error(string why); }
+fn<int> f(Result<Token> t) = t... {
+    when .Ok(.Integer(0)) = -1;
+    when .Ok(.Integer(n)) |n < 0| = -n;
+    when .Ok(.Integer(n)) = n;
+    when .Ok(.End) = 0;
+    when .Error(_) = 1;
+};
+
+EXPECT: C3154
+typedef<variant> V { pub N(int n); }
+typedef<variant> E { pub Ok(V v); }
+fn<int> f(E e) = e... { when .Ok(.N(0)) = 1; };
+
+EXPECT: C3154
+typedef<variant> V { pub A, pub B; }
+typedef<variant> E { pub Ok(V v); }
+fn<int> f(E e, bool b) = e... { when .Ok(.A) |b| = 1; when .Ok(.B) = 2; };
+
+EXPECT: C3154
+typedef<variant> V { pub X(bool? n); }
+fn<int> f(V v) = v... { when .X(false) = 1; when .X(true) = 2; };
+
+EXPECT: C3154
+typedef<variant> V { pub X(bool a, bool b); }
+fn<int> f(V v) = v... { when .X(false, _) = 1; when .X(_, true) = 2; };
+
+EXPECT: C3155
+typedef<variant> V { pub X(bool a, bool b); }
+fn<int> f(V v) = v... { when .X(false, _) = 1; when .X(_, true) = 2; when .X(false, true) = 0; when _ = 3; };
+
+EXPECT: C3155
+typedef<variant> V { pub N(int n); }
+typedef<variant> E { pub Ok(V v); }
+fn<int> f(E e) = e... { when .Ok(.N(_)) = 1; when .Ok(.N(n)) |n > 0| = n; };
+
+EXPECT: C3155
+typedef<variant> V { pub N(string n); }
+fn<int> f(V e) = e... { when .N("one") = 1; when .N("one") = 2; when _ = 0; };
+
+EXPECT: C3155
+typedef<variant> V { pub N(float n); }
+fn<int> f(V e) = e... { when .N(-0.0) = 1; when .N(0) = 2; when _ = 0; };
+
+EXPECT: C3153
+typedef<variant> V { pub X(int n); }
+fn<int> f(V v) = v... { when .X(null) = 1; when _ = 2; };
+
+EXPECT: C3153
+typedef<variant> V { pub X(int n); }
+fn<int> f(V v) = v... { when .X("bad") = 1; when _ = 2; };
+
+EXPECT: C3153
+typedef<variant> V { pub X(int n); }
+fn<int> f(V v) = v... { when .X(.Other(n)) = n; when _ = 2; };
+
+EXPECT: C3153
+typedef<variant> V { pub N(int n); }
+typedef<variant> E { pub Ok(V v); }
+fn<int> f(E e) = e... { when .Ok(.N(n, _)) = n; };
+
+EXPECT: C3001
+typedef<variant> V { pub N(int n); }
+typedef<variant> E { pub Both(V a, V b); }
+fn<int> f(E e) = e... { when .Both(.N(n), .N(n)) = n; };
+
+EXPECT: C3089
+typedef<variant> V { pub N(int n), Hidden; }
+typedef<variant> E { pub Ok(V v); }
+fn<int> f(E e) = e... { when .Ok(.Hidden) = 1; when _ = 2; };
+
+EXPECT: C3020
+typedef<variant> V { pub N(int n); }
+typedef<variant> E { pub Ok(V v); }
+fn<int> f(E e) { e... { when .Ok(.N(n)) = {}; } return n; }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item {}
+typedef<variant> Box<T> { pub Value(T payload); }
+fn f(Box<Box<Item>> b) { b... { when .Value(.Value(x)) = { def y := std::move(x); }; } }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item {}
+typedef<variant> Box<T> { pub Value(T payload); }
+fn<bool> probe(Item x) = false;
+fn f(Box<Box<Item>> b) {
+    std::move(b)... { when .Value(.Value(x)) |probe(std::move(x))| = {}; when _ = {}; }
+}
+
+# A comparison in an accessible scope cannot grant access elsewhere.
+EXPECT: C3089
+typedef<variant> Inner {
+    pub I;
+    operator ==(self peer) = false;
+    pub fn<bool> inside(Outer a, Outer b) = a == b;
+}
+typedef<variant> Outer { pub Wrap(Inner value); }
+fn<bool> outside(Outer a, Outer b) = a == b;
+
+EXPECT: C3089
+fn<bool> outside(Outer a, Outer b) = a == b;
+typedef<variant> Inner {
+    pub I;
+    operator ==(self peer) = false;
+    pub fn<bool> inside(Outer a, Outer b) = a == b;
+}
+typedef<variant> Outer { pub Wrap(Inner value); }
+
+# Default construction validates concrete type arguments as a case call does.
+EXPECT: C3135
+typedef<variant> V<T: int<_>> { pub default Empty, pub Value(T value); }
+fn<V<string>> invalid() = default;
+
+EXPECT: C3135
+typedef<variant> V<T: int<_>> { pub default Value(T value); }
+fn<V<string>> invalid() = default;
+
+EXPECT: C3135
+typedef<variant> V<T: int<_>> { pub default Value(T value); }
+fn<V<string>[]> invalid() = default;
+
+EXPECT: C3135
+typedef<variant> V<T: int<_>> { pub default Value(T value); }
+typedef<struct> Record { pub V<string> value; }
+fn<Record> invalid() = default;
+
+EXPECT: C3135
+typedef<variant> V<T: int<_>> { pub default Value(T value); }
+typedef<variant> Outer { pub default Inner(V<string> value); }
+fn<Outer> invalid() = default;
+
+# An omitted default and its explicit spelling identify the same variant.
+EXPECT: OK
+typedef<variant> Either<A, B = A> { pub Left(A value), pub Right(B value); }
+fn<Either<int, int>> forward(Either<int> value) = value;
+fn<bool> same(Either<int> a, Either<int, int> b) = a == b;
+
+EXPECT: OK
+typedef<variant> Inner<A, B = A> { pub Left(A value), pub Right(B value); }
+typedef<variant> Outer<T> { pub Value(T value); }
+fn<bool> same(Outer<Inner<int>> a, Outer<Inner<int, int>> b) = a == b;
+
+# Inferred cases use an equality overload's peer type when it is known.
+EXPECT: OK
+typedef<variant> First { pub A; pub operator ==(Other peer) = true; }
+typedef<variant> Other { pub B(int value); }
+fn<bool> same(First value) = value == .B(7);
+fn<bool> different(First value) = value != .B(7);
+
+EXPECT: C3155
+typedef<variant> V { pub N(int value); }
+fn<int> repeated(V value) = value... {
+    when .N(12) = 1;
+    when .N(12) = 2;
+    when _ = 3;
+};
+
+EXPECT: OK
+typedef<variant> V { pub N(unsigned int<4> value); }
+fn<int> complete(V value) = value... {
+    when .N(0) = 0;
+    when .N(1) = 1;
+    when .N(2) = 2;
+    when .N(3) = 3;
+    when .N(4) = 4;
+    when .N(5) = 5;
+    when .N(6) = 6;
+    when .N(7) = 7;
+    when .N(8) = 8;
+    when .N(9) = 9;
+    when .N(10) = 10;
+    when .N(11) = 11;
+    when .N(12) = 12;
+    when .N(13) = 13;
+    when .N(14) = 14;
+    when .N(15) = 15;
+};

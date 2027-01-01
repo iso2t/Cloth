@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --stdlib %stdlib --kind executable --target-bits %cross_bits --source-module Source="%S/Inputs/variants-defaults.co" --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --source-module Source="%S/Inputs/variants-defaults.co" --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+using Source: Pair, make;
+using imported = Source;
+
+fn<int> read(Pair<int, int> value) = value... {
+    when .Left(n) = n;
+    when .Right(n) = n;
+};
+
+pub fn<int> main() {
+    imported::Pair<int> short := make();
+    Pair<int, int> full := short;
+    return read(full);
+}

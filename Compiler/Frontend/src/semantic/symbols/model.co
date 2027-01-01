@@ -21,7 +21,8 @@ pub typedef<enum> SymbolKind {
         State,
         StateAttachment,
         StateMethodContract,
-        StateInitializer;
+        StateInitializer,
+        VariantCase;
     }
 }
 

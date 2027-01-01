@@ -5,8 +5,8 @@ Methods and functions on a type
 
 Call a function declared with ``fn`` through its type, as in
 ``Action.fromCode(7)``. Call a method declared with ``mt`` through an
-instance, as in ``action.matches(7)``. Classes, structs and enums can declare
-both. Only the method receives the instance as ``self``.
+instance, as in ``action.matches(7)``. Classes, structs, enums and variants
+can declare both. Only the method receives the instance as ``self``.
 
 .. code-block:: text
 
@@ -23,6 +23,8 @@ both. Only the method receives the instance as ``self``.
 Inside a method you can read fields and call other methods by name. In
 ``matches``, the parameter ``code`` shadows the field. Write ``self.code`` to
 read the field and ``code`` to read the argument.
+In a `variant method <../declarations/Variants.rst#methods-operators-and-equality>`__,
+match ``self`` to bind fields of the active case.
 
 In a type annotation, ``self`` means the enclosing type with its type
 arguments. In a state method it means the host type. A function on a type

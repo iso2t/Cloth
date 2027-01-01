@@ -14,6 +14,11 @@ Pattern forms
   a literal, or a named constant. Bare enum cases compare tags even if
   the enum overloads ``==``. A numeric range tests membership. For example,
   ``0..10`` excludes 10 and ``0..=10`` includes it.
+* For a `variant <../declarations/Variants.rst>`__, write a case pattern
+  such as ``.Click(x, _)`` or ``.Quit``. Each field position accepts a name,
+  ``_``, a compatible literal or a nested case pattern. Use a separate arm
+  for each payload pattern. Fieldless cases can share a group such as
+  ``|(.Quit, .Pause)``.
 * Write an operator before a runtime operand, as in ``== expected`` or
   ``< limit``. Explicit ``==``, ``!=``, ``===``, ``<``, ``<=``, ``>`` and ``>=``
   follow the usual comparison rules, including overload resolution.
@@ -34,6 +39,22 @@ write could change it.
 The wildcard ``_`` matches any value, including ``null``, without introducing
 a name. Write ``when _ |condition| = ...;`` to test just the guard. An
 unguarded ``when _ = ...;`` handles every remaining input and must come last.
+
+Payload patterns
+----------------
+
+Fields follow declaration order. Every binding in a pattern must have
+a distinct name. The bindings are immutable and visible only in the
+arm's guard and body. In ``.Ok(.Integer(n))``, the guard can read ``n``
+after both cases match. Use ``.Ok(.Integer(0))`` to test for zero directly.
+Bare patterns use built-in tests. An explicit comparison such as
+``when == .Ok(.Integer(0))`` uses ordinary value equality.
+
+You can test numbers, characters, strings, booleans and enum cases in
+field positions. For a nullable field, ``null`` matches absence and a
+literal or nested case requires presence. A name binds the whole field,
+including its nullable type. See the
+`nested example <../declarations/Variants.rst#nested-patterns>`__.
 
 Guards
 ------
@@ -80,9 +101,14 @@ Exhaustiveness and reachability
 
 Only unguarded arms establish coverage. Even ``when _ |true| = ...;``
 leaves the match incomplete on its own. For ``bool`` cover both values.
-For an enum cover every case, including private ones. Use ``when _`` when
-a case is inaccessible. For a nullable type also cover ``null``. An
-``is T`` test that accepts every present value covers the whole payload.
+For an enum or a variant cover every case, including private ones.
+Use ``when _`` when a case is inaccessible. A pattern such as
+``.Integer(_)`` covers every payload of that case. Multiple arms can cover
+a case together. For example, ``.Pair(true, _)`` and ``.Pair(false, _)``
+cover a pair whose first field is a ``bool``. In contrast, ``.Pair(true, _)``
+and ``.Pair(_, false)`` leave ``.Pair(false, true)`` uncovered.
+For a nullable type also cover ``null``. An ``is T`` test that accepts every
+present value covers the whole payload.
 
 For integers the checker combines constant comparisons and ranges across
 the full signed or unsigned width. For instance, ``< 0``, ``0`` and ``> 0``

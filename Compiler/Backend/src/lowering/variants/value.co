@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/declarations/Variants.rst
+
+using Frontend: NodeId, NodeKind, Operator, ResolvedType, SymbolKind;
+using lowering.arrays.shape: growableWitness, tracksShape;
+using lowering.arrays.storage: snapshot;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.ownership.aggregates: MemberAction, members, visitor;
+using lowering.ownership.transfers: literalItem, literalPositions;
+using value_types: StoragePlace, TypeRef, ValueRef;
+
+// Zero is reserved for cleared temporary storage. It is never a source case.
+pub fn<ValueRef> tag(FunctionLowering f, usize target) =
+    f.module.constant(f.module.integer(32), f.owner.program.table.get(target).ordinal -> int<64> + 1);
+
+pub fn<ValueRef> matchesCase(FunctionLowering f, usize target, ValueRef discriminator) =
+    f.module.compare(Operator.OEqual, discriminator, tag(f, target), false);
+
+pub fn<ValueRef> payloadAddress(FunctionLowering f, TypeRef layout, ValueRef slot) =
+    f.module.field(layout, slot, 2);
+
+pub fn<usize> caseTarget(FunctionLowering f, NodeId id) {
+    def program := f.owner.program;
+    def target := program.expression(f.context, id).target;
+    return target |target != 0, target <= program.table.size(), program.table.get(target).kind == SymbolKind.VariantCase|;
+    return 0;
+}
+
+fn<NodeId> argument(FunctionLowering f, NodeId id, usize i) {
+    def item := f.unit.child(id, i);
+    return if (f.unit.node(item).kind == NodeKind.NamedArgument) f.unit.child(item, 0) else item;
+}
+
+// A named argument may move an owner after an earlier argument captured
+// its alias. Hold each field separately until positions can be assigned
+// in declaration order. An early exit cleans up the held fields.
+typedef<struct> HeldField { pub ValueRef slot, pub ValueRef visit; }
+
+fn<HeldField> hold(FunctionLowering f, NodeId item, ResolvedType type, ValueRef value) {
+    def m := f.module;
+    def slot := m.allocate(f.owner.valueType(f.context, item, type), true);
+    def visit := visitor(f, item, type, StoragePlace.Value);
+    m.store(value, slot);
+    f.ownership.trackValue(slot, true, visit);
+    members(f, slot, visit, MemberAction.Install);
+    return {slot, visit};
+}
+
+pub fn<ValueRef> construct(FunctionLowering f, NodeId id, usize target, ValueRef outer ?: {0, 0}) {
+    def m := f.module;
+    usize first := if (f.unit.node(id).kind == |(.VariantConstructor, .InferredCase)) 0 else 1;
+    if (!f.owner.program.expression(f.context, id).fallsThrough) {
+        for (def i <- first..f.unit.node(id).childCount) {
+            expression(f, argument(f, id, i));
+            break |!f.active()|;
+        }
+        return {0, 0};
+    }
+    def type := f.typeOf(id);
+    def layout := f.llvmType(id);
+    def slot := m.spill(layout, m.initial(layout));
+    def data := payloadAddress(f, layout, slot);
+    ResolvedType record = {type.name, target};
+    def fields := f.owner.program.structFields(f.context, record);
+    def positions := literalPositions(f, outer, type, fields::size);
+    def order := f.owner.program.variants.slots(f.context, id);
+    HeldField[] held = [];
+    if (positions.handle != 0 && order::size != 0)
+        for (def i <- 0..fields::size) held.append({{0, 0}, {0, 0}});
+
+    if (fields::size != 0) {
+        def payload := f.owner.valueType(f.context, id, record);
+        for (def i <- 0..fields::size) {
+            usize index := if (order::size == 0) i else order[i];
+            def field := fields[index];
+            def item := argument(f, id, first + i);
+            ValueRef position = positions;
+            position = {0, 0} |held::size != 0|;
+            def value := literalItem(f, position, item, field);
+            return {0, 0} |!f.active()|;
+            def saved := snapshot(f, item, field, value);
+            return {0, 0} |!f.active()|;
+            def storage := f.owner.valueType(f.context, item, field);
+            if (held::size != 0 && f.containsObjects(field)) held[index] = hold(f, item, field, saved);
+            m.storeBuffer(storage, m.field(payload, data, index), saved);
+            if (tracksShape(field)) {
+                def witness := f.owner.types.witness(record, index);
+                def shape := if (field.payload().dynamicArray()) growableWitness(f, field, saved, m.initial(storage))
+                             else m.extract(saved, 0);
+                m.store(shape, m.field(payload, data, witness));
+            }
+        }
+    }
+    for (def field <- held) |field.slot.handle != 0| {
+        members(f, field.slot, field.visit, MemberAction.Expose);
+        members(f, field.slot, field.visit, MemberAction.Locate, positions);
+    }
+    m.storeBuffer(m.integer(32), slot, tag(f, target));
+    return m.load(slot);
+}

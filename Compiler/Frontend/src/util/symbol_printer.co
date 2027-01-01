@@ -16,7 +16,7 @@ fn<string> parameters(SourceUnit u, NodeId id, bool primary) {
         string part := n.kind... {
             when .PublicBlock |primary| = parameters(u, child, true);
             when .HeaderField |!primary| = continue;
-            when |(.Parameter, .HeaderField) = {
+            when |(.Parameter, .HeaderField, .VariantField) = {
                 NodeId? type := u.first(child, NodeKind.TypeReference);
                 string prefix = "";
                 if (type != null) {
@@ -47,6 +47,10 @@ fn printScope(SymbolTable table, usize scope, string indent) {
 
         string suffix := s.kind... {
             when .EnumCase = #" (case {s.ordinal})";
+            when .VariantCase = {
+                def fields := parameters(u, s.declaration, false);
+                (if (fields == "") "" else "(" + fields + ")") + #" (case {s.ordinal})";
+            };
             when |(.Field, .Constant) = {
                 NodeId? type := u.first(s.declaration, NodeKind.TypeReference);
                 string text = if (type == null) "" else ": " + u.node(type).value;

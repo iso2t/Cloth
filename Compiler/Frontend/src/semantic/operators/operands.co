@@ -71,7 +71,7 @@ pub fn<ResolvedType?> leftHint(Body b, BinarySite site, ResolvedType? rangeHint)
     ResolvedType? hint = if (compare || site.membership()) rangeHint else site.hint;
     def kind := operand(b, first).kind;
 
-    if (compare && kind == |(.ArrayLiteral, .StructLiteral, .DefaultLiteral, .IfExpression, .MatchExpression)) {
+    if (compare && kind == |(.ArrayLiteral, .StructLiteral, .VariantConstructor, .DefaultLiteral, .IfExpression, .MatchExpression)) {
         ResolvedType? peer := comparisonPeer(b, second);
         return peer |peer != null, kind == NodeKind.DefaultLiteral|;
         hint = comparisonHint(b, first, peer) |peer != null|;
@@ -123,10 +123,13 @@ pub fn<ResolvedType?> rightHint(Body b, BinarySite site, ResolvedType left) {
         hint = b.program.rangeOf(left) |left.numeric(), bounds(rhs)|;
     }
     if (left.symbol != 0 && !left.array()) {
-        ResolvedType? parameter := peerHint(b, left, op);
+        ResolvedType? parameter = peerHint(b, left, op);
+        if (parameter == null && op == Operator.ONotEqual)
+            parameter = peerHint(b, left, Operator.OEqual.spelling);
         hint = parameter |parameter != null|;
     }
-    hint = payload |rhs.kind == NodeKind.InferredCase|;
+    hint = payload |hint == null, rhs.kind == NodeKind.InferredCase || (rhs.kind == NodeKind.VariantConstructor
+        && isEquality(op) && b.program.isVariant(payload))|;
     return hint;
 }
 

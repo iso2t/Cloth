@@ -4,7 +4,7 @@
 
 using semantic.symbol_table: SymbolTable;
 using semantic.types.primitives: FLOAT_PREFIX;
-using semantic.types.resolved_type: CONST_PREFIX, ResolvedType;
+using semantic.types.resolved_type: CONST_PREFIX, ResolvedType, plain;
 using token.token: Operator;
 using token.type_spellings: UNSIGNED_PREFIX;
 
@@ -19,6 +19,31 @@ pub fn<string> baseName(string name) {
     }
 
     return text.substring(0, i);
+}
+
+// Split only the outer list. Nested type arguments can contain commas.
+pub fn<string[]> argumentsOf(string type) {
+    usize? open := type.indexOf(Operator.OLess.spelling);
+    return [] |open == null|;
+
+    string[] args = [];
+    usize start = open + 1;
+    usize depth = 0;
+
+    for (def i <- start..type::size) {
+        type.charAt(i)... ch {
+            when |(',', '>') |depth == 0| = {
+                args.append(type.substring(start, i));
+                break |ch == '>'|;
+                start = i + 1;
+            };
+            when '<' = { depth++; };
+            when '>' = { depth--; };
+            when _ = continue;
+        }
+    }
+
+    return args;
 }
 
 // Only the root of a path participates in lexical lookup. Keep the
@@ -53,8 +78,48 @@ pub fn<string> argumentName(SymbolTable table, ResolvedType type, string written
     bool width := written.contains(FLOAT_PREFIX);
     if (type.symbol == 0) return if (width) type.name else written;
     string? selected := table.selectedType(type.symbol);
-    return written |selected == null && !width && !type.name.contains(Operator.OPound.spelling)|;
+    string suffix := type.name.removePrefix(table.get(type.symbol).name);
+    return written |selected == null && !width && !type.name.contains(Operator.OPound.spelling)
+        && suffix == written.removePrefix(baseName(written))|;
     string prefix := selected ?: baseName(written);
 
-    return prefix + type.name.removePrefix(table.get(type.symbol).name);
+    return prefix + suffix;
+}
+
+// Apply type parameters before the caller embeds the result in another type
+// spelling. Keep the symbol of a substituted nominal argument.
+pub fn<ResolvedType> substituteParameters(SymbolTable table, ResolvedType pattern,
+                                           final string[] names, ResolvedType[] types) {
+    return pattern |types::size == 0|;
+    string base := baseName(pattern.name);
+
+    for (def i <- 0..names::size) {
+        if (i >= types::size || types[i].name == |("", Operator.OUnderscore)
+            || base != names[i]) continue;
+        string suffix = pattern.name.removePrefix(base);
+        suffix = suffix.removePrefix(Operator.OQuestion.spelling) |types[i].nullable()|;
+        if (types[i].array() && suffix.startsWith(Operator.OBracketOpen.spelling)) {
+            bool nullable := pattern.nullable();
+            def combined := types[i].withOuterArray(suffix.removeSuffix(Operator.OQuestion.spelling));
+            if (nullable) return {combined.name + Operator.OQuestion.spelling, combined.symbol};
+            return combined;
+        }
+        return {types[i].name + suffix, types[i].symbol};
+    }
+    usize? end := pattern.name.lastIndexOf(Operator.OGreater.spelling);
+    return pattern |end == null|;
+
+    string[] nested := argumentsOf(pattern.name);
+    return pattern |nested::size == 0|;
+    usize? open := pattern.name.indexOf(Operator.OLess.spelling);
+    return pattern |open == null|;
+
+    string name = pattern.name.substring(0, open + 1);
+    for (def i <- 0..nested::size) {
+        name += Operator.OComma.spelling |i != 0|;
+        def arg := substituteParameters(table, plain(nested[i]), names, types);
+        name += argumentName(table, arg, arg.name);
+    }
+
+    return {name + pattern.name.substring(end, pattern.name::size), pattern.symbol};
 }

@@ -2,14 +2,13 @@
 
 // See Documentation/language/generics/Inference.rst
 
-using ast.source_unit: NodeId, NodeKind;
+using ast.source_unit: NodeKind;
 using parser.subs.type_parser: primitive;
 using semantic.body_checker: Body;
 using semantic.checked_program: DeclarationInfo;
 using semantic.generics.bounds: equalityBound, matchesTypeBound;
-using semantic.generics.substitution: argumentsOf, substitute;
-using semantic.types: ResolvedType, baseName, genericName, numericWidthBound, plain, resolveType, typeNamed,
-                      valueType;
+using semantic.generics.substitution: argumentsOf, substitute, withDefaults;
+using semantic.types: ResolvedType, baseName, genericName, numericWidthBound, plain, typeNamed, valueType;
 using token.token: Keyword, Operator;
 using token.type_spellings: EQUALITY_BOUND;
 
@@ -73,21 +72,8 @@ pub fn<bool> acceptsTypeCount(Body b, usize target, DeclarationInfo info, usize 
 
 pub fn<ResolvedType[]> initialTypes(Body b, usize target, DeclarationInfo info, ResolvedType[] explicit, ResolvedType? hint) {
     ResolvedType[] types = explicit;
-    if (explicit::size != 0 && explicit::size < info.generics::size) {
-        def u := b.table.unit(target);
-        def decl := b.table.get(target).declaration;
-        usize index = 0;
-
-        for (def i <- 0..u.node(decl).childCount) {
-            def item := u.child(decl, i);
-            continue |u.node(item).kind != NodeKind.TypeParameter|;
-            if (index >= explicit::size) {
-                NodeId? fallback := u.first(item, NodeKind.DefaultType);
-                if (fallback != null) types.append(substitute(b.table, resolveType(b.table, target, fallback), info, types));
-            }
-            index++;
-        }
-    }
+    if (explicit::size != 0 && explicit::size < info.generics::size)
+        types = withDefaults(b.table, target, explicit);
 
     while (types::size < info.generics::size) types.append(plain(""));
 

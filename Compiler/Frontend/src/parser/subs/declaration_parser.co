@@ -65,7 +65,11 @@ pub fn parseItems(Parser p, bool braced ?: false, string scope ?: "", string own
         }
         break |braced, p.at(Operator.OBraceClose)|;
         visibility(p);
-        if (allowNested && (p.at(Keyword.KTypeDef) || (p.at(Keyword.KFinal) && p.at(Keyword.KTypeDef, 1)))
+        if (scope == Keyword.KVariant && (!cases || (!methods &&
+            (p.isToken(TokenType.Identifier) || p.at(Keyword.KDefault))))) {
+            variantCases(p, start);
+            cases = true;
+        } else if (allowNested && (p.at(Keyword.KTypeDef) || (p.at(Keyword.KFinal) && p.at(Keyword.KTypeDef, 1)))
             && scope != Keyword.KIntrinsic) {
             bool saved := p.inState;
             p.inState = false;
@@ -77,7 +81,7 @@ pub fn parseItems(Parser p, bool braced ?: false, string scope ?: "", string own
             cases = true;
         } else if (p.at(Keyword.KConst) && scope == |(Keyword.KClass, Keyword.KStruct)) constant(p, start);
         else if (p.at(Keyword.KFn)) {
-            if (scope != &(Keyword.KStruct, Keyword.KEnum, Keyword.KClass))
+            if (scope != &(Keyword.KStruct, Keyword.KEnum, Keyword.KVariant, Keyword.KClass))
                 p.fail(DiagnosticCode.FunctionInType, "This type body does not accept a 'fn' declaration", p.peek().span,
                     "Declare a method with 'mt' in the type body.");
             else parseFunction(p, start);
@@ -92,7 +96,7 @@ pub fn parseItems(Parser p, bool braced ?: false, string scope ?: "", string own
             when Keyword.KStruct.spelling |!methods| = structFields(p, start);
             when Keyword.KClass.spelling = classMember(p, start, owner);
             when Keyword.KInterface.spelling = p.expected("an interface 'mt' declaration");
-            when Keyword.KEnum.spelling = p.expected("a 'fn', 'mt', or 'operator' declaration");
+            when |(Keyword.KEnum.spelling, Keyword.KVariant.spelling) = p.expected("a 'fn', 'mt', or 'operator' declaration");
             when Keyword.KState.spelling = {
                 if (!p.take(Keyword.KInit)) p.expected("an 'init' block or a 'mt' declaration");
                 parseBlock(p);
@@ -103,6 +107,7 @@ pub fn parseItems(Parser p, bool braced ?: false, string scope ?: "", string own
     }
     if (groups::size != 0) p.expect(Operator.OBraceClose);
     if (scope == Keyword.KEnum && !cases) p.expected("at least one enum case");
+    if (scope == Keyword.KVariant && !cases) p.expected("at least one variant case");
 }
 
 fn structFields(Parser p, Mark first) {
@@ -116,6 +121,29 @@ fn structFields(Parser p, Mark first) {
         visibility(p);
     }
     p.semicolon("struct field list");
+}
+
+fn variantCases(Parser p, Mark first) {
+    Mark start = first;
+    while (!p.failed) {
+        if (p.at(Keyword.KDefault)) p.leaf(NodeKind.Modifier);
+        string name := p.identifier("a variant case");
+        if (p.take(Operator.OParenOpen)) {
+            while (!p.failed) {
+                def field := p.mark();
+                parseType(p);
+                string label := p.identifier("a variant payload field name");
+                p.finish(field, NodeKind.VariantField, label);
+                break |p.take(Operator.OParenClose)|;
+                p.expect(Operator.OComma);
+            }
+        }
+        p.finish(start, NodeKind.VariantCase, name);
+        break |!p.take(Operator.OComma)|;
+        start = p.mark();
+        visibility(p);
+    }
+    p.semicolon("variant case list");
 }
 
 fn enumCases(Parser p, Mark first) {
@@ -182,6 +210,8 @@ fn typeBody(Parser p, string scope, string owner, bool allowNested ?: true) {
     if (!p.at(Operator.OBraceOpen) && scope != Keyword.KIntrinsic) {
         if (scope == Keyword.KEnum)
             p.fail(DiagnosticCode.ExpectedToken, "An enum requires a body with at least one case", p.peek().span);
+        else if (scope == Keyword.KVariant)
+            p.fail(DiagnosticCode.ExpectedToken, "A variant requires a body with at least one case", p.peek().span);
         else p.semicolon(scope + " header", true);
         return;
     }
@@ -204,6 +234,7 @@ fn typeDeclaration(Parser p, Mark start, bool nested) {
     string family = "";
     if (p.take(Keyword.KStruct)) kind = NodeKind.StructDeclaration;
     else if (p.take(Keyword.KEnum)) kind = NodeKind.EnumDeclaration;
+    else if (p.take(Keyword.KVariant)) kind = NodeKind.VariantDeclaration;
     else if (p.take(Keyword.KInterface)) kind = NodeKind.InterfaceDeclaration;
     else if (!nested && p.take(Keyword.KState)) {
         kind = NodeKind.StateDeclaration;
@@ -216,8 +247,8 @@ fn typeDeclaration(Parser p, Mark start, bool nested) {
         family = p.peek().lexeme;
         p.leaf(NodeKind.Modifier);
     } else if (!p.take(Keyword.KClass)) {
-        if (nested) p.expected("'struct', 'class', 'enum', or 'interface' as the nested type declaration kind");
-        else p.expected("'struct', 'class', 'enum', 'interface', 'state', or 'intrinsic' as the type declaration kind");
+        if (nested) p.expected("'struct', 'class', 'enum', 'variant', or 'interface' as the nested type declaration kind");
+        else p.expected("'struct', 'class', 'enum', 'variant', 'interface', 'state', or 'intrinsic' as the type declaration kind");
     }
     p.expect(Operator.OGreater);
     string article := if (scope == |(Keyword.KEnum, Keyword.KInterface, Keyword.KIntrinsic)) "an " else "a ";

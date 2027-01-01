@@ -15,6 +15,7 @@ using lowering.storage.aggregates: fieldData;
 using lowering.storage.bindings: Binding, independent, lookupBinding;
 using lowering.storage.references: borrowedSlot;
 using lowering.structs.value: fieldRoot, project, projectSlot;
+using lowering.variants.value: caseTarget;
 using value_types: ValueRef;
 
 pub fn<SlotAddress> selfSlot(FunctionLowering f, NodeId id) {
@@ -41,7 +42,7 @@ pub fn<bool> mutableLocal(FunctionLowering f, NodeId id) {
 }
 
 pub fn<ValueRef?> localSlot(FunctionLowering f, NodeId id, bool immutableOnly ?: false, bool immediate ?: false) {
-    return null |f.namedConstant(id)|;
+    return null |f.namedConstant(id) || caseTarget(f, id) != 0|;
     return null |f.projection(id) != 0 || f.enumField(id)|;
     if (classField(f, id)) {
         return null |immutableOnly|;

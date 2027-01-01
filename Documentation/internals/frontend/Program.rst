@@ -49,4 +49,30 @@ assignment's right-hand side. See the `compile-time condition checks
 `body-checking tests
 <../../../Compiler/Tests/Frontend/Semantic/body-overload.co>`_.
 
+Variant cases
+-------------
+
+The symbol table gives each case its own symbol and a declaration-order
+ordinal. The case signature holds its field names and types in order.
+The `variant queries
+<../../../Compiler/Frontend/src/semantic/checked/variants.co>`__
+specialize those types with the enclosing variant's arguments. The
+backend can then treat each payload as an internal record identified
+by the case symbol and the concrete variant type.
+
+For a case constructor, ``ExpressionInfo.target`` identifies the case.
+The checker records a field index for each argument if their order
+differs from the declaration. The `pattern checker
+<../../../Compiler/Frontend/src/semantic/control_flow/variant_patterns.co>`__
+records the same case symbol on a test and adds the payload bindings
+to the arm's scope before checking the guard. Coverage uses ordinals
+for whole cases and tracks absence separately. The
+`payload coverage checker
+<../../../Compiler/Frontend/src/semantic/control_flow/variant_coverage.co>`__
+keeps unguarded rows for each case. For a nested case it replaces the
+tested column with the case's fields. A row is reachable if it covers
+a combination left open by earlier rows. A case is complete when a row
+of wildcards would be unreachable. See the
+`semantic cases <../../../Compiler/Tests/Frontend/Semantic/variants-cases.test>`__.
+
 `Frontend <index.rst>`__

@@ -21,6 +21,7 @@ using lowering.ranges.value: rangeValue;
 using lowering.results: resultList;
 using lowering.structs.value: structLiteral;
 using lowering.text.interpolation: interpolate;
+using lowering.variants.value: caseTarget, construct;
 using value_types: ValueRef;
 
 pub fn<ValueRef> unsupported(FunctionLowering f, NodeId id) {
@@ -35,6 +36,10 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     if (projection != 0) return projectOperand(f, id, projection);
 
     def n := f.unit.node(id);
+    if (n.kind == |(.VariantConstructor, .InferredCase, .MemberCallExpression, .MemberExpression)) {
+        def target := caseTarget(f, id);
+        if (target != 0) return construct(f, id, target);
+    }
 
     // A terminating operand has no value to cast, test or use as a
     // receiver. Emit its control flow before requesting an LLVM type.

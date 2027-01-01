@@ -5,14 +5,31 @@
 using ast.source_unit: Node, NodeKind;
 using parser.cursor: Mark, Parser;
 using parser.subs.expressions.infix: parseExpression;
+using parser.subs.expressions.lists: parseCallArguments;
 using parser.subs.expressions.type_tests: typeCheck;
-using token.token: Keyword, Operator, isComparison, isEquality;
+using token.token: Keyword, Operator, TokenType, isComparison, isEquality;
 
-pub fn<bool> inferredCase(Parser p, string op) {
+pub fn<bool> inferredCase(Parser p, string op, bool pattern ?: false) {
     return false |!p.at(Operator.ODot) || !isEquality(op)|;
     Mark start := p.mark();
     p.advance();
-    string name := p.identifier("an enum case after '.'");
+    string name := p.identifier("a case after '.'");
+    if (!pattern && p.at(Operator.OParenOpen)) {
+        parseCallArguments(p);
+        p.finish(start, NodeKind.VariantConstructor, name);
+        return true;
+    }
+    if (pattern && p.take(Operator.OParenOpen)) {
+        while (!p.failed) {
+            if (p.at(Operator.OUnderscore)) p.leaf(NodeKind.Discard);
+            else if (p.isToken(TokenType.Identifier)) p.leaf(NodeKind.PayloadBinding);
+            else if (!inferredCase(p, op, true)) parseExpression(p);
+            break |p.take(Operator.OParenClose)|;
+            p.expect(Operator.OComma);
+        }
+        p.finish(start, NodeKind.VariantPattern, name);
+        return true;
+    }
     p.finish(start, NodeKind.InferredCase, name);
     return true;
 }
@@ -68,7 +85,7 @@ pub fn<bool> comparisonGroup(Parser p, string op, Node subject) {
 // A pattern keeps the comparison's own operator site. The implicit read
 // refers to the subject's original span, just like a quantified comparison.
 // A leading operator outside a group applies to each of its alternatives.
-pub fn pattern(Parser p, Node subject, string inherited ?: "") {
+pub fn pattern(Parser p, Node subject, string inherited ?: "", bool grouped ?: false) {
     Mark start := p.mark();
     string op = inherited;
     op = p.advance().lexeme |op == "", (p.at(Keyword.KIs) || isComparison(p.peekOperator()))|;
@@ -81,10 +98,10 @@ pub fn pattern(Parser p, Node subject, string inherited ?: "") {
         bool all := p.advance().op == Operator.OAmpersand;
         p.advance();
         if (p.at(Operator.OParenClose)) p.expected("a match pattern");
-        pattern(p, subject, op);
+        pattern(p, subject, op, true);
         if (p.at(Operator.OParenClose)) p.expected("at least two pattern alternatives");
         while (p.take(Operator.OComma)) {
-            pattern(p, subject, op);
+            pattern(p, subject, op, true);
             bool last := p.take(Operator.OParenClose);
             p.finish(start, NodeKind.BinaryExpression, if (all) Operator.OAnd.spelling else Operator.OOr.spelling);
             return |last|;
@@ -99,7 +116,7 @@ pub fn pattern(Parser p, Node subject, string inherited ?: "") {
     if (op == Keyword.KIs) typeCheck(p, start, false);
     else {
         string comparison := if (op == "") Operator.OEqual.spelling else op;
-        if (!inferredCase(p, comparison)) parseExpression(p);
+        if (!inferredCase(p, comparison, op == "" && !grouped)) parseExpression(p);
         p.finish(start, NodeKind.BinaryExpression, comparison);
     }
     p.finish(start, NodeKind.MatchPattern, op);

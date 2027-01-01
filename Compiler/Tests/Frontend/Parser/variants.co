@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth -P --src "%s" | %filecheck "%s" --check-prefix=TREE
+// RUN: %cloth -S --src "%s" | %filecheck "%s" --check-prefix=SYMBOLS
+
+// TREE: VariantDeclaration: Either
+// TREE-NEXT: TypeParameter: A
+// TREE-NEXT: TypeParameter: B
+// TREE-NEXT: PublicBlock
+// TREE-NEXT: VariantCase: Left
+// TREE-NEXT: VariantField: value
+// TREE-NEXT: TypeReference: A
+// TREE-NEXT: VariantCase: Right
+// TREE-NEXT: VariantField: value
+// TREE-NEXT: TypeReference: B
+// SYMBOLS: private Type Either
+// SYMBOLS-NEXT: public VariantCase Left(A value) (case 0)
+// SYMBOLS-NEXT: public VariantCase Right(B value) (case 1)
+typedef<variant> Either<A, B> {
+    pub { Left(A value), Right(B value); }
+}
+
+// SYMBOLS: private Type Event
+// SYMBOLS-NEXT: public VariantCase Click(int x, int y) (case 0)
+// SYMBOLS-NEXT: public VariantCase Quit (case 1)
+// SYMBOLS-NEXT: private VariantCase Hidden (case 2)
+typedef<variant> Event {
+    pub Click(int x, int y), pub Quit, Hidden;
+}
+
+// TREE: VariantConstructor: Click
+// TREE-NEXT: NamedArgument: y
+// TREE-NEXT: IntegerLiteral: 2
+// TREE-NEXT: NamedArgument: x
+// TREE-NEXT: NameExpression: variant
+// TREE: VariantPattern: Click
+// TREE-NEXT: PayloadBinding: n
+// TREE-NEXT: Discard
+// TREE: InferredCase: Quit
+fn<int> read(int variant) {
+    Event event := .Click(y = 2, x = variant);
+    return event... {
+        when .Click(n, _) |n > 0| = n;
+        when .Quit = 0;
+        when _ = -1;
+    };
+}
+
+// TREE: VariantDeclaration: Result
+// TREE: VariantCase: Missing
+// TREE-NEXT: Modifier: default
+// TREE: VariantPattern: Wrap
+// TREE-NEXT: VariantPattern: Click
+// TREE-NEXT: IntegerLiteral: 0
+// TREE-NEXT: PayloadBinding: y
+typedef<variant> Result {
+    pub { Wrap(Event event), default Missing; }
+
+    pub mt<int> height() = self... {
+        when .Wrap(.Click(0, y)) = y;
+        when _ = 0;
+    };
+}

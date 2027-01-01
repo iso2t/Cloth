@@ -55,7 +55,7 @@ fn<ValueRef> memberValue(FunctionLowering f, NodeId member, NodeId source, Value
     def receiver := type.payload();
     ValueRef address = slot.operand;
     if (receiver.dynamicArray()) return mutate(f, member, array, payload);
-    if (!f.owner.program.isStruct(receiver)) return call(f, member, payload);
+    if (!f.owner.program.isRecord(receiver)) return call(f, member, payload);
     address = m.field(f.storageType(source), address, 1) |address.handle != 0, type.nullable()|;
     address = allocateLocal(f, source, receiver, payload) |address.handle == 0|;
     return call(f, member, pack(f, address, place, source));
@@ -85,13 +85,13 @@ pub fn<ValueRef> guardedAccess(FunctionLowering f, NodeId id) {
     Destination? array = null;
     if (method && type.payload().dynamicArray())
         for (def item <- f.guards) |item.member.index == source.index| array = item.destination;
-    place = structPlace(f, source) |(method || borrow), f.owner.program.isStruct(type.payload())|;
+    place = structPlace(f, source) |(method || borrow), f.owner.program.isRecord(type.payload())|;
     return {0, 0} |!f.active()|;
     if (place != null) {
         slot.operand = place.address;
         if (place.owner.handle != 0) m.checkBorrow(place.owner, place.permission);
         payload = readSlot(f, source, type, slot.operand);
-    } else if (array != null || (((field && f.owner.program.isStruct(type.payload())) || (method && type.payload().dynamicArray()))
+    } else if (array != null || (((field && f.owner.program.isRecord(type.payload())) || (method && type.payload().dynamicArray()))
                                   && mutableLocal(f, source))) {
         def dest := array ?: destination(f, source, true, field);
         array = dest;

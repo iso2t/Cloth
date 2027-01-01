@@ -143,7 +143,7 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table)
 
     mt collect() {
         for (def id <- 1..table.size() + 1)
-            |table.get(id).kind == SymbolKind.Type, table.syntax(id).kind == NodeKind.StructDeclaration| {
+            |table.get(id).kind == SymbolKind.Type, table.syntax(id).kind == |(.StructDeclaration, .VariantDeclaration)| {
             Argument[] args = [];
             for (def i <- 0..program.signature(id).generics::size) args.append({intern(id, i + 1, []), ""});
             intern(id, 0, args);
@@ -151,13 +151,22 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table)
         }
         while (current < types::size && !table.failed) {
             def layout := types[current];
-            if (layout.parameter == 0 && table.syntax(layout.symbol).kind == NodeKind.StructDeclaration) {
+            if (layout.parameter == 0 && table.syntax(layout.symbol).kind == |(.StructDeclaration, .VariantDeclaration)) {
                 Field[] fields = [];
                 usize index = table.head(layout.symbol);
                 while (index != 0 && !table.failed) {
                     def entry := table.entry(index);
                     index = entry.next;
                     def member := table.get(entry.target);
+                    if (member.kind == SymbolKind.VariantCase) {
+                        for (def p <- program.signature(entry.target).parameters) {
+                            NodeId? field := table.unit(entry.target).first(p.node, NodeKind.TypeReference);
+                            if (field == null) continue;
+                            def item := resolve(layout.symbol, field, layout.arguments, entry.target);
+                            if (item.type != 0) fields.append({entry.target, item.type});
+                        }
+                        continue;
+                    }
                     continue |member.kind != SymbolKind.Field|;
                     NodeId? site := table.unit(entry.target).first(member.declaration, NodeKind.TypeReference);
                     continue |site == null|;
@@ -197,7 +206,9 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table)
                 continue |marks[field.target - 1] == 2|;
                 if (marks[field.target - 1] == 1) {
                     def s := table.get(get(field.target).symbol);
-                    table.fail(DiagnosticCode.RecursiveStruct, #"Recursive storage in struct '{s.name}'",
+                    string kind := if (table.syntax(get(field.target).symbol).kind == NodeKind.VariantDeclaration)
+                        "variant" else "struct";
+                    table.fail(DiagnosticCode.RecursiveStruct, #"Recursive storage in {kind} '{s.name}'",
                                table.get(field.symbol).span, "", s.span);
                     return;
                 }

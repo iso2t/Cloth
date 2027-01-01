@@ -23,7 +23,7 @@ using value_types: ValueRef;
 
 fn check(FunctionLowering f, ResolvedType type, ValueRef receiver, bool direct) {
     if (f.owner.program.isObject(type)) objectData(f, receiver, direct);
-    else if (f.owner.program.isStruct(type)) checkReceiver(f, receiver);
+    else if (f.owner.program.isRecord(type)) checkReceiver(f, receiver);
 }
 
 fn<ValueRef> invoke(FunctionLowering f, NodeId site, usize body, ResolvedType type, ValueRef[] args) {
@@ -74,7 +74,7 @@ fn<ValueRef> updatedElement(FunctionLowering f, NodeId id, NodeId site, ValueRef
     def node := f.unit.node(id);
     CallTarget? custom := f.owner.program.callTarget(f.context, id);
     if (custom != null) {
-        bool structure := f.owner.program.isStruct(type) && !f.owner.program.table.rightReceiver(custom.target);
+        bool structure := f.owner.program.isRecord(type) && !f.owner.program.table.rightReceiver(custom.target);
         def slot := if (structure) allocateLocal(f, site, type, old) else old;
         def receiver := if (structure) pack(f, slot) else old;
         def value := updateOperator(f, id, custom, type, receiver);
@@ -108,7 +108,7 @@ pub fn<IndexPlace?> captureIndex(FunctionLowering f, IndexedAccess access) {
     def base, key := f.unit.child(site, 0), f.unit.child(site, 1);
     def type := f.typeOf(base);
     bool direct := directSelf(f, base);
-    def receiver := if (program.isStruct(type)) memberReceiver(f, base) else expression(f, base);
+    def receiver := if (program.isRecord(type)) memberReceiver(f, base) else expression(f, base);
     return null |!f.active()|;
     check(f, type, receiver, direct);
     def signature := program.signature(if (access.setter == 0) access.getter else access.setter);

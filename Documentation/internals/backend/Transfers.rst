@@ -132,4 +132,25 @@ Conditional arms transfer only owners created inside the arm. A borrowed
 result carries the same handle and leaves its owner unchanged. See the `class
 scope tests <../../../Compiler/Tests/Frontend/Driver/class-owners.test>`_.
 
+Variant matches
+---------------
+
+The object and buffer visitors `dispatch on the active tag
+<../../../Compiler/Backend/src/lowering/variants/visits.co>`__ before
+walking a record. A cleared slot has no children. When named arguments
+reorder owned fields, construction keeps their owners separate until it
+can record their positions in field order.
+
+`Match lowering <../../../Compiler/Backend/src/lowering/variants/matches.co>`__
+evaluates the subject once into a cleanup slot. A tag test precedes
+each payload read, including nested cases. The first pass branches
+to the next arm on any failed presence, case or literal test.
+Guard bindings end before control passes to either
+the selected body or the next test. On the selected edge, only owners
+bound to the captured fields can transfer to the arm. Discards remain
+with the capture. The usual result and jump cleanup paths then protect
+returned owners and dispose of the rest. The `ownership tests
+<../../../Compiler/Tests/Frontend/Driver/variants-ownership.co>`__ check
+the order of those operations with observable destructors.
+
 `Backend <index.rst>`__

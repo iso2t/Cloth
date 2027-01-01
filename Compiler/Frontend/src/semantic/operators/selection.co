@@ -100,8 +100,10 @@ pub fn<usize> binaryTarget(Body b, NodeId site, string op, ResolvedType left, Re
 pub fn<bool> nestedEquality(Body b, NodeId site, ResolvedType type, usize depth ?: 0, usize field ?: 0) {
     ResolvedType leaf = type.payload();
     while (leaf.array()) leaf = leaf.element().payload();
+    if (leaf.name == "function")
+        b.table.fail(DiagnosticCode.IncomparableTypes, "Function values have no generated equality", b.node(site).span);
     return false |b.failed() || b.program.isRange(leaf) || (leaf.symbol == 0 && leaf.name != "Object")|;
-    bool? cached := b.program.equalityEffects(leaf);
+    bool? cached := b.program.equalityEffects(b.body, leaf);
     return cached |cached != null|;
     usize target := binaryTarget(b, site, Operator.OEqual.spelling, leaf, leaf, field);
     usize body = 0;
@@ -109,6 +111,11 @@ pub fn<bool> nestedEquality(Body b, NodeId site, ResolvedType type, usize depth 
     if (target != 0) {
         body = b.program.specialize(b.body, site, target, leaf, []);
         effects = true;
+    } else if (b.program.isVariant(leaf)) {
+        return false |depth > b.table.size()|;
+        for (def record <- b.program.variants.cases(leaf))
+            for (def component <- b.program.structFields(b.body, record))
+                effects = true |nestedEquality(b, site, component, depth + 1, record.symbol)|;
     } else if (b.program.isStruct(leaf)) {
         return false |depth > b.table.size()|;
         // Keep the expression as the specialization site, but report a
@@ -122,7 +129,7 @@ pub fn<bool> nestedEquality(Body b, NodeId site, ResolvedType type, usize depth 
             effects = true |nestedEquality(b, site, component, depth + 1, item.target)|;
         }
     } else effects = classEqualityMayCall(b.program, leaf, Operator.OEqual.spelling);
-    b.program.recordEquality(leaf, body, effects);
+    b.program.recordEquality(b.body, leaf, body, effects);
     return effects;
 }
 

@@ -27,7 +27,7 @@ fn<ValueRef> equalCells(FunctionLowering f, NodeId site, ResolvedType type, Valu
     if (type.name == Keyword.KString) return equalText(f, x, y);
     if (type.nullable()) return compareNullable(f, site, type, x, y);
     if (f.owner.program.isRange(type)) return equalRanges(f, x, y, type.endpoint());
-    if (f.owner.program.isStruct(type)) return compareStruct(f, site, type, x, y, false);
+    if (f.owner.program.isRecord(type)) return compareStruct(f, site, type, x, y, false);
 
     if (type.name == Keyword.KBoolean) {
         def zero := m.constant(m.integer(8), 0);
@@ -64,7 +64,7 @@ fn<Buffer> comparisonBuffer(FunctionLowering f, NodeId id, bool capture, bool ce
 fn<bool> equalityMayCall(FunctionLowering f, ResolvedType type) {
     ResolvedType leaf = type.payload();
     while (leaf.array()) leaf = leaf.element().payload();
-    return f.owner.program.equalityEffects(leaf) ?: false;
+    return f.owner.program.equalityEffects(f.context, leaf) ?: false;
 }
 
 // Stored dimensions must agree on both knownness and count. An empty

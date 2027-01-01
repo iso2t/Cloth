@@ -19,7 +19,7 @@ fn checkDeclaration(CheckedProgram program, usize id) {
         when |(.File, .Namespace, .Type, .Operator) = {};
         when .Constant = checkConstant(program, id);
         when .Function |program.signature(id).borrowedResult()| = checkBorrowContract(program, id, s.span);
-        when |(.State, .StateAttachment) = {
+        when |(.State, .StateAttachment, .VariantCase) = {
             if (table.unit(id).modifier(s.declaration, Keyword.KDefault)) checkDeclaredBody(program, id, s);
         };
         when |(.Method, .StateInitializer) = {

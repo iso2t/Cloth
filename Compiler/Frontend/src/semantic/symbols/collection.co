@@ -13,13 +13,14 @@ fn<SymbolKind> declarationKind(NodeKind kind) = kind... {
     when .FunctionDeclaration = SymbolKind.Function;
     when .ConstantDeclaration = SymbolKind.Constant;
     when |(.ClassDeclaration, .StructDeclaration, .InterfaceDeclaration,
-           .EnumDeclaration, .IntrinsicDeclaration) = SymbolKind.Type;
+           .EnumDeclaration, .VariantDeclaration, .IntrinsicDeclaration) = SymbolKind.Type;
     when |(.FieldDeclaration, .HeaderField) = SymbolKind.Field;
     when .MethodDeclaration = SymbolKind.Method;
     when .OperatorDeclaration = SymbolKind.Operator;
     when .ConstructorDeclaration = SymbolKind.Constructor;
     when .DestructorDeclaration = SymbolKind.Destructor;
     when .EnumCase = SymbolKind.EnumCase;
+    when .VariantCase = SymbolKind.VariantCase;
     when .StateDeclaration = SymbolKind.State;
     when .StateAttachment = SymbolKind.StateAttachment;
     when .StatePrototype = SymbolKind.StateMethodContract;
@@ -50,7 +51,8 @@ fn<usize> declare(SymbolTable table, SymbolArena arena, usize owner, NodeId id, 
         return previous |other.kind == SymbolKind.Namespace, kind == SymbolKind.Namespace|;
 
         if (kind == SymbolKind.Namespace || other.kind == SymbolKind.Namespace || kind == SymbolKind.Constant
-            || other.kind == SymbolKind.Constant || (other.kind == kind && !callable(kind))) {
+            || other.kind == SymbolKind.Constant || other.kind == SymbolKind.VariantCase
+            || kind == SymbolKind.VariantCase || (other.kind == kind && !callable(kind))) {
             table.fail(DiagnosticCode.DuplicateDeclaration, #"'{name}' is declared more than once in this scope",
                        span, "redeclared here", other.span, "first declared here");
             return 0;
@@ -62,7 +64,7 @@ fn<usize> declare(SymbolTable table, SymbolArena arena, usize owner, NodeId id, 
     usize ordinal = 0;
 
     // Enum payload fields must not advance the case ordinal.
-    if (kind == SymbolKind.EnumCase || (kind == SymbolKind.Field &&
+    if (kind == |(SymbolKind.EnumCase, SymbolKind.VariantCase) || (kind == SymbolKind.Field &&
         table.syntax(owner).kind == |(.ClassDeclaration, .StructDeclaration)))
         ordinal = arena.nextOrdinal(owner);
 

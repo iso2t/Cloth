@@ -3,7 +3,8 @@
 Moving a value
 ==============
 
-Import ``std::memory`` to transfer a class instance, array or struct.
+Import ``std::memory`` to transfer a class instance, array, struct or
+`variant <../../language/ownership/AggregateOwnership.rst#variant-payloads>`__.
 Both overloads return the previous value as ``T``.
 
 ``move<T>(T type)``

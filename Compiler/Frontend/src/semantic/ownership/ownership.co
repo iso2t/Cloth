@@ -25,12 +25,29 @@ pub typedef<struct> MemberMove {
 }
 pub typedef<struct> Requirement { pub usize body, pub usize index, pub TokenSpan use; }
 typedef<struct> OwnerArgument { pub usize target, pub usize index; }
+typedef<struct> PayloadAlias { pub usize body, pub NodeId binding; }
 
 pub final typedef<class> OwnershipFacts {
     pub def<Consumption[]> operations = [];
     pub def<MemberMove[]> memberMoves = [];
     pub def<Requirement[]> valueParameters = [];
     def<OwnerArgument[]> ownerArguments = [];
+    def<PayloadAlias[]> aliases = [];
+
+    pub mt notePayload(Body b, NodeId binding, ResolvedType field) {
+        return |!b.program.isObject(field.payload())|;
+        NodeId source = b.comparisonSubject;
+        if (b.node(source).kind == NodeKind.MatchSubject) source = b.child(source, 0);
+        source = b.program.valueSource(b.body, b.unit, source);
+        // A case with fields always has a call or leading-dot constructor.
+        if (b.node(source).kind == |(.NameExpression, .MemberExpression, .IndexExpression, .StateExpression))
+            aliases.append({b.body, binding});
+    }
+
+    pub mt<bool> payloadAlias(usize body, NodeId binding) {
+        for (def item <- aliases) |item.body == body, item.binding.index == binding.index| return true;
+        return false;
+    }
 
     pub mt<Consumption?> consumed(usize body, NodeId site) {
         for (def item <- operations) |item.body == body, item.site.index == site.index| return item;
@@ -184,6 +201,21 @@ fn<NodeId> memoryArgument(Body b, NodeId arg, usize target, usize index) {
     return b.child(arg, 0);
 }
 
+fn<bool> movableLocal(Body b, NodeId name, TokenSpan where) {
+    def declaration := b.node(name);
+    if (declaration.kind == NodeKind.PayloadBinding) {
+        if (!b.inGuard && !b.program.ownership.payloadAlias(b.body, name)) return true;
+        b.table.fail(DiagnosticCode.InvalidValueMove,
+            if (b.inGuard) "A guard cannot consume a payload binding"
+            else "Matching a named variant preserves its owned instances",
+            where, "", b.unit.nameSpan(name), "payload bound here");
+        return false;
+    }
+    NodeId? annotation := b.unit.first(name, NodeKind.TypeReference);
+    return declaration.kind == NodeKind.BindingTarget &&
+        (annotation == null || !b.node(annotation).value.endsWith(Operator.OAmpersand.spelling));
+}
+
 pub fn<ExpressionInfo> consumeOwner(Body b, NodeId id, usize offset, usize target, string op, ResolvedType[] explicit) {
     def ownership := b.program.ownership;
     def arg := b.unit.ungroup(memoryArgument(b, b.child(id, offset), target, 0));
@@ -214,15 +246,13 @@ pub fn<ExpressionInfo> consumeOwner(Body b, NodeId id, usize offset, usize targe
         bool movable := instance || b.program.isAggregate(binding.type)
             || genericName(b.table, b.context, binding.type.payload().name);
         bool allowed = movable && !binding.parameter;
-        if (allowed) {
-            NodeId? annotation := b.unit.first(name, NodeKind.TypeReference);
-            if (binding.deferred != null || b.node(name).kind != NodeKind.BindingTarget ||
-                (annotation != null && b.node(annotation).value.endsWith(Operator.OAmpersand.spelling))) {
-                string owned := if (b.program.isAggregate(binding.type)) "array or struct" else "class instance";
-                b.table.fail(DiagnosticCode.InvalidValueMove, #"move requires a local that owns the {owned}",
-                             operand.span, "", binding.span);
-                return empty();
-            }
+        if (allowed && (binding.deferred != null || !movableLocal(b, name, operand.span))) {
+            return empty() |b.failed()|;
+            string owned := if (b.program.isVariant(binding.type.payload())) "variant"
+                            else if (b.program.isAggregate(binding.type)) "array or struct" else "class instance";
+            b.table.fail(DiagnosticCode.InvalidValueMove, #"move requires a local that owns the {owned}",
+                         operand.span, "", binding.span);
+            return empty();
         }
         bool constructor := b.declaration().kind == SymbolKind.Constructor && !b.declaration().primary;
         if (binding.parameter && (movable || forward) &&
