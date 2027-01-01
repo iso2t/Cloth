@@ -10,6 +10,7 @@ using semantic.checked_program: ExpressionInfo, empty, value;
 using semantic.expressions.calls.dispatch: finishCall;
 using semantic.expressions.calls.operands: checkArguments;
 using semantic.expressions.calls.preparation: CallPlan, prepareCall;
+using semantic.expressions.calls.propagation: propagate;
 using semantic.expressions.calls.specialization: SelectedCall, specializeCall;
 using semantic.expressions.constructors: constructorFor;
 using semantic.expressions.format: checkFormat;
@@ -34,6 +35,12 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     def checked := checkArguments(b, group, hint, literalType, plan.renderer);
     return empty() |b.failed()|;
 
+    // Without a Result there are no type arguments to infer. Diagnose
+    // the operand directly, or preserve its unconditional exit.
+    if (group.choices::size == 1 && group.first.intrinsic == "results.try" && checked.args::size == 1
+        && (b.stopped || !b.program.isResult(checked.args[0].type)))
+        return propagate(b, id, group.choices[0], checked.args[0]);
+
     if (plan.renderer != 0 && group.explicit::size == 0) {
         if (checkFormat(b, id, group.offset, plan.renderer))
             return if (b.stopped) empty(false) else value(plain(Keyword.KString));
@@ -43,6 +50,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     usize best, Match chosen = selectOverload(b, group, checked.args, hint, destinations,
                                               if (plan.canonical) plan.contract else null);
     return empty() |best == 0|;
+    if (b.program.signature(best).intrinsic == "results.try") return propagate(b, id, best, checked.args[0]);
 
     usize defaults = 0;
     if (plan.constructing && b.table.syntax(best).kind == NodeKind.ConstructorBound) {

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+pub typedef<struct> Point { pub int x; }
+
 pub fn<T> identity<T>(T value) = value;
 
 pub fn<T> repeat<T>(T value, int n, T fallback ?: value) {

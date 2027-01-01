@@ -73,6 +73,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // earlier parameters and storage reached through pointers are read-only.
     pub def<NodeId?> defaultParameter = null;
     pub def<bool> inGuard = false;
+    pub def<bool> inPrecondition = false;
 
     pub mt<Node> node(NodeId id) = unit.node(id);
 
@@ -94,6 +95,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub mt<bool> failed() = table.failed;
 
     pub mt<bool> inDefault() = defaultParameter != null;
+
+    pub mt<bool> inClassInitialization() = initializing != 0 || beforeInitialization;
 
     // Inspect the syntax of a contextual argument without evaluating it.
     pub mt<NodeId> argumentSource(NodeId id) =

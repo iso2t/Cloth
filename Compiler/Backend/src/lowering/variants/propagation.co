@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/backend/Calls.rst
+
+using Frontend: Propagation, ResolvedType;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.ownership.scope: cleanup;
+using lowering.results: resultExit, yieldResults;
+using lowering.returns: returnValues;
+using lowering.variants.matches: captureSlot;
+using lowering.variants.value: matchesCase, payloadAddress, tag;
+using value_types: ValueRef;
+
+// Only the active Err record has the same layout in both variants.
+// Preserve its array witnesses as well as its value and owner positions.
+fn returnError(FunctionLowering f, Propagation op, ValueRef data) {
+    def m := f.module;
+    def target := f.owner.program.variants.resultErr;
+    ResolvedType record = {op.input.name, target};
+    def payload := f.owner.valueType(f.context, op.site, record);
+    def layout := f.owner.valueType(f.context, op.site, op.output);
+    def slot := m.spill(layout, m.initial(layout));
+    m.storeBuffer(payload, payloadAddress(f, layout, slot), m.loadBuffer(payload, data));
+    m.storeBuffer(m.integer(32), slot, tag(f, target));
+    returnValues(f, op.site, [op.output], [m.load(slot)]);
+}
+
+pub fn<ValueRef> propagate(FunctionLowering f, Propagation op) {
+    def program := f.owner.program;
+    if (!program.expression(f.context, op.site).fallsThrough) return expression(f, op.operand);
+
+    // Keep the outgoing success slot outside the capture. As with a
+    // match, only owners created by evaluating the subject can transfer.
+    def m := f.module;
+    def exit := resultExit(f, op.site, [f.typeOf(op.site)], m.block("try.end"));
+    def slot := captureSlot(f, op.operand, op.input);
+    return {0, 0} |!f.active()|;
+    def data := payloadAddress(f, f.owner.valueType(f.context, op.site, op.input), slot);
+    def ok, err := m.block("try.ok"), m.block("try.err");
+    m.branch(matchesCase(f, program.variants.resultOk, m.loadBuffer(m.integer(32), slot)), ok, err);
+
+    m.position(err);
+    returnError(f, op, data);
+    return {0, 0} |!f.valid()|;
+
+    m.position(ok);
+    ResolvedType record = {op.input.name, program.variants.resultOk};
+    def layout := f.owner.valueType(f.context, op.site, record);
+    def value := m.loadBuffer(f.llvmType(op.site), m.field(layout, data, 0));
+    yieldResults(f, op.site, exit, [value]);
+    cleanup(f, exit.mark);
+    if (f.valid()) m.position(exit.end);
+    return exit.phi;
+}

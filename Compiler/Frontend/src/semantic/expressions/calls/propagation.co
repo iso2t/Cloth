@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/functions/ReturnValues.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.expressions.arguments: Argument;
+using semantic.types: argumentName;
+
+// Only the current callable can receive the error. A deferred block has
+// its own return destination and a default runs at a different call site.
+fn<bool> canPropagate(Body b, NodeId id) {
+    string reason = "";
+    if (b.inDefault()) reason = "a parameter default";
+    else if (b.inPrecondition) reason = "a callable guard";
+    else if (b.deferredBinding != null) reason = "a deferred binding";
+    else if (b.inClassInitialization()) reason = "class initialization";
+
+    if (reason != "")
+        b.table.fail(DiagnosticCode.InvalidPropagation, "Cannot propagate an error from " + reason, b.node(id).span);
+    else if (b.results::size != 1 || !b.program.isResult(b.results[0]))
+        b.table.fail(DiagnosticCode.InvalidPropagation, "Propagation requires a callable returning one std::Result",
+                     b.node(id).span, "cannot return an error here", b.returnSite(), "return type declared here");
+    return !b.failed();
+}
+
+pub fn<ExpressionInfo> propagate(Body b, NodeId id, usize target, Argument arg) {
+    if (!b.stopped && !b.program.isResult(arg.type)) {
+        b.table.fail(DiagnosticCode.InvalidPropagation,
+                     #"Propagation requires a non-null std::Result, found {arg.type.name}", b.node(arg.node).span);
+        return empty();
+    }
+    return empty() |!canPropagate(b, id)|;
+    def output := b.results[0];
+    b.program.variants.recordPropagation({b.body, id, arg.node, arg.type, output});
+    return empty(false) |b.stopped|;
+
+    def args := b.program.structArguments(b.body, arg.type);
+    def expected := b.program.structArguments(b.body, output)[1];
+    def error := args[1];
+    if (error != expected) {
+        def actual := argumentName(b.table, error, error.name);
+        def wanted := argumentName(b.table, expected, expected.name);
+        b.table.fail(DiagnosticCode.InvalidPropagation, #"Cannot propagate error '{actual}' as '{wanted}'",
+                     b.node(arg.node).span, "error produced here", b.returnSite(), "enclosing result",
+                     "Use a match to translate the error explicitly");
+        return empty();
+    }
+
+    // Only Ok reaches the next expression. All effects of the operand
+    // have already been applied once by ordinary argument checking.
+    b.program.ownership.notePayload(b, id, arg.node, args[0]);
+    return value(args[0], target);
+}

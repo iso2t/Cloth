@@ -34,6 +34,7 @@ Values and collections
 
 * `prelude <prelude/index.rst>`__ — Which names are available without an import?
 * `values <values/index.rst>`__ — Test and unwrap nullable values.
+* `results <results/index.rst>`__ — Handle a recoverable error or return it to the caller.
 * `collections <collections/index.rst>`__ — Lists, maps, sets, queues, stacks and iteration.
 * `memory <memory/index.rst>`__ — Move an owned value out of a binding or replace it in place.
 

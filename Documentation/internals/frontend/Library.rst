@@ -10,6 +10,25 @@ and the declaration's kind and signature. Copying the spelling into an
 application cannot register a new intrinsic. See `Lowering a checked program
 <../backend/index.rst>`_ for the operations the backend emits.
 
+Checking result propagation
+---------------------------
+
+The `results component <../../../Compiler/Stdlib/StandardLibrary/src/std/results.co>`_
+re-exports ``Result`` and ``Unit`` and binds ``results.try``. The file
+component imports just the `value declarations
+<../../../Compiler/Stdlib/StandardLibrary/src/std/results/types.co>`_ so an
+older bootstrap compiler can read sources without loading a new intrinsic.
+The checker validates the public generic function and both variant cases.
+A user declaration named ``try`` has ordinary call semantics.
+
+After overload selection the `propagation checker
+<../../../Compiler/Frontend/src/semantic/expressions/calls/propagation.co>`_
+compares the resolved error type with the current callable's error type.
+It records the operand and both variant types for the checked body and
+call site. Each generic instantiation can have different layouts.
+Only the successful path continues. An operand that already exits
+still has no continuation.
+
 Binding primitive methods
 -------------------------
 

@@ -11,8 +11,22 @@ using token.token: Keyword;
 
 typedef<struct> Placement { pub usize body, pub NodeId site, pub usize[] slots; }
 
+pub typedef<struct> Propagation {
+    pub usize body, pub NodeId site, pub NodeId operand, pub ResolvedType input, pub ResolvedType output;
+}
+
 pub final typedef<class> Variants(SymbolTable table) {
     def<Placement[]> named = [];
+    def<Propagation[]> propagations = [];
+    pub def<usize> resultOk = 0;
+    pub def<usize> resultErr = 0;
+
+    pub mt recordPropagation(Propagation op) = propagations.append(op);
+
+    pub mt<Propagation?> propagation(usize body, NodeId site) {
+        for (def item <- propagations) |item.body == body, item.site.index == site.index| return item;
+        return null;
+    }
 
     // A payload is an internal record. Its symbol identifies the case and
     // its spelling carries the enclosing variant's actual type arguments.

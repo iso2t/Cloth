@@ -5,6 +5,7 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
 using semantic.checked_program: DeclarationInfo;
+using semantic.declarations.results: resultSignature;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
 using semantic.types: ResolvedType, resolveType;
 using token.token: Keyword, Operator, TokenSpan;
@@ -35,6 +36,7 @@ fn<IntrinsicSpec> operation(string key) {
         when "format.scalar" = {"format", "", [text, size, "T"], [text]};
         when "memory.move" = {"memory", "", ["T"], ["T"]};
         when "memory.replace" = {"memory", "", ["T", "T"], ["T"]};
+        when "results.try" = {"results", "", ["Result<T,E>"], ["T"]};
         when |("console.write", "console.write_error") = {"console", "", [text], []};
         when "console.read_line" = {"console", "", [text], [optionalText]};
         when "system.exit" = {"system", "", [Keyword.KIsize.spelling], []};
@@ -159,7 +161,7 @@ fn<string> siteError(SymbolTable table, Symbol symbol, string key, IntrinsicSpec
     if ((method && (!unit.modifier(owner.declaration, Keyword.KFinal) || (!ownership
         && unit.first(owner.declaration, NodeKind.TypeParameter) != null)))
         || unit.modifier(symbol.declaration, Keyword.KVirtual) || unit.modifier(symbol.declaration, Keyword.KOverride)
-        || (generic && spec.module != "memory" && key != &("format.scalar", "collections.forward")) || optional)
+        || (generic && spec.module != "memory" && key != &("format.scalar", "collections.forward", "results.try")) || optional)
         return "requires a concrete function or ordinary method on a final class with required parameters";
     return "";
 }
@@ -173,6 +175,14 @@ pub fn<IntrinsicBinding[]> registerIntrinsics(SymbolTable table) {
         continue |symbol.primary|;
         def unit := table.unit(id);
         NodeId? body = null;
+        if (symbol.kind == SymbolKind.Type && symbol.name == "Result" && standardNamespace(table, symbol.owner)
+            && (table.libraryFile(symbol.file, "std/results/types.co") || table.libraryFile(symbol.file, "std/results.co"))) {
+            if (table.resultVariant != 0) {
+                invalid(table, "results.try", symbol.span, "multiple standard Result declarations");
+                return bindings;
+            }
+            table.resultVariant = id;
+        }
         if (symbol.kind == SymbolKind.Type && table.syntax(id).kind == NodeKind.IntrinsicDeclaration) {
             for (def i <- 0..table.syntax(id).childCount) {
                 def part := unit.childNode(symbol.declaration, i);
@@ -270,6 +280,11 @@ pub fn checkIntrinsicSignature(SymbolTable table, IntrinsicBinding binding, Decl
     def key := binding.key;
     def inputs, outputs := binding.spec.parameters, binding.spec.results;
     usize errors = 0;
+    if (key == "results.try") {
+        if (!resultSignature(table, binding.id, info))
+            invalid(table, key, binding.span, "requires a public function <T, E>(Result<T, E>) -> T");
+        return;
+    }
     if (binding.spec.module == "memory" || key == "collections.forward") {
         bool visible := key != "collections.forward";
         if (symbol.visible != visible || !memorySignature(table, symbol, info, binding.spec))

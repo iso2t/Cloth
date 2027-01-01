@@ -164,6 +164,15 @@ the results and releasing block-local owners. The enclosing function's
 locals remain available on the next read. See the `linked call and result
 tests <../../../Compiler/Tests/Frontend/Driver/call-results.test>`_.
 
+Lowering `result propagation
+<../../../Compiler/Backend/src/lowering/variants/propagation.co>`_ branches
+inside the current callable. It captures the subject once using the same
+storage rules as a variant match. The ``Ok`` branch yields the payload.
+The ``Err`` branch builds the outgoing variant with its own layout, since
+the two success types can have different sizes and alignment. Only the
+active error record is shared between those layouts. The ordinary return
+path protects the error before cleaning up pending arguments and locals.
+
 The external C ``main`` adapts host arguments and exit status when the
 Cloth signature requires it. Calls from Cloth use the original
 signature. The runtime keeps argument bytes alive until the entry

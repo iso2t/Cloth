@@ -22,7 +22,7 @@ writing.
 On success, ``file.open()`` returns ``null`` and ``load`` reads the file. If
 ``file.open()`` returns an error, ``load`` returns ``null`` to its caller. The
 call to ``readString`` requires valid UTF-8. To handle read errors yourself,
-use ``read``.
+use ``read`` or ``readResult``.
 
 Opening a stream
 ----------------
@@ -51,6 +51,31 @@ limit to read the remaining bytes.
 A read failure or malformed UTF-8 ends the process with status 1. A
 byte limit can cut a multibyte character in two. To recover from either
 error, read bytes and call `decodeUtf8 <../strings/index.rst#encoding-and-decoding-utf-8>`__.
+
+Reading with a result
+---------------------
+
+``readResult(usize maxBytes)`` and ``readResult()`` return a single
+``std::Result<unsigned int<8>[], std::FileError>``. They read from the
+current position with the same limits as ``read``. A zero limit or the
+end of the stream produces ``.Ok`` with an empty byte array. A closed
+file produces ``.Err(std::FileError.NotOpen)`` and a write-only stream
+produces ``.Err(std::FileError.ReadFailed)``.
+
+Use ``std::try`` to pass a read failure to the caller. This function
+consumes the remaining bytes. The caller opens and closes the file.
+
+.. code-block:: text
+
+   using std::files;
+   using std::results;
+
+   fn<std::Result<usize, std::FileError>> remaining(std::File file) {
+       def bytes := std::try(file.readResult());
+       return .Ok(bytes::size);
+   }
+
+See `results <../results/index.rst>`__ for handling the two cases.
 
 Writing, seeking and closing
 ----------------------------

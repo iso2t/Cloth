@@ -2,7 +2,7 @@
 
 // See Documentation/internals/backend/Calls.rst
 
-using Frontend: CallTarget, Consumption, FormatCall, MemberMove, NodeId;
+using Frontend: CallTarget, Consumption, FormatCall, MemberMove, NodeId, Propagation;
 using lowering.calls.arguments: CallArguments, lowerArguments;
 using lowering.calls.defaults: lowerDefaults;
 using lowering.calls.dispatch: dispatch;
@@ -14,6 +14,7 @@ using lowering.ownership.results: adoptValue;
 using lowering.ownership.transfers: moveInstance, takeAggregate;
 using lowering.storage.bindings: readBinding;
 using lowering.text.format: formatCall;
+using lowering.variants.propagation: propagate;
 using value_types: ValueRef;
 
 fn<ValueRef> consume(FunctionLowering f, NodeId id, Consumption op) {
@@ -44,6 +45,9 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
 
     CallTarget? target := program.callTarget(f.context, id);
     if (target == null || target.target == 0) {
+        Propagation? attempt := program.variants.propagation(f.context, id);
+        if (attempt != null) return propagate(f, attempt);
+
         MemberMove? move := program.ownership.memberMove(f.context, id);
         if (move != null) return moveMember(f, move);
 

@@ -28,7 +28,16 @@ fn<ObjectPath> indexEffect(ObjectContext context, ObjectPath path, NodeId id) {
 fn<ObjectPath> callEffect(ObjectContext context, ObjectPath path, NodeId id) {
     def program := context.program;
     CallTarget? call := program.callTarget(context.body, id);
-    return path |call == null|;
+    if (call == null) {
+        // Propagation has no ordinary call target. Keep a known alias on
+        // the successful path so a later binding cannot move the instance.
+        return path |!program.ownership.payloadAlias(context.body, id)|;
+        def type := program.expression(context.body, id).first();
+        def child = context.fresh(id, present = if (type.nullable()) null else true);
+        child.alias = true;
+        path.handles = store(path.handles, child);
+        return path;
+    }
 
     def kind := context.unit.node(id).kind;
     ListOperation operation := listOperation(program, call.target);

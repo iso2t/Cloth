@@ -12,6 +12,7 @@ using semantic.expressions.format: checkFormat;
 using semantic.expressions.overloads: Match, completeTypes;
 using semantic.symbol_table: Symbol, SymbolKind;
 using semantic.types: ResolvedType;
+using semantic.types.names: appliedName;
 using token.token: Operator;
 
 // Keep the declared target for access and borrow contracts. The specialized
@@ -43,13 +44,7 @@ fn checkAccess(Body b, NodeId id, Symbol selected, usize best, usize defaults) {
 }
 
 fn<ResolvedType> inferredReceiver(Body b, NodeId id, usize inferredClass, final ResolvedType[] types) {
-    string name = b.table.get(inferredClass).name + Operator.OLess.spelling;
-    for (def i <- 0..types::size) {
-        name += Operator.OComma.spelling |i != 0|;
-        name += types[i].name;
-    }
-
-    ResolvedType receiver := {name + Operator.OGreater.spelling, inferredClass};
+    ResolvedType receiver := {appliedName(b.table, b.table.get(inferredClass).name, types), inferredClass};
     b.program.record(b.body, b.child(id, 0), value(receiver, inferredClass, true));
     return receiver;
 }

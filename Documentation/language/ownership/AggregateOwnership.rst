@@ -219,4 +219,12 @@ The first guard fails. The second arm returns the item to ``main``,
 which prints 17. Its destructor then prints 7 once. A discarded
 owned field stays with the captured subject until cleanup.
 
+The same rules apply to `result propagation <../../stdlib/results/index.rst>`__.
+With ``std::try(result)`` a named result keeps its owners. With
+``std::try(std::move(result))`` or a fresh result, an owned payload can
+transfer to the success value or the returned error. A class alias still
+depends on its original owner. On failure the return protects the error
+before releasing local owners, pending arguments, temporaries and completed
+fields of partially built aggregates.
+
 `Ownership <index.rst>`__

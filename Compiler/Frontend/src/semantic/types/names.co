@@ -86,6 +86,17 @@ pub fn<string> argumentName(SymbolTable table, ResolvedType type, string written
     return prefix + suffix;
 }
 
+// Written and inferred applications must agree even when the only
+// qualification comes from a namespace in the current file.
+pub fn<string> appliedName(SymbolTable table, string base, final ResolvedType[] types, final string[] written ?: []) {
+    string name = base + Operator.OLess.spelling;
+    for (def i <- 0..types::size) {
+        name += Operator.OComma.spelling |i != 0|;
+        name += argumentName(table, types[i], if (i < written::size) written[i] else types[i].name);
+    }
+    return name + Operator.OGreater.spelling;
+}
+
 // Apply type parameters before the caller embeds the result in another type
 // spelling. Keep the symbol of a substituted nominal argument.
 pub fn<ResolvedType> substituteParameters(SymbolTable table, ResolvedType pattern,

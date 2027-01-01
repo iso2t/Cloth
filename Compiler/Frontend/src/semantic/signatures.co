@@ -9,6 +9,7 @@ using semantic.checked_program: CheckedProgram, DeclarationInfo;
 using semantic.declarations.inheritance: checkParents;
 using semantic.declarations.intrinsic_bindings: checkIntrinsicSignature, registerIntrinsics;
 using semantic.declarations.public_surface: checkPublicSurface;
+using semantic.declarations.results: checkResultLayout;
 using semantic.generics.bounds: checkParameters;
 using semantic.signatures.declaration: signature;
 using semantic.signatures.library_layouts: checkRangeLayout, numberConstraint;
@@ -87,6 +88,7 @@ pub fn resolveSignatures(CheckedProgram program) {
     // Array lengths can depend on constants declared later in the program.
     if (!table.failed) resolveDimensions(program);
     if (!table.failed) checkRangeLayout(program);
+    if (!table.failed) checkResultLayout(program);
     if (!table.failed) checkDeclarations(program);
     if (!table.failed) checkGenericParameters(program);
     if (!table.failed) numberConstraint(program);

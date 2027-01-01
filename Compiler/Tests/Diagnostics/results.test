@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: echo 'using std::results;' > "%t.co"
+# RUN: echo 'fn<std::Result<int, string>> test(std::Result<int, int> value) {' >> "%t.co"
+# RUN: echo '    return .Ok(std::try(value));' >> "%t.co"
+# RUN: echo '}' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=ERROR --input-file "%t.err"
+# ERROR: [C3166] Error: Cannot propagate error 'int' as 'string'
+# ERROR: .co:3:25
+# ERROR: enclosing result
+# ERROR: error produced here
+# ERROR: Use a match to translate the error explicitly
+
+# RUN: echo 'using std::results;' > "%t.co"
+# RUN: echo 'fn<std::Result<int, int>> read() = .Ok(42);' >> "%t.co"
+# RUN: echo 'fn main() { read(); }' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=DISCARD --input-file "%t.err"
+# DISCARD: [C3167] Error: Discarded std::Result
+# DISCARD: .co:3:13
+# DISCARD: handle the result or explicitly discard it with '_ ='
+
+# RUN: echo 'using std::results;' > "%t.co"
+# RUN: echo 'pub fn<std::Result<int, int>> main() = .Ok(42);' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --kind executable --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=ENTRY --input-file "%t.err"
+# ENTRY: [C3037] Error: Main must return void, isize, or a signed int

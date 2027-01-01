@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Library.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeKind;
+using semantic.checked_program: CheckedProgram, DeclarationInfo;
+using semantic.symbol_table: SymbolTable;
+using semantic.types: ResolvedType;
+using token.token: Keyword;
+
+fn<bool> typePair(SymbolTable table, usize id, DeclarationInfo info) {
+    def symbol := table.get(id);
+    return false |!symbol.visible || info.generics::size != 2|;
+    def unit := table.unit(id);
+    for (def i <- 0..table.syntax(id).childCount) {
+        def part := unit.childNode(symbol.declaration, i);
+        if (part.kind == NodeKind.TypeParameter && part.childCount != 0) return false;
+    }
+    return true;
+}
+
+pub fn<bool> resultSignature(SymbolTable table, usize id, DeclarationInfo info) {
+    return false |table.resultVariant == 0 || !typePair(table, id, info)|;
+    return false |info.parameters::size != 1 || info.results::size != 1 || info.parameters[0].variadic|;
+    def t, e := info.generics[0], info.generics[1];
+    def input := info.parameters[0].type;
+    return input.symbol == table.resultVariant && input.name == "Result<" + t + "," + e + ">"
+        && info.results[0].name == t && info.results[0].symbol == 0;
+}
+
+// Inspect case declarations after collecting every signature. A re-export
+// can make the function visible before the variant's file.
+fn<bool> validCases(CheckedProgram program, usize id) {
+    def table := program.table;
+    def info := program.signature(id);
+    return false |table.syntax(id).kind != NodeKind.VariantDeclaration || !typePair(table, id, info)|;
+    ResolvedType type = {"Result", id};
+    def cases := program.variants.cases(type);
+    return false |cases::size != 2|;
+    for (def record <- cases) {
+        def target := record.symbol;
+        def member := table.get(target);
+        return false |!member.visible || table.unit(target).modifier(member.declaration, Keyword.KDefault)|;
+        def fields := program.signature(target).parameters;
+        return false |fields::size != 1 || member.name != &("Ok", "Err")|;
+        usize index := if (member.name == "Ok") 0 else 1;
+        return false |fields[0].type.name != info.generics[index] || fields[0].type.symbol != 0|;
+        if (index == 0) program.variants.resultOk = target;
+        else program.variants.resultErr = target;
+    }
+    return true;
+}
+
+pub fn checkResultLayout(CheckedProgram program) {
+    def table := program.table;
+    usize id := table.resultVariant;
+    if (id != 0 && !validCases(program, id))
+        table.fail(DiagnosticCode.InvalidIntrinsicBinding,
+                   "Standard Result<T, E> requires public Ok(T value) and Err(E error) cases without a default",
+                   table.get(id).span);
+}

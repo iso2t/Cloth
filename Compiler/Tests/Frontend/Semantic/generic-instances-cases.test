@@ -9,6 +9,15 @@ fn use(opt<opt<int>> value) {}
 EXPECT: C3012
 fn use(opt<int> value ?: 7) {}
 
+# A namespace qualifies the same argument with and without a library import.
+EXPECT: OK bare
+namespace data {
+    pub typedef<struct> Point { pub int x; }
+    typedef<class> Box<T>(pub T value);
+    fn<Box<Point>> wrap(Point point) = Box::new(point);
+    fn<Box<data::Point>> qualified(Point point) = wrap(point);
+}
+
 # Resolves Closed Method Templates At The Call
 EXPECT: C3083
 typedef<class> Box<T> { mt read<U>(T v, U u) {}

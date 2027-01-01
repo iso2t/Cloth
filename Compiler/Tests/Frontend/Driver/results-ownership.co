@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --stdlib %stdlib --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stderr --stdout-line "alias 1 1" --stdout-line "drop 1" --stdout-line "ok 1" \
+// RUN:   --stdout-line "ok 2" --stdout-line "drop 2" --stdout-line "err 3" --stdout-line "drop 3" \
+// RUN:   --stdout-line "drop 5" --stdout-line "drop 4" --stdout-line "caught 6" --stdout-line "drop 6" \
+// RUN:   --stdout-line "drop 5" --stdout-line "drop 4" --stdout-line "caught 6" --stdout-line "drop 6" \
+// RUN:   --stdout-line "drop 7" --stdout-line "caught 8" --stdout-line "drop 8" \
+// RUN:   --stdout-line "drop 9" --stdout-line "caught 10" --stdout-line "drop 10" \
+// RUN:   --stdout-line "drop 11" --stdout-line "caught 12" --stdout-line "drop 12" \
+// RUN:   --stdout-line "batch 13 14" --stdout-line "drop 14" --stdout-line "drop 13" \
+// RUN:   --stdout-line "drop 15" --stdout-line "batch 15" --stdout-line "drop 16" \
+// RUN:   --stdout-line "checked 17" --stdout-line "drop 17" --stdout-line "ok 17" \
+// RUN:   --stdout-line "caught 18" --stdout-line "drop 18" \
+// RUN:   --stdout-line "caught 19" --stdout-line "retained 19" --stdout-line "drop 19" \
+// RUN:   --stdout-line "caught 20" --stdout-line "drop 20" \
+// RUN:   --stdout-line "end" 42 "%t.exe"
+
+using std::console;
+using std::memory;
+using std::results;
+
+typedef<class> Item(pub int id) {
+    pub ~Item { std::println(#"drop {id}"); }
+}
+
+typedef<struct> Pair { pub Item first, pub Item second; }
+typedef<variant> Packet { pub Two(Item first, Item second); }
+
+fn<std::Result<Item, Item>> make(int n, bool fail) {
+    return .Err(Item::new(n)) |fail|;
+    return .Ok(Item::new(n));
+}
+
+fn<std::Result<int, Item>> named() {
+    def source := make(1, false);
+    def alias := std::try(source);
+    source... {
+        when .Ok(item) = std::println(#"alias {alias.id} {item.id}");
+        when .Err(_) = return .Ok(0);
+    }
+    def moved := std::try(std::move(source));
+    def owner := std::move(moved);
+    return .Ok(owner.id);
+}
+
+fn<std::Result<Item, Item>> forward(int n, bool fail) {
+    def value := std::try(make(n, fail));
+    return .Ok(std::move(value));
+}
+
+fn checkForward(int n, bool fail) {
+    forward(n, fail)... {
+        when .Ok(value) = std::println(#"ok {value.id}");
+        when .Err(error) = std::println(#"err {error.id}");
+    }
+}
+
+// Neither the last argument, the default, nor the function may run.
+fn<int> unexpected() {
+    std::println("unexpected");
+    return 0;
+}
+fn<int> sink(Item first, Item second, int third, int fourth ?: unexpected()) = unexpected();
+
+fn<std::Result<int, Item>> interrupted(bool control) {
+    def local := Item::new(4);
+    def first := Item::new(5);
+    if (control) {
+        return .Ok(sink(std::move(first), make(6, true)... {
+            when .Ok(item) = item;
+            when .Err(e) = return .Err(std::move(e));
+        }, unexpected()));
+    }
+    return .Ok(sink(std::move(first), std::try(make(6, true)), unexpected()));
+}
+
+fn<std::Result<int, Item>> partial(int kind) {
+    if (kind == 0) {
+        Item[] values := [Item::new(7), std::try(make(8, true)), Item::new(99)];
+    } else if (kind == 1) {
+        Pair pair := {Item::new(9), std::try(make(10, true))};
+    } else {
+        Packet packet := .Two(second = Item::new(11), first = std::try(make(12, true)));
+    }
+    return .Ok(unexpected());
+}
+
+fn show(std::Result<int, Item> result) {
+    result... {
+        when .Ok(n) = std::println(#"ok {n}");
+        when .Err(e) = std::println(#"caught {e.id}");
+    }
+}
+
+typedef<struct> Batch { pub Item[] items; }
+
+fn<std::Result<Batch, Batch>> batch(bool fail) {
+    return .Err({[Item::new(13), Item::new(14)]}) |fail|;
+    return .Ok({[Item::new(15)]});
+}
+
+fn<std::Result<int, Batch>> size(bool fail) {
+    def data := std::try(batch(fail));
+    return .Ok(data.items[0].id);
+}
+
+fn checkBatch(bool fail) {
+    size(fail)... {
+        when .Ok(n) = std::println(#"batch {n}");
+        when .Err(e) = std::println(#"batch {e.items[0].id} {e.items[1].id}");
+    }
+}
+
+fn<std::Result<int, Item>> pipeline(int n, bool fail) {
+    def item := make(n, fail) |> std::try(_);
+    std::println(#"checked {item.id}");
+    return .Ok(item.id);
+}
+
+fn<std::Result<int, Item>> forwardError(std::Result<int, Item> result) = .Ok(std::try(result));
+
+fn checkBorrowed() {
+    def owner := Item::new(19);
+    show(forwardError(.Err(owner)));
+    std::println(#"retained {owner.id}");
+}
+
+fn<std::Result<int, Item>> moveError() {
+    def source := make(20, true);
+    def item := std::try(std::move(source));
+    return .Ok(item.id);
+}
+
+pub fn<int> main() {
+    show(named());
+    checkForward(2, false);
+    checkForward(3, true);
+    show(interrupted(true));
+    show(interrupted(false));
+    for (def i <- 0..3) show(partial(i));
+    checkBatch(true);
+    checkBatch(false);
+    _ = make(16, true);
+    show(pipeline(17, false));
+    show(pipeline(18, true));
+    checkBorrowed();
+    show(moveError());
+    std::println("end");
+    return 42;
+}

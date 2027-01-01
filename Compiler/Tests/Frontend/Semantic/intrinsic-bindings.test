@@ -292,3 +292,43 @@
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.system" --src "%t.system/client.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=EXIT-SIGNATURE --input-file "%t.err"
 # EXIT-SIGNATURE: [C3136] Error: Invalid compiler binding 'system.exit_message': expected parameters (isize, string?) and results ()
+
+# Validate even unused bindings and accept a different public spelling or case order.
+# RUN: mkdir -p "%t.results/std"
+# RUN: echo 'using std::results;' > "%t.results/client.co"
+# RUN: echo 'namespace std { pub typedef<variant> Result<T, E> { pub Err(E e), pub Ok(T t); }' > "%t.results/std/results.co"
+# RUN: echo 'pub fn<T> attempt<T, E>(Result<T, E> r) = intrinsic "results.try"; }' >> "%t.results/std/results.co"
+# RUN: echo 'fn<std::Result<int, bool>> f(std::Result<int, bool> x) = .Ok(std::attempt(x));' >> "%t.results/client.co"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --stdlib "%t.results" --src "%t.results/client.co"
+
+# RUN: echo 'using std::results;' > "%t.results/client.co"
+# RUN: echo 'namespace std { pub typedef<variant> Result<T, E> { pub Ok(T t), pub Err(T e); }' > "%t.results/std/results.co"
+# RUN: echo 'pub fn<T> try<T, E>(Result<T, E> r) = intrinsic "results.try"; }' >> "%t.results/std/results.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.results" --src "%t.results/client.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=RESULT-LAYOUT --input-file "%t.err"
+# RESULT-LAYOUT: [C3136] Error: Standard Result<T, E> requires public Ok(T value) and Err(E error) cases without a default
+
+# RUN: echo 'namespace std { pub typedef<variant> Result<T, E> { pub Ok(T t), pub Err(E e); }' > "%t.results/std/results.co"
+# RUN: echo 'pub fn<E> try<T, E>(Result<T, E> r) = intrinsic "results.try"; }' >> "%t.results/std/results.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.results" --src "%t.results/client.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=RESULT-SIGNATURE --input-file "%t.err"
+# RESULT-SIGNATURE: [C3136] Error: Invalid compiler binding 'results.try': requires a public function <T, E>(Result<T, E>) -> T
+
+# RUN: echo 'namespace std { pub typedef<variant> Result<T, E> { pub Ok(T t), pub Err(E e); } pub fn<T> try<T, E = T>(Result<T, E> r) = intrinsic "results.try"; }' > "%t.results/std/results.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.results" --src "%t.results/client.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=RESULT-SIGNATURE --input-file "%t.err"
+
+# RUN: echo 'namespace std { pub typedef<variant> Result<T, E> { pub Ok(T t), pub Err(E e); } fn<T> try<T, E>(Result<T, E> r) = intrinsic "results.try"; }' > "%t.results/std/results.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.results" --src "%t.results/client.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=RESULT-SIGNATURE --input-file "%t.err"
+
+# RUN: echo 'namespace std { pub fn try() = intrinsic "results.try"; pub fn other() = intrinsic "results.try"; }' > "%t.results/std/results.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.results" --src "%t.results/client.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=RESULT-DUPLICATE --input-file "%t.err"
+# RESULT-DUPLICATE: [C3136] Error: Compiler binding 'results.try' is already declared
+
+# RUN: echo 'using std::wrong;' > "%t.results/client.co"
+# RUN: echo 'namespace std { pub fn try() = intrinsic "results.try"; }' > "%t.results/std/wrong.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.results" --src "%t.results/client.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=RESULT-LOCATION --input-file "%t.err"
+# RESULT-LOCATION: [C3136] Error: Invalid compiler binding 'results.try': requires the registered declaration in std/results.co

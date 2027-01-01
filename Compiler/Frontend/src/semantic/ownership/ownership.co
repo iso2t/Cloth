@@ -25,7 +25,7 @@ pub typedef<struct> MemberMove {
 }
 pub typedef<struct> Requirement { pub usize body, pub usize index, pub TokenSpan use; }
 typedef<struct> OwnerArgument { pub usize target, pub usize index; }
-typedef<struct> PayloadAlias { pub usize body, pub NodeId binding; }
+typedef<struct> PayloadAlias { pub usize body, pub NodeId site; }
 
 pub final typedef<class> OwnershipFacts {
     pub def<Consumption[]> operations = [];
@@ -34,18 +34,18 @@ pub final typedef<class> OwnershipFacts {
     def<OwnerArgument[]> ownerArguments = [];
     def<PayloadAlias[]> aliases = [];
 
-    pub mt notePayload(Body b, NodeId binding, ResolvedType field) {
+    // A match binding and the Ok path of std::try borrow from stored subjects.
+    pub mt notePayload(Body b, NodeId site, NodeId source, ResolvedType field) {
         return |!b.program.isObject(field.payload())|;
-        NodeId source = b.comparisonSubject;
         if (b.node(source).kind == NodeKind.MatchSubject) source = b.child(source, 0);
         source = b.program.valueSource(b.body, b.unit, source);
         // A case with fields always has a call or leading-dot constructor.
         if (b.node(source).kind == |(.NameExpression, .MemberExpression, .IndexExpression, .StateExpression))
-            aliases.append({b.body, binding});
+            aliases.append({b.body, site});
     }
 
-    pub mt<bool> payloadAlias(usize body, NodeId binding) {
-        for (def item <- aliases) |item.body == body, item.binding.index == binding.index| return true;
+    pub mt<bool> payloadAlias(usize body, NodeId site) {
+        for (def item <- aliases) |item.body == body, item.site.index == site.index| return true;
         return false;
     }
 

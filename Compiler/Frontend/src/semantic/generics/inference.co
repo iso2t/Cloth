@@ -33,11 +33,14 @@ pub fn<ResolvedType[]> infer(Body b, ResolvedType pattern, ResolvedType actual, 
     }
 
     return types |base != baseName(actual.name)|;
-    string[] formals, values := argumentsOf(pattern.name), argumentsOf(actual.name);
+    def formals := argumentsOf(pattern.name);
+    return types |formals::size == 0|;
 
+    // A concrete argument can name a private type in the caller's module.
+    def values := b.program.structArguments(b.body, actual);
     if (formals::size == values::size) {
         for (def i <- 0..formals::size)
-            result = infer(b, plain(formals[i]), typeNamed(b.table, b.context, values[i]), info, result);
+            result = infer(b, plain(formals[i]), values[i], info, result);
     }
 
     return result;
