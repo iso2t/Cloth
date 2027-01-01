@@ -1,4 +1,4 @@
-project "cloth" version="0.1.8" {
+project "cloth" version="0.1.9" {
     bootstrap-seed "build/self-host/Bootstrap"
     include "Backend"
     include "Diagnostics"

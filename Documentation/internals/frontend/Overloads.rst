@@ -30,9 +30,20 @@ specializing it. See the `generic inference cases
 Ranking matches
 ---------------
 
-Each successful ``Match`` records the argument mapping, inferred types,
-variadic collection slot and `conversion score
+The matcher returns a ``MatchResult`` for each candidate. Only the
+``Viable`` case carries a ``Match`` with an argument mapping, inferred
+types, a variadic collection slot and a `conversion score
 <../../../Compiler/Frontend/src/semantic/expressions/overloads/conversions.co>`_.
+
+The other cases explain why a candidate failed. ``PointerMismatch`` carries
+the index of the first rejected pointer in source order. If every candidate
+with a valid placement fails that check, the diagnostic highlights the
+argument that ruled out the last remaining candidate. An ordinary argument
+mismatch takes precedence over a pointer rejection from another candidate.
+The `diagnostic tests
+<../../../Compiler/Tests/Frontend/Semantic/diagnostic-output.test>`_ check
+both the message and the source location.
+
 `Overload selection
 <../../../Compiler/Frontend/src/semantic/expressions/overloads/selection.co>`_
 prefers direct binding, then ordinary variadic collection, then

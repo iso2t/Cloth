@@ -15,10 +15,16 @@ pub typedef<struct> FunctionKey {
 
 // Synthesized functions keep the source of the concrete type. A type
 // argument can be visible only in the module requesting the operation.
-pub typedef<struct> ValueSite { pub NodeId site, pub ResolvedType type; }
+pub typedef<variant> BodySource {
+    pub {
+        Declared,
+        Equality(NodeId site, ResolvedType type),
+        EnumInitializer(NodeId site, ResolvedType type);
+    }
+}
 
 pub typedef<struct> PendingBody {
-    pub FunctionKey key, pub FunctionRef function, pub ValueSite? equality, pub ValueSite? initializer;
+    pub FunctionKey key, pub FunctionRef function, pub BodySource source;
 }
 
 pub final typedef<class> FunctionTable {
@@ -61,7 +67,7 @@ pub final typedef<class> FunctionTable {
     // Cache the declaration before lowering its body so recursive calls
     // use the same function. Imported functions have no local body.
     pub mt record(FunctionKey key, FunctionRef function, bool imported) {
-        PendingBody task := {key, function, null, null};
+        PendingBody task := {key, function, .Declared};
         if (key.defaultParameter != null) defaults.append(task);
         else if (key.bySlot) slotFunctions[key.body] = function;
         else if (key.primitive == null) functions[key.body] = function;
@@ -70,19 +76,21 @@ pub final typedef<class> FunctionTable {
     }
 
     pub mt queueEquality(usize context, NodeId site, ResolvedType type, FunctionRef function) {
-        pending.append({{context, null, null, false}, function, {site, type}, null});
+        pending.append({{context, null, null, false}, function, .Equality(site, type)});
     }
 
     // A shared enum default has one initializer, but every read receives a fresh value.
     pub mt<ValueRef> enumInitializer(ProgramLowering owner, usize id, NodeId site, ResolvedType type, string name) {
-        for (def task <- pending) {
-            ValueSite? existing := task.initializer;
-            if (task.key.body == id && existing != null && existing.site.index == site.index)
-                return owner.module.functionPointer(task.function);
+        for (def task <- pending) |task.key.body == id| {
+            task.source... {
+                when .EnumInitializer(existing, _) |existing.index == site.index| =
+                    return owner.module.functionPointer(task.function);
+                when _ = {};
+            }
         }
 
         def function := owner.module.declareFunction(name + ".init", owner.valueType(id, site, type), []);
-        pending.append({{id, null, null, false}, function, null, {site, type}});
+        pending.append({{id, null, null, false}, function, .EnumInitializer(site, type)});
         return owner.module.functionPointer(function);
     }
 

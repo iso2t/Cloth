@@ -13,64 +13,75 @@ using semantic.generics.substitution: substitute;
 using semantic.types: ResolvedType;
 using token.token: Keyword;
 
-// Nonnegative scores rank conversions. Negative scores retain the reason
-// for rejection until selection can diagnose the whole group.
-pub const int NO_PLACEMENT = -1;
-pub const int ARGUMENT_MISMATCH = -2;
-const int TYPE_ARITY_MISMATCH = -3;
-pub const int POINTER_MISMATCH = -5;
-
 pub typedef<struct> Match {
     pub int score, pub ResolvedType[] arguments, pub usize[] mapping, pub usize? collection;
 }
 
-fn<Match> rejected(int score) = {score, [], [], null};
+// Only a viable candidate has a conversion score and a parameter mapping.
+// A pointer rejection identifies the offending argument in source order.
+pub typedef<variant> MatchResult {
+    pub {
+        Viable(Match candidate),
+        NoPlacement,
+        TypeArityMismatch,
+        ArgumentMismatch,
+        PointerMismatch(usize argument);
+    }
+}
 
 // Match each candidate with an independent set of inferred types.
-pub fn<Match> match(Body b, CallCandidates group, usize id, Argument[] args, ResolvedType? hint,
-                    final ResolvedType[] destinations) {
+pub fn<MatchResult> match(Body b, CallCandidates group, usize id, Argument[] args, ResolvedType? hint,
+                          final ResolvedType[] destinations) {
     def info := candidateSignature(b, id, group.inferredClass);
     usize scope := if (group.inferredClass != 0) group.inferredClass else id;
-    if (!acceptsTypeCount(b, scope, info, group.explicit::size)) return rejected(TYPE_ARITY_MISMATCH);
+    if (!acceptsTypeCount(b, scope, info, group.explicit::size)) return .TypeArityMismatch;
 
     OverloadCandidate candidate := {group.site, id, scope, info, group.receiver, group.explicit};
     bool onlyChoice := group.choices::size == 1;
     usize count := info.parameters::size;
     if (!group.indirect && consoleParts(b, id, info)) {
         Placement? parts := consolePlacement(args::size, count == 2);
-        return rejected(NO_PLACEMENT) |parts == null|;
+        return .NoPlacement |parts == null|;
         return matchPlacement(b, candidate, args, hint, destinations, parts, onlyChoice, true);
     }
 
     bool tail := !group.indirect && count != 0 && info.parameters[count - 1].variadic;
     Placement? direct := place(b, group.site, group.offset, id, info, false, onlyChoice && !tail);
-    Match result = rejected(NO_PLACEMENT);
+    MatchResult result = .NoPlacement;
     if (direct != null)
         result = matchPlacement(b, candidate, args, hint, destinations, direct, onlyChoice && !tail);
-    return result |result.score >= 0 || !tail || b.failed()|;
+    return result |!tail || b.failed()|;
+
+    // Defer a single candidate's diagnostic until we know whether its
+    // trailing arguments can be collected instead.
+    bool reportDirect := result... {
+        when .Viable(_) = return result;
+        when .ArgumentMismatch = onlyChoice;
+        when .PointerMismatch(_) = onlyChoice;
+        when |(.NoPlacement, .TypeArityMismatch) = false;
+    };
 
     Placement? packed := place(b, group.site, group.offset, id, info, true, onlyChoice);
-    if (packed == null || packed.collection == null) {
-        // The direct attempt deferred its diagnostic while collection was possible.
-        if (onlyChoice && direct != null && result.score == |(ARGUMENT_MISMATCH, POINTER_MISMATCH))
-            return matchPlacement(b, candidate, args, hint, destinations, direct, true);
-        return result;
-    }
-    return matchPlacement(b, candidate, args, hint, destinations, packed, onlyChoice);
+    if (packed != null && packed.collection != null)
+        return matchPlacement(b, candidate, args, hint, destinations, packed, onlyChoice);
+    if (reportDirect && direct != null)
+        return matchPlacement(b, candidate, args, hint, destinations, direct, true);
+    return result;
 }
 
-pub fn<Match> matchPlacement(Body b, OverloadCandidate candidate, Argument[] args, ResolvedType? hint,
-                             final ResolvedType[] destinations, Placement placement, bool report, bool parts ?: false) {
+pub fn<MatchResult> matchPlacement(Body b, OverloadCandidate candidate, Argument[] args, ResolvedType? hint,
+                                   final ResolvedType[] destinations, Placement placement, bool report,
+                                   bool parts ?: false) {
     def info := candidate.signature;
     ResolvedType[] types = initialTypes(b, candidate.scope, info, candidate.explicit, null);
 
     usize? pointer := checkPointers(b, info, args, placement);
-    if (pointer != null) return {POINTER_MISMATCH, [], [pointer], null};
+    if (pointer != null) return .PointerMismatch(pointer);
 
     int score = if (info.generics::size == 0) 0 else 2;
     if (info.generics::size != 0) {
         def inferred := inferArguments(b, candidate, args, placement, types, hint, report);
-        return rejected(ARGUMENT_MISMATCH) |inferred == null|;
+        return .ArgumentMismatch |inferred == null|;
         types = inferred;
     }
 
@@ -91,11 +102,11 @@ pub fn<Match> matchPlacement(Body b, OverloadCandidate candidate, Argument[] arg
         }
 
         int? cost := conversionScore(b, candidate.target, arg, info.parameters[slot], expected, collected, report);
-        return rejected(ARGUMENT_MISMATCH) |cost == null|;
+        return .ArgumentMismatch |cost == null|;
         score += cost;
     }
 
     def results := inferDestinations(b, candidate, destinations, types, report);
-    return rejected(ARGUMENT_MISMATCH) |results == null|;
-    return {score, results, placement.slots, placement.collection};
+    return .ArgumentMismatch |results == null|;
+    return .Viable({score, results, placement.slots, placement.collection});
 }

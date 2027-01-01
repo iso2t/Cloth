@@ -41,8 +41,15 @@ by slot.
 
 The `function table <../../../Compiler/Backend/src/program/functions.co>`_
 records the declaration before queuing a local body. Calls into other native
-libraries need only a declaration. A cursor advances through the queue so
-later bodies can still find earlier primitive methods and enum initializers.
+libraries need only a declaration. Each queue entry has a ``BodySource``
+variant. ``lowerBody`` matches it to lower a declared body, generate an
+equality function or emit an enum initializer.
+
+A cursor advances through the queue so later bodies can still find earlier
+primitive methods and enum initializers. When an enum field needs an
+initializer, cases that share a default expression reuse the same function.
+Each read calls it to produce a fresh value. See the
+`enum payload test <../../../Compiler/Tests/Frontend/Driver/enum-payload.test>`_.
 
 For a generated equality function, the table records the concrete type,
 the requesting body and the comparison site. This lets the comparison

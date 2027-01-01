@@ -4,8 +4,8 @@ Seeds and self-hosting
 ======================
 
 A seed is the compiler that builds the first copy of Cloth in a checkout. This
-checkout needs the `cloth-0.1.7 seed
-<https://github.com/iso2t/Cloth/releases/tag/cloth-0.1.7>`_ or newer. On a
+checkout needs the `cloth-0.1.8 seed
+<https://github.com/iso2t/Cloth/releases/tag/cloth-0.1.8>`_ or newer. On a
 fresh checkout, ``make`` installs the seed from the `latest full release
 <https://github.com/iso2t/Cloth/releases>`_. For just the seed, run
 ``make seed``. Subsequent builds can reuse it offline.

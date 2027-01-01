@@ -58,8 +58,10 @@ pub fn<ResolvedType?> nestedHint(Body b, NodeId site, usize offset, NodeId child
         continue |actual == null|;
 
         Argument arg := {child, "", actual, "", "", false};
-        int score := matchPlacement(b, candidate, [arg], null, [], positions, false).score;
-        continue |score < 0|;
+        int score := matchPlacement(b, candidate, [arg], null, [], positions, false)... {
+            when .Viable(found) = found.score;
+            when _ = continue;
+        };
 
         if (result == null || score < rank) {
             result = expected;

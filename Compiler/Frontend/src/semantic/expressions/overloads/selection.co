@@ -7,7 +7,7 @@ using semantic.body_checker: Body;
 using semantic.expressions.arguments: Argument, CallCandidates;
 using semantic.expressions.overloads.candidates: candidateSignature;
 using semantic.expressions.overloads.console: consoleParts;
-using semantic.expressions.overloads.matching: ARGUMENT_MISMATCH, Match, NO_PLACEMENT, POINTER_MISMATCH, match;
+using semantic.expressions.overloads.matching: Match, match;
 using semantic.generics.substitution: memberType, substitute;
 using semantic.primitives.primitive_methods: PrimitiveSignature;
 using semantic.types: ResolvedType;
@@ -71,22 +71,29 @@ fn reportNoMatch(Body b, CallCandidates group, final Argument[] args, PrimitiveS
 pub fn<usize, Match> selectOverload(Body b, CallCandidates group, Argument[] args, ResolvedType? hint,
                                     final ResolvedType[] destinations, PrimitiveSignature? contract) {
     usize best = 0;
-    Match chosen = {NO_PLACEMENT, [], [], null};
+    Match chosen = default;
     int rank = 0;
     bool tied, different = false;
     usize? pointer = null;
     bool argumentMismatch = false;
 
     for (def target <- group.choices) {
-        Match candidate := match(b, group, target, args, hint, destinations);
+        def result := match(b, group, target, args, hint, destinations);
         return 0, chosen |b.failed()|;
 
-        // If every placement rejects a pointer, the last surviving
-        // candidate identifies the argument that exhausted the group.
-        if (candidate.score == POINTER_MISMATCH && (pointer == null || candidate.mapping[0] > pointer))
-            pointer = candidate.mapping[0];
-        argumentMismatch ||= candidate.score == ARGUMENT_MISMATCH;
-        continue |candidate.score < 0|;
+        Match candidate := result... {
+            when .Viable(found) = found;
+            when .PointerMismatch(index) = {
+                // Keep the argument that exhausted the last surviving candidate.
+                pointer = index |pointer == null || index > pointer|;
+                continue;
+            };
+            when .ArgumentMismatch = {
+                argumentMismatch = true;
+                continue;
+            };
+            when |(.NoPlacement, .TypeArityMismatch) = continue;
+        };
 
         int priority := placementRank(b, target, candidate);
         if (best == 0 || priority < rank || (priority == rank && candidate.score < chosen.score)) {

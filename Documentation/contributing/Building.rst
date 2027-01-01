@@ -5,7 +5,7 @@ Building Cloth from source
 
 Build Cloth with GNU Make from the repository root. Cloth is written in Cloth,
 so the first build needs a released compiler, called a *seed*. This checkout
-requires the ``cloth-0.1.7`` seed or newer. Run ``make seed`` if your
+requires the ``cloth-0.1.8`` seed or newer. Run ``make seed`` if your
 installed seed is older.
 
 A clean build installs the latest verified release seed, builds Shuttle

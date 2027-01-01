@@ -25,6 +25,12 @@
 # RUN: %cc "%t.o" "%t.array.o" -DCLOTH_TEST_ALLOCATION_BALANCE_ONLY -I "%S/Inputs" -I "%S/../../../Runtime/include" "%S/Inputs/growable-array-allocator.c" %runtime -o "%t.exe"
 # RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.exe"
 
+# Board.Default and Board.Empty share the initializer for seed. Calling it
+# on each read gives them independent copies of the nested array.
+# RUN: %cloth --kind executable --src "%S/Inputs/enum-growable-payload.co" --emit llvm-ir -o "%t.ll"
+# RUN: %filecheck "%s" --check-prefix=SHARED --input-file "%t.ll"
+# SHARED: @cloth.enum.Board.seed = {{.*}}[ptr [[INIT:@[^,]+]], ptr [[INIT]]]
+
 # RUN: echo "typedef<enum> Mode(pub int code = 7) { pub On(42); }" > "%t.co"
 # RUN: echo "fn<int> main() { Mode mode = Mode.On; mode.code = 1; return mode.code; }" >> "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --kind executable --src "%t.co" --emit-object "%t.o" 2> "%t.err"

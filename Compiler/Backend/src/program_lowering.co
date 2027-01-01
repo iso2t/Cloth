@@ -16,7 +16,7 @@ using program.classes: ClassTable;
 using program.declarations: declareFunction, isObjectMethod, isStructMethod, primitiveResult;
 using program.dispatch: MethodDispatch;
 using program.entry: declareExports, nativeEntry, nativeWrapper;
-using program.functions: FunctionTable, PendingBody, ValueSite;
+using program.functions: FunctionTable, PendingBody;
 using program.globals: ModuleGlobals;
 using program.ownership: OwnershipHelpers;
 using program.types: TypeLayouts;
@@ -78,11 +78,11 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         def body := FunctionLowering::new(self, id, unit, module);
         body.primitive = task.key.primitive;
 
-        ValueSite? comparison := task.equality;
-        ValueSite? initializer := task.initializer;
-        if (initializer != null) finish(body, initializer.site, initializer.type);
-        else if (comparison != null) equalityBody(body, comparison.site, comparison.type);
-        else body.run(task.key.defaultParameter, task.key.bySlot);
+        task.source... {
+            when .Declared = body.run(task.key.defaultParameter, task.key.bySlot);
+            when .Equality(site, type) = equalityBody(body, site, type);
+            when .EnumInitializer(site, type) = finish(body, site, type);
+        }
     }
 
     pub mt<bool> run(final string[] includes ?: [], final string[] sources ?: [], bool record ?: false) {
