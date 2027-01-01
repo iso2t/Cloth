@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/backend/Transfers.rst
+
+using Frontend: ResolvedType;
+using lowered_module: BlockRef;
+using lowering.function: FunctionLowering;
+using lowering.variants.value: matchesCase, payloadAddress;
+using value_types: TypeRef, ValueRef;
+
+// Buffer and object visitors share the same tag dispatch. Cleared slots
+// have no active record. The source of a buffer copy has the same tag
+// because the caller already copied its value into the destination.
+pub final typedef<class> CaseVisit(FunctionLowering f, TypeRef layout, ValueRef slot) {
+    def<ValueRef> tag = f.module.loadBuffer(f.module.integer(32), slot);
+    def<BlockRef> done = f.module.block("variant.done");
+    def<BlockRef> next = {0, 0};
+    pub def<ValueRef> data = payloadAddress(f, layout, slot);
+
+    pub mt enter(ResolvedType record) {
+        def active := f.module.block("variant.active");
+        next = f.module.block("variant.next");
+        f.module.branch(matchesCase(f, record.symbol, tag), active, next);
+        f.module.position(active);
+    }
+
+    pub mt leave() {
+        f.module.jump(done);
+        f.module.position(next);
+    }
+
+    pub mt finish() {
+        f.module.jump(done);
+        f.module.position(done);
+    }
+}

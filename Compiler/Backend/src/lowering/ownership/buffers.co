@@ -10,6 +10,8 @@ using lowering.arrays.storage: word;
 using lowering.function: FunctionLowering;
 using lowering.objects.value: handleOf;
 using lowering.text.string_value: referenceText;
+using lowering.variants.value: payloadAddress;
+using lowering.variants.visits: CaseVisit;
 using value_types: Scalar, StoragePlace, TypeRef, ValueRef;
 
 typedef<enum> CellCleanup { pub None, pub Dispose, pub Transfer; }
@@ -92,6 +94,18 @@ fn visit(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, Valu
             def owner := m.field(storage, dest, capacityIndex(type) + 1);
             m.cellsCall("free", [m.load(owner)]);
         }
+        return;
+    }
+    if (f.owner.program.isVariant(type)) {
+        def cases := CaseVisit::new(f, storage, dest);
+        ValueRef from = {0, 0};
+        from = payloadAddress(f, storage, source) |source.handle != 0|;
+        for (def record <- f.owner.program.variants.cases(type)) |f.owner.ownsBuffers(record)| {
+            cases.enter(record);
+            visit(f, site, record, cases.data, from, StoragePlace.Value, cleanup);
+            cases.leave();
+        }
+        cases.finish();
         return;
     }
     def fields := f.owner.program.structFields(f.context, type);

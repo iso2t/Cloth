@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/operators/Equality.rst
+
+using Frontend: NodeId, Operator, ResolvedType;
+using lowering.function: FunctionLowering;
+using lowering.ownership.scope: cleanup;
+using lowering.structs.equality: compareStruct;
+using lowering.variants.value: payloadAddress;
+using lowering.variants.visits: CaseVisit;
+using value_types: TypeRef, ValueRef;
+
+// A payload has the inline value layout of its case record. Only after
+// matching both tags can we load those bytes as values of that type.
+pub fn variantEquality(FunctionLowering f, NodeId site, ResolvedType type, TypeRef layout, ValueRef peer) {
+    def m := f.module;
+    def tag := m.integer(32);
+    def byte := m.integer(8);
+    def same := m.compare(Operator.OEqual, m.loadBuffer(tag, f.receiver), m.loadBuffer(tag, peer), false);
+    def compare, done := m.block("variant.compare"), m.block("variant.result");
+    def result := m.spill(byte, m.constant(byte, 0));
+    m.branch(same, compare, done);
+    m.position(compare);
+    m.store(m.constant(byte, 1), result);
+    def visit := CaseVisit::new(f, layout, f.receiver);
+    def other := payloadAddress(f, layout, peer);
+    for (def record <- f.owner.program.variants.cases(type)) {
+        continue |f.owner.program.signature(record.symbol).parameters::size == 0|;
+        visit.enter(record);
+        def mark := f.ownership.mark();
+        def payload := f.owner.valueType(f.context, site, record);
+        def left, right := m.loadBuffer(payload, visit.data), m.loadBuffer(payload, other);
+        def equal := compareStruct(f, site, record, left, right, false);
+        return |!f.active()|;
+        m.store(m.integerCast(equal, byte, false), result);
+        cleanup(f, mark);
+        visit.leave();
+    }
+    visit.finish();
+    m.jump(done);
+    m.position(done);
+    cleanup(f, 0);
+    if (f.active()) m.ret(m.load(result));
+}

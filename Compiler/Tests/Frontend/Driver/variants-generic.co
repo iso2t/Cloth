@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --stdlib %stdlib --kind executable --target-bits %cross_bits --source-module Types="%S/Inputs/variants.co" --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --source-module Types="%S/Inputs/variants.co" --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+using Types: Either, right, unwrap, word;
+using imported = Types;
+
+typedef<variant> Token {
+    pub Integer(int value), pub Identifier(string name), pub Operator(char symbol), pub default End;
+}
+
+typedef<variant> Step<T> { pub Yield(T item), pub Done; }
+
+fn<Either<A, B>> forward<A, B>(Either<A, B> result) = result;
+
+fn<int> length(Either<imported::Token, int> result) = result... {
+    when .Left(token) = token... { when .Word(s) = s::size -> int; when .End = 0; };
+    when .Right(_) = -1;
+};
+
+fn<int> read(Either<Token, string> result) = result... {
+    when .Left(token) = token... {
+        when .Integer(n) = n;
+        when .Identifier(name) |name == "count"| = 2;
+        when .Operator(symbol) |symbol == '+'| = 3;
+        when .End = 4;
+        when _ = -1;
+    };
+    when .Right(message) = message::size -> int;
+};
+
+fn<int> count(Step<int?>? step) = step... {
+    when null = 1;
+    when .Done = 2;
+    when .Yield(n) |n != null| = n;
+    when .Yield(_) = 3;
+};
+
+pub fn<int> main() {
+    Either<int, string> a := .Right("Hello");
+    def b := Either<string, int>.Left("world");
+    return 1 |unwrap(a, 42) != 42 || unwrap(b, "") != "world"|;
+    return 2 |read(forward(right<Token, string>("error"))) != 5|;
+    return 3 |read(.Left(.Identifier("count"))) != 2|;
+    return 4 |read(.Left(.Operator('+'))) != 3|;
+    return 5 |read(.Left(Token.End)) != 4|;
+    return 6 |count(null) != 1 || count(.Done) != 2 || count(.Yield(null)) != 3|;
+    return 7 |count(.Yield(4)) != 4|;
+    return 8 |length(word()) != 5|;
+    // Generated equality must specialize the imported record with this
+    // module's Token even though Types declares its own Token.
+    Either<Token, int> local := default;
+    def copy := Either<Token, int>.fromLeft(.End);
+    return 9 |local != copy || local.leftOr(.Integer(1)) != .End|;
+    return 10 |local == .Left(.Integer(0)) || word() != word()|;
+    Either<Step<int>, int> privateArg := .Left(.Yield(7));
+    return 11 |privateArg != .Left(.Yield(7)) || privateArg == .Left(.Yield(8))|;
+    return read(.Left(.Integer(42)));
+}

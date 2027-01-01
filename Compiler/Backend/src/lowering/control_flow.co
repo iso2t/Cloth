@@ -11,6 +11,8 @@ using lowering.ownership.scope: cleanup;
 using lowering.storage.bindings: bind, parameterValue;
 using lowering.results: ResultExit, lowerValues, resultExit, yieldResults;
 using lowering.statements: statement;
+using lowering.variants.matches: capture, caseTest, visitPayload;
+using lowering.variants.value: caseTarget;
 using value_types: ValueRef;
 
 pub fn<ValueRef> logical(FunctionLowering f, NodeId id, bool both) {
@@ -44,6 +46,8 @@ pub fn<ValueRef> patternTest(FunctionLowering f, NodeId id) {
     def test := f.unit.child(id, 0);
     def read := f.unit.child(test, 0);
     def source := f.owner.program.comparisonSource(f.context, read);
+    def target := caseTarget(f, id);
+    if (target != 0) return caseTest(f, target, f.typeOf(source).nullable());
     return expression(f, test) |!f.typeOf(source).nullable() || f.typeOf(read).nullable()|;
     def saved := f.comparisonSubject;
     def tag := f.module.extract(saved, 0);
@@ -106,22 +110,62 @@ pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, Resol
     usize locals := f.bindings.mark();
     def subject := f.unit.child(id, 0);
     def source := f.unit.matchOperand(id);
-    def operand := expression(f, source);
-    return {0, 0} |!f.active()|;
     def outer := f.comparisonSubject;
     def type := f.typeOf(source);
-    if (subject != source) {
-        // Both explicit reads and implicit pattern tests use this copy.
-        bind(f, subject, type, operand, immutable = true, temporary = true);
-        f.comparisonSubject = parameterValue(f, subject, type);
-    } else f.comparisonSubject = snapshot(f, source, type, operand);
-    def result := branches(f, id, required, destination);
+    ValueRef captured = {0, 0};
+    if (f.owner.program.isVariant(type.payload())) captured = capture(f, subject, source, type);
+    else {
+        def operand := expression(f, source);
+        return {0, 0} |!f.active()|;
+        if (subject != source) {
+            // Both explicit reads and implicit pattern tests use this copy.
+            bind(f, subject, type, operand, immutable = true, temporary = true);
+            f.comparisonSubject = parameterValue(f, subject, type);
+        } else f.comparisonSubject = snapshot(f, source, type, operand);
+    }
+    return {0, 0} |!f.active()|;
+    def result := branches(f, id, required, destination, captured);
     f.bindings.restore(locals);
     f.comparisonSubject = outer;
     return result;
 }
 
-fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType? destination) {
+// Project fields only on the matching tag edge. Guard locals are copies
+// and end before either the next test or the selected body.
+fn<BlockRef> payloadTest(FunctionLowering f, NodeId test, ValueRef captured) {
+    def m := f.module;
+    bool guarded := f.unit.node(test).kind == NodeKind.BinaryExpression;
+    def pattern := if (guarded) f.unit.child(test, 0) else test;
+    return {0, 0} |f.unit.node(pattern).kind != NodeKind.MatchPattern|;
+    def rhs := f.unit.child(f.unit.child(pattern, 0), 1);
+    return {0, 0} |f.unit.node(rhs).kind != NodeKind.VariantPattern|;
+
+    def no := m.block("variant.next");
+    def matched := m.block("variant.matched");
+    m.branch(patternTest(f, pattern), matched, no);
+    m.position(matched);
+    def read := f.unit.child(f.unit.child(pattern, 0), 0);
+    def source := f.owner.program.comparisonSource(f.context, read);
+    def slot := if (f.typeOf(source).nullable()) m.field(f.llvmType(source), captured, 1) else captured;
+    visitPayload(f, slot, rhs, false, no);
+    if (guarded) {
+        def locals := f.bindings.mark();
+        def mark := f.ownership.mark();
+        visitPayload(f, slot, rhs, false);
+        def guard := expression(f, f.unit.child(test, 1));
+        cleanup(f, mark);
+        f.bindings.restore(locals);
+        return no |!f.active()|;
+        def selected := m.block("variant.selected");
+        m.branch(guard, selected, no);
+        m.position(selected);
+    }
+    visitPayload(f, slot, rhs, true);
+    return no;
+}
+
+fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType? destination,
+                       ValueRef captured ?: {0, 0}) {
     def m := f.module;
     def info := f.owner.program.expression(f.context, id);
     BlockRef end = {0, 0};
@@ -134,12 +178,20 @@ fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType
     usize count := n.childCount;
     usize i = n.firstTest();
     while (i + 1 < count) {
-        def condition := testValue(f, f.unit.child(id, i));
-        break |!f.active()|;
-        def yes, no := m.block("if.then"), m.block("if.else");
-        m.branch(condition, yes, no);
-        m.position(yes);
-        arm(f, id, f.unit.child(id, i + 1), required, exit);
+        def test := f.unit.child(id, i);
+        def locals := f.bindings.mark();
+        BlockRef no = {0, 0};
+        if (captured.handle != 0) no = payloadTest(f, test, captured);
+        if (no.handle == 0) {
+            def condition := testValue(f, test);
+            break |!f.active()|;
+            def yes := m.block("if.then");
+            no = m.block("if.else");
+            m.branch(condition, yes, no);
+            m.position(yes);
+        }
+        if (f.active()) arm(f, id, f.unit.child(id, i + 1), required, exit);
+        f.bindings.restore(locals);
         return {0, 0} |!f.valid()|;
         m.position(no);
         i += 2;

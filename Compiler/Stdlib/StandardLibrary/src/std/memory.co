@@ -4,7 +4,7 @@
 // See Documentation/language/ownership/Moving.rst
 
 namespace std {
-    // Consume a class instance, array or struct. A nullable field or element is left empty.
+    // Consume a class instance or aggregate. A nullable field or element is left empty.
     pub fn<T> move<T>(T type) = intrinsic "memory.move";
 
     // Take the previous value and leave a replacement in the field or element.

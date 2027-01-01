@@ -27,7 +27,8 @@ pub typedef<enum> NodeKind {
         CallExpression, NamedArgument, MemberExpression, SafeMemberExpression, ProviderExpression,
         IndexExpression, NewExpression, GuardedAccessExpression,
         QuantifiedComparison, ComparisonSubject, InferredCase, MatchExpression, MatchSubject, MatchPattern,
-        PipelineExpression, PipelineInput, DefaultLiteral;
+        PipelineExpression, PipelineInput, DefaultLiteral,
+        VariantDeclaration, VariantCase, VariantField, VariantConstructor, VariantPattern, PayloadBinding;
     }
 }
 

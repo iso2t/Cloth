@@ -83,7 +83,7 @@ pub fn<ExpressionInfo> methodCall(Body b, NodeId id, MemberLookup lookup, usize[
 
     usize before := b.narrowed::size;
     NodeId[] proofs = [];
-    proofs = b.receiverProofs(id) |b.program.isStruct(t)|;
+    proofs = b.receiverProofs(id) |b.program.isRecord(t)|;
     ExpressionInfo result := call(b, id, candidates, 1, t, hint, destinations, qualifier, literalType);
     if (result.fallsThrough) b.requireReceiverProofs(proofs);
     if (n.kind == NodeKind.SafeMemberCallExpression) b.restore(before);

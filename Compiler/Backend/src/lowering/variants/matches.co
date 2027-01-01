@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/control-flow/Patterns.rst
+
+using Frontend: Keyword, NodeId, NodeKind, Operator, ResolvedType;
+using lowered_module: BlockRef;
+using lowering.conversions: lowerAs;
+using lowering.function: FunctionLowering;
+using lowering.numerics.scalars: operation;
+using lowering.objects.value: handleOf;
+using lowering.ownership.aggregates: MemberAction, members, visitor;
+using lowering.ownership.arguments: argumentSlot;
+using lowering.ownership.scope: cleanup, objectSlot;
+using lowering.ownership.transfers: lowerOwned;
+using lowering.storage.bindings: bind;
+using lowering.text.string_value: equalText;
+using lowering.variants.value: matchesCase, payloadAddress;
+using value_types: StoragePlace, ValueRef;
+
+// A capture has separate storage even when the subject is a variable.
+// Installing or claiming the incoming owners here keeps them out of
+// reach of temporary argument cleanup while guards are running.
+pub fn<ValueRef> capture(FunctionLowering f, NodeId subject, NodeId source, ResolvedType type) {
+    def value, transfer := lowerOwned(f, source, type);
+    return {0, 0} |!f.active()|;
+    def slot := argumentSlot(f, source, type, value, transfer);
+    if (subject != source) f.bindings.add({subject, slot, true, false, null, null, {0, 0}});
+    f.comparisonSubject = f.module.load(slot);
+    return slot;
+}
+
+pub fn<ValueRef> caseTest(FunctionLowering f, usize target, bool nullable) {
+    def m := f.module;
+    def subject := f.comparisonSubject;
+    if (!nullable) return matchesCase(f, target, m.extract(subject, 0));
+    def tag := m.extract(m.extract(subject, 1), 0);
+    def present := m.compare(Operator.ONotEqual, m.extract(subject, 0), m.initial(m.integer(8)), false);
+    return matchesCase(f, target, m.select(present, tag, m.initial(m.integer(32))));
+}
+
+// Transfer only owners bound to this exact field. An alias can occur in
+// the same payload as its owner, in either declaration order.
+fn receive(FunctionLowering f, NodeId id, ResolvedType type, ValueRef source, ValueRef value, ValueRef dest) {
+    def m := f.module;
+    if (f.owner.program.isObject(type.payload())) {
+        def handle := handleOf(f, value, type.nullable());
+        def from := if (type.nullable()) m.field(f.llvmType(id), source, 1) else source;
+        def slot := objectSlot(f, id, false);
+        def single := m.initial(m.pointer());
+        members(f, from, single, MemberAction.Expose);
+        members(f, from, single, MemberAction.Extract, slot, handle);
+    } else {
+        members(f, source, visitor(f, id, type, StoragePlace.Value), MemberAction.Pass);
+        members(f, dest, visitor(f, id, type), MemberAction.Claim);
+    }
+}
+
+fn requireMatch(FunctionLowering f, ValueRef condition, BlockRef failure) {
+    def success := f.module.block("payload.match");
+    f.module.branch(condition, success, failure);
+    f.module.position(success);
+}
+
+// Test the presence byte before the nested tag, and the tag before
+// projecting any of its fields. Literal tests use built-in equality.
+fn testField(FunctionLowering f, NodeId field, ValueRef address, ResolvedType type, BlockRef failure) {
+    def m := f.module;
+    def kind := f.unit.node(field).kind;
+    ValueRef slot = address;
+    if (type.nullable()) {
+        def present := m.loadBuffer(m.integer(8), address);
+        bool absent := kind == NodeKind.NullLiteral;
+        requireMatch(f, if (absent) m.unary(Operator.ONot, present) else present, failure);
+        return |absent|;
+        slot = m.field(f.owner.valueType(f.context, field, type), address, 1);
+    }
+    def base := type.payload();
+    if (f.owner.program.isVariant(base)) {
+        def target := f.owner.program.expression(f.context, field).target;
+        requireMatch(f, matchesCase(f, target, m.loadBuffer(m.integer(32), slot)), failure);
+        if (kind == NodeKind.VariantPattern) visitPayload(f, slot, field, false, failure);
+        return;
+    }
+    def mark := f.ownership.mark();
+    def value := m.loadBuffer(f.owner.valueType(f.context, field, base), slot);
+    def literal := lowerAs(f, field, base);
+    def same := if (base.name == Keyword.KString) equalText(f, value, literal)
+                else operation(f, field, Operator.OEqual.spelling, base, value, literal, base);
+    cleanup(f, mark);
+    requireMatch(f, same, failure);
+}
+
+// First walk only the tests. A later walk supplies provisional guard
+// bindings or installs the selected arm's bindings at the original slots.
+pub fn visitPayload(FunctionLowering f, ValueRef slot, NodeId rhs, bool selected, BlockRef? failure ?: null) {
+    def m := f.module;
+    def info := f.owner.program.expression(f.context, rhs);
+    def type := info.first();
+    ResolvedType record = {type.name, info.target};
+    def layout := f.owner.valueType(f.context, rhs, record);
+    def fields := f.owner.program.structFields(f.context, record);
+    def data := payloadAddress(f, f.llvmType(rhs), slot);
+    for (def i <- 0..f.unit.node(rhs).childCount) {
+        def field := f.unit.child(rhs, i);
+        def kind := f.unit.node(field).kind;
+        continue |kind == NodeKind.Discard|;
+        def member := fields[i];
+        def address := m.field(layout, data, i);
+        if (failure != null) {
+            if (kind != NodeKind.PayloadBinding) testField(f, field, address, member, failure);
+            continue;
+        }
+        if (kind == NodeKind.VariantPattern) {
+            def layout := f.owner.valueType(f.context, field, member);
+            def nested := if (member.nullable()) m.field(layout, address, 1) else address;
+            visitPayload(f, nested, field, selected);
+            continue;
+        }
+        continue |kind != NodeKind.PayloadBinding|;
+        def value := m.loadBuffer(f.llvmType(field), address);
+        def dest := bind(f, field, member, value, immutable = true, temporary = !selected);
+        if (selected && f.containsObjects(member)) receive(f, field, member, address, value, dest);
+    }
+}

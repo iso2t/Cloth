@@ -80,4 +80,27 @@ addition to the caller's storage.
 The `allocation test <../../../Compiler/Tests/Frontend/Driver/float-scratch.co>`_
 rejects heap allocations in the arithmetic helpers from the first call.
 
+Variant layout
+--------------
+
+The `variant layout builder
+<../../../Compiler/Backend/src/program/variants.co>`__ asks the target for
+the size and alignment of each nonempty case record. It takes the two
+maxima independently. An internal 32-bit tag precedes a zero-length
+array of the most aligned record type and a byte array as large as the
+largest record. The zero-length array aligns the bytes without storing
+another payload. Tag zero denotes cleared storage. Source cases start
+at one.
+
+Stored variants and function results share the same layout, including
+inline fixed arrays. The `default expression
+<../../../Compiler/Backend/src/lowering/expressions/defaults.co>`__
+builds the selected record and writes its tag. The
+`generated comparison
+<../../../Compiler/Backend/src/lowering/variants/equality.co>`__
+checks the tags before loading matching payloads as records. This
+representation is private to the compilation.
+The `storage tests <../../../Compiler/Tests/Frontend/Driver/variants-storage.co>`__
+exercise arrays, class fields, strings and wide integers.
+
 `Backend <index.rst>`__

@@ -25,7 +25,8 @@ pub fn<ExpressionInfo> equality(Body b, BinaryOperands pair) {
         if (!peer.nullable() && !genericBound(b.table, b.context, peer.name).endsWith(Operator.OQuestion.spelling))
             b.table.fail(DiagnosticCode.InvalidNullComparison,
                          "Comparison with null requires a typed nullable operand", where);
-        else if (op == Operator.OIdentity && (peer.symbol == 0 || b.program.isStruct(peer.payload())))
+        else if (op == Operator.OIdentity &&
+                 (peer.symbol == 0 || b.program.isRecord(peer.payload())))
             b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
         return value(plain(Keyword.KBoolean));
     }
@@ -44,6 +45,10 @@ pub fn<ExpressionInfo> equality(Body b, BinaryOperands pair) {
 
     ResolvedType a := left.payload();
     ResolvedType other := right.payload();
+    if ((b.program.isVariant(a) || b.program.isVariant(other)) && (op == Operator.OIdentity || !sameType(a, other))) {
+        b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
+        return value(plain(Keyword.KBoolean));
+    }
     if (a.array() && other.array()) {
         ResolvedType x, y = a, other;
         while (x.nullable() == y.nullable() && x.payload().array() && y.payload().array()) {
@@ -58,9 +63,9 @@ pub fn<ExpressionInfo> equality(Body b, BinaryOperands pair) {
 
     bool reference := (a.symbol != 0 && b.table.syntax(a.symbol).kind == NodeKind.ClassDeclaration)
         || (other.symbol != 0 && b.table.syntax(other.symbol).kind == NodeKind.ClassDeclaration);
-    if (op != Operator.OIdentity && ((a.symbol == 0 && genericName(b.table, b.context, a.name))
-        || (b.program.isStruct(a) && sameType(a, other) && nestedEquality(b, id, a))
-        || classEqualityMayCall(b.program, a, op))) b.unknownEffect();
+    if ((b.program.isRecord(a) && sameType(a, other) && nestedEquality(b, id, a))
+        || (op != Operator.OIdentity && ((a.symbol == 0 && genericName(b.table, b.context, a.name))
+            || classEqualityMayCall(b.program, a, op)))) b.unknownEffect();
     if (!b.accepts(left, right) && !b.accepts(right, left) && !b.accepts(a, other) && !b.accepts(other, a)
         && !(numeric(b, a) && numeric(b, other)) && !(reference
         && (left.name == Keyword.KNull || right.name == Keyword.KNull))

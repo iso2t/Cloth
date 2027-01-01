@@ -219,6 +219,10 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
                 }
                 if (lifetime != null && !program.table.failed) path.instances = lifetime.visit(path.instances, id);
             };
+            when .PayloadBinding = {
+                renew(id);
+                if (lifetime != null) path.instances.handles = lifetime.assign(path.instances.handles, id);
+            };
             when .MatchPattern = {
                 def test := unit.child(id, 0);
                 def read := unit.child(test, 0);

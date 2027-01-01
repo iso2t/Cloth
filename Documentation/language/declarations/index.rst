@@ -13,7 +13,8 @@ Choosing a declaration
 ----------------------
 
 * `Structs <Structs.rst>`__ group fields that are copied together.
-* `Enums <Enums.rst>`__ define named cases and their payloads.
+* `Enums <Enums.rst>`__ define named constants with optional data.
+* `Variants <Variants.rst>`__ carry values supplied when you construct a case.
 * `Classes <Classes.rst>`__ give instances an identity and a lifetime.
 * `Interfaces <Interfaces.rst>`__ declare operations shared by several types.
 * `State declarations <../states/DeclaringStates.rst>`__ attach behavior to a host.

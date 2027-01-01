@@ -59,17 +59,18 @@ pub fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? 
         NodeId conditionId := b.child(id, i);
         bool possible = flow.reachable;
         bool enclosingGuard := b.inGuard;
+        // A successful case pattern introduces its fields before the guard.
+        Scope saved := b.enter();
 
         if (test) {
             // A later filter may write through an earlier test's operand.
             b.inGuard = true |n.kind != &(.IfStatement, .IfExpression)|;
             condition(b, conditionId, n.kind);
-            possible = flow.afterTest(conditionId);
+            possible = flow.afterTest(conditionId, saved.size);
             i++;
         }
 
         NodeId arm := b.child(id, i);
-        Scope saved := b.enter();
         ReadProof[] before := b.narrowed;
         if (test) b.narrow(conditionId, true);
         b.inGuard = enclosingGuard;

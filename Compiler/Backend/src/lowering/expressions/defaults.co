@@ -10,6 +10,7 @@ using lowering.contracts.invariants: checkLiteral;
 using lowering.conversions: convertValue;
 using lowering.function: FunctionLowering;
 using lowering.ownership.scope: ownArray;
+using lowering.variants.value: payloadAddress, tag;
 using value_types: ValueRef;
 
 fn<ValueRef> defaultRows(FunctionLowering f, NodeId id, ResolvedType type) {
@@ -46,6 +47,19 @@ pub fn<ValueRef> defaultValue(FunctionLowering f, NodeId id, ResolvedType type) 
     }
 
     ValueRef result = m.initial(storage);
+    if (f.owner.program.isVariant(type)) {
+        def target := f.owner.program.variants.defaultCase(type);
+        def slot := m.spill(storage, result);
+        if (f.owner.program.signature(target).parameters::size != 0) {
+            ResolvedType record = {type.name, target};
+            def payload := f.owner.valueType(f.context, id, record);
+            def fields := defaultValue(f, id, record);
+            return {0, 0} |!f.active()|;
+            m.storeBuffer(payload, payloadAddress(f, storage, slot), fields);
+        }
+        m.storeBuffer(m.integer(32), slot, tag(f, target));
+        return m.load(slot);
+    }
     if (f.owner.program.isStruct(type) && !f.owner.program.isRange(type)) {
         def fields := f.owner.program.structFields(f.context, type);
         for (def i <- 0..fields::size) {

@@ -34,8 +34,10 @@ comparison, specializing the generic reports an error. See the
 
 The explicit ``T: operator ==`` bound still requires a usable public
 comparison when the type argument is supplied, even if the body never
-compares two values. Built-in and default struct equality both satisfy
-the bound. An argument that fails it receives ``C3135``.
+compares two values. Built-in equality and generated equality for structs
+and variants satisfy the bound. For a variant, every case must have
+comparable fields unless the type supplies a suitable public operator.
+An argument that fails the bound receives ``C3135``.
 
 Numbers and widths
 ------------------

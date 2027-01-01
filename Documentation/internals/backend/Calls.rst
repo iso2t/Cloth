@@ -44,6 +44,14 @@ records the declaration before queuing a local body. Calls into other native
 libraries need only a declaration. A cursor advances through the queue so
 later bodies can still find earlier primitive methods and enum initializers.
 
+For a generated equality function, the table records the concrete type,
+the requesting body and the comparison site. This lets the comparison
+resolve a type argument private to the caller, even when the generic
+struct or variant comes from another source module. The
+`generic variant test
+<../../../Compiler/Tests/Frontend/Driver/variants-generic.co>`__ exercises
+this with an imported ``Either`` and a local ``Step<int>``.
+
 Each closed callable uses its ``GenericInstance`` signature and body facts
 for names, expressions, control flow, and nested calls. The enclosing type
 instance supplies field types, base types, and primary constructor

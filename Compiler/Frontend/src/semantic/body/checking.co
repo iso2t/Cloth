@@ -9,6 +9,7 @@ using semantic.body.constructors: checkField;
 using semantic.body.enum_payloads: checkCase;
 using semantic.body_checker: Body;
 using semantic.checked_program: BodyCheckState, CheckedProgram;
+using semantic.expressions.defaults: checkCaseDefault;
 using semantic.symbol_table: Symbol;
 using token.token: TokenSpan;
 
@@ -30,6 +31,7 @@ pub fn checkDeclaredBody(CheckedProgram program, usize id, Symbol s) {
             if (program.table.syntax(s.owner).kind != NodeKind.ClassDeclaration) checkField(b, id);
         };
         when .EnumCase = checkCase(b);
+        when .VariantCase = checkCaseDefault(b);
         when _ = checkCallable(b);
     }
     program.checkState[index] = BodyCheckState.Checked;

@@ -66,7 +66,7 @@ pub fn<ArgumentHint?> argumentHint(Body b, final CallCandidates group, final Res
     ResolvedType? expected = null;
     def operand := b.node(b.unit.ungroup(b.argumentSource(arg.child)));
     if (group.choices::size > 1 && !b.failed()) {
-        if (operand.kind == NodeKind.DefaultLiteral || operand.inferredExtent())
+        if (operand.kind == |(.DefaultLiteral, .VariantConstructor) || operand.inferredExtent())
             expected = initializerHint(b, group, arg, operand.inferredExtent());
         else if (count == group.offset + 1)
             expected = nestedHint(b, group.site, group.offset, arg.child, group.choices, group.receiver);

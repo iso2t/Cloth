@@ -51,7 +51,7 @@ fn<Capture> capture(FunctionLowering f, UpdateTarget target, string op) {
     item.mutating = target.method != 0 && program.table.get(program.symbolFor(target.method)).name == op;
     IndexedAccess? access := program.indexed(f.context, site);
     if (access != null) item.indexed = captureIndex(f, access);
-    else if (item.mutating && program.isStruct(target.storage.payload())
+    else if (item.mutating && program.isRecord(target.storage.payload())
              && f.unit.node(fieldRoot(f, site)).kind != NodeKind.IndexExpression) {
         item.old = memberReceiver(f, site);
     } else {
@@ -80,7 +80,7 @@ fn<ValueRef> readOriginal(FunctionLowering f, UpdateTarget target, Capture item,
     if (index != null) old = readIndexPlace(f, index);
     else if (direct != null) {
         def slot := address(f, site, direct).operand;
-        if (item.mutating && f.owner.program.isStruct(target.storage.payload())) return slot;
+        if (item.mutating && f.owner.program.isRecord(target.storage.payload())) return slot;
         old = readSlot(f, site, target.storage, slot);
     }
     else return old;
@@ -94,7 +94,7 @@ fn<ValueRef> readOriginal(FunctionLowering f, UpdateTarget target, Capture item,
 }
 
 fn<ValueRef> receiver(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value) {
-    if (f.owner.program.isStruct(type)) return pack(f, allocateLocal(f, site, type, value));
+    if (f.owner.program.isRecord(type)) return pack(f, allocateLocal(f, site, type, value));
     return value;
 }
 
@@ -131,12 +131,12 @@ fn<ValueRef> replacement(FunctionLowering f, UpdateTarget target, Capture item, 
 fn<ValueRef> mutate(FunctionLowering f, UpdateTarget target, Capture item, bool step) {
     def type := target.storage.payload();
     def site := target.site;
-    bool copy := item.indexed != null && f.owner.program.isStruct(type);
+    bool copy := item.indexed != null && f.owner.program.isRecord(type);
     ValueRef slot = {0, 0};
     if (copy) slot = allocateLocal(f, site, type, item.old);
     ValueRef object = if (copy) pack(f, slot) else item.old;
     Destination? dest := item.direct;
-    if (dest != null && f.owner.program.isStruct(type)) {
+    if (dest != null && f.owner.program.isRecord(type)) {
         def borrow := ReceiverBorrow::new;
         borrow.start(f, site);
         def cell := f.view(site, address(f, site, dest, borrow).operand, true);

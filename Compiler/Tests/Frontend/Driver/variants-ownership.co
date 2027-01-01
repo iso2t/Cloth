@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --stdlib %stdlib --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stderr --stdout-line "probe 7" --stdout-line "use 7" --stdout-line "drop 7" \
+// RUN:     --stdout-line "view 8" --stdout-line "local 8" --stdout-line "drop 8" --stdout-line "drop 9" \
+// RUN:     --stdout-line "probe 10" --stdout-line "early 10" --stdout-line "pair 11 12" --stdout-line "drop 12" \
+// RUN:     --stdout-line "drop 11" --stdout-line "drop 13" --stdout-line "child 15" --stdout-line "drop 15" \
+// RUN:     --stdout-line "drop 14" --stdout-line "drop 16" --stdout-line "drop 17" --stdout-line "drop 19" \
+// RUN:     --stdout-line "probe 20" --stdout-line "array 20" --stdout-line "drop 20" --stdout-line "drop 18" \
+// RUN:     --stdout-line "drop 21" --stdout-line "drop 22" --stdout-line "drop 23" --stdout-line "owner 24" \
+// RUN:     --stdout-line "drop 25" --stdout-line "nested 26" --stdout-line "probe 27" \
+// RUN:     --stdout-line "selected 27" --stdout-line "drop 29" --stdout-line "drop 28" \
+// RUN:     --stdout-line "drop 30" --stdout-line "drop 27" --stdout-line "drop 26" \
+// RUN:     --stdout-line "drop 24" --stdout-line "drop 10" 42 "%t.exe"
+
+using std::console;
+using std::memory;
+
+typedef<class> Item(pub int id) {
+    pub ~Item { std::println(#"drop {id}"); }
+}
+
+typedef<variant> Packet {
+    pub ItemValue(Item child),
+    pub Text(string text),
+    pub Pair(Item first, Item second), pub Many(Item[] children), pub Empty;
+}
+
+fn<bool> probe(Item child) {
+    std::println(#"probe {child.id}");
+    return false;
+}
+
+fn<Item> take() {
+    Packet p := .ItemValue(Item::new(7));
+    return std::move(p)... {
+        when .ItemValue(c) |probe(c)| = Item::new(42);
+        when .ItemValue(c) = c;
+        when _ = Item::new(99);
+    };
+}
+
+fn<Packet> produce(int n) = .ItemValue(Item::new(n));
+
+fn direct() {
+    def x := take();
+    std::println(#"use {x.id}");
+}
+
+fn replace() {
+    Packet p = .ItemValue(Item::new(8));
+    Packet copy := p;
+    copy... {
+        when .ItemValue(x) = std::println(#"view {x.id}");
+        when _ = {};
+    }
+    p... {
+        when .ItemValue(x) = std::println(#"local {x.id}");
+        when _ = {};
+    }
+    p = .Text("ok");
+    p = produce(9);
+    p = .Empty;
+}
+
+fn<Item> early() = produce(10)... {
+    when .ItemValue(c) |probe(c)| = Item::new(99);
+    when .ItemValue(c) = return std::move(c);
+    when _ = Item::new(99);
+};
+
+fn pairs() {
+    def local := Item::new(11);
+    Packet p = .Pair(local, Item::new(12));
+    p = p;
+    p... {
+        when .Pair(a, b) = std::println(#"pair {a.id} {b.id}");
+        when _ = {};
+    }
+    p = .ItemValue(std::move(local));
+    p = produce(13);
+    std::move(p)... {
+        when .ItemValue(_) = {};
+        when _ = {};
+    }
+    Packet q := .Pair(Item::new(14), Item::new(15));
+    std::move(q)... {
+        when .Pair(_, b) = {
+            def child := std::move(b);
+            std::println(#"child {child.id}");
+        };
+        when _ = {};
+    }
+}
+
+typedef<struct> Box { pub Packet value; }
+typedef<class> Container(pub def<Packet> value) {}
+fn nested() {
+    Box b = {.ItemValue(Item::new(16))};
+    Packet[] a = [produce(17), .ItemValue(Item::new(18))];
+    def c = Container::new(produce(19));
+    b.value = .Empty;
+    a[0] = .Empty;
+    c.value = .Empty;
+    Packet items := .Many([Item::new(20)]);
+    std::move(items)... {
+        when .Many(kids) |probe(kids[0])| = {};
+        when .Many(kids) = std::println(#"array {kids[0].id}");
+        when _ = {};
+    }
+}
+
+fn loops() {
+    for (def i <- 21..24) {
+        produce(i)... {
+            when .ItemValue(x) |x.id == 21| = continue;
+            when .ItemValue(_) = break;
+            when _ = {};
+        }
+    }
+    produce(23)... { when _ = {}; }
+}
+
+// The first field owns the item even though the second field was supplied first.
+fn<Item> named() {
+    def item := Item::new(24);
+    Packet p := .Pair(second = item, first = std::move(item));
+    return std::move(p)... {
+        when .Pair(owner, _) = std::move(owner);
+        when _ = Item::new(99);
+    };
+}
+
+fn<Packet> interrupted(bool stop) {
+    return .Pair(second = Item::new(25), first = if (stop) { return .Empty; } else Item::new(99));
+}
+
+typedef<variant> Envelope<T> { pub Value(T value), pub Empty; }
+
+fn<Item> unwrap() {
+    Envelope<Envelope<Item?>>? outer := .Value(.Value(Item::new(26)));
+    return std::move(outer)... {
+        when .Value(inner) = std::move(inner)... {
+            when .Value(x) |x != null| = std::move(x);
+            when _ = Item::new(99);
+        };
+        when _ = Item::new(99);
+    };
+}
+
+typedef<variant> Selection { pub Pick(Envelope<Item>? inner, int code); }
+
+fn<Item> selected() {
+    Selection s := .Pick(.Value(Item::new(27)), 1);
+    return std::move(s)... {
+        when .Pick(.Value(x), 0) = std::move(x);
+        when .Pick(.Value(x), _) |probe(x)| = Item::new(99);
+        when .Pick(.Value(x), 1) = std::move(x);
+        when _ = Item::new(99);
+    };
+}
+
+pub fn<int> main() {
+    direct();
+    replace();
+    def owned := early();
+    std::println(#"early {owned.id}");
+    pairs();
+    nested();
+    loops();
+    def x := named();
+    std::println(#"owner {x.id}");
+    def unused := interrupted(true);
+    def y := unwrap();
+    std::println(#"nested {y.id}");
+    def z := selected();
+    std::println(#"selected {z.id}");
+    return 1 |produce(28) == produce(29)|;
+    Packet instance := produce(30);
+    return 2 |instance != instance|;
+    return 42;
+}

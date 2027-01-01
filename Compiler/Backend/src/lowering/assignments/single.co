@@ -61,7 +61,7 @@ fn<ValueRef> readAddress(FunctionLowering f, final AssignmentTarget target) {
 
 fn<ValueRef> customAssignment(FunctionLowering f, NodeId id, final AssignmentTarget target, CallTarget custom) {
     def site := target.site;
-    bool borrow := f.owner.program.isStruct(target.type) && !f.owner.program.table.rightReceiver(custom.target);
+    bool borrow := f.owner.program.isRecord(target.type) && !f.owner.program.table.rightReceiver(custom.target);
     ValueRef receiver = {0, 0};
 
     if (borrow && target.local) receiver = pack(f, f.view(site, target.destination.place.operand, true));

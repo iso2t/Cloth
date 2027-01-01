@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --stdlib %stdlib --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<enum> Mode { pub Read, pub Write; }
+
+typedef<variant> Token {
+    pub Number(int n), pub Text(string name), pub Op(char symbol), pub End;
+}
+typedef<variant> Result<T> { pub Ok(T value), pub Error(string why); }
+
+fn<int> classify(Result<Token> result) = result... {
+    when .Ok(.Number(0)) = 1;
+    when .Ok(.Number(-42)) = 2;
+    when .Ok(.Number(n)) |n < 0| = -n;
+    when .Ok(.Number(n)) = n;
+    when .Ok(.Text("count")) = 3;
+    when .Ok(.Text(name)) = name::size -> int;
+    when .Ok(.Op('+')) = 4;
+    when .Ok(.Op(_)) = 5;
+    when .Ok(.End) = 6;
+    when .Error(_) = 7;
+};
+
+typedef<variant> Pair { pub Both(Result<bool?>? left, Mode right); }
+
+fn<int> matrix(Pair input) = input... {
+    when .Both(null, _) = 1;
+    when .Both(.Error("bad"), .Read) = 2;
+    when .Both(.Error(_), _) = 3;
+    when .Both(.Ok(null), _) = 4;
+    when .Both(.Ok(true), .Write) = 5;
+    when .Both(.Ok(false), _) = 6;
+    when .Both(.Ok(_), .Read) = 7;
+};
+
+fn<int> decimal(Result<float> input) = input... {
+    when .Ok(1) = 1;
+    when .Ok(-2.5) = 2;
+    when _ = 3;
+};
+
+fn<int> deep(Result<Result<Result<Token>>>? x) = x... {
+    when .Ok(.Ok(.Ok(.Number(n)))) |n > 0| = n;
+    when _ = -1;
+};
+
+pub fn<int> main() {
+    return 1 |classify(.Ok(.Number(0))) != 1 || classify(.Ok(.Number(-42))) != 2|;
+    return 2 |classify(.Ok(.Number(-8))) != 8 || classify(.Ok(.Number(9))) != 9|;
+    return 3 |classify(.Ok(.Text("cou" + "nt"))) != 3 || classify(.Ok(.Text("name"))) != 4|;
+    return 4 |classify(.Ok(.Op('+'))) != 4 || classify(.Ok(.Op('-'))) != 5|;
+    return 5 |classify(.Ok(.End)) != 6 || classify(.Error("oops")) != 7|;
+    return 6 |matrix(.Both(null, Mode.Read)) != 1 || matrix(.Both(.Error("bad"), Mode.Read)) != 2|;
+    return 7 |matrix(.Both(.Error("bad"), Mode.Write)) != 3 || matrix(.Both(.Ok(null), Mode.Read)) != 4|;
+    return 8 |matrix(.Both(.Ok(true), Mode.Write)) != 5 || matrix(.Both(.Ok(false), Mode.Read)) != 6|;
+    return 9 |matrix(.Both(.Ok(true), Mode.Read)) != 7 || deep(null) != -1|;
+    return 10 |decimal(.Ok(1.0)) != 1 || decimal(.Ok(-2.5)) != 2 || decimal(.Ok(0.0)) != 3|;
+    return deep(.Ok(.Ok(.Ok(.Number(42)))));
+}

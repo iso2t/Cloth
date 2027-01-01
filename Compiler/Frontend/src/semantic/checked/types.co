@@ -32,11 +32,14 @@ pub final typedef<class> ProgramTypes(SymbolTable table) {
         table.rangeStruct != 0 && type.symbol == table.rangeStruct && type.range();
 
     pub mt<bool> isStruct(ResolvedType type) = type.symbol != 0 && !type.array() && !type.nullable()
-        && !type.pointer() && !type.reference() && table.syntax(type.symbol).kind == NodeKind.StructDeclaration;
+        && !type.pointer() && !type.reference() && table.syntax(type.symbol).kind == |(.StructDeclaration, .VariantCase);
+
+    pub mt<bool> isVariant(ResolvedType type) = type.symbol != 0 && !type.array() && !type.nullable()
+        && !type.borrowed() && table.syntax(type.symbol).kind == NodeKind.VariantDeclaration;
 
     pub mt<bool> isAggregate(ResolvedType type) {
         def payload := type.payload();
-        return payload.array() || (isStruct(payload) && !isRange(payload));
+        return payload.array() || isVariant(payload) || (isStruct(payload) && !isRange(payload));
     }
 
     pub mt<bool> isObject(ResolvedType type) {
@@ -52,14 +55,16 @@ pub final typedef<class> ProgramTypes(SymbolTable table) {
     pub mt<bool> containsObjects(CheckedProgram program, usize context, ResolvedType type) {
         def payload := type.payload();
         if (payload.array()) return containsObjects(program, context, payload.element());
-        if (!isStruct(payload) || isRange(payload)) return isObject(payload);
+        bool variant := isVariant(payload);
+        if ((!variant && !isStruct(payload)) || isRange(payload)) return isObject(payload);
         for (def item <- objectFields) |item.type.symbol == payload.symbol| {
             return item.present |item.type.name == payload.name|;
             return true |!item.ready, item.type.name::size <= payload.name::size|;
         }
         usize index := objectFields::size;
         objectFields.append({payload, false, false});
-        for (def field <- structFields(program, context, payload)) |containsObjects(program, context, field)| {
+        def fields := if (variant) program.variants.cases(payload) else structFields(program, context, payload);
+        for (def field <- fields) |containsObjects(program, context, field)| {
             objectFields[index].present = true;
             break;
         }
@@ -118,6 +123,8 @@ pub final typedef<class> ProgramTypes(SymbolTable table) {
     }
 
     pub mt<ResolvedType[]> structFields(CheckedProgram program, usize context, ResolvedType type) {
+        if (type.symbol != 0 && table.get(type.symbol).kind == SymbolKind.VariantCase)
+            return program.variants.fields(program, context, type);
         ResolvedType[] fields = [];
         usize item = table.head(type.symbol);
         while (item != 0) {
@@ -146,7 +153,7 @@ pub final typedef<class> ProgramTypes(SymbolTable table) {
         return |type.symbol == 0 || !program.generic(type.symbol)|;
         ResolvedType leaf = type.payload();
         while (leaf.array()) leaf = leaf.element().payload();
-        return |!isStruct(leaf), !isObject(leaf)|;
+        return |!program.isRecord(leaf), !isObject(leaf)|;
         usize provider := table.member(leaf.symbol, "str", SymbolKind.Operator);
         if (provider != 0) program.specialize(caller, site, provider, leaf, []);
     }

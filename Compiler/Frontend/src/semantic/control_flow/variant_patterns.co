@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/control-flow/Patterns.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.constants.evaluation: evaluateConstant;
+using semantic.expressions.expressions: expression, scalar;
+using semantic.expressions.variants: resolveCase;
+using semantic.types: ResolvedType, plain, sameType;
+using token.token: Keyword, Operator;
+
+fn payloadField(Body b, NodeId field, ResolvedType type) {
+    def n := b.node(field);
+    return |n.kind == NodeKind.Discard|;
+    if (n.kind == NodeKind.PayloadBinding) {
+        b.bind(field, type, true);
+        return |b.failed()|;
+        b.program.record(b.body, field, value(type));
+        b.program.ownership.notePayload(b, field, type);
+        return;
+    }
+    def base := type.payload();
+    if (n.kind == NodeKind.VariantPattern || (n.kind == NodeKind.InferredCase && b.program.isVariant(base))) {
+        checkCase(b, field, base);
+        return;
+    }
+    if (n.kind == NodeKind.NullLiteral && type.nullable()) {
+        b.program.record(b.body, field, value(type));
+        return;
+    }
+
+    bool literal := n.kind == |(.IntegerLiteral, .FloatLiteral, .BooleanLiteral, .CharacterLiteral, .StringLiteral)
+        || (n.kind == NodeKind.UnaryExpression && n.value == |(Operator.OMinus, Operator.OPlus)
+            && b.part(field, 0).kind == |(.IntegerLiteral, .FloatLiteral))
+        || (n.kind == NodeKind.InferredCase && base.symbol != 0 && !base.array()
+            && b.table.syntax(base.symbol).kind == NodeKind.EnumDeclaration);
+    if (literal) {
+        def actual := scalar(b, field, base);
+        return |b.failed()|;
+        if ((sameType(base, actual) || (base.floating() && actual.integer()))
+            && evaluateConstant(b.program, b.body, field, false) != null) return;
+    }
+    b.table.fail(DiagnosticCode.InvalidPattern, #"Expected a payload pattern for '{type.spelling()}'", n.span);
+}
+
+fn<usize> checkCase(Body b, NodeId operand, ResolvedType type) {
+    def n := b.node(operand);
+    bool valid = b.program.isVariant(type);
+    if (valid && n.kind == NodeKind.MemberExpression) {
+        def receiver := expression(b, b.child(operand, 0));
+        valid = receiver.receiver && sameType(receiver.first(), type);
+    } else valid &&= n.kind == |(.InferredCase, .VariantPattern);
+
+    if (!valid) {
+        b.table.fail(DiagnosticCode.InvalidPattern, #"Expected a case pattern for '{type.name}'", n.span);
+        return 0;
+    }
+    def target := resolveCase(b, operand, type, DiagnosticCode.InvalidPattern);
+    return 0 |target == 0|;
+    def fields := b.program.variants.fields(b.program, b.body, {type.name, target});
+    usize count := if (n.kind == NodeKind.VariantPattern) n.childCount else 0;
+    if (count != fields::size) {
+        string arity := if (fields::size == 1) "one field" else #"{fields::size} fields";
+        b.table.fail(DiagnosticCode.InvalidPattern,
+                     #"Case '{n.value}' has {arity}, found {count} bindings",
+                     n.span, if (fields::size == 0) "omit the parentheses" else "use '_' for an unused field",
+                     b.table.get(target).span);
+        return 0;
+    }
+    for (def i <- 0..count) {
+        payloadField(b, b.child(operand, i), fields[i]);
+        return 0 |b.failed()|;
+    }
+    b.program.record(b.body, operand, value(type, target));
+    return target;
+}
+
+pub fn<ExpressionInfo> casePattern(Body b, NodeId test, NodeId operand, ResolvedType type) {
+    def target := checkCase(b, operand, type);
+    return empty() |target == 0|;
+    def result := value(plain(Keyword.KBoolean), target);
+    b.program.record(b.body, test, result);
+    return result;
+}

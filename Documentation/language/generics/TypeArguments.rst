@@ -15,6 +15,11 @@ In ``Pair<int, bool>`` the field ``left`` holds an integer and
 ``right`` holds a boolean. In ``Pair<bool, int>`` their types are
 reversed.
 
+For a `variant <../declarations/Variants.rst>`__, put the type arguments
+on the type, as in ``Either<int, string>.Right("Hello")``. A destination
+of type ``Either<int, string>`` also supplies both arguments to
+``.Right("Hello")``. The matching ``.Right(text)`` arm binds a string.
+
 For a generic function such as `twice <TypeParameters.rst>`_, write
 ``twice<int<8>>(1)`` to choose the type explicitly. Keep the opening
 angle bracket next to the name and the closing one next to the call's

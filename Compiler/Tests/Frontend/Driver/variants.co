@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --stdlib %stdlib --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit llvm-ir -o "%t.ll"
+// RUN: %filecheck "%s" --input-file "%t.ll"
+
+// CHECK: call {{.*}} @cloth.next(
+// CHECK-NOT: load i32,
+// CHECK: icmp eq i32
+// CHECK-NEXT: br i1 {{.*}}, label %variant.matched, label %variant.next
+// CHECK: variant.matched:
+// CHECK: load i32,
+// CHECK: variant.selected:
+// CHECK: load i32,
+
+typedef<variant> Token {
+    pub Integer(int value), pub End;
+}
+
+fn<Token> next(int& calls) {
+    calls++;
+    return Token.Integer(40 + calls);
+}
+
+pub fn<int> main() {
+    int calls = 0;
+    int value := next(calls)... {
+        when .Integer(n) |n < 0| = -1;
+        when .Integer(n) = n;
+        when .End = 6;
+    };
+    return 1 |calls != 1|;
+    return value + 1;
+}

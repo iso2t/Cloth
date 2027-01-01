@@ -30,10 +30,12 @@ pub final typedef<class> BranchFlow(Body b) {
 
     // A test runs on both edges. Its calls can invalidate receiver
     // and state facts even if the true arm returns.
-    pub mt<bool> afterTest(NodeId conditionId) {
+    pub mt<bool> afterTest(NodeId conditionId, usize outer) {
         bool possible = reachable;
         if (reachable) {
             incoming = b.locals;
+            // Guard effects survive on the false edge, payload names do not.
+            while (incoming::size > outer) incoming.removeAt(incoming::size - 1);
             for (def j <- 0..addresses::size) addresses[j].targets = b.borrows[j].targets;
         }
 

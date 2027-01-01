@@ -19,6 +19,16 @@ def values(suite):
             'permissions(3, true) == "Read and write" && permissions(3, false) == "RW"',
         ],
         "declarations/Interfaces": ["measure(Gauge::new(21)) == 42"],
+        "declarations/Variants": [
+            'describe(Token.Integer(42)) == "number 42" && describe(.End) == "end"',
+            "example() == 1290 && horizontal(.Quit) == 0",
+            'message(.Right("Hello")) == "Hello" && message(Either<int, string>.Left(3)) == "error 3"',
+            'label(.Ok(.Integer(0))) == "zero" && label(.Ok(.Integer(-1))) == "negative" '
+            '&& label(.Ok(.Integer(42))) == "number 42" && label(.Ok(.End)) == "done" '
+            '&& label(.Error("bad")) == "bad"',
+            "initial()",
+            "total() == 42 && Distance.Unknown.amount() == 0",
+        ],
         "expressions/Defaults": ["clear() == 0", "read() == 0"],
         "expressions/Interpolation": ['greeting("Ada", "Thursday") == "Hello Ada! It is Thursday."'],
         "expressions/MemberAccess": ['find(null) == null && !hasNeedle(null) && hasNeedle("needle")'],
@@ -75,7 +85,7 @@ def programs(suite):
             suite.test(source, status=status)
 
     for page, outputs in {
-        "AggregateOwnership": ["10 3 17 7", "3 12 2", "101 10 101 2 1 20"],
+        "AggregateOwnership": ["10 3 17 7", "3 12 2", "101 10 101 2 1 20", "17 7"],
         "Destruction": ["42 142 0"],
         "Lifetimes": ["1 105 3 2 4"],
         "Moving": ["17 107 7 42", "11 1 12 2"],

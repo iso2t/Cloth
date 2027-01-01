@@ -89,7 +89,7 @@ pub fn requireMutable(Body b, NodeId id) {
     Local binding := b.locals[index - 1];
     return |!binding.immutable|;
     def payload := binding.type.payload();
-    if (payload.array() || b.program.isRange(payload) || b.program.isStruct(payload))
+    if (payload.array() || b.program.isRange(payload) || b.program.isRecord(payload))
         b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot modify an immutable value", b.node(root).span,
                      "Cannot modify an immutable value", binding.span, "declared here");
 }

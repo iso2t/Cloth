@@ -6,7 +6,7 @@ using ast.source_unit: NodeKind;
 using semantic.body_checker: Body;
 using semantic.checked_program: CheckedProgram, DeclarationInfo;
 using semantic.symbol_table: SymbolKind, SymbolTable;
-using semantic.types: ResolvedType, argumentName, baseName, plain, typeNamed;
+using semantic.types: ResolvedType, argumentName, baseName, plain, resolveType, typeNamed;
 using token.token: Operator;
 
 // Split only the outer list. Nested type arguments can contain commas.
@@ -73,6 +73,35 @@ pub fn<ResolvedType> substitute(SymbolTable table, ResolvedType pattern, Declara
 pub fn<ResolvedType> memberType(Body b, ResolvedType pattern, ResolvedType receiver, usize owner) =
     specializeMember(b.program, b.program.applicationScope(b.body), pattern, receiver, owner);
 
+// An omitted type argument can refer to an earlier parameter. Resolve it
+// in the declaration's file before substituting the caller's arguments.
+pub fn<ResolvedType[]> withDefaults(SymbolTable table, usize target, DeclarationInfo info, ResolvedType[] types) {
+    return types |types::size >= info.generics::size|;
+
+    def u := table.unit(target);
+    def decl := table.get(target).declaration;
+    usize index = 0;
+    for (def i <- 0..u.node(decl).childCount) {
+        def item := u.child(decl, i);
+        continue |u.node(item).kind != NodeKind.TypeParameter|;
+        if (index == types::size) {
+            def fallback := u.first(item, NodeKind.DefaultType);
+            return types |fallback == null|;
+            types.append(substitute(table, resolveType(table, target, fallback), info, types));
+        }
+        index++;
+    }
+    return types;
+}
+
+pub fn<ResolvedType[]> memberArguments(CheckedProgram program, usize context, ResolvedType view) {
+    def table := program.table;
+    ResolvedType[] types = [];
+    for (string arg <- argumentsOf(view.name)) types.append(typeNamed(table, context, arg));
+    return types |!program.isVariant(view)|;
+    return withDefaults(table, view.symbol, program.signature(view.symbol), types);
+}
+
 pub fn<ResolvedType> specializeMember(CheckedProgram program, usize context, ResolvedType pattern, ResolvedType receiver, usize owner) {
     def table := program.table;
 
@@ -83,12 +112,6 @@ pub fn<ResolvedType> specializeMember(CheckedProgram program, usize context, Res
         return {receiver.name + pattern.name.removePrefix(table.get(owner).name), receiver.symbol};
 
     return pattern |!program.generic(owner)|;
-    DeclarationInfo info := program.signature(owner);
-    ResolvedType[] types = [];
     def view := if (receiver.symbol != &(owner, 0)) program.nominalView(receiver, owner) else receiver;
-
-    for (string arg <- argumentsOf(view.name))
-        types.append(typeNamed(table, context, arg));
-
-    return substitute(table, pattern, info, types);
+    return substitute(table, pattern, program.signature(owner), memberArguments(program, context, view));
 }

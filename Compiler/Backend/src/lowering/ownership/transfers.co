@@ -14,6 +14,7 @@ using lowering.ownership.scope: bindObject, localObjectOwner, objectSlot, object
 using lowering.storage.aggregates: allocateLocal;
 using lowering.storage.bindings: Binding, lookupBinding, readBinding;
 using lowering.structs.value: structLiteral;
+using lowering.variants.value: caseTarget, construct;
 using value_types: Scalar, StoragePlace, ValueRef;
 
 // The destination visitor sees one sequence of handles, including
@@ -34,6 +35,9 @@ pub fn<ValueRef> literalItem(FunctionLowering f, ValueRef position, NodeId item,
     def kind := f.unit.node(site).kind;
     if (kind == NodeKind.ArrayLiteral) return convert(f, site, literal(f, site, position), type);
     if (kind == NodeKind.StructLiteral) return convert(f, site, structLiteral(f, site, position), type);
+    def target := caseTarget(f, site);
+    if (target != 0 && f.owner.program.isVariant(type.payload()))
+        return convert(f, site, construct(f, site, target, position), type);
 
     usize start := f.ownership.mark();
     def input := expression(f, item);

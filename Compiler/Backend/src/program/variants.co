@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/backend/Target.rst
+
+using Frontend: NodeId, ResolvedType;
+using program_lowering: ProgramLowering;
+using value_types: TypeRef;
+
+// A zero-length array supplies the strictest alignment without consuming
+// any bytes. The largest case need not be the most aligned one. Payloads
+// are only projected by value, so even a stored variant can keep inline
+// fixed arrays and never needs permanent backing for an inactive field.
+pub fn<TypeRef, bool> variantLayout(ProgramLowering owner, usize context, NodeId site, ResolvedType type) {
+    def m := owner.module;
+    def byte := m.integer(8);
+    TypeRef aligned = byte;
+    usize size, alignment = 0;
+    bool buffers = false;
+    for (def record <- owner.program.variants.cases(type)) {
+        continue |owner.program.signature(record.symbol).parameters::size == 0|;
+        def layout := owner.valueType(context, site, record);
+        return {0, 0}, false |!owner.valid()|;
+        def bytes := m.knownIndex(m.objectLayout(layout, false), usize::max);
+        def required := m.knownIndex(m.objectLayout(layout, true), usize::max);
+        size = bytes |bytes > size|;
+        if (required > alignment) {
+            alignment = required;
+            aligned = layout;
+        }
+        buffers ||= owner.ownsBuffers(record);
+    }
+    def result := m.structure([m.integer(32), m.array(aligned, 0), m.array(byte, size)]);
+    if (owner.valid() && !m.fitsStruct(result, usize::max))
+        owner.unsupported(context, site, #"Variant '{type.name}' exceeds target storage");
+    return result, buffers;
+}

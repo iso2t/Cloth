@@ -60,8 +60,9 @@ Parameter
    ``int value``.
 
 Payload
-   A value carried by a `state <states/Payloads.rst>`_ or by an
-   `enum case <declarations/Enums.rst>`_.
+   Data carried by a `state <states/Payloads.rst>`_, an
+   `enum case <declarations/Enums.rst>`_ or a
+   `variant case <declarations/Variants.rst>`_.
 
 Pointer
    An `address <types/Pointers.rst>`_ stored as a value. Dereferencing

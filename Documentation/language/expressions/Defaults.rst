@@ -60,10 +60,13 @@ Values by type
 * A struct gives each stored field its default. The completed value
   must satisfy its `type invariants <../guards/Invariants.rst>`__,
   including when the struct is a field or an array element.
+* A `variant <../declarations/Variants.rst#choosing-a-default>`__ uses
+  its explicitly marked ``default`` case. Each field in that case must
+  have a default. Case order has no effect on this choice.
 
-Types without a default, including required class handles and enums,
-produce ``C3164``. This also applies to a struct with a required
-field that has no default.
+Required class handles, enums and variants without a marked case
+produce ``C3164``. This also applies to a struct with a required field
+that has no default.
 
 The position of ``?`` matters for `nullable arrays <../arrays/Nullable.rst>`__.
 In ``int?[4] cells = default;`` the array exists and each cell is

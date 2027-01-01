@@ -15,7 +15,7 @@ using lowering.updates.grouped: groupedUpdate;
 
 fn mutateReceiver(FunctionLowering f, NodeId id, NodeId target, CallTarget custom) {
     def type := f.typeOf(target);
-    bool structure := f.owner.program.isStruct(type);
+    bool structure := f.owner.program.isRecord(type);
 
     // The grouped path keeps the receiver borrow for an indexed struct.
     if (structure && f.unit.node(fieldRoot(f, target)).kind == NodeKind.IndexExpression) {

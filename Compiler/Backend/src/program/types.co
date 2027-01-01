@@ -5,6 +5,7 @@
 using Frontend: CheckedProgram, Keyword, NodeId, NodeKind, ResolvedType, SymbolKind;
 using function_abi: FunctionRef;
 using lowering.arrays.shape: descriptor, tracksShape;
+using program.variants: variantLayout;
 using program_lowering: ProgramLowering;
 using value_types: Scalar, StoragePlace, TypeRef;
 
@@ -39,7 +40,7 @@ pub final typedef<class> TypeLayouts {
             when Keyword.KString.spelling = true;
             when _ |canHoldBox(program, payload)| = true;
             when _ |payload.array()| = !payload.dynamicArray() && ownsBuffers(program, payload.element());
-            when _ |program.isStruct(payload), !program.isRange(payload)| = {
+            when _ |program.isAggregate(payload)| = {
                 usize? i := layout(payload);
                 i != null && structs[i].ownsBuffers;
             };
@@ -65,6 +66,13 @@ pub final typedef<class> TypeLayouts {
         };
 
         structs.append({type, {0, 0}, {0, 0}, false, {0, 0}, []});
+        if (owner.program.isVariant(type)) {
+            def layout, buffers = variantLayout(owner, context, node, type);
+            structs[index].value = layout;
+            structs[index].storage = layout;
+            structs[index].ownsBuffers = buffers;
+            return layout;
+        }
         TypeRef[] fields = [];
         TypeRef[] slots = [];
         def members := owner.program.structFields(context, type);
@@ -113,7 +121,7 @@ pub final typedef<class> TypeLayouts {
             }
         }
 
-        if (owner.program.isStruct(type) && !owner.program.isRange(type))
+        if (!type.array() && owner.program.isAggregate(type))
             return structType(owner, context, node, type, true);
         return valueType(owner, context, node, type);
     }
@@ -158,7 +166,7 @@ pub final typedef<class> TypeLayouts {
             when _ |type.symbol != 0, !type.array(),
                     program.table.syntax(type.symbol).kind == NodeKind.EnumDeclaration| =
                 module.scalar(Scalar.EnumTag);
-            when _ |program.isStruct(type)| = structType(owner, context, node, type, false);
+            when _ |program.isRecord(type)| = structType(owner, context, node, type, false);
             when _ = numericType(owner, context, node, type);
         };
     }
@@ -192,7 +200,7 @@ pub final typedef<class> TypeLayouts {
     }
 
     // The compiler synthesizes an equality method for each
-    // comparable struct specialization. Queue it like an ordinary method.
+    // comparable record specialization. Queue it like an ordinary method.
     pub mt<FunctionRef> equality(ProgramLowering owner, usize context, NodeId site, ResolvedType type) {
         def value := valueType(owner, context, site, type);
         return {0, 0} |!owner.valid()|;
@@ -207,7 +215,7 @@ pub final typedef<class> TypeLayouts {
                 def m := owner.module;
                 def function := m.declareFunction("cloth.==", m.integer(8), [m.receiverType(), value]);
                 structs[index].equality = function;
-                owner.functions.queueEquality(type, function);
+                owner.functions.queueEquality(context, site, type, function);
                 function;
             };
         };

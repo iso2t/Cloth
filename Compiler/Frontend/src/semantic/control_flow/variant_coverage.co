@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/control-flow/Patterns.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.constants.evaluation: evaluateConstant;
+using semantic.constants.values: compare;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType;
+using token.token: Keyword, Operator;
+
+// Each row is a conjunction of field patterns. A binding and a discard both
+// accept the full field domain, represented by an empty cell.
+typedef<struct> Row { pub NodeId?[] cells; }
+
+fn<Row> expand(Body b, NodeId? head, usize arity, Row source) {
+    Row row = {[]};
+    for (def i <- 0..arity) {
+        NodeId? item = null;
+        if (head != null) {
+            def field := b.child(head, i);
+            if (b.node(field).kind != &(.PayloadBinding, .Discard)) item = field;
+        }
+        row.cells.append(item);
+    }
+    for (def i <- 1..source.cells::size) row.cells.append(source.cells[i]);
+    return row;
+}
+
+fn<bool> sameHead(Body b, ResolvedType base, NodeId a, NodeId other) {
+    if (b.node(a).kind == NodeKind.NullLiteral || b.node(other).kind == NodeKind.NullLiteral)
+        return b.node(a).kind == b.node(other).kind;
+    if (b.program.isVariant(base))
+        return b.program.expression(b.body, a).target == b.program.expression(b.body, other).target;
+    def x, y := evaluateConstant(b.program, b.body, a, false), evaluateConstant(b.program, b.body, other, false);
+    return x != null && y != null && compare(b.program.floats, Operator.OEqual, x.lower, y.lower, base);
+}
+
+// Only a finite, fully listed domain needs a branch for every alternative.
+// In particular, do not enumerate the values of an arbitrary-width integer.
+fn<bool> complete(Body b, ResolvedType type, usize count) {
+    return false |count == 0|;
+    count-- |type.nullable()|;
+    def base := type.payload();
+    if (b.program.isVariant(base)) return count == b.program.variants.cases(base)::size;
+    if (base.name == Keyword.KBoolean) return count == 2;
+    if (base.name == Keyword.KCharacter) return count == 1112064;
+    if (base.integer()) {
+        def width := base.width(b.program.sizeBits);
+        usize one := 1;
+        return width != 0 && width < b.program.sizeBits && count == (one << width);
+    }
+    if (base.symbol != 0 && !base.array() && b.table.syntax(base.symbol).kind == NodeKind.EnumDeclaration) {
+        usize cases = 0;
+        usize entry = b.table.head(base.symbol);
+        while (entry != 0) {
+            def member := b.table.entry(entry);
+            entry = member.next;
+            cases++ |b.table.get(member.target).kind == SymbolKind.EnumCase|;
+        }
+        return count == cases;
+    }
+    return false;
+}
+
+// Specialize a column by a single case or literal. For a case, prepend
+// its payload to the remaining columns. Wildcards expand to wildcards.
+fn<bool> branch(Body b, final ResolvedType[] types, final Row[] rows, Row query, NodeId? head) {
+    def base := types[0].payload();
+    ResolvedType[] fields = [];
+    if (head != null && b.node(head).kind == NodeKind.VariantPattern) {
+        def target := b.program.expression(b.body, head).target;
+        fields = b.program.structFields(b.body, {base.name, target});
+    }
+    usize arity := fields::size;
+    for (def i <- 1..types::size) fields.append(types[i]);
+    Row[] matching = [];
+    for (def row <- rows) {
+        def cell := row.cells[0];
+        continue |cell != null, (head == null || !sameHead(b, base, cell, head))|;
+        matching.append(expand(b, cell, arity, row));
+    }
+    return useful(b, fields, matching, expand(b, query.cells[0], arity, query));
+}
+
+// A row is useful if it can still select a value after the preceding rows.
+// If a head is missing, only wildcard rows can cover its remaining fields.
+// Those rows apply to every other head too, so one recursive check suffices.
+fn<bool> useful(Body b, final ResolvedType[] types, final Row[] rows, Row query) {
+    return true |rows::size == 0|;
+    return false |types::size == 0|;
+    def head := query.cells[0];
+    if (head != null) return branch(b, types, rows, query, head);
+    NodeId[] heads = [];
+    for (def row <- rows) {
+        def cell := row.cells[0];
+        continue |cell == null|;
+        bool seen = false;
+        for (def prior <- heads) |sameHead(b, types[0].payload(), prior, cell)| { seen = true; break; }
+        if (!seen) heads.append(cell);
+    }
+    if (!complete(b, types[0], heads::size)) return branch(b, types, rows, query, null);
+    for (def item <- heads) |branch(b, types, rows, query, item)| return true;
+    return false;
+}
+
+pub final typedef<class> PayloadCoverage(Body b) {
+    def<NodeId[]> prior = [];
+
+    pub mt<bool> seen(usize target) {
+        for (def item <- prior) |b.program.expression(b.body, item).target == target| return true;
+        return false;
+    }
+
+    // Return whether this arm can match and whether the entire outer
+    // case has now been covered. Guarded patterns never enter the matrix.
+    pub mt<bool, bool> add(NodeId id, ResolvedType record, bool guarded) {
+        def fields := b.program.structFields(b.body, record);
+        Row[] rows = [];
+        for (def item <- prior) |b.program.expression(b.body, item).target == record.symbol|
+            rows.append(expand(b, item, fields::size, {[]}));
+        def query := expand(b, id, fields::size, {[]});
+        return false, false |!useful(b, fields, rows, query)|;
+        return true, false |guarded|;
+        prior.append(id);
+        rows.append(query);
+        return true, !useful(b, fields, rows, expand(b, null, fields::size, {[]}));
+    }
+}

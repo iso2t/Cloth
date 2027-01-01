@@ -21,7 +21,7 @@ pub fn<bool> isObjectMethod(CheckedProgram program, usize id) {
 pub fn<bool> isStructMethod(CheckedProgram program, usize id) {
     def symbol := program.table.get(program.symbolFor(id));
     return symbol.kind == |(.Method, .Operator)
-        && program.table.syntax(symbol.owner).kind == NodeKind.StructDeclaration;
+        && program.table.syntax(symbol.owner).kind == |(.StructDeclaration, .VariantDeclaration);
 }
 
 fn<bool> primitiveMethod(CheckedProgram program, FunctionKey key) {

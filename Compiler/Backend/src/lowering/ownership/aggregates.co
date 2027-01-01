@@ -11,6 +11,7 @@ using lowering.objects.access: ObjectAccess, classField;
 using lowering.storage.references: borrowDescriptor;
 using lowering.storage.borrows: unpackBorrow;
 using lowering.structs.value: fieldRoot;
+using lowering.variants.visits: CaseVisit;
 using value_types: Scalar, StoragePlace, ValueRef;
 
 // Rebind moves the child owners to new addresses. KeepCells transfers
@@ -87,6 +88,16 @@ fn walk(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address, St
         m.incoming(index, step, m.current());
         m.jump(test);
         m.position(end);
+        return;
+    }
+    if (f.owner.program.isVariant(type)) {
+        def cases := CaseVisit::new(f, storage, address);
+        for (def record <- f.owner.program.variants.cases(type)) |f.containsObjects(record)| {
+            cases.enter(record);
+            walk(f, site, record, cases.data, StoragePlace.Value);
+            cases.leave();
+        }
+        cases.finish();
         return;
     }
     def members := f.owner.program.structFields(f.context, type);

@@ -6,7 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeKind;
 using parser.cursor: Mark, Parser, found;
 using parser.subs.expressions.infix: parseExpression;
-using parser.subs.expressions.lists: parseArrayLiteral, parseStructLiteral;
+using parser.subs.expressions.lists: parseArrayLiteral, parseCallArguments, parseStructLiteral;
 using parser.subs.expressions.postfix: indexedName, member, postfix;
 using parser.subs.literal_parser: parseCharacter, parseString, stringAhead;
 using parser.subs.pipeline_parser: parsePipelineInput;
@@ -59,6 +59,12 @@ fn primary(Parser p, Mark start) {
         when .Keyword |t.lexeme == |(Keyword.KTrue, Keyword.KFalse)| = p.leaf(NodeKind.BooleanLiteral);
         when .Keyword |t.lexeme == Keyword.KNull| = p.leaf(NodeKind.NullLiteral);
         when .Keyword |t.lexeme == Keyword.KDefault| = p.leaf(NodeKind.DefaultLiteral);
+        when .Operator |t.op == Operator.ODot| = {
+            p.advance();
+            string name := p.identifier("a variant case after '.'");
+            if (p.at(Operator.OParenOpen)) parseCallArguments(p);
+            p.finish(start, NodeKind.VariantConstructor, name);
+        };
         when .Operator |t.op == Operator.OUnderscore| = parsePipelineInput(p);
         when .Operator |t.op == Operator.OParenOpen| = {
             p.advance();

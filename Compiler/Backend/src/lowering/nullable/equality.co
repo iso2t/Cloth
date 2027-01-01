@@ -94,7 +94,7 @@ pub fn<ValueRef?> nestedComparison(FunctionLowering f, NodeId site, ResolvedType
 
 fn<ValueRef, ValueRef?> liftedOperand(FunctionLowering f, NodeId id, bool receiver) {
     def type := f.typeOf(id);
-    if (receiver && f.projection(id) == 0 && f.owner.program.isStruct(type.payload())) {
+    if (receiver && f.projection(id) == 0 && f.owner.program.isRecord(type.payload())) {
         StructPlace? place := structPlace(f, id);
         if (place != null && f.active()) {
             def value := readSlot(f, id, type, place.address);
@@ -148,7 +148,7 @@ pub fn<ValueRef> compareNullable(FunctionLowering f, NodeId site, ResolvedType t
         def a := rangePayload(f, payload.endpoint(), left, check);
         def b := rangePayload(f, payload.endpoint(), right, check);
         same = equal(f, a, b, payload.endpoint());
-    } else if (f.owner.program.isStruct(payload)) {
+    } else if (f.owner.program.isRecord(payload)) {
         return compareOptional(f, site, payload, left, right, negate, leftTagged, rightTagged);
     } else {
         def y, x := m.extract(right, 1), m.extract(left, 1);
@@ -189,7 +189,7 @@ pub fn<ValueRef> nullableEquality(FunctionLowering f, NodeId id, NodeId a, NodeI
     }
     def payload := operandType(left.payload(), right.payload(), f.unit.node(a).kind == NodeKind.IntegerLiteral);
     ResolvedType type := {payload.name + Operator.OQuestion.spelling, payload.symbol};
-    if (!f.owner.program.isRange(payload) && f.owner.program.isStruct(payload)) {
+    if (!f.owner.program.isRange(payload) && f.owner.program.isRecord(payload)) {
         def test := compareNullable(f, id, type, x, y, negate, left.nullable(), right.nullable());
         return m.integerCast(test, byte, false);
     }

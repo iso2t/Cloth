@@ -78,7 +78,8 @@ pub typedef<enum> Keyword(pub string spelling, pub bool reserved = true) {
         KContinue("continue"), 
         KBreak("break"), 
         KIntrinsic("intrinsic", false),
-        KError("error", false);
+        KError("error", false),
+        KVariant("variant", false);
 
         pub operator<string> ==() = spelling;
         pub operator ::str() = spelling;

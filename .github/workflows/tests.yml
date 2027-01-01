@@ -90,11 +90,11 @@ jobs:
         run: |
           python -m pip install -r scripts/docs/requirements.txt
           make docs-examples
-      - name: Check bit slices and compiler helpers on 32-bit x86
+      - name: Check variants, bit slices and compiler helpers on 32-bit x86
         if: matrix.os == 'ubuntu-24.04'
         env:
           LIT_OPTS: >-
-            -j2 --timeout=180 --filter=bit-slicing|stdlib-path[.]test|target-width[.]co
+            -j2 --timeout=180 --filter=variants|bit-slicing|stdlib-path[.]test|target-width[.]co
             --output=build/Tests/reports/bit-slicing-32.json
             --xunit-xml-output=build/Tests/reports/bit-slicing-32.xml
         run: make -j2 RUNTIME_TARGET_BITS=32 lit-all 2>&1 | tee build/Tests/reports/bit-slicing-32.log

@@ -6,7 +6,8 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId;
 using semantic.body_checker: Body;
 using semantic.checked_program: ExpressionInfo, empty, value;
-using semantic.types: ResolvedType, numericWidthBound;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, genericName, numericWidthBound;
 using token.token: Keyword;
 
 // An absent payload or an empty growable array constructs no elements.
@@ -19,16 +20,38 @@ fn checkDefault(Body b, NodeId id, ResolvedType type, ResolvedType[] path, bool 
     }
     return |type.numeric() || type.name == |(Keyword.KBoolean, Keyword.KCharacter, Keyword.KString)|;
     return |numericWidthBound(b.program.parameterBound(b.context, type.name))|;
-    if (!b.program.isStruct(type)) {
+    // An open default case is checked again with the actual type arguments
+    // at each use. A generic function still needs a bound to use default.
+    return |b.declaration().kind == SymbolKind.VariantCase, genericName(b.table, b.context, type.name)|;
+    bool variant := b.program.isVariant(type);
+    usize target := if (variant) b.program.variants.defaultCase(type) else 0;
+    if (target == 0 && !b.program.isStruct(type)) {
         b.table.fail(DiagnosticCode.InvalidDefault, #"Type '{type.spelling()}' has no default value", b.node(id).span);
         return;
     }
 
-    // The layout pass diagnoses recursive structs after body checking.
+    // The layout pass diagnoses recursive records after body checking.
     for (def parent <- path) |parent.symbol == type.symbol, parent.name::size <= type.name::size| return;
     path.append(type);
-    for (def field <- b.program.structFields(b.body, type)) checkDefault(b, id, field, path, construct);
+    if (variant && !b.access(target, id)) return;
+    ResolvedType record = type;
+    if (variant) record = {type.name, target};
+    for (def field <- b.program.structFields(b.body, record)) checkDefault(b, id, field, path, construct);
+    return |variant|;
     if (construct && !b.failed()) b.program.useInvariant(b.body, id, type);
+}
+
+pub fn checkCaseDefault(Body b) {
+    def item := b.declaration();
+    def type := b.program.signature(item.owner).value;
+    def first := b.program.variants.defaultCase(type);
+    if (first != b.context) {
+        b.table.fail(DiagnosticCode.InvalidDefault, "A variant can have only one default case",
+                     item.span, "another default case", b.table.get(first).span, "first default case");
+        return;
+    }
+    for (def field <- b.program.signature(b.context).parameters)
+        checkDefault(b, field.node, field.type, [type], false);
 }
 
 pub fn<ExpressionInfo> defaultLiteral(Body b, NodeId id, ResolvedType? hint) {

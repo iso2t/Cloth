@@ -7,6 +7,7 @@ using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.body_checker: Body;
 using semantic.checked_program: ExpressionInfo, LocalReference, empty, value;
 using semantic.expressions.checking: expression, scalar;
+using semantic.expressions.variants: constructCase;
 using semantic.operators.operators: subjectHint;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType;
@@ -40,6 +41,7 @@ pub fn<ExpressionInfo> comparisonSubject(Body b, NodeId id) {
 
 pub fn<ExpressionInfo> inferredCase(Body b, NodeId id, ResolvedType? hint) {
     Node n := b.node(id);
+    if (hint != null && b.program.isVariant(hint.payload())) return constructCase(b, id, hint, 0);
     if (hint == null || hint.symbol == 0 || hint.array() || hint.borrowed()
         || b.table.syntax(hint.symbol).kind != NodeKind.EnumDeclaration) {
         b.table.fail(DiagnosticCode.InvalidEnumMember, "A leading '.' requires an enum on the left", n.span);

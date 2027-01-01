@@ -17,7 +17,8 @@ pub typedef<struct> CallSite { pub TokenSpan site, pub usize method, pub NodeId?
 
 // Resolve names in the declaration's scope, then apply this body's arguments.
 pub fn<ResolvedType> resolve(Body b, NodeId id) {
-    def type := b.program.specializeType(b.body, resolveType(b.table, b.context, id));
+    ResolvedType type = b.program.specializeType(b.body, resolveType(b.table, b.context, id));
+    if (b.node(id).value == Keyword.KSelf && b.program.isVariant(type)) type = concrete(b, type);
     checkAppliedType(b.program, b.context, type, b.node(id).span);
     return resolveExtents(b.program, b.context, type, id, b);
 }
@@ -101,6 +102,21 @@ pub fn rejectNumericArgument(Body b, bool operation) {
 pub fn<ResolvedType> concrete(Body b, ResolvedType t) {
     if (b.body == b.context && t.name.contains(AUTO_WIDTH) && b.declaration().kind == SymbolKind.Operator)
         return t.widestCapture();
-    return t |t.symbol == 0 || b.table.syntax(t.symbol).kind != NodeKind.IntrinsicDeclaration|;
+    return t |t.symbol == 0|;
+    // During the first check of a generic variant, self carries the open
+    // parameters. Omitted arguments on a caller's type use its defaults.
+    if (b.body == b.context && t.symbol == b.declaration().owner
+        && b.table.syntax(t.symbol).kind == NodeKind.VariantDeclaration
+        && b.program.generic(t.symbol) && !t.name.contains(Operator.OLess.spelling)) {
+        def name := b.table.get(t.symbol).name;
+        def parameters := b.program.signature(t.symbol).generics;
+        string args = "";
+        for (def parameter <- parameters) {
+            if (args != "") args += Operator.OComma.spelling;
+            args += parameter;
+        }
+        return {name + "<" + args + ">" + t.name.removePrefix(name), t.symbol};
+    }
+    return t |b.table.syntax(t.symbol).kind != NodeKind.IntrinsicDeclaration|;
     return concretePrimitive(b.table, t, true);
 }

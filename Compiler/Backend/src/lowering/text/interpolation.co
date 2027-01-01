@@ -22,7 +22,7 @@ pub fn<ValueRef> consoleText(FunctionLowering f, NodeId site) {
 
 pub fn<ValueRef> formatExpression(FunctionLowering f, NodeId site) {
     def type := f.typeOf(site);
-    bool structure := !type.nullable() && !type.array() && f.owner.program.isStruct(type);
+    bool structure := !type.nullable() && !type.array() && f.owner.program.isRecord(type);
     ValueRef value = if (structure) memberReceiver(f, site) else expression(f, site);
     return {0, 0} |!f.active()|;
 

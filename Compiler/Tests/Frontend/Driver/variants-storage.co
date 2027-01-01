@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --stdlib %stdlib --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<variant> Event {
+    pub Click(int x, int y), pub Resize(int width, int height),
+    pub Data(int[3] fixed, int[] values, string text),
+    pub Wide(int<64> amount), pub Quit, pub Pause;
+}
+
+typedef<struct> Frame { pub int id, pub Event event; }
+typedef<class> Window(pub def<Event> event) {
+    pub mt<bool> change() { event = .Quit; return false; }
+}
+
+fn<int> mark(int& order, int digit) {
+    order = 10 * order + digit;
+    return digit;
+}
+
+fn<int> captured(Window w) = w.event... saved {
+    when .Click(x, _) |w.change()| = -1;
+    when .Click(x, _) = saved... { when .Click(a, b) = a + b + x; when _ = -2; };
+    when _ = -3;
+};
+
+fn<int> read(Event e) = e... {
+    when .Click(x, _) = x;
+    when .Resize(w, h) = w * 10 + h;
+    when .Data(nums, more, text) |text == "data"| = nums[2] + more[0];
+    when .Data(_, _, _) = -3;
+    when .Wide(n) = n -> int;
+    when |(.Quit, .Pause) = 0;
+};
+
+fn<Event> data() {
+    int[3] fixed = [0, 1, 40];
+    int[] more = [2];
+    Event e := .Data(fixed, more, "da" + "ta");
+    fixed[2] = 0;
+    more[0] = 0;
+    return e;
+}
+
+pub fn<int> main() {
+    int order = 0;
+    Event e = .Resize(height = mark(order, 1), width = mark(order, 2));
+    return 1 |order != 12 || read(e) != 21|;
+    return 2 |captured(Window::new(Event.Click(20, 2))) != 42|;
+    Frame frame = {1, data()};
+    Event[] list = [frame.event, .Wide(42), .Pause];
+    frame.event = .Quit;
+    def window = Window::new(list[0]);
+    list[0] = .Quit;
+    return 3 |read(list[0]) != 0 || read(list[1]) != 42 || read(list[2]) != 0|;
+    e = window.event;
+    window.event = .Pause;
+    e = e;
+    return read(e);
+}

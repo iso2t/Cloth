@@ -16,7 +16,7 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true, b
     def n := b.node(id);
     if (n.kind == NodeKind.GroupExpression) return storage(b, b.child(id, 0), record, write, innerBuffer);
     if (n.kind == NodeKind.NameExpression) {
-        if (n.value == Keyword.KSelf && b.program.isStruct(b.program.expression(b.body, id).first())) {
+        if (n.value == Keyword.KSelf && b.program.isRecord(b.program.expression(b.body, id).first())) {
             if (record) {
                 b.program.objectBorrows = true;
                 b.program.arrayBorrows = true;

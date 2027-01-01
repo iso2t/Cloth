@@ -16,6 +16,7 @@ using semantic.expressions.literals: floatingLiteral, interpolatedString, struct
 using semantic.expressions.members: member;
 using semantic.expressions.names: name;
 using semantic.expressions.pipeline: capturePipelineInput, pipeline;
+using semantic.expressions.variants: constructCase;
 using semantic.operators.operators: binary, cast, integer, unary;
 using semantic.ownership.storage_borrows: origin, recordOrigins;
 using semantic.states.states: stateHost, stateTarget, transition;
@@ -88,6 +89,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
         when .MatchPattern = checkPattern(b, id);
         when .ComparisonSubject = comparisonSubject(b, id);
         when .InferredCase = inferredCase(b, id, hint);
+        when .VariantConstructor = constructCase(b, id, hint, 0);
 
         when |(.NameExpression, .CallExpression) = name(b, id, n.kind == NodeKind.CallExpression, hint, expected);
         when |(.TypeExpression, .TypeReference) = typeReceiver(b, id);

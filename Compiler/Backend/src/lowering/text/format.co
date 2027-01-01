@@ -116,7 +116,7 @@ fn<ValueRef> formatArray(FunctionLowering f, NodeId site, ResolvedType type, Val
 fn<ValueRef> providerText(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool receiver) {
     def m := f.module;
     def program := f.owner.program;
-    bool structure := program.isStruct(type);
+    bool structure := program.isRecord(type);
     def owner := if (type.symbol != 0) type.symbol else program.primitiveOwner(type);
     usize target := if (owner != 0) program.table.member(owner, "str", SymbolKind.Operator) else 0;
 

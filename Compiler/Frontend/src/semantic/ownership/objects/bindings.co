@@ -106,6 +106,13 @@ fn<Handle[]> applyAssignments(ObjectContext context, Handle[] handles, Handle[] 
 
 pub fn<Handle[]> assign(ObjectContext context, Handle[] handles, NodeId id) {
     def kind := context.unit.node(id).kind;
+    if (kind == NodeKind.PayloadBinding) {
+        LocalReference? local := context.program.local(context.body, id);
+        return handles |local == null || !context.program.isObject(local.type.payload())|;
+        def child = context.fresh(id, present = if (local.type.nullable()) null else true);
+        child.alias = context.program.ownership.payloadAlias(context.body, id);
+        return store(handles, child);
+    }
     if (kind == NodeKind.Parameter) {
         LocalReference? p := context.program.local(context.body, id);
         if (p != null && context.program.isObject(p.type.payload()) && !context.program.needsSlot(context.body, id))
