@@ -30,8 +30,10 @@ def main():
     else:
         check(executable, ["", "a b", message], 7, message.encode("utf-8"), exit_site=b"entry-arguments.co:10:10")
         if os.name != "nt":
+            error = b"Cloth runtime error: invalid Unicode in process arguments\n"
             for invalid in (b"\xc0\xaf", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xf0\x9f"):
-                check(executable, [invalid], 1, stderr=b"Cloth runtime error: invalid Unicode in process arguments\n")
+                check(executable, [invalid], 1, stderr=error)
+            check(executable, [b"", message.encode("utf-8"), b"bad\xff"], 1, stderr=error)
 
 
 if __name__ == "__main__":

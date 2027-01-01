@@ -49,6 +49,9 @@ ClothText *clothRtProcessArguments (int argc, char **argv, size_t *count) {
 	(void)argv;
 	wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &argc);
 	if (!wide) clothRtArrayAllocationFailed();
+#else
+	// Validation can exit. Check the borrowed bytes before allocating descriptors.
+	for (int index = 1; index < argc; ++index) validateUtf8((const unsigned char *)argv[index]);
 #endif
 	*count               = argc > 1 ? (size_t)(argc - 1) : 0;
 	ClothText *arguments = *count ? calloc(*count, sizeof(*arguments)) : NULL;
@@ -67,7 +70,6 @@ ClothText *clothRtProcessArguments (int argc, char **argv, size_t *count) {
 		}
 #else
 		const char *text = argv[index + 1];
-		validateUtf8((const unsigned char *)text);
 		arguments[index] = (ClothText){ .data = (const unsigned char *)text, .length = strlen(text) };
 #endif
 	}

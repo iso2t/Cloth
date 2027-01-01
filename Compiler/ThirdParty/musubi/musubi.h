@@ -695,10 +695,14 @@ static void muM_calc_linenowidth (mu_Report *R) {
 
 /* label cluster */
 
-/* clang-format off */
-static void muC_cleanup(mu_Report *R, mu_Cluster *c)
-{ muA_delete(R, c->line_labels); }
+static void muC_reset_clusters (mu_Report *R) {
+	unsigned i, size;
+	for (i = 0, size = muA_size(R->clusters); i < size; ++i) muA_delete(R, R->clusters[i].line_labels);
+	muA_reset(R->clusters);
+	R->cur_cluster = NULL;
+}
 
+/* clang-format off */
 static mu_CLL muC_get_ll(mu_Report *R, unsigned row)
 { const mu_Cluster *c = R->cur_cluster; return &c->line_labels[row]; }
 /* clang-format on */
@@ -812,7 +816,7 @@ static void muC_fill_clusters (mu_Report *R) {
 	mu_CLL   lls     = R->ll_cache;
 	unsigned i, size;
 
-	mu_Cluster *c = (muA_reset(R->clusters), muC_new_cluster(R));
+	mu_Cluster *c = (muC_reset_clusters(R), muC_new_cluster(R));
 	if (limited > 0) limited -= R->line_no_width + 4 + muM_marginwidth(R);
 	for (i = 0, size = muA_size(lls); i < size; ++i) {
 		mu_CLL   ll        = &lls[i];
@@ -1248,8 +1252,7 @@ static void muR_cleanup (mu_Report *R) {
 	muA_reset(R->sorted_labels);
 	for (i = 0, size = muA_size(R->groups); i < size; ++i) muG_cleanup(R, &R->groups[i]);
 	muA_reset(R->groups);
-	for (i = 0, size = muA_size(R->clusters); i < size; ++i) muC_cleanup(R, &R->clusters[i]);
-	muA_reset(R->clusters);
+	muC_reset_clusters(R);
 	muA_reset(R->ll_cache);
 	muA_reset(R->width_cache);
 }
@@ -1574,7 +1577,7 @@ static int muR_lines (mu_Report *R) {
 			muX(muR_skippedline(R, line_no));
 			context = -1; /* makes loop may rollback when new label found */
 		} else if (context > 0) {
-			mu_Cluster *c    = (muA_reset(R->clusters), muC_new_cluster(R));
+			mu_Cluster *c    = (muC_reset_clusters(R), muC_new_cluster(R));
 			mu_Slice    data = g->src->get_line(g->src, line_no);
 			R->cur_cluster   = c;
 			if (R->config->limit_width > 0) {

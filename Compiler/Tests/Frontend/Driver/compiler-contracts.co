@@ -21,7 +21,8 @@
 // RUN: %python -c "from pathlib import Path; root = Path(r'%t.paths'); \
 // RUN:   assert (root / '子 folder/result.o').read_bytes() == bytes([65, 0, 66]); \
 // RUN:   assert (root / '.x').read_bytes() == b'A'; assert not list(root.rglob('*cloth-*.tmp'))"
-// RUN: %expect_exit --empty-stdout 1 "%t.exe" width 2> "%t.err"
+// RUN: %if linux && sanitizers %{ env ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=86 %} \
+// RUN:   %expect_exit --empty-stdout 1 "%t.exe" width 2> "%t.err"
 // RUN: %filecheck "%s" --check-prefix=WIDTH --input-file "%t.err"
 // RUN: %expect_exit --empty-stdout 1 "%t.exe" position 2> "%t.err"
 // RUN: %filecheck "%s" --check-prefix=POSITION --input-file "%t.err"
@@ -30,6 +31,8 @@
 // RUN: %expect_exit --empty-stdout 1 "%t.exe" child 2> "%t.err"
 // RUN: %filecheck "%s" --check-prefix=CHILD --input-file "%t.err"
 // WIDTH: [C5001] Error: Precondition violated in 'limit'
+// WIDTH: called here
+// WIDTH: precondition declared here
 // POSITION: [C5002] Error: Invariant 2 of 2 violated in 'Position'
 // EMPTY: [C5002] Error: Invariant violated in 'SourceUnit'
 // CHILD: [C5001] Error: Precondition violated in 'childOffset'
