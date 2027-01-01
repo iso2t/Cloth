@@ -203,6 +203,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt<bool> isRange(ResolvedType type) = types.isRange(type);
     pub mt<bool> isStruct(ResolvedType type) = types.isStruct(type);
     pub mt<bool> isVariant(ResolvedType type) = types.isVariant(type);
+    pub mt<bool> isResult(ResolvedType type) = type.symbol == table.resultVariant && isVariant(type);
     pub mt<bool> isRecord(ResolvedType type) = isStruct(type) || isVariant(type);
     pub mt<bool> isAggregate(ResolvedType type) = types.isAggregate(type);
     pub mt<bool> isObject(ResolvedType type) = types.isObject(type);

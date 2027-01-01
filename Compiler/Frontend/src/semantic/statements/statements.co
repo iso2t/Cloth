@@ -55,6 +55,18 @@ pub fn checkReturn(Body b, NodeId id) {
     }
 }
 
+fn<ExpressionInfo> discarded(Body b, NodeId id) {
+    def result := expression(b, id);
+    if (!b.failed() && result.fallsThrough && !result.receiver) {
+        for (def type <- result.results) |b.program.isResult(type)| {
+            b.table.fail(DiagnosticCode.DiscardedResult, "Discarded std::Result", b.node(id).span,
+                         "handle the result or explicitly discard it with '_ ='");
+            break;
+        }
+    }
+    return result;
+}
+
 pub fn<ExpressionInfo> statement(Body b, NodeId id) {
     return empty() |b.failed()|;
 
@@ -86,7 +98,7 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
         when .ReturnStatement = {
             if (b.inDefault() && b.deferredBinding == null)
                 b.defaultError(n.span, "'return' cannot leave a parameter default");
-            if (b.deferredBinding == null && (b.initializing != 0 || b.beforeInitialization))
+            if (b.deferredBinding == null && b.inClassInitialization())
                 b.table.fail(DiagnosticCode.PartialClassInstance, "'return' cannot leave class initialization", n.span);
 
             if (n.childCount != 0) checkReturn(b, b.child(id, 0));
@@ -106,14 +118,14 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
                 return flow;
             }
 
-            def result := expression(b, item);
+            def result := discarded(b, item);
             // A block's value-producing tail bypasses statement(). Only
             // discarded object results expire at this statement boundary.
             if (!b.failed() && result.results::size == 1 && b.program.isObject(result.first().payload()))
                 b.program.record(b.body, id, result);
             return result |!b.stopped|;
         };
-        when _ = return expression(b, id);
+        when _ = return discarded(b, id);
     }
 
     return empty() |!b.stopped|;

@@ -50,4 +50,23 @@ Use ``_`` to `discard a position
 can compute results again on each read. See also `Returning ownership
 <../ownership/ReturnValues.rst>`_.
 
+Returning a recoverable error
+-----------------------------
+
+In a function or method returning a single ``std::Result<U, E>``,
+``std::try(expr)`` accepts one ``std::Result<T, E>``. It evaluates ``expr``
+once. The ``Ok`` path continues with a ``T`` and still needs a return on
+every path to the end of the body. The ``Err`` path returns the error
+immediately, skipping any remaining arguments and the surrounding call.
+Both error types must be identical. Use a match to translate between them.
+
+Propagation requires a place where control can leave the current callable.
+It is unavailable in parameter defaults, callable guards, type invariants,
+initialization before the object is complete, and deferred bindings.
+At the entry point, match the result of a helper to choose an exit status.
+
+A statement that silently discards a standard result produces ``C3167``.
+Handle it, return it or explicitly discard it with ``_ = operation();``.
+See `results <../../stdlib/results/index.rst>`__ for examples.
+
 `Functions <index.rst>`__

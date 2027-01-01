@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/stdlib/results/index.rst
+
+pub using std::results.types: Result, Unit;
+
+namespace std {
+    pub fn<T> try<T, E>(Result<T, E> result) = intrinsic "results.try";
+}

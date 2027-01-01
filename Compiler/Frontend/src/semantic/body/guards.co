@@ -40,6 +40,7 @@ fn checkLocalGuard(Body b, NodeId guard) {
     return |b.failed()|;
 
     b.inGuard = true;
+    b.inPrecondition = true;
     usize before := b.narrowed::size;
     for (def i <- 0..b.node(guard).childCount) {
         def test := b.child(guard, i);
@@ -54,6 +55,7 @@ fn checkLocalGuard(Body b, NodeId guard) {
         b.narrow(test, true);
     }
     b.inGuard = false;
+    b.inPrecondition = false;
 }
 
 // The declaration owns name resolution, including private members.

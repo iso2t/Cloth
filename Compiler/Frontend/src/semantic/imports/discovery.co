@@ -9,7 +9,7 @@ using semantic.imports.model: ImportEdge, SourceModule;
 using semantic.symbol_table: SourceScope, SymbolTable;
 using token.token: Operator;
 
-fn<ImportEdge> discoverEdge(ModuleLocator locator, usize index, SourceScope file, ModulePath path) {
+fn<ImportEdge> discoverEdge(SymbolTable table, ModuleLocator locator, usize index, SourceScope file, ModulePath path) {
     def header := path.header;
     bool opening := header != null && file.unit.node(header).kind == NodeKind.NamespaceOpening;
 
@@ -19,7 +19,10 @@ fn<ImportEdge> discoverEdge(ModuleLocator locator, usize index, SourceScope file
     usize depth := if (opening) parts::size else parts::size - 1;
     bool component := !opening && depth == 1 && parts[0] == "std";
     ImportEdge edge = {index, file.globals, path, depth, component, opening};
-    if (!opening && !edge.rooted()) edge.target = locator.locate(file, edge, parts[depth]);
+    if (!opening && !edge.rooted()) {
+        edge.target = locator.locate(file, edge, parts[depth]);
+        if (!table.failed) table.recordModule(edge.target, parts[depth]);
+    }
     return edge;
 }
 
@@ -36,7 +39,7 @@ pub fn<ImportEdge[], usize> discover(SymbolTable table, CompilerPaths paths, str
     while (index < table.fileCount()) {
         SourceScope file := table.file(index);
         for (def path <- file.unit.modulePaths) {
-            def edge := discoverEdge(locator, index, file, path);
+            def edge := discoverEdge(table, locator, index, file, path);
             if (table.failed) return imports, maxDepth;
             maxDepth = edge.depth |edge.depth > maxDepth|;
             imports.append(edge);

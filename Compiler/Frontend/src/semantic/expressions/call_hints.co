@@ -125,6 +125,11 @@ pub fn<ResolvedType[]> argumentTypes(Body b, NodeId id, usize offset, final usiz
         }
     }
 
+    // A contextual .Ok or .Err also needs the enclosing error type.
+    // A typed operand keeps its own error for the propagation check.
+    if (choices::size == 1 && first.intrinsic == "results.try" && initial[1].name == |("", Operator.OUnderscore)
+        && b.results::size == 1 && b.program.isResult(b.results[0]))
+        initial[1] = b.program.structArguments(b.body, b.results[0])[1];
     return initial;
 }
 
@@ -162,6 +167,7 @@ pub fn<ResolvedType?> parameterHint(Body b, CallCandidates group, ResolvedType[]
                                     NodeId child, bool named, bool last, bool formatCall) {
     def first := group.first;
     def parameter := first.parameters[slot];
+    if (first.intrinsic == "results.try" && initial[0].name == |("", Operator.OUnderscore)) return null;
     def pattern := substitute(b.table, parameter.type, first, initial);
     def resolved := memberType(b, pattern, group.receiver, b.table.get(group.choices[0]).owner);
     return resolved |!parameter.variadic|;

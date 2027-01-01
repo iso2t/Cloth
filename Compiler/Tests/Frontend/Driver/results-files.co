@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --stdlib %stdlib --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %python -c "from pathlib import Path; Path(r'%t.data').write_bytes(b'abc'); Path(r'%t.empty').write_bytes(b'')"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" "%t.data" "%t.empty"
+
+using std::files;
+using std::results;
+
+fn<std::Result<usize, std::FileError>> remaining(std::File file) {
+    def bytes := std::try(file.readResult());
+    return .Ok(bytes::size);
+}
+
+fn<std::Result<int, std::FileError>> bounded(std::File file) {
+    def a := std::try(file.readResult(0));
+    def b := std::try(file.readResult(1));
+    def size := std::try(remaining(file));
+    return .Ok(if (a::size == 0 && b::size == 1 && b[0] == 97 && size == 2) 1 else 0);
+}
+
+pub fn<int> main(string[] args) {
+    def file := std::File::new(args[0]);
+    return 1 |remaining(file) != .Err(std::FileError.NotOpen)|;
+    return 2 |file.open() != null || bounded(file) != .Ok(1)|;
+    return 3 |remaining(file) != .Ok(0) || remaining(file) != .Ok(0)|;
+    return 4 |file.seek(0) != null|;
+    def bytes, error := file.read(1);
+    return 5 |error != null || bytes == null || bytes[0] != 97 || remaining(file) != .Ok(2)|;
+    return 6 |file.close() != null || bounded(file) != .Err(std::FileError.NotOpen)|;
+
+    def empty := std::File::new(args[1]);
+    return 7 |empty.open() != null || remaining(empty) != .Ok(0) || empty.close() != null|;
+    return 8 |empty.open(std::FileMode.Write) != null|;
+    return 9 |remaining(empty) != .Err(std::FileError.ReadFailed) || empty.close() != null|;
+    return 42;
+}

@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --stdlib %stdlib --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --stdout-line 21 --empty-stderr 42 "%t.exe"
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit llvm-ir -o "%t.ll"
+// RUN: %filecheck "%s" --input-file "%t.ll"
+
+// CHECK-LABEL: define {{.*}} @cloth.check(
+// CHECK: call {{.*}} @cloth.divide(
+// CHECK-NOT: call {{.*}} @cloth.divide(
+// CHECK: br i1 {{.*}}, label %try.ok, label %try.err
+// CHECK-NOT: call {{.*}} @cloth.divide(
+// CHECK: try.err:
+// CHECK: ret
+
+using std::results;
+using std::console;
+
+typedef<enum> MathError { pub DivisionByZero; }
+
+fn<std::Result<int, MathError>> divide(int b, int& calls) {
+    calls++;
+    return .Err(MathError.DivisionByZero) |b == 0|;
+    return .Ok(42 / b);
+}
+
+fn<std::Result<bool, MathError>> check(int b, int& calls, int& completed) {
+    def n := std::try(divide(b, calls));
+    completed++;
+    return .Ok(n == 21);
+}
+
+fn<std::Result<bool, MathError>> control(int b, int& calls, int& completed) {
+    def n := divide(b, calls)... {
+        when .Ok(value) = value;
+        when .Err(error) = return .Err(error);
+    };
+    completed++;
+    return .Ok(n == 21);
+}
+
+fn<std::Result<std::Unit, MathError>> done(bool fail) {
+    return .Err(MathError.DivisionByZero) |fail|;
+    return .Ok({});
+}
+
+fn<std::Result<string?, MathError>> lookup(int n) {
+    return .Ok(null) |n == 0|;
+    return .Err(MathError.DivisionByZero) |n < 0|;
+    return .Ok("found");
+}
+
+fn<std::Result<T, E>> relay<T, E>(std::Result<T, E> input) = .Ok(std::try(input));
+
+fn<std::Result<int, int>> flatten(std::Result<std::Result<int, int>, int> input) =
+    .Ok(std::try(std::try(input)));
+
+fn<std::Result<int, int>> leaves(bool ok) {
+    std::try(if (ok) { return .Ok(1); } else { return .Err(2); });
+}
+
+// The active error includes a growable array. The enclosing success
+// payload requires more space than either case of the operand.
+typedef<struct> Wide { pub int<64> a, pub int<64> b, pub int<64> c, pub int<64> d; }
+fn<std::Result<int, int[]>> numbers() = .Err([5, 7, 42]);
+fn<std::Result<Wide, int[]>> widen() = .Ok({1, 2, 3, std::try(numbers()) -> int<64>});
+
+fn<std::Result<int, MathError>> nested(int n, int& calls) {
+    std::try(done(n < 0));
+    def text := std::try(relay(lookup(n)));
+    return .Ok(0) |text == null|;
+    bool valid := text == "found" || std::try(divide(0, calls)) == 1;
+    return .Ok(if (valid) divide(2, calls) |> std::try(_) else 0);
+}
+
+fn<int> try(int n) = n + 1;
+
+pub fn<int> main() {
+    int calls = 0;
+    int completed = 0;
+    bool good := check(2, calls, completed)... {
+        when .Ok(b) = b;
+        when .Err(_) = false;
+    };
+    bool failed := check(0, calls, completed)... {
+        when .Ok(_) = false;
+        when .Err(e) = e == .DivisionByZero;
+    };
+    return 1 |!good || !failed || calls != 2 || completed != 1|;
+    return 2 |control(2, calls, completed) != .Ok(true) || control(0, calls, completed) != .Err(MathError.DivisionByZero)|;
+    return 3 |calls != 4 || completed != 2|;
+    return 4 |nested(-1, calls) != .Err(MathError.DivisionByZero) || nested(0, calls) != .Ok(0) || calls != 4|;
+    nested(1, calls)... {
+        when .Ok(n) = std::println(n);
+        when .Err(_) = return 5;
+    }
+    return 6 |calls != 5 || relay(check(2, calls, completed)) != .Ok(true)|;
+    return 7 |flatten(.Ok(.Ok(5))) != .Ok(5) || flatten(.Ok(.Err(6))) != .Err(6) || flatten(.Err(7)) != .Err(7)|;
+    return 8 |leaves(true) != .Ok(1) || leaves(false) != .Err(2)|;
+    _ = divide(0, calls);
+    return widen()... {
+        when .Ok(_) = 9;
+        when .Err(data) = try(data[2] - 1);
+    };
+}

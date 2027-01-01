@@ -19,6 +19,7 @@ typedef<struct> TypeSelection {
 pub final typedef<class> TypeNames {
     def<PrimitiveFamily[]> primitives = [];
     def<TypeSelection[]> selections = [];
+    def<string[]> modules = [];
 
     pub mt registerFamily(string name, usize id) {
         primitives.append({name, id});
@@ -34,13 +35,38 @@ pub final typedef<class> TypeNames {
         return "";
     }
 
-    pub mt<bool> hasTypeSelections() = selections::size != 0;
+    pub mt recordModule(usize file, string name) {
+        while (modules::size <= file) modules.append("");
+        modules[file] = name |modules[file] == ""|;
+    }
+
+    pub mt<bool> hasTypeSelections() = selections::size != 0 || modules::size != 0;
 
     // A nested generic argument is stored as text. Keep a consistent
     // spelling when the same declaration appears in several signatures.
-    pub mt<string?> selectedType(usize target) {
+    pub mt<string?> selectedType(SymbolTable table, usize target) {
         for (def item <- selections) |item.target == target| return item.name;
-        return null;
+
+        // A whole import or a signature alone can expose a type without
+        // selecting it. Reconstruct its path from the declaration so that
+        // substitution still distinguishes e.g. a::Error and b::Error.
+        def symbol := table.get(target);
+        return null |symbol.kind != SymbolKind.Type|;
+        string name = symbol.name;
+        def owner = table.get(symbol.owner);
+        while (owner.kind == SymbolKind.Type) {
+            name = owner.name + Operator.ODot.spelling + name;
+            owner = table.get(owner.owner);
+        }
+        if (symbol.file < modules::size && modules[symbol.file] != "")
+            name = modules[symbol.file] + Operator.OPound.spelling + name;
+        while (owner.kind == SymbolKind.Namespace) {
+            name = owner.name + Operator.OColonColon.spelling + name;
+            owner = table.get(owner.owner);
+        }
+        return null |name == symbol.name|;
+        selections.append({target, name});
+        return name;
     }
 
     // A generic can cross a file boundary. Recover its selected type only

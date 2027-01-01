@@ -20,10 +20,15 @@ using value_types: StoragePlace, ValueRef;
 // A capture has separate storage even when the subject is a variable.
 // Installing or claiming the incoming owners here keeps them out of
 // reach of temporary argument cleanup while guards are running.
-pub fn<ValueRef> capture(FunctionLowering f, NodeId subject, NodeId source, ResolvedType type) {
+pub fn<ValueRef> captureSlot(FunctionLowering f, NodeId source, ResolvedType type) {
     def value, transfer := lowerOwned(f, source, type);
     return {0, 0} |!f.active()|;
-    def slot := argumentSlot(f, source, type, value, transfer);
+    return argumentSlot(f, source, type, value, transfer);
+}
+
+pub fn<ValueRef> capture(FunctionLowering f, NodeId subject, NodeId source, ResolvedType type) {
+    def slot := captureSlot(f, source, type);
+    return {0, 0} |!f.active()|;
     if (subject != source) f.bindings.add({subject, slot, true, false, null, null, {0, 0}});
     f.comparisonSubject = f.module.load(slot);
     return slot;

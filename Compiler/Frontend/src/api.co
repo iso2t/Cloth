@@ -5,6 +5,7 @@
 // The executable owns the checked program. Backend borrows this view
 // while the entry unit, imported sources and symbol table are still live.
 pub using ast.source_unit: NodeId, NodeKind, SourceUnit;
+pub using semantic.checked.variants: Propagation;
 pub using semantic.constants.floats: FloatValue, relationMask;
 pub using semantic.constants.values: ConstantScalar, ConstantValue;
 pub using interoperability.binding: InteropBinding;

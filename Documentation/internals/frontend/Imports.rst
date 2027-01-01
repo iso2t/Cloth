@@ -22,6 +22,12 @@ file. For example, ``std::console#input()`` is a ``CallExpression`` named
 A type such as ``std::random#Random`` resolves to the same declaration
 as ``std::Random`` after a header import.
 
+Nested generic arguments are stored in a type's spelling. During discovery
+the resolver records the module name for each source. When substitution
+needs a name for a declaration without an explicit selection, it rebuilds
+the path from the module and enclosing scopes. This keeps ``std::FileError``
+in a file read result tied to the original declaration across imports.
+
 An ``ImportGroup`` has one ``ImportDeclaration`` and one ``ModulePath``
 per file. For ``using std::{ console, fs = paths: FilePath = Path };``,
 the second path's value is ``std::paths``. Its ``groupPrefix`` points to

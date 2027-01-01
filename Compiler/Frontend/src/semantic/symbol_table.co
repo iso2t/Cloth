@@ -40,6 +40,8 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
     // Only the public struct declared by the library's std/range.co
     // supplies the type of a built-in range expression.
     pub def<usize> rangeStruct = 0;
+    // The declaration can be imported without the propagation intrinsic.
+    pub def<usize> resultVariant = 0;
     pub def<bool> failed = false;
 
     pub mt<usize> size() = arena.size();
@@ -70,7 +72,8 @@ pub final typedef<class> SymbolTable(pub Identifiers identifiers) {
     pub mt<string> familyName(usize id) = names.familyName(id);
 
     pub mt<bool> hasTypeSelections() = names.hasTypeSelections();
-    pub mt<string?> selectedType(usize target) = names.selectedType(target);
+    pub mt recordModule(usize root, string name) = names.recordModule(get(root).file, name);
+    pub mt<string?> selectedType(usize target) = names.selectedType(self, target);
     pub mt<usize> selectedSymbol(string name) = names.selectedSymbol(identifiers, name);
 
     pub mt recordAliasTypes(usize target, string path, string name) =

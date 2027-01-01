@@ -100,6 +100,12 @@ pub fn finish(FunctionLowering f, NodeId id, ResolvedType? expected ?: null) {
         return;
     }
 
+    returnValues(f, id, types, values);
+}
+
+// Both an explicit return and an error propagated in the middle of an
+// expression leave the callable with already evaluated result values.
+pub fn returnValues(FunctionLowering f, NodeId id, final ResolvedType[] types, ValueRef[] values) {
     // Protect returned instances until all the other destructors
     // finish. A nested call returning an alias must not take one.
     def pending := protectMembers(f, id, types, values, 0);

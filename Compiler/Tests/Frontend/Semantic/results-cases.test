@@ -1,0 +1,351 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Preserve the nominal error type when substituting inferred arguments.
+EXPECT: OK
+using std::files;
+typedef<variant> Outcome<T, E> { pub Ok(T value), pub Err(E error); }
+fn<int> tag<T, E>(Outcome<T, E> r) = 42;
+fn<int> check(Outcome<int, std::FileError> x) = tag(x);
+fn<int> explicit(Outcome<int, std::FileError> x) = tag<int, std::FileError>(x);
+
+EXPECT: OK
+using std::results;
+namespace a { pub typedef<enum> Error { pub No; } }
+fn<std::Result<int, a::Error>> test(std::Result<int, a::Error> x) = .Ok(std::try(x));
+
+EXPECT: C3166
+using std::results;
+namespace a { pub typedef<enum> Error { pub No; } }
+namespace b { pub typedef<enum> Error { pub No; } }
+fn<std::Result<int, b::Error>> test(std::Result<int, a::Error> x) = .Ok(std::try(x));
+
+# Ordinary and explicit propagation
+EXPECT: OK
+using std::results;
+fn<std::Result<bool, int>> test(std::Result<int, int> x) = .Ok(std::try(x) > 0);
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, bool>> test(std::Result<int, bool> x) = .Ok(std::try<int, bool>(result = x));
+
+EXPECT: OK
+using std::results;
+fn<std::Result<T, E>> same<T, E>(std::Result<T, E> x) = .Ok(std::try(x));
+
+EXPECT: OK
+using std::results;
+fn<std::Result<string?, int>> test(std::Result<string?, int> x) = .Ok(std::try(x));
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, int>> test(std::Result<int, int>? x) {
+    if (x == null) return .Err(0);
+    return .Ok(std::try(x));
+}
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, int>> test(std::Result<int, int> x) = .Ok(x |> std::try(_));
+
+EXPECT: OK
+using std::results;
+typedef<class> Worker {
+    pub mt<std::Result<int, bool>> run(std::Result<int, bool> x) = .Ok(std::try(x));
+}
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, bool>> test(std::Result<bool, bool> x) {
+    return .Ok(1) |std::try(x)|;
+    return .Ok(2);
+}
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, bool>> test(std::Result<int, bool> x) {
+    int y := std::try(if (true) x else { return .Err(true); });
+    return .Ok(y);
+}
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, bool>> test(std::Result<int, bool> x) = x... {
+    when .Ok(_) = .Ok(std::try(x));
+    when .Err(e) = .Err(e);
+};
+
+EXPECT: OK
+using r = std::results: Result, attempt = try;
+fn<r::Result<int, bool>> test(r::Result<int, bool> x) = .Ok(r::attempt(x));
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, int>> test(std::Result<int, int> x) = .Ok(std::results#try(x));
+
+# User functions, variants and explicit discards
+EXPECT: OK
+using std::results;
+fn<int> try(int n) = n;
+fn main() { try(1); }
+
+EXPECT: OK
+using std::results;
+typedef<variant> Result<T, E> { pub Ok(T n), pub Err(E e); }
+fn<Result<int, int>> run() = .Ok(1);
+fn main() { run(); }
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, bool>> run() = .Ok(1);
+fn main() { _ = run(); run()... { when .Ok(_) = {}; when .Err(_) = {}; } }
+
+EXPECT: OK
+using std::results;
+fn<std::Result<std::Unit, int>> run() = .Ok({});
+fn<std::Result<bool, int>> test() { std::try(run()); return .Ok(true); }
+
+# Invalid receiver, argument and return shapes
+EXPECT: C3166
+using std::results;
+fn<std::Result<int, int>> test(int n) = .Ok(std::try(n));
+
+EXPECT: C3166
+using std::results;
+fn<std::Result<int, int>> test(std::Result<int, int>? x) = .Ok(std::try(x));
+
+EXPECT: C3166
+using std::results;
+typedef<variant> Result<T, E> { pub Ok(T n), pub Err(E e); }
+fn<std::Result<int, int>> test(Result<int, int> x) = .Ok(std::try(x));
+
+EXPECT: C3023
+using std::results;
+fn<std::Result<int, int>> test() = .Ok(std::try());
+
+EXPECT: C3023
+using std::results;
+fn<std::Result<int, int>> test(std::Result<int, int> x) = .Ok(std::try(x, x));
+
+EXPECT: C3055
+using std::results;
+fn<std::Result<int, int>, bool> pair() = .Ok(1), true;
+fn<std::Result<int, int>> test() = .Ok(std::try(pair()));
+
+EXPECT: C3166
+using std::results;
+fn test(std::Result<int, int> x) { std::try(x); }
+
+EXPECT: C3166
+using std::results;
+fn<int> test(std::Result<int, int> x) = std::try(x);
+
+EXPECT: C3166
+using std::results;
+fn<std::Result<int, int>?> test(std::Result<int, int> x) = .Ok(std::try(x));
+
+EXPECT: C3166
+using std::results;
+fn<std::Result<int, int>, int> test(std::Result<int, int> x) = .Ok(std::try(x)), 1;
+
+EXPECT: C3027
+using std::results;
+fn main() { def op := std::try; }
+
+# Errors must be identical even when assignment would convert
+EXPECT: C3166
+using std::results;
+fn<std::Result<int, bool>> test(std::Result<int, int> x) = .Ok(std::try(x));
+
+EXPECT: C3166
+using std::results;
+fn<std::Result<int, int?>> test(std::Result<int, int> x) = .Ok(std::try(x));
+
+EXPECT: C3166
+using std::results;
+fn<std::Result<int, int<64>>> test(std::Result<int, int<8>> x) = .Ok(std::try(x));
+
+EXPECT: C3166
+using std::results;
+using std::files;
+typedef<enum> FileError { pub NotOpen; }
+fn<std::Result<int, FileError>> test(std::Result<int, std::FileError> x) = .Ok(std::try(x));
+
+EXPECT: C3166
+using std::results;
+fn<std::Result<T, E>> test<T, E, F>(std::Result<T, F> x) = .Ok(std::try(x));
+
+# Context restrictions and continuing paths
+EXPECT: C3166
+using std::results;
+fn<std::Result<int, int>> test(std::Result<int, int> x, int n ?: std::try(x)) = .Ok(n);
+
+EXPECT: C3166
+using std::results;
+fn<std::Result<int, int>> test(std::Result<bool, int> x) |std::try(x)| = .Ok(1);
+
+EXPECT: C3166
+using std::results;
+fn<std::Result<int, int>> test(std::Result<int, int> x) {
+    std::Result<int, int> lazy := { return .Ok(std::try(x)); };
+    return lazy;
+}
+
+EXPECT: C3033
+using std::results;
+fn<std::Result<int, int>> test(std::Result<int, int> x) { std::try(x); }
+
+EXPECT: C3164
+using std::results;
+fn main() { std::Result<int, int> x := default; }
+
+EXPECT: C3154
+using std::results;
+fn<int> test(std::Result<int, int> x) = x... { when .Ok(n) = n; };
+
+EXPECT: C3161
+using std::results;
+using std::memory;
+fn<std::Result<int, int>> test(std::Result<int, int> x) {
+    def n := std::try(std::move(x));
+    return x;
+}
+
+# Silent discards
+EXPECT: C3167
+using std::files;
+fn test(std::File file) { file.readResult(); }
+
+EXPECT: C3167
+using std::results;
+fn<std::Result<int, int>, bool> pair() = .Ok(1), true;
+fn main() { pair(); }
+
+EXPECT: C3167
+using std::results;
+fn<std::Result<int, int>> run() = .Ok(1);
+fn main() { run(); }
+
+EXPECT: C3167
+using std::results;
+fn<std::Result<int, int>> run(int n) = .Ok(n);
+fn main() { 1 |> run(_); }
+
+EXPECT: C3167
+using std::results;
+fn<std::Result<int, int>> run() = .Ok(1);
+fn main() { true... { when true = run(); when false = {}; } }
+
+EXPECT: C3167
+using std::results;
+fn<std::Result<int, int>> run() = .Ok(1);
+fn main() { if (true) run(); }
+
+EXPECT: C3167
+using std::results;
+fn<std::Result<int, int>> run() = .Ok(1);
+fn main() { _ = run(); run()... { when .Ok(_) = run(); when .Err(_) = {}; } }
+
+EXPECT: C3167
+using std::results;
+fn<std::Result<int, int>> test(std::Result<std::Result<int, int>, int> x) {
+    std::try(x);
+    return .Ok(0);
+}
+
+# Non-falling operands still leave the enclosing callable
+EXPECT: OK
+using std::results;
+using std::system;
+fn<std::Result<int, int>> test() { std::try(std::exit(1)); }
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, int>> test() {
+    std::try(if (true) { return .Ok(1); } else { return .Err(2); });
+}
+
+# Contextual and explicit case construction
+EXPECT: OK
+using std::results;
+fn<std::Result<int, int>> test() = .Ok(std::try<int,int>(.Ok(1)));
+
+# Conflicting type arguments
+EXPECT: C3024
+using std::results;
+fn<std::Result<int, bool>> test(std::Result<int, bool> x) = .Ok(std::try<int, int>(x));
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, int>> test(std::Result<int, int> x) = .Ok(std::try<_, _>(x));
+
+# Constructors and type guards
+EXPECT: C3166
+using std::results;
+fn<std::Result<int, int>> run() = .Ok(1);
+typedef<class> Worker { pub Worker(int n) : () { std::try(run()); } }
+
+EXPECT: C3158
+using std::results;
+fn<std::Result<int, int>> run() = .Ok(1);
+typedef<struct> NumberBox |std::try(run()) > 0| { pub int number; }
+
+# Standalone expressions and value tails
+EXPECT: C3167
+using std::results;
+fn<std::Result<int, int>> run() = .Ok(1);
+fn main() { def x := run(); x; }
+
+EXPECT: C3166
+using std::results;
+fn<std::Result<int, int>> run() = .Ok(1);
+fn main() { def r := run(); def a := std::try(r); }
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, int>> run() = .Ok(1);
+fn<std::Result<int, int>> test() = if (true) { run(); } else .Err(0);
+
+EXPECT: C3167
+using std::results;
+fn<std::Result<int, int>> run() = .Ok(1);
+fn main() { if (true) { run(); } }
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, int>> test(std::Result<int, int> x) = .Ok(std::try(.Ok(1)));
+
+# Explicit arguments and named operands
+EXPECT: OK
+using std::results;
+fn<std::Result<int, int>> test(std::Result<int, int> x) = .Ok(std::try<int, int>(result = x));
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, int>> test() = .Ok(std::try(.Err(1)));
+
+EXPECT: C3165
+using std::results;
+fn<std::Result<int, int>> test() {
+    def x := std::try(.Ok(1));
+    return .Ok(x);
+}
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, int>> run() = .Ok(1);
+fn<std::Result<int, int>> test() = .Ok(std::try(result = run()));
+
+EXPECT: C3031
+using std::results;
+fn<std::Result<int, int>> run() = .Ok(1);
+fn test() = run();
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, int>> run() = .Ok(1);
+fn test() { def x := run(); _ = x; }
+
+EXPECT: OK
+using std::results;
+fn<std::Result<int, int>> test(std::Result<int, int> x) = .Ok(std::try(std::Result<int, int>.Ok(std::try(x))));

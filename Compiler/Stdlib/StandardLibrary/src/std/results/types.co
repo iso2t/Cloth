@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/stdlib/results/index.rst
+
+// Files can use the value types while bootstrapping with a compiler
+// that predates the propagation intrinsic.
+namespace std {
+    pub typedef<variant> Result<T, E> {
+        pub Ok(T value),
+        pub Err(E error);
+    }
+
+    pub typedef<struct> Unit {}
+}

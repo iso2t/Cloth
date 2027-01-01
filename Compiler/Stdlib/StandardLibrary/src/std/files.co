@@ -4,6 +4,7 @@
 
 using std::system: exit;
 using std::paths;
+using std::results.types: Result;
 
 namespace std {
     pub typedef<enum> FileMode { pub { Read, Write; } }
@@ -35,6 +36,15 @@ namespace std {
         pub mt<unsigned int<8>[]?, FileError?> read() {
             return read(usize::max);
         }
+
+        pub mt<Result<unsigned int<8>[], std::FileError>> readResult(usize maxBytes) {
+            def bytes, error := read(maxBytes);
+            if (error != null) return .Err(error);
+            if (bytes == null) return .Err(FileError.ReadFailed);
+            return .Ok(bytes);
+        }
+
+        pub mt<Result<unsigned int<8>[], std::FileError>> readResult() = readResult(usize::max);
 
         mt<string?, FileError?> readText(usize maxBytes) = intrinsic "io.file.read_text";
         pub mt<string> readString(usize maxBytes) {

@@ -47,6 +47,9 @@ def parse(compiler, path):
 
 def exports(parent, prefix=""):
     for node in parent.children:
+        # Re-exported declarations are checked in their defining file.
+        if node.kind == "ImportDeclaration":
+            continue
         if node.kind in ("NamespaceDeclaration", "PublicBlock"):
             yield from exports(node, prefix)
         elif parent.kind == "PublicBlock" or node.public():
@@ -114,8 +117,9 @@ def check(compiler):
     """Check name coverage. Overload semantics still need examples and review."""
     count = 0
     errors = []
-    for path in sorted(COMPONENTS.glob("*.co")):
-        directory = PAGES / path.stem
+    for path in sorted(COMPONENTS.rglob("*.co")):
+        component = path.relative_to(COMPONENTS).with_suffix("").parts[0]
+        directory = PAGES / component
         if not (directory / "index.rst").is_file():
             errors.append(f"{path.relative_to(ROOT)}: missing {directory.relative_to(ROOT)}/index.rst")
             continue
@@ -128,7 +132,7 @@ def check(compiler):
         for node, qualified in exports(parse(compiler, path)):
             count += 1
             name = node.name
-            page = topic(path.stem, qualified)
+            page = topic(component, qualified)
             text = pages.get(page, "")
             if node.kind == "OperatorDeclaration" and name in ("[]", "[]="):
                 # Indexing examples show a subscript between the brackets.
