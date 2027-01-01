@@ -6,7 +6,7 @@ using ast.source_unit: NodeId;
 using semantic.checked_program: CheckedProgram;
 using semantic.types: ResolvedType, sameType;
 
-typedef<struct> ElementEquality { pub ResolvedType type, pub usize body, pub bool mayCall; }
+typedef<struct> ElementEquality { pub usize context, pub ResolvedType type, pub usize body, pub bool mayCall; }
 
 pub typedef<struct> IndexedAccess {
     pub usize context, pub NodeId site, pub usize getter, pub usize setter, pub usize validator;
@@ -33,17 +33,17 @@ pub final typedef<class> ProgramOperators {
     def<Projection[]> projections = [];
     def<UpdateGroup[]> updates = [];
 
-    pub mt recordEquality(ResolvedType type, usize body, bool mayCall) {
-        comparisons.append({type, body, mayCall});
+    pub mt recordEquality(usize context, ResolvedType type, usize body, bool mayCall) {
+        comparisons.append({context, type, body, mayCall});
     }
 
-    pub mt<usize> elementEquality(ResolvedType type) {
-        for (def item <- comparisons) |sameType(item.type, type)| return item.body;
+    pub mt<usize> elementEquality(usize context, ResolvedType type) {
+        for (def item <- comparisons) |item.context == context, sameType(item.type, type)| return item.body;
         return 0;
     }
 
-    pub mt<bool?> equalityEffects(ResolvedType type) {
-        for (def item <- comparisons) |sameType(item.type, type)| return item.mayCall;
+    pub mt<bool?> equalityEffects(usize context, ResolvedType type) {
+        for (def item <- comparisons) |item.context == context, sameType(item.type, type)| return item.mayCall;
         return null;
     }
 

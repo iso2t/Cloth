@@ -6,6 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId;
 using semantic.body_checker: Body;
 using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.expressions.variants: checkVariantType;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, genericName, numericWidthBound;
 using token.token: Keyword;
@@ -41,6 +42,32 @@ fn checkDefault(Body b, NodeId id, ResolvedType type, ResolvedType[] path, bool 
     if (construct && !b.failed()) b.program.useInvariant(b.body, id, type);
 }
 
+// A nullable value or an empty array still has a concrete element type.
+// Validate variant applications throughout the type being defaulted, even
+// when no value of that nested type will be constructed.
+fn checkVariantArguments(Body b, NodeId id, ResolvedType type, ResolvedType[] path) {
+    return |b.failed()|;
+    if (type.array()) {
+        checkVariantArguments(b, id, type.element(), path);
+        return;
+    }
+    if (type.nullable()) {
+        checkVariantArguments(b, id, type.payload(), path);
+        return;
+    }
+    return |!b.program.isRecord(type)|;
+    for (def parent <- path) |parent.symbol == type.symbol, parent.name::size <= type.name::size| return;
+    path.append(type);
+
+    if (b.program.isVariant(type)) {
+        return |!checkVariantType(b, id, type)|;
+        for (def record <- b.program.variants.cases(type))
+            for (def field <- b.program.structFields(b.body, record))
+                checkVariantArguments(b, id, field, path);
+    } else for (def field <- b.program.structFields(b.body, type))
+        checkVariantArguments(b, id, field, path);
+}
+
 pub fn checkCaseDefault(Body b) {
     def item := b.declaration();
     def type := b.program.signature(item.owner).value;
@@ -59,6 +86,8 @@ pub fn<ExpressionInfo> defaultLiteral(Body b, NodeId id, ResolvedType? hint) {
         b.table.fail(DiagnosticCode.InvalidDefault, "An expected type is required for 'default'", b.node(id).span);
         return empty();
     }
+    checkVariantArguments(b, id, hint, []);
+    return empty() |b.failed()|;
     checkDefault(b, id, hint, [], true);
     return value(hint);
 }

@@ -527,3 +527,92 @@ fn<bool> probe(Item x) = false;
 fn f(Box<Box<Item>> b) {
     std::move(b)... { when .Value(.Value(x)) |probe(std::move(x))| = {}; when _ = {}; }
 }
+
+# A comparison in an accessible scope cannot grant access elsewhere.
+EXPECT: C3089
+typedef<variant> Inner {
+    pub I;
+    operator ==(self peer) = false;
+    pub fn<bool> inside(Outer a, Outer b) = a == b;
+}
+typedef<variant> Outer { pub Wrap(Inner value); }
+fn<bool> outside(Outer a, Outer b) = a == b;
+
+EXPECT: C3089
+fn<bool> outside(Outer a, Outer b) = a == b;
+typedef<variant> Inner {
+    pub I;
+    operator ==(self peer) = false;
+    pub fn<bool> inside(Outer a, Outer b) = a == b;
+}
+typedef<variant> Outer { pub Wrap(Inner value); }
+
+# Default construction validates concrete type arguments as a case call does.
+EXPECT: C3135
+typedef<variant> V<T: int<_>> { pub default Empty, pub Value(T value); }
+fn<V<string>> invalid() = default;
+
+EXPECT: C3135
+typedef<variant> V<T: int<_>> { pub default Value(T value); }
+fn<V<string>> invalid() = default;
+
+EXPECT: C3135
+typedef<variant> V<T: int<_>> { pub default Value(T value); }
+fn<V<string>[]> invalid() = default;
+
+EXPECT: C3135
+typedef<variant> V<T: int<_>> { pub default Value(T value); }
+typedef<struct> Record { pub V<string> value; }
+fn<Record> invalid() = default;
+
+EXPECT: C3135
+typedef<variant> V<T: int<_>> { pub default Value(T value); }
+typedef<variant> Outer { pub default Inner(V<string> value); }
+fn<Outer> invalid() = default;
+
+# An omitted default and its explicit spelling identify the same variant.
+EXPECT: OK
+typedef<variant> Either<A, B = A> { pub Left(A value), pub Right(B value); }
+fn<Either<int, int>> forward(Either<int> value) = value;
+fn<bool> same(Either<int> a, Either<int, int> b) = a == b;
+
+EXPECT: OK
+typedef<variant> Inner<A, B = A> { pub Left(A value), pub Right(B value); }
+typedef<variant> Outer<T> { pub Value(T value); }
+fn<bool> same(Outer<Inner<int>> a, Outer<Inner<int, int>> b) = a == b;
+
+# Inferred cases use an equality overload's peer type when it is known.
+EXPECT: OK
+typedef<variant> First { pub A; pub operator ==(Other peer) = true; }
+typedef<variant> Other { pub B(int value); }
+fn<bool> same(First value) = value == .B(7);
+fn<bool> different(First value) = value != .B(7);
+
+EXPECT: C3155
+typedef<variant> V { pub N(int value); }
+fn<int> repeated(V value) = value... {
+    when .N(12) = 1;
+    when .N(12) = 2;
+    when _ = 3;
+};
+
+EXPECT: OK
+typedef<variant> V { pub N(unsigned int<4> value); }
+fn<int> complete(V value) = value... {
+    when .N(0) = 0;
+    when .N(1) = 1;
+    when .N(2) = 2;
+    when .N(3) = 3;
+    when .N(4) = 4;
+    when .N(5) = 5;
+    when .N(6) = 6;
+    when .N(7) = 7;
+    when .N(8) = 8;
+    when .N(9) = 9;
+    when .N(10) = 10;
+    when .N(11) = 11;
+    when .N(12) = 12;
+    when .N(13) = 13;
+    when .N(14) = 14;
+    when .N(15) = 15;
+};

@@ -14,12 +14,14 @@ typedef<struct> StructTypes {
     pub TypeRef value,
     pub TypeRef storage,
     pub bool ownsBuffers,
-    pub FunctionRef equality,
     pub usize[] witnesses;
 }
 
+typedef<struct> EqualityMethod { pub usize context, pub usize layout; pub FunctionRef function; }
+
 pub final typedef<class> TypeLayouts {
     def<StructTypes[]> structs = [];
+    def<EqualityMethod[]> equalities = [];
 
     // A generic declaration can contribute several distinct layouts.
     mt<usize?> layout(ResolvedType type) {
@@ -65,7 +67,7 @@ pub final typedef<class> TypeLayouts {
             };
         };
 
-        structs.append({type, {0, 0}, {0, 0}, false, {0, 0}, []});
+        structs.append({type, {0, 0}, {0, 0}, false, []});
         if (owner.program.isVariant(type)) {
             def layout, buffers = variantLayout(owner, context, node, type);
             structs[index].value = layout;
@@ -210,11 +212,12 @@ pub final typedef<class> TypeLayouts {
                 owner.unsupported(context, site, #"Cannot compare '{type.name}'");
                 {0, 0};
             };
-            when _ |structs[index].equality.handle != 0| = structs[index].equality;
             when _ = {
+                for (def item <- equalities) |item.context == context, item.layout == index|
+                    return item.function;
                 def m := owner.module;
                 def function := m.declareFunction("cloth.==", m.integer(8), [m.receiverType(), value]);
-                structs[index].equality = function;
+                equalities.append({context, index, function});
                 owner.functions.queueEquality(context, site, type, function);
                 function;
             };

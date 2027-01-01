@@ -6,92 +6,24 @@ using ast.source_unit: NodeKind;
 using semantic.body_checker: Body;
 using semantic.checked_program: CheckedProgram, DeclarationInfo;
 using semantic.symbol_table: SymbolKind, SymbolTable;
-using semantic.types: ResolvedType, argumentName, baseName, plain, resolveType, typeNamed;
+using semantic.types: ResolvedType, baseName, typeNamed;
+using semantic.types.names: substituteParameters;
+using semantic.types.resolution: typeDefaults;
 using token.token: Operator;
 
-// Split only the outer list. Nested type arguments can contain commas.
-pub fn<string[]> argumentsOf(string type) {
-    usize? open := type.indexOf(Operator.OLess.spelling);
-    return [] |open == null|;
+pub using semantic.types.names: argumentsOf;
 
-    string[] args = [];
-    usize start = open + 1;
-    usize depth = 0;
-
-    for (def i <- start..type::size) {
-        type.charAt(i)... ch {
-            when |(',', '>') |depth == 0| = {
-                args.append(type.substring(start, i));
-                break |ch == '>'|;
-                start = i + 1;
-            };
-            when '<' = { depth++; };
-            when '>' = { depth--; };
-            when _ = continue;
-        }
-    }
-
-    return args;
-}
-
-pub fn<ResolvedType> substitute(SymbolTable table, ResolvedType pattern, DeclarationInfo info, ResolvedType[] types) {
-    return pattern |types::size == 0|;
-    string base := baseName(pattern.name);
-
-    for (def i <- 0..info.generics::size) {
-        if (i >= types::size || types[i].name == |("", Operator.OUnderscore)
-            || base != info.generics[i]) continue;
-        string suffix = pattern.name.removePrefix(base);
-        // Applying T? to a nullable argument keeps its existing presence tag.
-        suffix = suffix.removePrefix(Operator.OQuestion.spelling) |types[i].nullable()|;
-        if (types[i].array() && suffix.startsWith(Operator.OBracketOpen.spelling)) {
-            bool nullable := pattern.nullable();
-            def combined := types[i].withOuterArray(suffix.removeSuffix(Operator.OQuestion.spelling));
-            if (nullable) return {combined.name + Operator.OQuestion.spelling, combined.symbol};
-            return combined;
-        }
-        return {types[i].name + suffix, types[i].symbol};
-    }
-    usize? end := pattern.name.lastIndexOf(Operator.OGreater.spelling);
-    return pattern |end == null|;
-
-    string[] nested := argumentsOf(pattern.name);
-    return pattern |nested::size == 0|;
-    usize? open := pattern.name.indexOf(Operator.OLess.spelling);
-    return pattern |open == null|;
-
-    string name = pattern.name.substring(0, open + 1);
-    for (def i <- 0..nested::size) {
-        name += Operator.OComma.spelling |i != 0|;
-        def arg := substitute(table, plain(nested[i]), info, types);
-        name += argumentName(table, arg, arg.name);
-    }
-
-    return {name + pattern.name.substring(end, pattern.name::size), pattern.symbol};
-}
+pub fn<ResolvedType> substitute(SymbolTable table, ResolvedType pattern, DeclarationInfo info,
+                                ResolvedType[] types) =
+    substituteParameters(table, pattern, info.generics, types);
 
 pub fn<ResolvedType> memberType(Body b, ResolvedType pattern, ResolvedType receiver, usize owner) =
     specializeMember(b.program, b.program.applicationScope(b.body), pattern, receiver, owner);
 
 // An omitted type argument can refer to an earlier parameter. Resolve it
 // in the declaration's file before substituting the caller's arguments.
-pub fn<ResolvedType[]> withDefaults(SymbolTable table, usize target, DeclarationInfo info, ResolvedType[] types) {
-    return types |types::size >= info.generics::size|;
-
-    def u := table.unit(target);
-    def decl := table.get(target).declaration;
-    usize index = 0;
-    for (def i <- 0..u.node(decl).childCount) {
-        def item := u.child(decl, i);
-        continue |u.node(item).kind != NodeKind.TypeParameter|;
-        if (index == types::size) {
-            def fallback := u.first(item, NodeKind.DefaultType);
-            return types |fallback == null|;
-            types.append(substitute(table, resolveType(table, target, fallback), info, types));
-        }
-        index++;
-    }
-    return types;
+pub fn<ResolvedType[]> withDefaults(SymbolTable table, usize target, ResolvedType[] types) {
+    return typeDefaults(table, target, types);
 }
 
 pub fn<ResolvedType[]> memberArguments(CheckedProgram program, usize context, ResolvedType view) {
@@ -99,7 +31,7 @@ pub fn<ResolvedType[]> memberArguments(CheckedProgram program, usize context, Re
     ResolvedType[] types = [];
     for (string arg <- argumentsOf(view.name)) types.append(typeNamed(table, context, arg));
     return types |!program.isVariant(view)|;
-    return withDefaults(table, view.symbol, program.signature(view.symbol), types);
+    return withDefaults(table, view.symbol, types);
 }
 
 pub fn<ResolvedType> specializeMember(CheckedProgram program, usize context, ResolvedType pattern, ResolvedType receiver, usize owner) {

@@ -73,7 +73,7 @@ pub fn<bool> acceptsTypeCount(Body b, usize target, DeclarationInfo info, usize 
 pub fn<ResolvedType[]> initialTypes(Body b, usize target, DeclarationInfo info, ResolvedType[] explicit, ResolvedType? hint) {
     ResolvedType[] types = explicit;
     if (explicit::size != 0 && explicit::size < info.generics::size)
-        types = withDefaults(b.table, target, info, explicit);
+        types = withDefaults(b.table, target, explicit);
 
     while (types::size < info.generics::size) types.append(plain(""));
 

@@ -173,6 +173,10 @@ requires a usable equality comparison for every field of every case.
 An applicable overload takes precedence. A bare case pattern always
 tests the case directly, even if you overload ``==``.
 
+When ``First`` declares ``operator ==(Second peer)``, the parameter
+supplies the type for ``first == .B(7)``. The case ``B`` belongs to
+``Second``.
+
 Variants have no automatic integer conversion, ``::name`` or ``::values``.
 For named constants with declaration-time data, see `enums <Enums.rst>`__.
 

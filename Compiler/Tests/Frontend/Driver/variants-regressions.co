@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if cross-target %{ %cloth --stdlib %stdlib --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<variant> Either<A, B = A> { pub Left(A value), pub Right(B value); }
+typedef<variant> Wrap<T> { pub Item(T value); }
+typedef<variant> Default<T = string> { pub default Value(T value); }
+
+fn<B> right<A, B>(Either<A, B> item, B fallback) = item... {
+    when .Right(value) = value;
+    when _ = fallback;
+};
+
+typedef<variant> First {
+    pub A;
+    pub operator ==(Second other) = true;
+}
+typedef<variant> Second { pub B(int value); }
+
+fn<int> classify(Either<int, int> item) = item... {
+    when .Right(0) |false| = -1;
+    when .Right(0) = 0;
+    when .Right(42) = 42;
+    when .Right(_) = 1;
+    when .Left(_) = 2;
+};
+
+pub fn<int> main() {
+    Either<int> short := .Right(42);
+    Either<int, int> long := short;
+    return 1 |short != long || right(short, 0) != 42 || classify(short) != 42|;
+    Wrap<Either<int>> wrapped := .Item(short);
+    Wrap<Either<int, int>> explicit := wrapped;
+    return 2 |wrapped != explicit|;
+    Default implicit := default;
+    Default<string> spelled := implicit;
+    return 3 |implicit != spelled|;
+    First first := .A;
+    return 4 |!(first == .B(7)) || first != .B(7)|;
+    return 42;
+}

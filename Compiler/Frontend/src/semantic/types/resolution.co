@@ -8,7 +8,7 @@ using parser.subs.type_parser: primitive;
 using semantic.symbol_table: SymbolTable;
 using semantic.types.compatibility: valueType;
 using semantic.types.lookup: lookupScope, typeAtPath;
-using semantic.types.names: TypePath, argumentName, baseName, typePath;
+using semantic.types.names: TypePath, argumentName, baseName, substituteParameters, typePath;
 using semantic.types.parameters: checkTypeArguments, genericName;
 using semantic.types.primitives: FLOAT_PREFIX, concretePrimitive, resolvePrimitive;
 using semantic.types.resolved_type: CONST_PREFIX, ResolvedType, plain;
@@ -56,27 +56,75 @@ fn unknownQualifiedName(SymbolTable table, usize scope, Node n, TypePath path) {
     }
 }
 
+// Resolve omitted arguments in the declaration's scope after substituting
+// the arguments already supplied by the caller.
+pub fn<ResolvedType[]> typeDefaults(SymbolTable table, usize target, ResolvedType[] types) {
+    def u := table.unit(target);
+    def declaration := table.get(target).declaration;
+    string[] names = [];
+    for (def i <- 0..u.node(declaration).childCount) {
+        def item := u.child(declaration, i);
+        if (u.node(item).kind == NodeKind.TypeParameter) names.append(u.node(item).value);
+    }
+    return types |types::size >= names::size|;
+
+    usize index = 0;
+    for (def i <- 0..u.node(declaration).childCount) {
+        def item := u.child(declaration, i);
+        continue |u.node(item).kind != NodeKind.TypeParameter|;
+        if (index == types::size) {
+            def fallback := u.first(item, NodeKind.DefaultType);
+            return types |fallback == null|;
+            types.append(substituteParameters(table, resolveType(table, target, fallback), names, types));
+        }
+        index++;
+    }
+    return types;
+}
+
 fn<ResolvedType> resolveArguments(SymbolTable table, usize scope, NodeId id, ResolvedType result,
                                   string shortName, bool receiver) {
     SourceUnit u := table.unit(scope);
     Node n := u.node(id);
     usize count = 0;
 
+    bool variant := result.symbol != 0 && !receiver
+        && table.syntax(result.symbol).kind == NodeKind.VariantDeclaration;
     // Propagate normalized float widths and file selections through nested arguments.
     bool normalize := n.value.contains(FLOAT_PREFIX) || table.hasTypeSelections();
     string arguments = "";
+    ResolvedType[] supplied = [];
+    string[] written = [];
     for (def i <- 0..n.childCount) {
         NodeId part := u.child(id, i);
         continue |u.node(part).kind != NodeKind.TypeArgument|;
         def argument := resolveType(table, scope, part);
-        if (normalize) {
+        supplied.append(argument);
+        written.append(u.node(part).value);
+        if (normalize && !variant) {
             arguments += Operator.OComma.spelling |count != 0|;
             arguments += argumentName(table, argument, u.node(part).value);
         }
         count++;
     }
 
-    if (count > 0 && normalize) {
+    if (result.symbol != 0 && !receiver) checkTypeArguments(table, result.symbol, count, shortName, n);
+    return result |table.failed|;
+
+    if (variant) {
+        def applied := typeDefaults(table, result.symbol, supplied);
+        return result |table.failed|;
+        return result |applied::size == 0|;
+        string name = table.get(result.symbol).name + Operator.OLess.spelling;
+        for (def i <- 0..applied::size) {
+            name += Operator.OComma.spelling |i != 0|;
+            name += argumentName(table, applied[i], if (i < written::size) written[i] else applied[i].name);
+        }
+        string suffix = result.name.removePrefix(table.get(result.symbol).name);
+        usize? end := suffix.lastIndexOf(Operator.OGreater.spelling);
+        if (end != null) suffix = suffix.substring(end + 1, suffix::size);
+        result.name = name + Operator.OGreater.spelling + suffix;
+    } else if (count > 0 && normalize) {
         usize? start := result.name.indexOf(Operator.OLess.spelling);
         usize? end := result.name.lastIndexOf(Operator.OGreater.spelling);
         if (start != null && end != null)
@@ -84,7 +132,6 @@ fn<ResolvedType> resolveArguments(SymbolTable table, usize scope, NodeId id, Res
                 + result.name.substring(end, result.name::size);
     }
 
-    if (result.symbol != 0 && !receiver) checkTypeArguments(table, result.symbol, count, shortName, n);
     return result;
 }
 

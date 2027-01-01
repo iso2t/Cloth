@@ -25,7 +25,7 @@ using value_types: TypeRef, ValueRef;
 pub fn<ValueRef> compareStruct(FunctionLowering f, NodeId site, ResolvedType type, ValueRef left, ValueRef right, bool negate) {
     def m := f.module;
     def program := f.owner.program;
-    usize custom := program.elementEquality(type);
+    usize custom := program.elementEquality(f.context, type);
     bool reverse := custom != 0 && rightReceiver(f, program.symbolFor(custom));
     def slot := allocateLocal(f, site, type, if (reverse) right else left);
     return {0, 0} |!f.active()|;
@@ -47,7 +47,7 @@ fn<ValueRef> compareField(FunctionLowering f, NodeId site, ResolvedType type, Ty
     if (witness != 0) m.field(owner, f.receiver, witness);
     def a := fieldData(f, type, m.field(owner, f.receiver, index));
     def program := f.owner.program;
-    usize method := if (program.isRecord(type)) program.elementEquality(type) else 0;
+    usize method := if (program.isRecord(type)) program.elementEquality(f.context, type) else 0;
     if (method != 0 && !rightReceiver(f, program.symbolFor(method))) {
         // Derived equality owns a copy of each outer operand. Borrow the
         // nested receiver from that copy for the duration of this call.

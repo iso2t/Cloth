@@ -25,6 +25,17 @@ pub fn<usize> resolveCase(Body b, NodeId id, ResolvedType type, DiagnosticCode c
     return if (b.access(target, id)) target else 0;
 }
 
+// Default expressions and case constructors apply the same concrete
+// arguments to a generic variant.
+pub fn<bool> checkVariantType(Body b, NodeId id, ResolvedType type) {
+    return true |!b.program.generic(type.symbol)|;
+    def args := memberArguments(b.program, b.program.applicationScope(b.body), type);
+    checkTypeArguments(b.table, type.symbol, args::size, type.name, b.node(id));
+    return false |b.failed()|;
+    completeTypes(b, id, type.symbol, type.symbol, {0, args, [], null}, 0, 0, []);
+    return !b.failed();
+}
+
 // Both a type member and a leading dot supply the same concrete receiver.
 // Keep the arguments in source order and record their destination positions.
 pub fn<ExpressionInfo> constructCase(Body b, NodeId id, ResolvedType? hint, usize offset) {
@@ -34,13 +45,7 @@ pub fn<ExpressionInfo> constructCase(Body b, NodeId id, ResolvedType? hint, usiz
         return empty();
     }
     def type := hint.payload();
-    if (b.program.generic(type.symbol)) {
-        def args := memberArguments(b.program, b.program.applicationScope(b.body), type);
-        checkTypeArguments(b.table, type.symbol, args::size, type.name, n);
-        return empty() |b.failed()|;
-        completeTypes(b, id, type.symbol, type.symbol, {0, args, [], null}, 0, 0, []);
-        return empty() |b.failed()|;
-    }
+    return empty() |!checkVariantType(b, id, type)|;
     usize target := resolveCase(b, id, type, DiagnosticCode.InvalidVariantCase);
     return empty() |target == 0|;
     def info := b.program.signature(target);

@@ -84,8 +84,8 @@ pub fn<ValueRef?> nestedComparison(FunctionLowering f, NodeId site, ResolvedType
     def leaf := type.payload();
     return null |leaf.symbol == 0, leaf.name != "Object"|;
     def program := f.owner.program;
-    usize method := program.elementEquality(leaf);
-    if (method == 0 && (!program.isObject(leaf) || !(program.equalityEffects(leaf) ?: false))) {
+    usize method := program.elementEquality(f.context, leaf);
+    if (method == 0 && (!program.isObject(leaf) || !(program.equalityEffects(f.context, leaf) ?: false))) {
         if (program.isNumber(leaf)) return equalNumbers(f, x, y, type.nullable(), type.nullable());
         return null;
     }

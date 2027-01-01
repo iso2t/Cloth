@@ -105,6 +105,32 @@ fn<bool> useful(Body b, final ResolvedType[] types, final Row[] rows, Row query)
     return false;
 }
 
+typedef<struct> IntegerCoverage { pub bool reachable; pub usize count; }
+
+// Check a single integer field directly so each new literal arm does not
+// rebuild and revisit the entire pattern matrix.
+fn<IntegerCoverage?> distinctInteger(Body b, NodeId id, ResolvedType record, ResolvedType field,
+                                     final NodeId[] prior) {
+    return null |field.nullable() || !field.integer()|;
+    def test := b.child(id, 0);
+    def kind := b.node(test).kind;
+    return null |kind != &(.IntegerLiteral, .UnaryExpression)|;
+    def value := evaluateConstant(b.program, b.body, test, false);
+    return null |value == null|;
+
+    usize count = 0;
+    for (def item <- prior) |b.program.expression(b.body, item).target == record.symbol| {
+        def previous := b.child(item, 0);
+        def previousKind := b.node(previous).kind;
+        return null |previousKind != &(.IntegerLiteral, .UnaryExpression)|;
+        def other := evaluateConstant(b.program, b.body, previous, false);
+        return null |other == null|;
+        if (compare(b.program.floats, Operator.OEqual, value.lower, other.lower, field)) return {false, count};
+        count++;
+    }
+    return {true, count};
+}
+
 pub final typedef<class> PayloadCoverage(Body b) {
     def<NodeId[]> prior = [];
 
@@ -117,6 +143,14 @@ pub final typedef<class> PayloadCoverage(Body b) {
     // case has now been covered. Guarded patterns never enter the matrix.
     pub mt<bool, bool> add(NodeId id, ResolvedType record, bool guarded) {
         def fields := b.program.structFields(b.body, record);
+        if (fields::size == 1) {
+            IntegerCoverage? distinct := distinctInteger(b, id, record, fields[0], prior);
+            if (distinct != null) {
+                if (distinct.reachable && !guarded) prior.append(id);
+                return distinct.reachable, distinct.reachable && !guarded
+                    && complete(b, fields[0], distinct.count + 1);
+            }
+        }
         Row[] rows = [];
         for (def item <- prior) |b.program.expression(b.body, item).target == record.symbol|
             rows.append(expand(b, item, fields::size, {[]}));

@@ -56,7 +56,7 @@ fn<ObjectPath> operatorEffect(ObjectContext context, ObjectPath path, NodeId id)
     else if (isEquality(n.value)) {
         def type := program.expression(context.body, context.unit.child(id, 0)).first().payload();
         def element := if (type.array()) type.element() else type;
-        bool? effects := program.equalityEffects(element);
+        bool? effects := program.equalityEffects(context.body, element);
         if ((effects != null && effects) || classEqualityMayCall(program, type, n.value)) path.lists = {[], []};
     }
     return path;

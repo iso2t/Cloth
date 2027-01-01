@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub typedef<variant> Pair<A, B = A> {
+    pub Left(A value), pub Right(B value);
+}
+
+pub fn<Pair<int>> make() = .Right(42);

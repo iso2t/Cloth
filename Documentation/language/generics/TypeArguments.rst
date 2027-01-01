@@ -42,4 +42,9 @@ a written ``_`` for a position that needs inference. The same distinction
 applies to constructor calls such as ``Box<bool, _>::new(...)`` when the
 class supplies a matching constructor.
 
+For a variant, omitting a trailing argument gives the same concrete type
+as writing its default explicitly. With ``Either<A, B = A>``,
+``Either<int>`` and ``Either<int, int>`` can be assigned, compared and
+passed to the same generic function.
+
 `Generics <index.rst>`__

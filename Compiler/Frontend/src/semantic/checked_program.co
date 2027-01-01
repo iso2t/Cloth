@@ -247,11 +247,11 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt useDispatch(usize caller, NodeId site, usize body, ResolvedType type, bool constructing) =
         dispatch.useDispatch(self, caller, site, body, type, constructing);
 
-    pub mt recordEquality(ResolvedType type, usize body, bool mayCall) =
-        operators.recordEquality(type, body, mayCall);
+    pub mt recordEquality(usize context, ResolvedType type, usize body, bool mayCall) =
+        operators.recordEquality(context, type, body, mayCall);
 
-    pub mt<usize> elementEquality(ResolvedType type) = operators.elementEquality(type);
-    pub mt<bool?> equalityEffects(ResolvedType type) = operators.equalityEffects(type);
+    pub mt<usize> elementEquality(usize context, ResolvedType type) = operators.elementEquality(context, type);
+    pub mt<bool?> equalityEffects(usize context, ResolvedType type) = operators.equalityEffects(context, type);
     pub mt<IndexedAccess?> indexed(usize context, NodeId site) = operators.indexed(self, context, site);
     pub mt recordBitSlice(usize context, NodeId id, BitSlice slice) = facts.recordBitSlice(context, id, slice);
     pub mt<BitSlice?> bitSlice(usize context, NodeId id) = facts.bitSlice(context, id);

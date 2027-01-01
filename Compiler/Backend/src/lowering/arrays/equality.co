@@ -64,7 +64,7 @@ fn<Buffer> comparisonBuffer(FunctionLowering f, NodeId id, bool capture, bool ce
 fn<bool> equalityMayCall(FunctionLowering f, ResolvedType type) {
     ResolvedType leaf = type.payload();
     while (leaf.array()) leaf = leaf.element().payload();
-    return f.owner.program.equalityEffects(leaf) ?: false;
+    return f.owner.program.equalityEffects(f.context, leaf) ?: false;
 }
 
 // Stored dimensions must agree on both knownness and count. An empty
