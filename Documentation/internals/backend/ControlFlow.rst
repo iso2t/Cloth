@@ -77,11 +77,33 @@ an overloaded indexed update and both values of a swap.
 Guarded member access
 ---------------------
 
-Guarded access evaluates the receiver once. When the checked type is
-nullable, its presence byte branches around the continuation. On the present
-edge, the continuation refers to the captured payload, so a nested field
-read uses the ordinary checked struct layout. A frontend presence proof
-supplies that payload directly.
+`Guarded access
+<../../../Compiler/Backend/src/lowering/nullable/guarded_access.co>`_
+evaluates the receiver once. When the checked type is nullable, its
+presence byte branches around the continuation. Only the present branch
+evaluates the member, indices and arguments. A frontend presence proof
+supplies the payload directly.
+
+The first call along the field and index chain determines what the
+``GuardValue`` variant captures. In ``list?.items.removeAt(i).value``,
+the removal needs the original array even though the expression ends
+with a field read.
+
+* ``Value`` supplies a field read, a temporary, or the receiver of a
+  primitive or class method such as ``values?.numbers[i].smaller(50)``.
+* ``Projected`` keeps the destination path for an array mutation. If
+  evaluating ``i`` moves the parent array, lowering follows the saved
+  coordinates to find the field again.
+* ``Borrowed`` keeps the address, owner and permission for a struct
+  method such as ``bag?.child?.add(x)`` or ``bag?.cells[i].add(x)``.
+  The call checks that the stored receiver is still valid after
+  evaluating the arguments.
+
+The `guarded mutation tests
+<../../../Compiler/Tests/Frontend/Driver/guarded-array-mutations.test>`_
+check the array after a removal. The `guarded receiver tests
+<../../../Compiler/Tests/Frontend/Driver/guarded-receivers.co>`_ check
+stored fields, skipped arguments and invalidated owners.
 
 A plain field result becomes present, and an already nullable field keeps its
 own tag. The absent edge supplies a null result to the join. The `guarded

@@ -67,6 +67,23 @@ pub fn<NodeId> fieldRoot(FunctionLowering f, NodeId id) {
     return root;
 }
 
+// A guarded field starts a new storage path. Its capture tells us
+// whether the path leads to writable storage or a temporary.
+pub fn<NodeId> storageRoot(FunctionLowering f, NodeId id) {
+    NodeId root = fieldRoot(f, id);
+    while (f.unit.node(root).kind == NodeKind.IndexExpression) root = fieldRoot(f, f.unit.child(root, 0));
+    return root;
+}
+
+// A struct field keeps its parent's owner across a guard. Stop at a
+// class field, whose evaluated handle was recorded by fieldSlot.
+pub fn<NodeId> ownerRoot(FunctionLowering f, NodeId id) {
+    NodeId root = storageRoot(f, id);
+    while (f.unit.node(root).kind == NodeKind.SafeMemberExpression && f.accesses.find(root) == null)
+        root = storageRoot(f, f.unit.child(root, 0));
+    return root;
+}
+
 pub fn<usize> fieldIndex(FunctionLowering f, NodeId id) {
     def program := f.owner.program;
     usize symbol := program.expression(f.context, id).target;

@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::memory;
+
+// RUN: %if cross-target %{ %cloth --stdlib %stdlib --kind executable --target-bits %cross_bits --src "%s" --emit-object "%t.cross.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.exe" move
+// DEFINE: %{deleted} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe"
+// RUN: %{deleted} borrow
+// RUN: %{deleted} append
+
+typedef<struct> Result { pub int value; }
+typedef<struct> Cell {
+    pub int n;
+    pub mt<int> add(int delta) { n += delta; return n; }
+    pub mt<Result> bump() = {add(1)};
+}
+typedef<struct> Bag { pub Cell? child, pub Cell direct, pub Cell?[] optional, pub Cell[] cells; }
+typedef<class> Box(pub def<Cell[]> cells);
+typedef<class> Owner(pub def<Bag?> bag);
+typedef<class> Item(pub int n) { pub mt<int> read() = n; }
+typedef<struct> Values { pub int[] numbers, pub int[1] fixed, pub Item[] objects; }
+typedef<struct> Group { pub int tag, pub Cell cell; }
+typedef<struct> Optional { pub int[1]? numbers, pub Cell[1]? cells, pub Group group; }
+
+fn<bool> proven(Optional? data) {
+    if (data == null || data.cells == null || data.numbers == null) return false;
+    if (data?.numbers[0].smaller(50) != 42 || data?.cells[0].add(1) != 42) return false;
+    if (data?.group.cell.add(1) != 42 || data.cells == null) return false;
+    return data.cells[0].n == 42 && data.group.tag == 7 && data.group.cell.n == 42;
+}
+
+fn<bool> update(Bag? bag, Box? box) {
+    int visits = 0;
+    int delta = { visits++; return 1; };
+    int? a := bag?.child?.add(delta);
+    int? b := bag?.direct.add(delta);
+    int? c := bag?.optional[0]?.add(delta);
+    int? d := bag?.cells[0].bump().value;
+    int? e := box?.cells[0].add(delta);
+    if (bag == null || box == null)
+        return visits == 0 && a == null && b == null && c == null && d == null && e == null;
+    if (visits != 4 || a != 42 || b != 42 || c != 42 || d != 42 || e != 42) return false;
+    return bag.child?.n == 42 && bag.direct.n == 42 && bag.optional[0]?.n == 42
+        && bag.cells[0].n == 42 && box.cells[0].n == 42;
+}
+
+fn<bool> read(Values? values) {
+    int visits = 0;
+    int index = { visits++; return 0; };
+    int? a := values?.numbers[index].smaller(50);
+    int? b := values?.fixed[index].smaller(50);
+    int? c := values?.objects[index].read();
+    if (values == null) return visits == 0 && a == null && b == null && c == null;
+    return visits == 3 && a == 42 && b == 42 && c == 42;
+}
+
+fn<int> invalidate(Box? box) = box?.cells[0].add(if (true) { std::move(box); 1; } else 0) ?: 9;
+
+fn<int> append(Owner? owner) {
+    owner?.bag?.cells.append({if (true) { std::move(owner); 1; } else 0});
+    return 9;
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) {
+        if (args[0] == "borrow") return invalidate(Box::new([{41}]));
+        if (args[0] == "append") return append(Owner::new({null, {0}, [], []}));
+        Bag?[] bags = [{{41}, {0}, [], []}];
+        return bags[0]?.child?.add(if (true) { bags.reserve(32); 1; } else 0) ?: 9;
+    }
+    if (!update(null, null) || !update({{41}, {41}, [{41}], [{41}]}, Box::new([{41}]))) return 1;
+    if (!read(null) || !read({[42], [42], [Item::new(42)]})) return 2;
+    if (!proven({[42], [{41}], {7, {41}}})) return 3;
+    return 42;
+}

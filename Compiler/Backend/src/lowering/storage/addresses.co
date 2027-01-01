@@ -14,7 +14,7 @@ using lowering.objects.fields: fieldSlot;
 using lowering.storage.aggregates: fieldData;
 using lowering.storage.bindings: Binding, independent, lookupBinding;
 using lowering.storage.references: borrowedSlot;
-using lowering.structs.value: fieldRoot, project, projectSlot;
+using lowering.structs.value: fieldRoot, project, projectSlot, storageRoot;
 using lowering.variants.value: caseTarget;
 using value_types: ValueRef;
 
@@ -32,8 +32,13 @@ pub fn<SlotAddress> selfSlot(FunctionLowering f, NodeId id) {
 }
 
 pub fn<bool> mutableLocal(FunctionLowering f, NodeId id) {
-    NodeId root = fieldRoot(f, id);
-    while (f.unit.node(root).kind == NodeKind.IndexExpression) root = fieldRoot(f, f.unit.child(root, 0));
+    def root := storageRoot(f, id);
+    if (f.unit.node(root).kind == NodeKind.SafeMemberExpression) {
+        return f.guardCapture(root)... {
+            when .Projected(_) = true;
+            when _ = false;
+        };
+    }
     if (classField(f, root)) return f.owner.program.table.writableField(f.owner.program.expression(f.context, root).target);
     return true |f.receiverRoot(root)|;
     return false |f.unit.node(root).kind != NodeKind.NameExpression|;

@@ -12,7 +12,7 @@ using lowering.contracts.invariants: owners;
 using lowering.function: FunctionLowering;
 using lowering.objects.access: ObjectAccess, checkObjectAccess;
 using lowering.storage.addresses: address, mutableLocal;
-using lowering.structs.value: fieldRoot, project;
+using lowering.structs.value: fieldRoot, ownerRoot, project;
 using value_types: ValueRef;
 
 pub fn<bool> rightReceiver(FunctionLowering f, usize target) = f.owner.program.table.rightReceiver(target);
@@ -31,8 +31,7 @@ pub final typedef<class> ReceiverBorrow {
     pub def<ValueRef> permission = {0, 0};
 
     pub mt start(FunctionLowering f, NodeId site) {
-        NodeId root = fieldRoot(f, site);
-        while (f.unit.node(root).kind == NodeKind.IndexExpression) root = fieldRoot(f, f.unit.child(root, 0));
+        def root := ownerRoot(f, site);
         if (f.receiverRoot(root)) {
             owner = f.handle;
             permission = f.permission;
@@ -79,6 +78,12 @@ fn<ValueRef> temporaryReceiver(FunctionLowering f, NodeId site, ValueRef value) 
     return {0, 0} |!f.active()|;
     def slot := allocateLocal(f, site, f.typeOf(site), value);
     return pack(f, slot);
+}
+
+fn<StructPlace> projectReceiver(FunctionLowering f, NodeId root, NodeId id, StructPlace place) {
+    return place |root.index == id.index|;
+    def field := project(f, root, id, place.address, true);
+    return {f.view(id, field, true), place.owner, place.permission};
 }
 
 // A receiver borrows the original cell throughout the call. Each open
@@ -130,16 +135,25 @@ fn<StructPlace?> arrayReceiver(FunctionLowering f, NodeId id, NodeId root) {
         }
         type = type.element();
     }
-    def cell := f.view(root, slot, true);
-    return {cell, borrow.owner, borrow.permission} |id.index == root.index|;
-    def field := project(f, root, id, cell, true);
-    return {f.view(id, field, true), borrow.owner, borrow.permission};
+    return projectReceiver(f, root, id, {f.view(root, slot, true), borrow.owner, borrow.permission});
+}
+
+// fieldSlot records the class handle when it evaluates the field. A
+// guarded field already has that address and must not evaluate it again.
+pub fn<StructPlace> storedPlace(FunctionLowering f, NodeId root, ValueRef slot) {
+    return {slot, f.handle, f.permission} |f.receiverRoot(root)|;
+    ObjectAccess? access := f.accesses.find(root);
+    if (access != null) return {slot, access.handle, f.module.constant(f.module.integer(8), if (access.direct) 1 else 0)};
+    return {slot, {0, 0}, {0, 0}};
 }
 
 pub fn<StructPlace?> structPlace(FunctionLowering f, NodeId id) {
     NodeId root := fieldRoot(f, id);
     if (f.unit.node(root).kind == NodeKind.SafeMemberExpression) {
-        for (def guard <- f.guards) |guard.member.index == root.index| return guard.receiver;
+        return f.guardCapture(root)... {
+            when .Borrowed(place) = projectReceiver(f, root, id, place);
+            when _ = null;
+        };
     }
     if (f.unit.node(root).kind == NodeKind.IndexExpression) {
         return null |f.owner.program.indexed(f.context, root) != null|;
@@ -147,10 +161,7 @@ pub fn<StructPlace?> structPlace(FunctionLowering f, NodeId id) {
     }
     return null |!mutableLocal(f, root)|;
     def slot := f.view(id, address(f, id), true);
-    return {slot, f.handle, f.permission} |f.receiverRoot(root)|;
-    ObjectAccess? access := f.accesses.find(root);
-    if (access != null) return {slot, access.handle, f.module.constant(f.module.integer(8), if (access.direct) 1 else 0)};
-    return {slot, {0, 0}, {0, 0}};
+    return storedPlace(f, root, slot);
 }
 
 pub fn<ValueRef> memberReceiver(FunctionLowering f, NodeId id) {

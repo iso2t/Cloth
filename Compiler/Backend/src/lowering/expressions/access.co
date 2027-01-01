@@ -39,10 +39,13 @@ pub fn<ValueRef> indexValue(FunctionLowering f, NodeId id) {
 }
 
 pub fn<ValueRef> guardedValue(FunctionLowering f, NodeId id) {
-    for (def guard <- f.guards) |guard.member.index == id.index| return guard.value;
-
-    f.fail(id, "Expected a guarded receiver");
-    return {0, 0};
+    return f.guardCapture(id)... {
+        when .Value(value) = value;
+        when _ = {
+            f.fail(id, "Expected a guarded receiver");
+            {0, 0};
+        };
+    };
 }
 
 pub fn<ValueRef> callValue(FunctionLowering f, NodeId id) {

@@ -11,10 +11,11 @@ using lowering.arrays.storage: assignArray;
 using lowering.contracts.invariants: mutated;
 using lowering.conversions: lowerAs;
 using lowering.expressions: expression;
-using lowering.function: FunctionLowering;
+using lowering.function: FunctionLowering, GuardValue;
 using lowering.ownership.aggregates: MemberAction, finishMembers, members, pendingMembers, shiftMembers, visitor;
 using lowering.ownership.results: adoptValue;
 using lowering.ownership.scope: ownArray;
+using lowering.structs.value: storageRoot;
 using value_types: TypeRef, ValueRef;
 
 // Keep the evaluated destination so an argument can move its buffer
@@ -26,31 +27,45 @@ typedef<struct> ArrayReceiver {
     pub ValueRef slot;
 }
 
-fn<ArrayReceiver?> prepareReceiver(FunctionLowering f, NodeId site, Destination? guarded, ValueRef? payload) {
+// A temporary owns a copy of the present payload until the scope exits.
+fn<ArrayReceiver?> temporaryReceiver(FunctionLowering f, NodeId site, ResolvedType array, ValueRef value) {
+    return null |!f.active()|;
+    SlotAddress copy := {ownArray(f, site, array, true), {0, 0}};
+    assignArray(f, site, copy.operand, array, value);
+    return null |!f.active()|;
+
+    Destination temporary := {copy, copy, [], null};
+    return {site, array, temporary, copy.operand};
+}
+
+fn<GuardValue?> arrayCapture(FunctionLowering f, NodeId site) {
+    if (f.unit.node(site).kind == NodeKind.PipelineInput) return .Value(expression(f, site));
+    return null |f.guards::size == 0|;
+
+    def root := storageRoot(f, site);
+    def capture := f.guardCapture(root);
+    return capture |root.index == site.index|;
+
+    // For copy()?.child.items, read the array from the temporary child.
+    // A stored child instead needs the full path built by destination.
+    return capture... {
+        when .Value(_) = .Value(expression(f, site));
+        when _ = null;
+    };
+}
+
+fn<ArrayReceiver?> prepareReceiver(FunctionLowering f, NodeId site, GuardValue? captured) {
     def array := f.typeOf(site).payload();
-    def kind := f.unit.node(site).kind;
-    Destination? place = guarded;
-    ValueRef? captured = payload;
-
-    if (captured == null && kind == NodeKind.PipelineInput) captured = expression(f, site);
-    if (place == null && captured == null && kind == NodeKind.SafeMemberExpression) {
-        for (def guard <- f.guards) |guard.member.index == site.index| {
-            place = guard.destination;
-            captured = guard.value;
-        }
-    }
-
-    // A temporary owns a copy of the present payload until the scope exits.
-    if (place == null && captured != null) {
-        SlotAddress copy := {ownArray(f, site, array, true), {0, 0}};
-        assignArray(f, site, copy.operand, array, captured);
-        return null |!f.active()|;
-
-        Destination temporary := {copy, copy, [], null};
-        return {site, array, temporary, copy.operand};
-    }
-
-    Destination dest := place ?: destination(f, site, true);
+    if (captured == null) captured = arrayCapture(f, site);
+    Destination dest := captured... {
+        when null = destination(f, site, true);
+        when .Projected(place) = place;
+        when .Value(value) = return temporaryReceiver(f, site, array, value);
+        when .Borrowed(_) = {
+            f.fail(site, "Expected an array value or destination");
+            return null;
+        };
+    };
     return null |!f.active()|;
     return {site, array, dest, payloadAddress(f, site, dest.place)};
 }
@@ -147,8 +162,8 @@ fn insertCell(FunctionLowering f, NodeId id, final ArrayReceiver receiver, TypeR
     grow(f, id, receiver, element, args);
 }
 
-pub fn<ValueRef> mutate(FunctionLowering f, NodeId id, Destination? guarded ?: null, ValueRef? payload ?: null) {
-    ArrayReceiver? receiver := prepareReceiver(f, f.unit.child(id, 0), guarded, payload);
+pub fn<ValueRef> mutate(FunctionLowering f, NodeId id, GuardValue? captured ?: null) {
+    ArrayReceiver? receiver := prepareReceiver(f, f.unit.child(id, 0), captured);
     return {0, 0} |receiver == null|;
 
     def name := f.unit.node(id).value;
