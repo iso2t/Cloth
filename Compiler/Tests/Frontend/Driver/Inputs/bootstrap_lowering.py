@@ -176,8 +176,9 @@ def main():
             clear(bag);
             if (value(bag.cached) != 0) return 2;
             if (args::size != 0) {
-                if (args[0] == "argument") return bag.read(erase(std::move(bag)));
-                bag.rows[0].n = erase(std::move(bag));
+                def release := erase;
+                if (args[0] == "argument") return bag.read(release(std::move(bag)));
+                bag.rows[0].n = release(std::move(bag));
                 return 3;
             }
             bag.update();

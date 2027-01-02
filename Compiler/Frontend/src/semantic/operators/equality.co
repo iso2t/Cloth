@@ -56,7 +56,10 @@ pub fn<ExpressionInfo> equality(Body b, BinaryOperands pair) {
             y = y.payload().element();
         }
         if (sameType(x, y)) {
-            if (nestedEquality(b, id, x)) b.unknownEffect();
+            if (nestedEquality(b, id, x)) {
+                b.program.ownership.callables.operatorCall(b.body, id);
+                b.unknownEffect();
+            }
             return value(plain(Keyword.KBoolean));
         }
     }
@@ -65,7 +68,10 @@ pub fn<ExpressionInfo> equality(Body b, BinaryOperands pair) {
         || (other.symbol != 0 && b.table.syntax(other.symbol).kind == NodeKind.ClassDeclaration);
     if ((b.program.isRecord(a) && sameType(a, other) && nestedEquality(b, id, a))
         || (op != Operator.OIdentity && ((a.symbol == 0 && genericName(b.table, b.context, a.name))
-            || classEqualityMayCall(b.program, a, op)))) b.unknownEffect();
+            || classEqualityMayCall(b.program, a, op)))) {
+        b.program.ownership.callables.operatorCall(b.body, id);
+        b.unknownEffect();
+    }
     if (!b.accepts(left, right) && !b.accepts(right, left) && !b.accepts(a, other) && !b.accepts(other, a)
         && !(numeric(b, a) && numeric(b, other)) && !(reference
         && (left.name == Keyword.KNull || right.name == Keyword.KNull))

@@ -722,6 +722,17 @@ void clothRtObjectMove (uint64_t *owner, const uint64_t handle, uint64_t *destin
 	unlockRegistry();
 }
 
+// The checker proved the local owns this handle at this exact use.
+// Keep the registry lookup, lifetime check and temporary handoff.
+void clothRtObjectMoveOwned (uint64_t *owner, const uint64_t handle, uint64_t *destination) {
+	lockRegistry();
+	struct ObjectSlot *slot = lookup(handle, 0);
+	if (*owner != handle) failLocked("move requires a local that owns the class instance");
+	*owner = 0;
+	moveToTemporary(slot, handle, destination);
+	unlockRegistry();
+}
+
 // Stage temporary owners only when dispatch is committed. An expression
 // that returned an alias or null has an empty slot. The index distinguishes
 // the owning parameter from other arguments with the same handle.

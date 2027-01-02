@@ -113,6 +113,7 @@ CLOTH_RT_API(void, clothRtObjectShift, object_shift, void *array, ClothMembers v
              uint64_t parent, uint8_t access);
 CLOTH_RT_API(void, clothRtObjectTransfer, object_transfer, uint64_t *owner, uint64_t handle, uint64_t *destination);
 CLOTH_RT_API(void, clothRtObjectMove, object_move, uint64_t *owner, uint64_t handle, uint64_t *destination);
+CLOTH_RT_API(void, clothRtObjectMoveOwned, object_move_owned, uint64_t *owner, uint64_t handle, uint64_t *destination);
 CLOTH_RT_API(void, clothRtObjectPass, object_pass, uint64_t *owner, uint64_t handle, uint32_t index);
 CLOTH_RT_API(void, clothRtObjectParameter, object_parameter, uint64_t *owner, uint64_t handle, uint32_t index);
 CLOTH_RT_API(void, clothRtObjectMoveMember, object_move_member, uint64_t *owner, uint64_t handle, uint64_t replacement, uint64_t *destination);

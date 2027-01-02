@@ -4,7 +4,9 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
-using semantic.checked_program: LocalReference;
+using semantic.checked_program: LocalReference, OwnerProof;
+using semantic.ownership.callables.flow: component, requireInput;
+using semantic.ownership.callables.summaries: EffectKind, OriginKind;
 using semantic.ownership.collections: Ownership, ownershipError;
 using semantic.ownership.objects.access: check;
 using semantic.ownership.objects.context: ObjectContext;
@@ -19,7 +21,7 @@ pub fn<Handle[]> read(ObjectContext context, Handle[] handles, NodeId use, NodeI
     return handles |h == null|;
 
     if (reference(context, declaration)) check(context, h, context.unit.node(use).span);
-    return store(handles, {use, h.identity, h.deletions, h.fieldBorrow, h.present, true});
+    return store(handles, {use, h.identity, h.deletions, h.fieldBorrow, h.present, true, false, 0});
 }
 
 pub fn<Handle[]> implicit(ObjectContext context, Handle[] handles, NodeId id) {
@@ -39,14 +41,35 @@ pub fn<Handle[]> implicit(ObjectContext context, Handle[] handles, NodeId id) {
 
 pub fn<Handle[]> result(ObjectContext context, Handle[] handles, NodeId id, NodeId source, usize index) {
     def unit := context.unit;
-    def n := unit.node(source);
-    source = unit.child(source, index) |n.kind == NodeKind.ResultList, index < n.childCount|;
-    return handles |!context.program.isObject(context.program.expression(context.body, id).first().payload())|;
+    def types := context.program.expression(context.body, id).results;
+    bool deferred := unit.node(id).kind == NodeKind.NameExpression;
+    for (def i <- 0..types::size) |context.program.isObject(types[i].payload())| {
+        // Store each position in the path so joins preserve both distinct
+        // objects and repeated handles to the same object across arms.
+        usize part := if (deferred) index else i;
+        Handle? item := component(context, handles, source, part);
+        Handle h = item ?: context.fresh(id, present = if (types[i].nullable()) null else true);
+        h.binding = id;
+        h.position = i;
+        if (item == null && part == 0) h = value(context, handles, source, id);
+        // A block or deferred binding can transfer a local owner.
+        if (deferred || unit.node(source).kind == NodeKind.Block) h.alias = false;
+        handles = store(handles, h);
+    }
+    return handles;
+}
 
-    Handle h = value(context, handles, source, id);
-    // A block can transfer one of its locals through the result.
-    h.alias = false |n.kind == NodeKind.Block || unit.node(id).kind == NodeKind.NameExpression|;
-    return store(handles, h);
+// Binding a move to a local keeps the owner in this frame. Other
+// destinations, including fields and unmodelled calls, can outlive it.
+pub fn<ObjectPath> localMove(ObjectContext context, ObjectPath path, NodeId name, NodeId expr) {
+    def unit := context.unit;
+    def site := context.program.valueSource(context.body, unit, expr);
+    return path |context.program.ownership.consumed(context.body, site) == null|;
+    Handle? bound := lookup(path.handles, name);
+    return path |bound == null || !bound.owns|;
+    def source := context.sources[bound.identity].single();
+    if (source.kind == OriginKind.Input) path.effects.localOwner(source.input);
+    return path;
 }
 
 // All sources see the old bindings, including a parallel swap.
@@ -68,23 +91,41 @@ fn<Handle[]> pendingAssignments(ObjectContext context, final Handle[] handles, N
         continue |local == null|;
 
         bool borrowed := reference(context, local.declaration);
-        bool component := values.kind == NodeKind.ResultList && i < values.childCount;
-        def part := if (component) unit.child(source, i) else source;
+        bool explicitList := values.kind == NodeKind.ResultList && i < values.childCount;
+        def part := if (explicitList) unit.child(source, i) else source;
         if (borrowed || local.type.payload().pointer()) {
             continue |n.kind == NodeKind.Assignment, borrowed|;
             Handle? h := owner(context, handles, part);
-            if (h != null) pending.append({local.declaration, h.identity, h.deletions, true, h.present, true});
+            if (h != null) pending.append({local.declaration, h.identity, h.deletions, true, h.present, true, false, 0});
             else if (lookup(handles, local.declaration) != null) pending.append(context.fresh(local.declaration));
             continue;
         }
 
         // Addressable slots can be replaced through a borrow.
-        continue |!program.isObject(local.type.payload()) || program.needsSlot(context.body, local.declaration)|;
-        if (component || pending::size == 0 || program.expression(context.body, source).results::size > 1)
-            pending.append(value(context, handles, part, local.declaration));
+        continue |!program.containsObjects(context.body, local.type) || program.needsSlot(context.body, local.declaration)|;
+        if (!explicitList && program.expression(context.body, source).results::size > 1) {
+            Handle? item := component(context, handles, source, i);
+            Handle incoming = item ?: context.fresh(local.declaration, present = if (local.type.nullable()) null else true);
+            incoming.binding = local.declaration;
+            incoming.position = 0;
+            // Discarded positions do not compete with a retained handle
+            // for the one owner transferred by the call.
+            for (def prior <- pending) {
+                if (prior.identity == incoming.identity) {
+                    incoming.alias = true;
+                    incoming.owns = false;
+                } else if (!prior.alias && (context.allocations[prior.identity] == 0 ||
+                           context.allocations[incoming.identity] == 0)) {
+                    // A different result may select the same instance
+                    // on just one path, retaining its owner there.
+                    incoming.owns = false;
+                }
+            }
+            pending.append(incoming);
+        } else if (explicitList || pending::size == 0) pending.append(value(context, handles, part, local.declaration));
         else {
             def first := pending[0];
-            pending.append({local.declaration, first.identity, first.deletions, false, first.present, true});
+            pending.append({local.declaration, first.identity, first.deletions, false, first.present, true, false, 0});
         }
     }
     return pending;
@@ -115,8 +156,8 @@ pub fn<Handle[]> assign(ObjectContext context, Handle[] handles, NodeId id) {
     }
     if (kind == NodeKind.Parameter) {
         LocalReference? p := context.program.local(context.body, id);
-        if (p != null && context.program.isObject(p.type.payload()) && !context.program.needsSlot(context.body, id))
-            handles.append(context.fresh(id, present = if (p.type.nullable()) null else true));
+        if (p != null && context.program.containsObjects(context.body, p.type) && !context.program.needsSlot(context.body, id))
+            handles.append(context.parameter(id, p.type.nullable()));
         return handles;
     }
 
@@ -126,20 +167,34 @@ pub fn<Handle[]> assign(ObjectContext context, Handle[] handles, NodeId id) {
 
 pub fn<ObjectPath> moveInstance(ObjectContext context, ObjectPath path, NodeId site, NodeId operand,
                                 NodeId declaration) {
+    if (context.collecting) requireInput(context, path, site, declaration);
     Handle? h := lookup(path.handles, declaration);
     return path |h == null|;
 
+    if (context.collecting) {
+        context.transferred.append(h.identity);
+        for (def item <- context.sources[h.identity].choices) |item.source.kind == OriginKind.Input|
+            path.effects.action(EffectKind.Escape, item.source.input, false);
+    }
     def table := context.program.table;
     def where := context.unit.node(operand).span;
     check(context, h, where);
     return path |table.failed|;
 
     Ownership? owned := path.lists.owner(h.identity);
-    if (owned != null)
+    if (!context.collecting && owned != null)
         ownershipError(table, context.unit, "Only the owning list can release this object", where, owned);
-    else if (h.alias || h.present == false)
+    else if (!context.collecting && (h.alias || h.present == false))
         table.fail(DiagnosticCode.InvalidValueMove, "move requires a local that owns the class instance",
                    where, "", context.unit.nameSpan(declaration), "binding declared here");
-    else path.handles = store(path.handles, {site, h.identity, h.deletions, false, true, false});
+    else {
+        if (!context.collecting) {
+            bool proven := h.owns && h.present == true && !h.fieldBorrow &&
+                context.unit.node(declaration).kind == NodeKind.BindingTarget &&
+                !context.program.needsSlot(context.body, declaration);
+            context.program.prove(context.body, site, if (proven) OwnerProof.Owned else OwnerProof.Unknown);
+        }
+        path.handles = store(path.handles, {site, h.identity, h.deletions, false, true, false, true, 0});
+    }
     return path;
 }

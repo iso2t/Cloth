@@ -1,0 +1,312 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# A plain read never implicitly forwards the wrapper's own cleanup slot.
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn<Item> relay(Item x) = x;
+fn take(Item x) { std::move(x); }
+fn bad(Item x) { take(relay(x)); }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn<T> relay<T>(T x) = x;
+fn bad(Item x) { def y := relay(x); std::move(y); }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+typedef<class> View { pub mt<Item> get(Item x) = x; }
+fn take(Item x) { std::move(x); }
+fn bad(View view, Item x) { take(view.get(x)); }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn<Item> relay(Item x) = x;
+fn take(Item x, Item y ?: relay(x)) { std::move(y); }
+fn bad(Item x) { take(x); }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn<Item> a(Item x, int n) { if (n == 0) return x; return b(x, n - 1); }
+fn<Item> b(Item x, int n) = a(x, n);
+fn take(Item x) { std::move(x); }
+fn bad(Item x) { take(a(x, 2)); }
+
+# Calls with no returning base do not manufacture a result guarantee.
+EXPECT: OK
+using std::memory;
+typedef<class> Item;
+fn<Item> loop(Item x) = loop(x);
+fn test(Item x) { def y := loop(x); std::move(y); }
+
+# Policy B applies on each feasible path, including a defaulted guard.
+EXPECT: OK
+using std::memory;
+typedef<class> Item;
+fn take(Item x, bool yes ?: false) { if (yes) std::move(x); }
+fn never(Item x) { if (false) std::move(x); }
+fn reset(Item x) { x = Item::new; std::move(x); }
+fn test(Item x) { take(x); take(yes = false, x = x); never(x); reset(x); }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn take(bool yes, Item x) { if (yes) std::move(x); }
+fn bad(Item x) { take(true, x); }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn take(bool yes, Item x) { if (!yes) return; std::move(x); }
+fn bad(bool flag, Item x) { take(flag, x); }
+
+EXPECT: OK
+using std::memory;
+typedef<class> Item;
+fn take(bool yes, Item x) { while (yes) { std::move(x); break; } }
+fn test(Item x) { take(false, x); }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn take(bool yes, Item x) { yes = true; if (yes) std::move(x); }
+fn bad(Item x) { take(false, x); }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn<Item> maybe(bool fresh, Item x) = if (fresh) Item::new else x;
+fn bad(Item x) { def y := maybe(false, x); std::move(y); }
+
+# Simultaneous results share an identity, even for a fresh local.
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn<Item, Item> pair() { def x := Item::new; return x, x; }
+fn bad() { def a, b := pair(); std::move(b); }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn<Item> view(Item a, Item b) = a;
+fn bad() { def x := Item::new; def y := view(x, Item::new); std::move(y); }
+
+# Deletion differs from transfer. The old alias remains live after relay.
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+fn<int> read(Item x) = x.id;
+fn<int> bad() { def x := Item::new(1); def y := x; read(std::move(x)); return y.id; }
+
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+fn<Item> relay(Item x) = x;
+fn<int> bad() { def x := Item::new(1); def y := relay(x); std::move(x); return y.id; }
+
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+typedef<class> Box(Item x) { pub mt<Item> get() = x; }
+fn<int> bad() { def b := Box::new(Item::new(1)); def y := b.get(); std::move(b); return y.id; }
+
+EXPECT: OK
+using std::memory;
+typedef<class> Item(pub int id);
+typedef<class> Box(Item x) { pub mt<Item> get() = x; }
+fn<int> read(Item x) { def b := Box::new(x); def y := b.get(); std::move(b); return y.id; }
+
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child) { pub mt set(Item v) { child = std::move(v); } }
+fn<int> bad() { def b := Box::new(Item::new(1)); def y := b.child; b.set(Item::new(2)); return y.id; }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+typedef<struct> Cell { pub Item child; }
+fn<Item> read(Cell cell) = cell.child;
+fn bad(Item x) { Cell c := {x}; def y := read(c); std::move(y); }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn<Item> read(Item[] values) = values[0];
+fn bad(Item x) { Item[] a := [x]; def y := read(a); std::move(y); }
+
+EXPECT: C3138
+using std::collections;
+typedef<class> Item;
+fn<Item> relay(Item x) = x;
+fn bad(std::OwningList<Item> list, Item x) { list.append(relay(x)); }
+
+EXPECT: C3092
+using std::collections;
+typedef<class> Item(pub int id);
+fn clear(std::OwningList<Item> list) { list.clear(); }
+fn outer(std::OwningList<Item> list) { clear(list); }
+fn<int> bad(std::OwningList<Item> list) { def y := list[0]; outer(list); return y.id; }
+
+EXPECT: C3092
+using std::collections;
+using std::memory;
+typedef<class> Item(pub int id);
+fn add(std::OwningList<Item> list, Item x) { list.append(std::move(x)); }
+fn<int> bad(std::OwningList<Item> list) { def x := Item::new(1); def y := x; add(list, std::move(x)); list.clear(); return y.id; }
+
+# The move belongs to a skipped invocation, including the absent safe receiver.
+EXPECT: OK
+using std::memory;
+typedef<class> Item;
+typedef<class> Host { pub mt take(Item x) { std::move(x); } }
+fn take(Item x) { std::move(x); }
+fn test(Item x) { if (false) take(x); Host? h := null; h?.take(x); }
+
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+typedef<class> Box(Item item) { pub mt<Item> get() = item; }
+fn<int> bad() { def v := Box::new(Item::new(42)).get(); return v.id; }
+
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+fn<int> bad() { def x := Item::new(1); def y := x; Item[] a = [std::move(x)]; a[0] = Item::new(2); return y.id; }
+
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+typedef<class> Host { pub state<Item> Ready { pub mt<Item> get() = state; } }
+fn<int> bad() {
+    def h := Host::new;
+    h -> Ready(Item::new(1));
+    def v := h::Ready::get();
+    h <- Ready;
+    return v.id;
+}
+
+EXPECT: OK
+using std::memory;
+typedef<class> Item(pub int id);
+typedef<class> Host { pub state<Item> Ready { pub mt<Item> get() = state; } }
+fn<int> test(Item x) {
+    def h := Host::new;
+    h -> Ready(x);
+    def v := h::Ready::get();
+    h <- Ready;
+    return v.id;
+}
+
+# Distinct factory owners cannot supply the owner of a different argument.
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn<Item> make() = Item::new;
+fn<Item> view(Item a, Item b) = a;
+fn bad() { def x := Item::new; def v := view(x, make()); std::move(v); }
+
+# The recursive factory has one result identity per invocation.
+EXPECT: OK
+using std::memory;
+typedef<class> Item;
+fn<Item> make(int depth) = if (depth == 0) Item::new else make(depth - 1);
+fn test() { def x := make(3); std::move(x); }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn take(Item x) { std::move(x); }
+fn bad(bool yes, Item x, Item y) { take(if (yes) x else y); }
+
+EXPECT: C3092
+using std::collections;
+using std::memory;
+typedef<class> Item(pub int id);
+fn<Item> pop(std::OwningList<Item> list) = list.removeAt(0);
+fn<int> bad() {
+    def list := std::OwningList<Item>::new;
+    def x := Item::new(1);
+    def y := x;
+    list.append(std::move(x));
+    pop(list);
+    return y.id;
+}
+
+# Replacing a field of a copy preserves the original owner's lifetime.
+EXPECT: OK
+using std::memory;
+typedef<class> Item(pub int id);
+typedef<struct> Row { pub Item child; }
+fn replace(Row r) { r.child = Item::new(2); }
+fn<int> test() {
+    def x := Item::new(1);
+    def y := x;
+    Row row := {std::move(x)};
+    Row other = row;
+    other.child = Item::new(3);
+    replace(row);
+    return y.id;
+}
+
+# Only the right operand of a short-circuit expression consumes x.
+EXPECT: OK
+using std::memory;
+typedef<class> Item;
+fn<bool> drop(Item x) = true;
+fn yes(bool run, Item x) { if (run && drop(std::move(x))) return; }
+fn no(bool skip, Item x) { if (skip || drop(std::move(x))) return; }
+fn test(Item x) { yes(false, x); no(true, x); }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn<bool> drop(Item x) = true;
+fn take(bool skip, Item x) { if (skip || drop(std::move(x))) return; }
+fn bad(Item x) { take(false, x); }
+
+EXPECT: OK
+using std::memory;
+typedef<class> Item;
+fn take(bool a, bool b, Item x) { if (a && b) std::move(x); }
+fn test(bool flag, Item x) { take(false, flag, x); take(flag, false, x); }
+
+# A discarded owner is released unless another result can take it.
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+fn<Item, Item> pair(Item x, Item y) = x, y;
+fn<int> bad() {
+    def owner := Item::new(42);
+    def alias := owner;
+    def _, other := pair(std::move(owner), Item::new(1));
+    return alias.id;
+}
+
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+fn<Item, Item> pair(Item x, Item y) = x, y;
+fn<int> bad() {
+    def owner := Item::new(42);
+    def alias := owner;
+    pair(Item::new(1), std::move(owner));
+    return alias.id;
+}
+
+EXPECT: OK
+using std::memory;
+typedef<class> Item(pub int id);
+fn<Item, Item> duplicate(Item x) = x, x;
+fn<int> test() {
+    def owner := Item::new(42);
+    def alias := owner;
+    def _, keep := duplicate(std::move(owner));
+    def y := std::move(keep);
+    return alias.id;
+}

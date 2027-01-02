@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Lifetime.rst
+
+using semantic.checked_program: CallTarget;
+using semantic.ownership.callables.arguments: feasible;
+using semantic.ownership.callables.summaries: Effect, EffectKind, Origin, OriginKind, Summary, has;
+using semantic.ownership.objects.cleanup: cleanup;
+using semantic.ownership.objects.context: ObjectContext;
+using semantic.ownership.objects.handles: Handle;
+using semantic.ownership.objects.paths: ObjectPath;
+using semantic.ownership.objects.storage: replaceSlot;
+
+// An owner supplied to a by-value parameter is cleaned up on return
+// unless it can escape. Another formal can stand for the same instance.
+pub fn<bool> released(ObjectContext context, final CallTarget call, final Summary info,
+                       final Handle?[] actual, usize input, usize identity) {
+    return false |!info.returnsNormally|;
+    for (def effect <- info.effects.definite)
+        |effect.kind == EffectKind.Release, effect.input == input| return true;
+    for (def effect <- info.effects.possible)
+        |effect.input == input, effect.kind == EffectKind.Escape| return false;
+    def program := context.program;
+    def types := program.signature(call.body).results;
+    for (def i <- 0..types::size) {
+        continue |!program.containsObjects(call.body, types[i])|;
+        return false |i >= info.results::size || info.results[i].choices::size == 0|;
+        for (def choice <- info.results[i].choices) {
+            continue |!feasible(program, call, choice.tests)|;
+            def source := choice.source;
+            continue |source.kind == |(.Fresh, .Absent)|;
+            return false |source.kind != OriginKind.Input || source.input >= actual::size|;
+            Handle? other := actual[source.input];
+            return false |other == null || !context.distinct(identity, other.identity)|;
+        }
+    }
+    return true;
+}
+
+fn<Origin> substitute(ObjectContext context, final Handle?[] actual, Origin source) {
+    return source |source.kind != OriginKind.Input|;
+    if (source.input < actual::size) {
+        Handle? h := actual[source.input];
+        if (h != null) {
+            def result = context.sources[h.identity].single();
+            if (result.kind == OriginKind.Fresh) result.input = 0;
+            return result;
+        }
+    }
+    return {OriginKind.Unknown, 0, 0};
+}
+
+// A summary describes sets, not a sequence. Replaying two different
+// mutations in an arbitrary order would invent an ownership guarantee.
+pub fn<bool> ambiguous(ObjectContext context, final Summary info, final Handle?[] actual, Effect action) {
+    for (def item <- info.effects.possible) {
+        continue |item == action || item.kind == |(.Release, .Escape)|;
+        return true |item.kind == EffectKind.Mutate || item.input == action.input|;
+        // Separate formals can name the same actual storage. A transfer
+        // through one may precede a clear or replacement through the other.
+        return true |item.input >= actual::size || action.input >= actual::size|;
+        Handle? left, right := actual[item.input], actual[action.input];
+        return true |left == null || right == null || !context.distinct(left.identity, right.identity)|;
+    }
+    return false;
+}
+
+fn<ObjectPath> replace(ObjectContext context, ObjectPath path, final CallTarget call, final Handle?[] actual,
+                       Effect action, bool certain, usize identity, usize token) {
+    // Value slots of an aggregate parameter belong to its own copy.
+    if (action.input != 0) {
+        def type := context.program.signature(call.body).parameters[action.input - 1].boundType();
+        return path |context.program.isAggregate(type)|;
+    }
+    Handle? value = null;
+    if (certain) {
+        def source := action.value;
+        if (source.kind == OriginKind.Input && source.input < actual::size) value = actual[source.input];
+        else if (source.kind == OriginKind.Absent) value = context.fresh(call.expression, present = false);
+        else if (source.kind == OriginKind.Fresh) {
+            def fresh = context.fresh(call.expression);
+            fresh.owns = true;
+            value = fresh;
+        }
+    }
+    return replaceSlot(context, path, identity, action.member, value, token);
+}
+
+pub fn<ObjectPath> applyWrites(ObjectContext context, ObjectPath path, final CallTarget call,
+                               final Summary info, final Handle?[] actual) {
+    usize token := context.unit.node(call.expression).firstToken;
+    for (def action <- info.effects.possible) {
+        continue |action.kind == |(.Escape, .Release) || action.input >= actual::size|;
+        Handle? subject := actual[action.input];
+        if (subject == null || action.kind == EffectKind.Mutate) {
+            path.unknownMutation(context);
+            continue;
+        }
+        usize identity := subject.identity;
+        bool certain := has(info.effects.definite, action) && !ambiguous(context, info, actual, action);
+        if (context.collecting) {
+            usize? input := path.mutationInput(context, identity);
+            if (input != null) {
+                def value := substitute(context, actual, action.value);
+                path.effects.write({action.kind, input, action.member, value}, certain);
+            }
+        }
+        if (action.kind == EffectKind.Extract) {
+            path.invalidate(context, identity, action.member);
+        } else if (action.kind == EffectKind.Replace) {
+            path = replace(context, path, call, actual, action, certain, identity, token);
+        } else if (!certain) path.lists = {[], []};
+        else if (action.kind == EffectKind.Clear) path = cleanup(context, path, identity, token);
+        else if (action.kind == EffectKind.Remove)
+            path.lists.release(identity, action.member, context.allocations);
+        else if (action.kind == EffectKind.Append && !context.collecting) {
+            usize item = 0;
+            if (action.value.kind == OriginKind.Input && action.value.input < actual::size) {
+                Handle? child := actual[action.value.input];
+                if (child != null && child.owns) item = child.identity;
+            }
+            path.lists.acquire(context.program.table, context.unit, call.expression, identity, item, context.allocations);
+        }
+    }
+    return path;
+}
+
+pub fn<ObjectPath> applyCleanup(ObjectContext context, ObjectPath path, final CallTarget call,
+                                final Summary info, final Handle?[] actual) {
+    usize token := context.unit.node(call.expression).firstToken;
+    for (def i <- 1..actual::size) {
+        Handle? h := actual[i];
+        continue |h == null || !h.owns || h.present != true|;
+        continue |!context.program.isObject(context.program.signature(call.body).parameters[i - 1].type.payload())|;
+        continue |!released(context, call, info, actual, i, h.identity)|;
+        if (context.collecting) {
+            def source := context.sources[h.identity].single();
+            if (source.kind == OriginKind.Input) {
+                path.effects.localOwner(source.input);
+                path.effects.action(EffectKind.Release, source.input);
+            }
+        }
+        path.expire(context, h.identity, token);
+        path = cleanup(context, path, h.identity, token, call.expression);
+    }
+    return path;
+}

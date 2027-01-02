@@ -70,6 +70,30 @@ pub final typedef<class> ProgramDispatch(SymbolTable table, ProgramInstances ins
     pub mt<usize> dispatchBody(CheckedProgram program, ResolvedType type, usize contract) =
         implementationBody(program, type, contract, null);
 
+    // Only a closed executable or an exact allocation bounds the
+    // possible implementations. A missing specialization stays opaque.
+    pub mt<usize[]> implementations(CheckedProgram program, usize contract, usize exact, bool dependencies) {
+        return [] |exact == 0, program.entryPoint == 0, !dependencies|;
+        def target := program.symbolFor(contract);
+        usize[] bodies = [];
+        for (def type <- constructed) {
+            continue |exact != 0 && exact != type.symbol|;
+            if (program.stateMethod(target)) {
+                if (table.get(target).kind == SymbolKind.StateMethodContract &&
+                    !program.inherits(type.symbol, table.get(target).owner)) continue;
+                for (def selection <- program.states(type)) {
+                    usize body := program.stateTarget(selection, contract);
+                    if (body != 0) bodies.append(body);
+                }
+            } else if (program.inherits(type.symbol, table.get(target).owner)) {
+                usize body := dispatchBody(program, type, contract);
+                return [] |body == 0|;
+                bodies.append(body);
+            }
+        }
+        return bodies;
+    }
+
     mt prepareDispatch(CheckedProgram program, ResolvedType type, DispatchUse request) {
         usize contract := program.symbolFor(request.contract);
         if (!program.stateMethod(contract)) {

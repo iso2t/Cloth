@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Lifetime.rst
+
+using ast.source_unit: NodeId, SourceUnit;
+using semantic.checked_program: CallTarget, CheckedProgram;
+using semantic.expressions.constructors: mayCall;
+using semantic.ownership.callables.arguments: fallback, written;
+using semantic.ownership.callables.dispatch: contract;
+using semantic.ownership.callables.inputs: defaultValue, inputs;
+using semantic.ownership.objects.context: ObjectContext;
+using semantic.ownership.objects.handles: Handle;
+using semantic.ownership.objects.paths: ObjectPath;
+
+// Only omitted arguments run their defaults. Schedule the caller before
+// solving even when the callee body has no effects of its own.
+pub fn<bool> defaultCall(CheckedProgram program, final CallTarget call) {
+    def params := program.signature(call.defaults).parameters;
+    return false |call.parameterForArgument::size >= params::size|;
+    def caller := program.table.unit(program.symbolFor(call.context));
+    for (def i <- 0..params::size) |params[i].optional, written(caller, call, i) == null| {
+        NodeId? expr := fallback(program, call.defaults, i);
+        if (expr != null && mayCall(program.table.unit(program.symbolFor(call.defaults)), expr)) return true;
+    }
+    return false;
+}
+
+// A call inside a default may be conditional. Forget the affected
+// storage without claiming that any particular child was destroyed.
+// Stop at another omitted default to bound recursion to this syntax tree.
+fn<ObjectPath> inspect(ObjectContext context, ObjectPath path, final CallTarget outer,
+                       final Handle?[] earlier, usize index, SourceUnit unit, NodeId id) {
+    def program := context.program;
+    def n := unit.node(id);
+    for (def i <- 0..n.childCount) path = inspect(context, path, outer, earlier, index, unit, unit.child(id, i));
+    return path |n.kind != &(.CallExpression, .MemberCallExpression, .ScopedCallExpression,
+                             .SafeMemberCallExpression, .NewExpression)|;
+
+    CallTarget? call := program.callTarget(outer.defaults, id);
+    if (call == null || program.local(outer.defaults, id) != null) {
+        path.unknownMutation(context);
+        return path;
+    }
+    return path |call.preservesObjects|;
+    def info := contract(program, call, 0);
+    if (info == null || !info.returnsNormally || info.effects.opaque() || defaultCall(program, call)) {
+        path.unknownMutation(context);
+        return path;
+    }
+    for (def action <- info.effects.possible) {
+        continue |action.kind == |(.Escape, .Release)|;
+        NodeId? arg = null;
+        if (action.input != 0) arg = written(unit, call, action.input - 1);
+        Handle? base = null;
+        if (arg != null) base = defaultValue(context, outer, earlier, index, arg);
+        if (base == null || context.collecting) {
+            path.unknownMutation(context);
+            return path;
+        }
+        if (action.kind == |(.Replace, .Extract)) path.invalidate(context, base.identity, action.member);
+        else path.lists.release(base.identity, null, context.allocations);
+    }
+    return path;
+}
+
+pub fn<ObjectPath> applyDefaults(ObjectContext context, ObjectPath path, final CallTarget call) {
+    def program := context.program;
+    return path |!defaultCall(program, call)|;
+    Handle?[] earlier := inputs(context, path.handles, call);
+    def unit := program.table.unit(program.symbolFor(call.defaults));
+    def params := program.signature(call.defaults).parameters;
+    for (def i <- 0..params::size) |params[i].optional, written(context.unit, call, i) == null| {
+        NodeId? expr := fallback(program, call.defaults, i);
+        if (expr != null) path = inspect(context, path, call, earlier, i, unit, expr);
+    }
+    return path;
+}

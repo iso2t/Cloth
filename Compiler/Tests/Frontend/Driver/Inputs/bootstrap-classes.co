@@ -31,7 +31,9 @@ pub fn<int> main(string[] args) {
     if (args::size == 1) {
         def owner := Expired::new;
         def alias := owner;
-        receive(std::move(owner));
+        // Keep the stale access dependent on an erased call target.
+        def callback := receive;
+        callback(std::move(owner));
         return alias.read();
     }
     def box = Box<string>::new("4" + "2");

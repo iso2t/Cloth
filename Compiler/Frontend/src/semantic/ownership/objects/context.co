@@ -4,14 +4,100 @@
 
 using ast.source_unit: NodeId, NodeKind, SourceUnit;
 using semantic.checked_program: CheckedProgram;
+using semantic.ownership.callables.summaries: Origins, OriginKind, Summary, emptySummary, origin;
 using semantic.ownership.objects.handles: Handle;
 using semantic.symbol_table: SymbolKind;
+
+pub typedef<struct> DeletionSites { pub usize[] tokens; }
+typedef<struct> ReturnCandidate { pub NodeId call, pub usize position, pub usize identity; }
+pub typedef<struct> Dependent { pub usize owner, pub usize child; }
 
 // Every path through a body draws identities from the same sequence.
 pub final typedef<class> ObjectContext(pub CheckedProgram program, pub usize body, pub SourceUnit unit) {
     // Zero is the unknown identity. Only a constructor records a known
     // allocation. Parameters and identities created at joins have no symbol.
     pub def<usize[]> allocations = [0];
+    pub def<bool> collecting = false;
+    pub def<usize[]> written = [];
+    // A copied handle can follow a local owner out of a return. After
+    // transfer into arbitrary storage that recovery is no longer proved.
+    pub def<usize[]> transferred = [];
+    pub def<Summary> summary = emptySummary(0);
+    pub def<Origins[]> sources = [origin(OriginKind.Unknown)];
+    // Keep handles flat. Branch snapshots copy the index of an immutable
+    // list of diagnostic sites only when an instance actually expired.
+    pub def<DeletionSites[]> deletions = [{[]}];
+
+    // Result joins can lose an identity that still escapes on one path.
+    // Only a retained result can keep a child or temporary receiver alive.
+    pub def<NodeId?> destination = null;
+    def<ReturnCandidate[]> candidates = [];
+    pub def<Dependent[]> dependents = [];
+
+    // All arguments have been evaluated. A loop can revisit this call
+    // with different inputs, so only keep candidates for this invocation.
+    pub mt beginResults() = candidates.clear();
+
+    pub mt offer(NodeId call, usize position, usize identity) {
+        NodeId? target := destination;
+        if (target != null) {
+            def n := unit.node(target);
+            usize count := n.childCount - 1;
+            if (program.valueSource(body, unit, unit.child(target, count)) == call) {
+                return |n.kind == NodeKind.ExpressionStatement|;
+                return |position < count, unit.node(unit.child(target, position)).kind == NodeKind.Discard|;
+            }
+        }
+        candidates.append({call, position, identity});
+    }
+
+    // When only one result can save the child, releasing that result
+    // also ends the child's lifetime. Several results may share it.
+    pub mt<bool> mayReturn(NodeId call, usize identity, final Handle[] results ?: []) {
+        usize? position = null;
+        for (def item <- candidates) |item.call == call, item.identity == identity| {
+            return true |position != null, position != item.position|;
+            position = item.position;
+        }
+        return false |position == null|;
+        for (def h <- results) |h.binding == call, h.position == position, h.owns, h.identity != identity| {
+            dependents.append({h.identity, identity});
+            break;
+        }
+        return true;
+    }
+
+    pub mt beginSummary() {
+        collecting = true;
+        summary = emptySummary(program.signature(body).results::size);
+    }
+
+    pub mt<usize> deleted(usize prior, usize token) {
+        usize[] sites = deletions[prior].tokens;
+        sites.append(token);
+        deletions.append({sites});
+        return deletions::size - 1;
+    }
+
+    pub mt<usize> input(NodeId declaration) {
+        def parameters := program.signature(body).parameters;
+        for (def i <- 0..parameters::size) |parameters[i].node.index == declaration.index| return i + 1;
+        return 0;
+    }
+
+    // A by-value aggregate holds a private copy. Only a class input
+    // can retain an owner in the caller's field after return.
+    pub mt<bool> classInput(usize index) {
+        return program.isObject(program.receiver(body)) |index == 0|;
+        def param := program.signature(body).parameters[index - 1];
+        return program.isObject(param.boundType().payload());
+    }
+
+    pub mt<Handle> parameter(NodeId id, bool nullable) {
+        def item := fresh(id, present = if (nullable) null else true);
+        sources[item.identity] = origin(OriginKind.Input, input(id));
+        return item;
+    }
 
     // Keep the implicit receiver separate from the places self is copied.
     pub def<NodeId?> receiverKey = null;
@@ -20,11 +106,20 @@ pub final typedef<class> ObjectContext(pub CheckedProgram program, pub usize bod
     pub mt<usize> newIdentity(usize allocation ?: 0) {
         usize identity := allocations::size;
         allocations.append(allocation);
+        sources.append(if (allocation == 0) origin(OriginKind.Unknown) else origin(OriginKind.Fresh, identity));
         return identity;
     }
 
+    // A factory proves freshness even if its concrete dynamic class
+    // is hidden. Keep that proof separate from the dispatch symbol.
+    pub mt<bool> distinct(usize a, usize b) {
+        return false |a == b|;
+        return true |allocations[a] != 0 && allocations[b] != 0|;
+        return sources[a].single().kind == OriginKind.Fresh && sources[b].single().kind == OriginKind.Fresh;
+    }
+
     pub mt<Handle> fresh(NodeId key, usize allocation ?: 0, bool? present ?: true) =
-        {key, newIdentity(allocation), [], false, present, false};
+        {key, newIdentity(allocation), 0, false, present, false, allocation != 0, 0};
 
     pub mt<Handle[]> initial(NodeId declaration) {
         def kind := program.table.get(program.symbolFor(body)).kind;
@@ -32,6 +127,7 @@ pub final typedef<class> ObjectContext(pub CheckedProgram program, pub usize bod
 
         receiverKey = declaration;
         def instance := fresh(declaration);
+        sources[instance.identity] = origin(OriginKind.Input);
         destroying = instance.identity |kind == SymbolKind.Destructor|;
         return [instance];
     }

@@ -92,7 +92,7 @@ pub fn<int> main(string[] args) {
     if (args::size != 0) {
         def target := Item::new(20);
         def alias := target;
-        Holder::new(move(target));
+        if (args[0] != "keep") Holder::new(move(target));
         return alias.constant();
     }
     statements();

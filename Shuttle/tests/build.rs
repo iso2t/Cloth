@@ -2033,7 +2033,7 @@ fn prebuilt_library_must_match_the_returned_struct_layout() {
         let rejected = build(&app).output().unwrap();
         assert!(
             String::from_utf8_lossy(&rejected.stderr)
-                .contains("native interface for 'Geometry' differs from the checked source")
+                .contains("native interface for 'Geometry' differs from the checked source at function 'origin'")
         );
         failure(rejected, "rebuild prebuilt library 'Geometry'");
     }

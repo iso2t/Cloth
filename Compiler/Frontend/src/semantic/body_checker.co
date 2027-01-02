@@ -205,8 +205,13 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         mutations::borrowedWrite(self, type, destination, parameterOnly);
 
     pub mt assigned(NodeId id, ResolvedType target, ResolvedType actual, bool mayRedirect ?: false,
-                    string destination ?: "") =
+                    string destination ?: "") {
+        if (program.isObject(target.payload()) && program.local(body, id) == null) {
+            program.ownership.callables.stores.append(body);
+            program.noteObjectEffect(body);
+        }
         mutations::assigned(self, id, target, actual, mayRedirect, destination);
+    }
 
     pub mt forgetCells(NodeId array, int<64>? first ?: null) = mutations::forgetCells(self, array, first);
     pub mt applyWrites(final DeferredWrite[] effects) = mutations::applyWrites(self, effects);

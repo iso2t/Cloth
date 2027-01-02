@@ -1,0 +1,533 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Only one return path keeps the child. The runtime checks the read.
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> pick(Box b, Item v, bool keep) = if (keep) v else Item::new(0);
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def result := pick(Box::new(move(x)), view, keep);
+    return view.id;
+}
+
+# The absent alternative must also leave the child possible.
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item?> pick(Box b, Item v, bool keep) { if (keep) return v; return null; }
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def result := pick(Box::new(move(x)), view, keep);
+    return view.id;
+}
+
+# A known false condition rules out the transfer.
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> pick(Box b, Item v, bool keep) = if (keep) v else Item::new(0);
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def result := pick(Box::new(move(x)), view, false);
+    return view.id;
+}
+
+# Discarding the only possible owner makes the deletion definite.
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> pick(Box b, Item v, bool keep) = if (keep) v else Item::new(0);
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    pick(Box::new(move(x)), view, keep);
+    return view.id;
+}
+
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> pick(Box b, Item v, bool keep) = if (keep) v else Item::new(0);
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def result := pick(Box::new(move(x)), view, keep);
+    move(result);
+    return view.id;
+}
+
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> pick(Box b, Item v, bool keep) = if (keep) v else Item::new(0);
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def result := pick(Box::new(move(x)), view, keep);
+    if (!keep) move(result);
+    return view.id;
+}
+
+# The unreturned sibling is always destroyed.
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Pair(Item left, Item right);
+fn<Item> pick(Pair b, Item v, bool keep) = if (keep) v else Item::new(0);
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def y := Item::new(1);
+    def other := y;
+    def result := pick(Pair::new(move(x), move(y)), other, keep);
+    return view.id;
+}
+
+# A discarded result cannot keep a child alive.
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item, int> pair(Box b, Item v, bool keep) { if (keep) return v, 1; return Item::new(0), 2; }
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def _, n := pair(Box::new(move(x)), view, keep);
+    return view.id;
+}
+
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item, int> pair(Box b, Item v, bool keep) { if (keep) return v, 1; return Item::new(0), 2; }
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def result, _ := pair(Box::new(move(x)), view, keep);
+    return view.id;
+}
+
+# The second result can keep the child after the first is released.
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item, Item> pair(Box b, Item v, bool keep) {
+    if (keep) return v, Item::new(0);
+    return Item::new(0), v;
+}
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def first, second := pair(Box::new(move(x)), view, keep);
+    move(first);
+    return view.id;
+}
+
+# A move through a selected container can detach the original child.
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def other := Box::new(Item::new(0));
+    def source := if (keep) box else other;
+    def saved := move(source.child, Item::new(0));
+    move(box);
+    return view.id;
+}
+
+# Two known allocations remain distinct.
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box b) = move(b.child, Item::new(0));
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def other := Box::new(Item::new(0));
+    def saved := take(other);
+    move(box);
+    return view.id;
+}
+
+# A projected container can refer to the caller’s storage.
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+typedef<class> Holder(pub Box box);
+fn<Item> take(Holder h) = move(h.box.child, Item::new(0));
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def h := Holder::new(box);
+    def saved := take(h);
+    move(box);
+    return view.id;
+}
+
+EXPECT: OK
+using std::memory;
+using std::collections;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Holder(pub OwningList<Item> items);
+fn<Item> pop(Holder h) = h.items.removeAt(0);
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def list := OwningList<Item>::new;
+    list.append(move(x));
+    def h := Holder::new(list);
+    def saved := pop(h);
+    list.clear();
+    return view.id;
+}
+
+# A possible extraction can precede the replacement through another formal.
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box b) = move(b.child, Item::new(0));
+fn replace(Box a, Box b, Box out, bool drop) {
+    if (drop) b.child = Item::new(0);
+    else {
+        out.child = take(a);
+        b.child = Item::new(0);
+    }
+}
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def other := Box::new(Item::new(0));
+    def out := Box::new(Item::new(0));
+    replace(box, box, out, keep);
+    return view.id;
+}
+
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box b) = move(b.child, Item::new(0));
+fn replace(Box a, Box b, Box out, bool drop) {
+    if (drop) b.child = Item::new(0);
+    else {
+        out.child = take(a);
+        b.child = Item::new(0);
+    }
+}
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def other := Box::new(Item::new(0));
+    def out := Box::new(Item::new(0));
+    replace(other, box, out, keep);
+    return view.id;
+}
+
+# Taking a replacement cannot discard the previously extracted child.
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> twice(Box a, Box b) {
+    b.child = move(a.child, Item::new(1));
+    return move(a.child, Item::new(0));
+}
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def other := Box::new(Item::new(0));
+    twice(box, other);
+    return view.id;
+}
+
+# An omitted default can transfer a child through a helper.
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box b) = move(b.child, Item::new(0));
+fn<Item> select(Box box, Item value ?: take(box)) = value;
+fn<Item> outer(Box b) = select(b);
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def saved := outer(box);
+    move(box);
+    return view.id;
+}
+
+# An explicit argument skips the default.
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box b) = move(b.child, Item::new(0));
+fn<Item> select(Box box, Item value ?: take(box)) = value;
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def saved := select(box, Item::new(0));
+    move(box);
+    return view.id;
+}
+
+# A read-only default leaves the field owned by the box.
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> read(Box b) = b.child;
+fn<Item> select(Box box, Item value ?: read(box)) = value;
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def saved := select(box);
+    move(box);
+    return view.id;
+}
+
+# An overloaded getter can move from another object.
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+typedef<class> Source(Box box) {
+    pub operator [](int n) -> Item = move(box.child, Item::new(n));
+}
+fn<Item> get(Source source) = source[0];
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def source := Source::new(box);
+    def saved := get(source);
+    move(box);
+    return view.id;
+}
+
+# An operator can change storage even when the wrapper has no class result.
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+typedef<class> Source(Box box, Box out) {
+    pub operator ==(int n) -> bool {
+        out.child = move(box.child, Item::new(n));
+        return true;
+    }
+}
+fn test(Source source, bool run) { if (run) { def result := source == 0; } }
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def other := Box::new(Item::new(0));
+    def source := Source::new(box, other);
+    test(source, keep);
+    move(box);
+    return view.id;
+}
+
+# An extraction through another formal can take the original item first.
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box b) = move(b.child, Item::new(0));
+fn<Item> twice(Box a, Box b, Box out) {
+    out.child = take(a);
+    return take(b);
+}
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def other := Box::new(Item::new(0));
+    twice(box, box, other);
+    return view.id;
+}
+
+EXPECT: OK
+using std::memory;
+using std::collections;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> pop(OwningList<Item> list) = list.removeAt(0);
+fn<Item> twice(OwningList<Item> a, OwningList<Item> b, Box out) {
+    out.child = pop(a);
+    return pop(b);
+}
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def list := OwningList<Item>::new;
+    list.append(move(x));
+    list.append(Item::new(0));
+    def out := Box::new(Item::new(0));
+    twice(list, list, out);
+    return view.id;
+}
+
+# A primary constructor also evaluates its omitted defaults.
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box b) = move(b.child, Item::new(0));
+typedef<class> Hold(Box box, pub Item value ?: take(box));
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def saved := Hold::new(box);
+    move(box);
+    return view.id;
+}
+
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box b) = move(b.child, Item::new(0));
+typedef<class> Hold(Box box, pub Item value ?: take(box));
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def saved := Hold::new(box, Item::new(1));
+    move(box);
+    return view.id;
+}
+
+# A default that takes another box’s child preserves this one.
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box b) = move(b.child, Item::new(0));
+fn<Item> select(Box box, Item value ?: take(box)) = value;
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def other := Box::new(Item::new(0));
+    def saved := select(other);
+    move(box);
+    return view.id;
+}
+
+# A compound operator may transfer ownership before the read.
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+typedef<class> Source(Box box, Box out) {
+    pub operator +=(int n) { out.child = move(box.child, Item::new(n)); }
+}
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def other := Box::new(Item::new(0));
+    Source source = Source::new(box, other);
+    source += 1;
+    move(box);
+    return view.id;
+}
+
+# An extraction through a selected list can keep its element alive.
+EXPECT: OK
+using std::memory;
+using std::collections;
+using namespace std;
+typedef<class> Item(pub int id);
+fn<Item> take(OwningList<Item> a, OwningList<Item> b, bool first) {
+    def list := if (first) a else b;
+    return list.removeAt(0);
+}
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def list := OwningList<Item>::new;
+    list.append(move(x));
+    def other := OwningList<Item>::new;
+    other.append(Item::new(0));
+    def saved := take(list, other, keep);
+    list.clear();
+    return view.id;
+}
+
+# A clear on every returning path is still definite.
+EXPECT: C3092
+using std::memory;
+using std::collections;
+using namespace std;
+typedef<class> Item(pub int id);
+fn clear(OwningList<Item> list, bool first) {
+    if (first) list.clear();
+    else list.clear();
+}
+fn<int> check(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def list := OwningList<Item>::new;
+    list.append(move(x));
+    clear(list, keep);
+    return view.id;
+}

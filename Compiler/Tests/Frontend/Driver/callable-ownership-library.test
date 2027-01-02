@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# Changing only the body of the imported source changes the client's obligations.
+# RUN: mkdir -p "%t"
+# RUN: echo 'using api: Item, make; using std::memory;' > "%t/app.co"
+# RUN: echo 'fn take(Item x) { std::move(x); }' >> "%t/app.co"
+# RUN: echo 'pub fn<int> main() { def x := Item::new; take(make(x)); return 42; }' >> "%t/app.co"
+# RUN: echo 'pub typedef<class> Item; pub fn<Item> make(Item x) = Item::new;' > "%t/api.co"
+# DEFINE: %{client} = %cloth --stdlib %stdlib --kind executable --src "%t/app.co"
+# RUN: %{client}
+# RUN: echo 'pub typedef<class> Item; pub fn<Item> make(Item x) = x;' > "%t/api.co"
+# RUN: %expect_exit --empty-stdout 1 %{client} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CLIENT --input-file "%t.err"
+# CLIENT: [C3161] Error: Parameter 'x' of 'take' requires an owned class instance
+# CLIENT: parameter consumed here
+# RUN: %expect_exit --empty-stdout 1 %cloth --kind library --module-name Api --src "%t/api.co" --emit-object "%t.o" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=NATIVE --input-file "%t.err"
+# NATIVE: [C4030] Error: A native library export requires
+
+# A new requirement points back to the provider. Only a successful
+# check may print ownership facts. Symbol inspection still stops early.
+# RUN: echo 'using api: Item, take;' > "%t/app.co"
+# RUN: echo 'pub fn<int> main() { def x := Item::new; take(x); return 42; }' >> "%t/app.co"
+# RUN: echo 'using std::memory; pub typedef<class> Item; pub fn take(Item x) {}' > "%t/api.co"
+# RUN: %{client}
+# RUN: echo 'using std::memory; pub typedef<class> Item; pub fn take(Item x) { std::move(x); }' > "%t/api.co"
+# RUN: %{client} -S | %filecheck "%s" --check-prefix=SYMBOL
+# SYMBOL: public Function main() -> int
+# RUN: %expect_exit --empty-stdout 1 %{client} --print-ownership 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PROVIDER --input-file "%t.err"
+# PROVIDER: [C3161] Error: Parameter 'x' of 'take' requires an owned class instance
+# PROVIDER: app.co:2:47
+# PROVIDER: api.co:1:72
+# PROVIDER: parameter consumed here
+# RUN: %expect_exit --empty-stdout 1 %{client} --print-ownership --emit llvm-ir -o "%t.ll" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CONFLICT --input-file "%t.err"
+# CONFLICT: [C0017] Error: Cannot combine output with inspection flags

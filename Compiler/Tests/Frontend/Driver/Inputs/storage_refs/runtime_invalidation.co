@@ -84,7 +84,7 @@ pub fn<int> main(string[] args) {
     if (args[0] == "owner") {
         Box box := Box::new([{[42]}]);
         int* saved = &box.rows[0].cells[0];
-        destroy(std::move(box));
+        destroy(if (args::size == 1) std::move(box) else box);
         return *saved;
     }
     if (args[0] == "replace") {

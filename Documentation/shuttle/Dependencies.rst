@@ -54,6 +54,7 @@ function returning a borrowed pointer also records which parameter supplied
 it. Returning a different parameter changes that record, even if both have the
 same type.
 
+When Shuttle can identify a changed function, the diagnostic names it.
 If the interfaces differ or an older object lacks a record, rebuild the
 library target named in the diagnostic for the same target width. See
 `Native libraries <../compiler/driver/Libraries.rst>`_.

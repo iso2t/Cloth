@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{compile} = %cloth --stdlib %stdlib --kind executable --src "%/s"
+// RUN: %{compile} --print-ownership | %filecheck "%s" --check-prefix=INFO
+// RUN: %{compile} --emit llvm-ir -o "%t.ll"
+// RUN: %filecheck "%s" --check-prefix=IR --input-file "%t.ll"
+// RUN: %if cross-target %{ %{compile} --target-bits %cross_bits --emit-object "%t.cross.o" %}
+// RUN: %{compile} --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" fresh
+// DEFINE: %{borrowed} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: move requires a local that owns the class instance" 1 "%t.exe"
+// RUN: %{borrowed} alias
+// RUN: %{borrowed} duplicate
+// RUN: %{borrowed} stored
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" stored return
+// RUN: %{borrowed} erased
+
+using std::memory;
+using namespace std;
+
+pub typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child) {
+    pub mt keep(Item x) { child = move(x); }
+}
+typedef<struct> Row { pub Item child; }
+
+pub fn<Item> make() {
+    def owner := Item::new(42);
+    def alias := owner;
+    return alias;
+}
+pub fn<Item> relay(Item x) = x;
+pub fn take(bool yes, Item x) { if (yes) move(x); }
+pub fn<Item> choose(bool fresh, Item x) = if (fresh) make() else x;
+fn<T> identity<T>(T x) = x;
+fn<Item> fromRow(Row row) = row.child;
+fn<Item> first(Item a, Item b) = a;
+fn<Item, Item> pair(Item x) = x, x;
+fn<Item, Item> mixed(bool both, Item x) {
+    if (both) return x, x;
+    return make(), x;
+}
+fn<Item> store(bool keep, Box b, Item x) {
+    if (!keep) return move(x);
+    def alias := x;
+    b.keep(move(x));
+    return alias;
+}
+
+// INFO: public make() -> Item
+// INFO-NEXT: result 1 fresh owner #1
+// INFO: public relay(Item x) -> Item
+// INFO-NEXT: accepts owner x
+// INFO-NEXT: result 1 same instance as x
+// INFO: public take(bool yes, Item x)
+// INFO: requires owner x when yes
+// INFO: public choose(bool fresh, Item x) -> Item
+// INFO: result 1 may be fresh owner #1 when fresh
+// INFO: result 1 may be same instance as x when !fresh
+// INFO: private pair(Item x) -> Item, Item
+// INFO: result 1 same instance as x
+// INFO-NEXT: result 2 same instance as x
+// INFO: private specialization identity(Item x) -> Item
+// INFO: result 1 same instance as x
+
+fn<int> proven(bool fresh) {
+    def item := choose(fresh, make());
+    def alias := relay(item);
+    take(false, item);
+    def next := identity(move(item));
+    def later := first(b = move(next), a = alias);
+    def _, retained := pair(move(later));
+    Row row := {move(retained)};
+    def result := fromRow(move(row));
+    return alias.id + result.id - 42;
+}
+
+// IR-LABEL: define internal i32 @cloth.proven(
+// IR-NOT: call void @cloth_rt_object_move(
+// IR: call void @cloth_rt_object_move_owned(
+// IR-NOT: call void @cloth_rt_object_move(
+// IR: ret i32
+
+fn<int> uncertain(bool fresh, Item x) {
+    def result := choose(fresh, x);
+    move(result);
+    return 42;
+}
+
+// IR-LABEL: define internal i32 @cloth.uncertain(
+// IR: call void @cloth_rt_object_move(
+// IR: ret i32
+
+pub fn<int> main(string[] args) {
+    if (args::size == 0) return proven(false);
+    def x := make();
+    if (args[0] == "duplicate") {
+        def a, b := mixed(args::size == 1, move(x));
+        move(b);
+        return a.id;
+    }
+    if (args[0] == "stored") {
+        def box := Box::new(make());
+        def y := store(args::size == 1, box, move(x));
+        def owner := move(y);
+        return owner.id;
+    }
+    if (args[0] == "erased") {
+        def callback := relay;
+        def y := callback(x);
+        move(y);
+        return 1;
+    }
+    return uncertain(args[0] == "fresh", x);
+}

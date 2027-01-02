@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Lifetime.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: CallTarget;
+using semantic.constants.array_indices: constantIndex;
+using semantic.ownership.callables.inputs: inputs;
+using semantic.ownership.callables.summaries: EffectKind, Origin, OriginKind, origin;
+using semantic.ownership.objects.context: ObjectContext;
+using semantic.ownership.objects.handles: Handle, handle, lookup, store;
+using semantic.ownership.objects.paths: ObjectPath;
+using semantic.ownership.ownership: MemberMove;
+using semantic.symbol_table: SymbolKind;
+using token.token: Operator;
+
+fn<Handle?> parent(ObjectContext context, final ObjectPath path, NodeId id) {
+    def unit := context.unit;
+    if (unit.node(id).kind == |(.NameExpression, .StateExpression)) {
+        NodeId? selfKey := context.receiverKey;
+        return if (selfKey == null) null else lookup(path.handles, selfKey);
+    }
+    return handle(context, path.handles, unit.child(id, 0));
+}
+
+fn<usize?> key(ObjectContext context, NodeId id) {
+    def program := context.program;
+    if (context.unit.node(id).kind == NodeKind.IndexExpression) {
+        return null |program.indexed(context.body, id) != null|;
+        int<64>? index := constantIndex(program, context.body, context.unit.child(id, 1));
+        return if (index == null || index < 0) null else index -> usize;
+    }
+    usize symbol := program.expression(context.body, id).target;
+    if (context.unit.node(id).kind == NodeKind.StateExpression) return symbol;
+    return null |symbol == 0 || program.table.get(symbol).kind != SymbolKind.Field|;
+    return symbol;
+}
+
+// Project at most one symbolic member. A recursive walk down a linked
+// structure must not introduce an unbounded family of return sources.
+pub fn<Handle> project(ObjectContext context, final ObjectPath path, Handle base, NodeId site,
+                       OriginKind kind, usize member, bool nullable) {
+    Handle? known := path.child(base.identity, member);
+    if (known != null) {
+        // A join can lose the slot entirely. Retain the field origin on
+        // the read itself so allocation provenance cannot imply ownership.
+        if (context.collecting && known.owns && kind != OriginKind.Element) {
+            def parent := context.sources[base.identity].single();
+            if (parent.kind == OriginKind.Input && context.classInput(parent.input)) {
+                def child = context.fresh(site, present = known.present);
+                child.alias = true;
+                context.sources[child.identity] = origin(OriginKind.Stored, parent.input, member);
+                return child;
+            }
+        }
+        return {site, known.identity, known.deletions, false, known.present, true, false, 0};
+    }
+    def result = context.fresh(site, present = if (nullable) null else true);
+    result.alias = true;
+    if (context.collecting) {
+        def source := context.sources[base.identity].single();
+        if (source.kind == OriginKind.Input) context.sources[result.identity] = origin(kind, source.input, member);
+    }
+    return result;
+}
+
+pub fn<ObjectPath> readSlot(ObjectContext context, ObjectPath path, NodeId id) {
+    def program := context.program;
+    def type := program.expression(context.body, id).first();
+    return path |!program.isObject(type.payload())|;
+    usize? member := key(context, id);
+    return path |member == null|;
+    Handle? base := parent(context, path, id);
+    return path |base == null || base.present == false|;
+    def kind := if (context.unit.node(id).kind == NodeKind.IndexExpression) OriginKind.Element else OriginKind.Field;
+    def result := project(context, path, base, id, kind, member, type.nullable());
+    path.handles = store(path.handles, result);
+    return path;
+}
+
+// A header parameter initializes the field declared by that same node.
+// Other constructors can delegate, rebind or retain only an alias.
+pub fn<ObjectPath> construct(ObjectContext context, ObjectPath path, final CallTarget call, usize identity) {
+    def program := context.program;
+    def table := program.table;
+    def target := table.get(call.target);
+    return path |!target.primary || call.parameterForArgument::size == 0|;
+    def params := program.signature(call.body).parameters;
+    for (def i <- 0..params::size) |program.isObject(params[i].boundType().payload())| {
+        usize field := table.member(target.owner, params[i].name, SymbolKind.Field);
+        continue |field == 0 || table.get(field).declaration.index != params[i].node.index|;
+        Handle? item := inputs(context, path.handles, call)[i + 1];
+        if (item != null) path.slots.append({identity, field, item});
+    }
+    return path;
+}
+
+pub fn<ObjectPath> literal(ObjectContext context, ObjectPath path, NodeId id) {
+    def program := context.program;
+    def type := program.expression(context.body, id).first().payload();
+    return path |!program.containsObjects(context.body, type)|;
+    def aggregate = context.fresh(id);
+    aggregate.owns = true;
+    path.handles = store(path.handles, aggregate);
+    def unit := context.unit;
+    def n := unit.node(id);
+    return path |n.kind == NodeKind.ArrayLiteral, n.arrayFill()|;
+    usize entry = if (type.array()) 0 else program.table.head(type.symbol);
+    for (def i <- 0..n.childCount) {
+        usize member = i;
+        if (!type.array()) {
+            while (entry != 0) {
+                def next := program.table.entry(entry);
+                entry = next.next;
+                member = next.target;
+                break |program.table.get(member).kind == SymbolKind.Field|;
+            }
+        }
+        Handle? item := handle(context, path.handles, unit.child(id, i));
+        if (item != null) path.slots.append({aggregate.identity, member, item});
+    }
+    return path;
+}
+
+pub fn<ObjectPath> replaceSlot(ObjectContext context, ObjectPath path, usize identity, usize member,
+                               Handle? incoming, usize token) {
+    Handle? prior := path.child(identity, member);
+    path.invalidate(context, identity, member);
+    if (prior != null && prior.owns && incoming != null) {
+        if (incoming.identity == prior.identity) incoming.owns = true;
+        else if (incoming.owns || incoming.present == false) path.expire(context, prior.identity, token);
+    }
+    if (incoming != null) path.slots.append({identity, member, incoming});
+    return path;
+}
+
+// A by-value copy gets independent storage and borrows each contained
+// instance. A write to the copy cannot replace a slot on the source.
+pub fn<ObjectPath> copyStorage(ObjectContext context, ObjectPath path, NodeId declaration) {
+    return path |path.slots::size == 0|;
+    Handle? original := lookup(path.handles, declaration);
+    return path |original == null || !original.alias || original.fieldBorrow|;
+    def local := context.program.local(context.body, declaration);
+    return path |local == null || !context.program.isAggregate(local.type)|;
+    def copy := context.fresh(declaration);
+    context.sources[copy.identity] = context.sources[original.identity];
+    usize count := path.slots::size;
+    for (def i <- 0..count) |path.slots[i].parent == original.identity| {
+        def item = path.slots[i];
+        item.parent = copy.identity;
+        item.value.owns = false;
+        item.value.alias = true;
+        path.slots.append(item);
+    }
+    path.handles = store(path.handles, copy);
+    return path;
+}
+
+// A method retains a snapshot of its own state. Only expire a known
+// owner when leaving from outside that state, after dispatch has ended.
+pub fn<ObjectPath> transition(ObjectContext context, ObjectPath path, NodeId id) {
+    def unit := context.unit;
+    def program := context.program;
+    def n := unit.node(id);
+    Handle? host := handle(context, path.handles, unit.child(id, 0));
+    return path |host == null|;
+    usize target := program.expression(context.body, id).target;
+    return path |target == 0|;
+    if (context.collecting) {
+        usize? input := path.mutationInput(context, host.identity);
+        if (input != null)
+            path.effects.note({EffectKind.Replace, input, target, {OriginKind.Unknown, 0, 0}});
+    }
+    Handle? old := path.child(host.identity, target);
+    path.invalidate(context, host.identity, target);
+    if (n.value.startsWith(Operator.OPointerLeft.spelling)) {
+        def symbol := program.symbolFor(context.body);
+        if (old != null && old.owns && program.table.enclosing(symbol, SymbolKind.State) == 0)
+            path.expire(context, old.identity, n.firstToken);
+    } else if (n.childCount > 1) {
+        Handle? child := handle(context, path.handles, unit.child(id, 1));
+        if (child != null) path.slots.append({host.identity, target, child});
+    }
+    return path;
+}
+
+// Moving a field detaches the previous child without destroying it.
+// Only an exactly known slot identifies the previous owner.
+pub fn<ObjectPath> extract(ObjectContext context, ObjectPath path, MemberMove operation) {
+    def source := context.unit.ungroup(operation.source);
+    Handle? base := parent(context, path, source);
+    usize identity := if (base == null) (0 -> usize) else base.identity;
+    usize? member := key(context, source);
+    if (base == null || member == null) {
+        path.invalidate(context, identity, member);
+        if (context.collecting) path.effects.action(EffectKind.Mutate, 0, false);
+        return path;
+    }
+    Handle? prior := path.child(base.identity, member);
+    path.invalidate(context, base.identity, member);
+    NodeId? next := operation.replacement;
+    if (next != null) {
+        Handle? item := handle(context, path.handles, next);
+        if (item != null) path.slots.append({base.identity, member, item});
+    }
+    if (prior != null && prior.owns) {
+        def result = prior;
+        result.binding = operation.site;
+        result.alias = false;
+        path.handles = store(path.handles, result);
+    }
+    if (context.collecting) {
+        usize? input := path.mutationInput(context, base.identity);
+        if (input != null) {
+            if (prior == null) {
+                def child = context.fresh(operation.site);
+                child.owns = true;
+                if (!path.effects.changed(member)) {
+                    context.sources[child.identity] = origin(OriginKind.Taken, input, member);
+                    path.detach(context, {OriginKind.Field, input, member}, child.identity);
+                }
+                path.handles = store(path.handles, child);
+            } else if (prior.owns) path.detach(context, {OriginKind.Stored, input, member}, prior.identity);
+            path.effects.write({EffectKind.Extract, input, member, {OriginKind.Unknown, 0, 0}});
+        }
+    }
+    return path;
+}
+
+pub fn<ObjectPath> writeSlots(ObjectContext context, ObjectPath path, NodeId id) {
+    def unit := context.unit;
+    def n := unit.node(id);
+    for (def i <- 0..n.targetCount()) {
+        def target := unit.ungroup(unit.child(id, i));
+        def k := unit.node(target).kind;
+        continue |k != &(.MemberExpression, .IndexExpression, .NameExpression)|;
+        if (k == NodeKind.NameExpression) {
+            def local := context.program.local(context.body, target);
+            if (local != null) {
+                path = copyStorage(context, path, local.declaration);
+                continue;
+            }
+        }
+        Handle? base := parent(context, path, target);
+        continue |base == null|;
+        usize? member := key(context, target);
+        if (member == null) {
+            if (k == NodeKind.IndexExpression) path.forget(base.identity);
+            continue;
+        }
+        Handle? item = null;
+        if (n.value == Operator.OAssign && n.targetCount() == 1) {
+            def rhs := unit.child(id, 1);
+            item = handle(context, path.handles, rhs);
+            if (unit.node(unit.ungroup(rhs)).kind == NodeKind.NullLiteral)
+                item = context.fresh(rhs, present = false);
+        }
+        if (context.collecting) {
+            usize? input := path.mutationInput(context, base.identity);
+            if (input != null) {
+                Origin value = {OriginKind.Unknown, 0, 0};
+                if (item != null) {
+                    if (item.present == false) value.kind = OriginKind.Absent;
+                    else {
+                        value = context.sources[item.identity].single();
+                        if (item.alias) value.kind = OriginKind.Unknown;
+                        if (value.kind == OriginKind.Fresh) value.input = 0;
+                    }
+                }
+                path.effects.note({EffectKind.Replace, input, member, value});
+            }
+        }
+        path = replaceSlot(context, path, base.identity, member, item, n.firstToken);
+    }
+    return path;
+}

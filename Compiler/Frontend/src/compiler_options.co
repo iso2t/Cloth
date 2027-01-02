@@ -17,6 +17,7 @@ pub typedef<enum> Mode(pub isize status) {
         Tokens(0), 
         Tree(0), 
         Symbols(0), 
+        Ownership(0),
         Check(0), 
         SilentScan(0xD00001), 
         PrintScan(0xD00002),
@@ -58,6 +59,7 @@ typedef<enum> Option(pub string flag, pub string hint, pub string help = "") {
         Help("--help", "", "Show this help."),
         Version("--version", "", "Print the compiler version."),
         PrintTarget("--print-target", "", "Print the target triple."),
+        Ownership("--print-ownership", "", "Print checked callable ownership and exit."),
         RecordInterfaces("--record-extern-interfaces", "", "Record the native interfaces of external libraries."),
         Name("--module-name", "a library name", "Name the library being compiled."),
         External("--extern", "NAME=SOURCE", "Bind a separately compiled library to its source."),
@@ -295,6 +297,7 @@ pub fn<COptions?> parseOptions(final string[] args, Identifiers identifiers) {
             when .Scan = { inspection = Mode.SilentScan; };
             when .Tree = { inspection = Mode.Tree; };
             when |(.ShortSymbols, .Symbols) = { inspection = Mode.Symbols; };
+            when .Ownership = { inspection = Mode.Ownership; };
             when |(.ShortCheck, .Check) = { inspection = Mode.Check; };
             when .RecordInterfaces = { options.record = true; };
             when .Source = {
@@ -369,7 +372,7 @@ pub fn<COptions?> parseOptions(final string[] args, Identifiers identifiers) {
 
     return null |!validRequest(options, inspection, emitFlag, paths)|;
 
-    options.library = defaultLibrary(paths) |options.mode == Mode.Check, options.library == ""|;
+    options.library = defaultLibrary(paths) |options.mode == |(.Check, .Ownership), options.library == ""|;
 
     return options;
 }

@@ -80,7 +80,7 @@ fn interrupted(bool stop) {
     show(move(item), if (stop) { return; } else fresh(99));
 }
 
-fn<int> invalid(string mode) {
+fn<int> invalid(string mode, bool makeFresh) {
     if (mode == "borrow") {
         Item original = Item::new(17);
         Item& view = original;
@@ -91,13 +91,13 @@ fn<int> invalid(string mode) {
     }
     if (mode == "discard") {
         def original := Item::new(16);
-        def alias := borrow(original);
+        def alias := if (makeFresh) fresh(99) else borrow(original);
         move(original);
         return alias.constant();
     }
     def item := fresh(15);
     if (mode == "alias") {
-        def alias := borrow(item);
+        def alias := if (makeFresh) fresh(99) else borrow(item);
         def stolen := move(alias);
         return stolen.id;
     }
@@ -110,7 +110,7 @@ fn<int> invalid(string mode) {
 }
 
 pub fn<int> main(string[] args) {
-    if (args::size != 0) return invalid(args[0]);
+    if (args::size != 0) return invalid(args[0], args::size > 1);
     locals();
     storage();
     results();

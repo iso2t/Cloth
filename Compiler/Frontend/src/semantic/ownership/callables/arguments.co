@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Lifetime.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using semantic.checked_program: CallTarget, CheckedProgram, OwnerProof;
+using semantic.ownership.callables.summaries: Condition, Requirement;
+
+// CallTarget records the written arguments in evaluation order. Position
+// within that sequence is independent of position in the signature.
+pub fn<NodeId?> written(SourceUnit unit, final CallTarget call, usize index) {
+    for (def i <- 0..call.parameterForArgument::size) |call.parameterForArgument[i] == index| {
+        return null |call.firstArgument + i >= unit.node(call.expression).childCount|;
+        def site := unit.child(call.expression, call.firstArgument + i);
+        return if (unit.node(site).kind == NodeKind.NamedArgument) unit.child(site, 0) else site;
+    }
+    return null;
+}
+
+pub fn<NodeId?> fallback(CheckedProgram program, usize body, usize index) {
+    def unit := program.table.unit(program.symbolFor(body));
+    def parameters := program.signature(body).parameters;
+    return null |index >= parameters::size || !parameters[index].optional|;
+    NodeId? arg := unit.first(parameters[index].node, NodeKind.DefaultArgument);
+    return if (arg == null) null else unit.child(arg, 0);
+}
+
+// An omitted default runs in its declaration's context. An unknown test
+// leaves both paths feasible, including any ownership requirement.
+pub fn<bool> feasible(CheckedProgram program, final CallTarget call, final Condition[] tests) {
+    return true |tests::size == 0|;
+    def unit := program.table.unit(program.symbolFor(call.context));
+    for (def test <- tests) {
+        usize index := test.input - 1;
+        NodeId? arg = written(unit, call, index);
+        usize body := if (arg == null) call.defaults else call.context;
+        if (arg == null) arg = fallback(program, body, index);
+        if (arg != null) {
+            bool? truth = program.testTruth(body, arg);
+            if (truth == null && body == call.context)
+                truth = program.ownership.callables.truth(body, arg);
+            return false |truth != null, truth != test.positive|;
+        }
+    }
+    return true;
+}
+
+fn<bool> suppliesOwner(CheckedProgram program, usize body, NodeId arg) {
+    def unit := program.table.unit(program.symbolFor(body));
+    return true |!program.expression(body, arg).fallsThrough|;
+    def source := program.valueSource(body, unit, arg);
+    return program.ownership.instanceArgument(program, body, source) && program.proof(body, source) != OwnerProof.Alias;
+}
+
+fn checkArgument(CheckedProgram program, final CallTarget call, usize body, final Requirement req) {
+    return |!feasible(program, call, req.tests)|;
+    def unit := program.table.unit(program.symbolFor(call.context));
+    // The lifetime pass visits every caller with a requirement, but
+    // skips unreachable arms and arguments after an early exit.
+    if (unit.node(call.expression).kind == |(.CallExpression, .MemberCallExpression, .SafeMemberCallExpression,
+        .ScopedCallExpression, .NewExpression) && !program.invoked(call.context, call.expression)) return;
+    NodeId? arg := written(unit, call, req.index);
+    if (arg != null) {
+        return |suppliesOwner(program, call.context, arg)|;
+    } else {
+        NodeId? expr := fallback(program, call.defaults, req.index);
+        return |expr != null && suppliesOwner(program, call.defaults, expr)|;
+    }
+    def parameter := program.signature(body).parameters[req.index];
+    def callee := program.table.unit(program.symbolFor(body));
+    string name := unit.node(call.expression).value;
+    program.table.fail(DiagnosticCode.InvalidValueMove,
+        #"Parameter '{parameter.name}' of '{name}' requires an owned class instance",
+        unit.node(arg ?: call.expression).span, "construct an instance or pass move(owner) here",
+        callee.nameSpan(req.site), "parameter consumed here");
+}
+
+fn<bool> requiredByAll(CheckedProgram program, final CallTarget call, final usize[] targets, usize index) {
+    for (def target <- targets) {
+        def info := program.ownership.callables.lookup(target);
+        return false |info == null|;
+        bool found = false;
+        for (def req <- info.requirements) |req.index == index, feasible(program, call, req.tests)| found = true;
+        return false |!found|;
+    }
+    return true;
+}
+
+// By-value aggregates own their storage even when their class members
+// are aliases. Only a consumed class parameter needs an owning argument.
+pub fn resolveMoves(CheckedProgram program) {
+    def facts := program.ownership.callables;
+    for (def call <- program.calls) {
+        continue |program.local(call.context, call.expression) != null|;
+        usize[] targets = [];
+        usize body = call.body;
+        if (facts.dynamic[call.body]) {
+            targets = program.implementations(body, facts.exact(call.context, call.expression));
+            continue |targets::size == 0|;
+            body = targets[0];
+        }
+        def summary := facts.lookup(body);
+        continue |summary == null|;
+        for (def req <- summary.requirements) {
+            if (targets::size > 1 && !requiredByAll(program, call, targets, req.index)) continue;
+            checkArgument(program, call, body, req);
+            return |program.table.failed|;
+        }
+    }
+}

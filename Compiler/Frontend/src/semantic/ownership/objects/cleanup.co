@@ -4,6 +4,8 @@
 
 using ast.source_unit: NodeId, NodeKind;
 using semantic.checked_program: CallTarget, CheckedProgram;
+using semantic.ownership.callables.flow: component;
+using semantic.ownership.callables.summaries: EffectKind, OriginKind;
 using semantic.ownership.collections: ListOperation, listOperation;
 using semantic.ownership.objects.context: ObjectContext;
 using semantic.ownership.objects.handles: Handle, handle;
@@ -32,7 +34,15 @@ fn<bool> mayRunDestructor(CheckedProgram program, usize symbol) {
 
 // Cleanup detaches all direct children before a user destructor runs.
 // Nested cleanup is definite only up to the first unknown destructor.
-pub fn<ObjectPath> cleanup(ObjectContext context, ObjectPath path, usize list, usize token) {
+pub fn<ObjectPath> cleanup(ObjectContext context, ObjectPath path, usize list, usize token, NodeId? call ?: null) {
+    // Destroying an object releases its owned fields. A field that
+    // merely copied an external handle cannot invalidate that owner.
+    if (path.slots::size != 0 && !mayRunDestructor(context.program, context.allocations[list]))
+        for (def slot <- path.slots) |slot.parent == list, slot.value.owns| {
+            continue |call != null, context.mayReturn(call, slot.value.identity, path.handles)|;
+            path.expire(context, slot.value.identity, token);
+        }
+    path.forget(list);
     usize[]? order := path.lists.order(list);
     return path |order != null, order::size == 0|;
 
@@ -46,7 +56,7 @@ pub fn<ObjectPath> cleanup(ObjectContext context, ObjectPath path, usize list, u
         bool children = false;
         for (def owned <- path.lists.owners) |owned.list == parent| {
             children = true;
-            path.expire(owned.item, token);
+            path.expire(context, owned.item, token);
         }
 
         usize[]? items := path.lists.order(parent);
@@ -67,6 +77,70 @@ pub fn<ObjectPath> cleanup(ObjectContext context, ObjectPath path, usize list, u
     return path;
 }
 
+// A temporary receiver outlives the call, through the end of the
+// statement. Returning the receiver itself can hand off its owner.
+pub fn<ObjectPath> temporary(ObjectContext context, ObjectPath path, NodeId expr) {
+    return path |path.slots::size == 0|;
+    def unit := context.unit;
+    def site := context.program.valueSource(context.body, unit, expr);
+    return path |unit.node(site).kind != &(.MemberExpression, .MemberCallExpression)|;
+    def receiver := unit.ungroup(unit.child(site, 0));
+    return path |unit.node(receiver).kind != NodeKind.NewExpression|;
+    Handle? h := handle(context, path.handles, receiver);
+    Handle? result := handle(context, path.handles, site);
+    return path |h == null || result == null || h.identity == result.identity || context.mayReturn(site, h.identity)|;
+    return cleanup(context, path, h.identity, unit.node(receiver).firstToken);
+}
+
+// A retained destination can take the owner of a discarded result
+// with the same identity. An unknown relationship also prevents a
+// definite deletion. A bare expression discards every destination.
+fn<bool> retained(ObjectContext context, final ObjectPath path, NodeId id, NodeId site, usize identity) {
+    def unit := context.unit;
+    def n := unit.node(id);
+    return false |n.kind == NodeKind.ExpressionStatement|;
+    def types := context.program.expression(context.body, site).results;
+    for (def i <- 0..types::size) {
+        continue |unit.node(unit.child(id, i)).kind == NodeKind.Discard|;
+        continue |!context.program.containsObjects(context.body, types[i])|;
+        Handle? other := component(context, path.handles, site, i);
+        return true |other == null || !context.distinct(identity, other.identity)|;
+    }
+    return false;
+}
+
+fn<ObjectPath> release(ObjectContext context, ObjectPath path, usize identity, usize token) {
+    if (context.collecting) {
+        def source := context.sources[identity].single();
+        if (source.kind == |(.Removed, .Taken)) context.transferred.append(identity);
+        if (source.kind == OriginKind.Input) {
+            path.effects.localOwner(source.input);
+            path.effects.action(EffectKind.Release, source.input);
+        }
+    }
+    path.expire(context, identity, token);
+    return cleanup(context, path, identity, token);
+}
+
+pub fn<ObjectPath> discardedResults(ObjectContext context, ObjectPath path, NodeId id) {
+    def unit := context.unit;
+    def n := unit.node(id);
+    usize targets := n.childCount - 1;
+    def site := context.program.valueSource(context.body, unit, unit.child(id, targets));
+    def types := context.program.expression(context.body, site).results;
+    return path |targets != 0, targets != types::size|;
+    usize token := unit.node(site).firstToken;
+    for (def i <- 0..types::size) {
+        continue |targets != 0, unit.node(unit.child(id, i)).kind != NodeKind.Discard|;
+        continue |!context.program.isObject(types[i].payload())|;
+        Handle? item := component(context, path.handles, site, i);
+        continue |item == null || !item.owns || item.present != true|;
+        continue |retained(context, path, id, site, item.identity)|;
+        path = release(context, path, item.identity, token);
+    }
+    return path;
+}
+
 // A move or removal can identify the exact instance being discarded.
 // Other calls may return a visitor to a live owner.
 pub fn<ObjectPath> discard(ObjectContext context, ObjectPath path, NodeId id) {
@@ -78,11 +152,9 @@ pub fn<ObjectPath> discard(ObjectContext context, ObjectPath path, NodeId id) {
 
     Consumption? move := program.ownership.consumed(context.body, site);
     CallTarget? call := program.callTarget(context.body, site);
-    if ((move != null && !move.forward)
+    if (h.owns || (move != null && !move.forward)
         || (call != null && listOperation(program, call.target) == ListOperation.Remove)) {
-        usize token := unit.node(site).firstToken;
-        path.expire(h.identity, token);
-        return cleanup(context, path, h.identity, token);
+        return release(context, path, h.identity, unit.node(site).firstToken);
     }
     return path;
 }

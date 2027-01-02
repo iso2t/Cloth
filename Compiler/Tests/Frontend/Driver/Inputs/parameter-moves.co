@@ -79,14 +79,14 @@ fn interrupted(bool stop) {
     withDefault(move(value), if (stop) { return; } else 0);
 }
 
-fn<int> stale() {
+fn<int> stale(bool release) {
     def item := fresh(14);
     def alias := item;
-    return read(move(item)) + alias.constant();
+    return read(if (release) move(item) else item) + alias.constant();
 }
 
 pub fn<int> main(string[] args) {
-    if (args::size != 0) return stale();
+    if (args::size != 0) return stale(args[0] == "stale");
     arguments();
     forwarding();
     mixedArguments();

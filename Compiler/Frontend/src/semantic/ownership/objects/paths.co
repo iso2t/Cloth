@@ -2,16 +2,76 @@
 
 // See Documentation/internals/frontend/Lifetime.rst
 
+using semantic.ownership.callables.summaries: Condition, EffectKind, Effects, Origin, OriginKind, Origins, joined, shared;
 using semantic.ownership.collections: ListFacts;
 using semantic.ownership.objects.context: ObjectContext;
 using semantic.ownership.objects.handles: Handle, lookup;
 
+// A child can have an owner in a different place from the handle
+// stored in this slot. A read always borrows from that owner.
+pub typedef<struct> Slot {
+    pub usize parent, pub usize member, pub Handle value;
+}
+
 pub typedef<struct> ObjectPath {
     pub Handle[] handles, pub ListFacts lists;
+    pub Condition[] tests, pub Effects effects, pub Slot[] slots;
 
-    pub mt expire(usize identity, usize token) {
+    pub mt<Handle?> child(usize parent, usize member) {
+        for (def slot <- slots) |slot.parent == parent, slot.member == member| return slot.value;
+        return null;
+    }
+
+    pub mt forget(usize parent, usize? member ?: null) {
+        usize i = slots::size;
+        while (i > 0) {
+            i--;
+            if (slots[i].parent == parent && (member == null || slots[i].member == member)) slots.removeAt(i);
+        }
+    }
+
+    // A selected parent can also denote a slot tracked under another
+    // handle. An extraction through either spelling can keep its child alive.
+    pub mt invalidate(ObjectContext context, usize parent, usize? member) {
+        usize i = slots::size;
+        while (i > 0) {
+            i--;
+            continue |member != null, slots[i].member != member|;
+            if (!context.distinct(parent, slots[i].parent)) slots.removeAt(i);
+        }
+    }
+
+    pub mt unknownMutation(ObjectContext context) {
+        if (context.collecting) effects.action(EffectKind.Mutate, 0, false);
+        slots = [];
+        lists = {[], []};
+    }
+
+    // A write through a projection or a choice of inputs can still
+    // affect the caller. Only a fresh container is known to be local.
+    pub mt<usize?> mutationInput(ObjectContext context, usize identity) {
+        def source := context.sources[identity].single();
+        return source.input |source.kind == OriginKind.Input|;
+        if (source.kind != OriginKind.Fresh) effects.action(EffectKind.Mutate, 0, false);
+        return null;
+    }
+
+    // An extraction identifies earlier reads of the slot with the local
+    // owner. Relabel just this path, leaving other arms and later reads
+    // of the replacement untouched.
+    pub mt detach(ObjectContext context, Origin source, usize identity) {
+        for (def i <- 0..handles::size) {
+            def prior := handles[i].identity;
+            if (context.sources[prior].single() == source) handles[i].identity = identity;
+        }
+    }
+
+    pub mt expire(ObjectContext context, usize identity, usize token) {
+        return |context.collecting|;
         for (def i <- 0..handles::size) |handles[i].identity == identity|
-            handles[i].deletions.append(token);
+            handles[i].deletions = context.deleted(handles[i].deletions, token);
+        for (def item <- context.dependents) |item.owner == identity|
+            expire(context, item.child, token);
     }
 }
 
@@ -19,42 +79,55 @@ typedef<struct> Joined { pub usize left, pub usize right, pub usize identity; }
 
 // A deletion is definite only when both paths deleted the instance.
 // Retain each source site once, in the order the paths were visited.
-fn<usize[]> deletionSites(Handle left, Handle right) {
-    return [] |left.deletions::size == 0 || right.deletions::size == 0|;
+fn<usize> deletionSites(ObjectContext context, usize left, usize right) {
+    return left |left == right|;
+    return 0 |left == 0 || right == 0|;
 
-    usize[] sites = left.deletions;
-    for (def site <- right.deletions) {
+    usize[] sites = context.deletions[left].tokens;
+    for (def site <- context.deletions[right].tokens) {
         bool seen = false;
         for (def prior <- sites) |prior == site| { seen = true; break; }
         if (!seen) sites.append(site);
     }
-    return sites;
+    context.deletions.append({sites});
+    return context.deletions::size - 1;
 }
 
 // Bindings that selected the same pair of objects still alias after a join.
 pub fn<ObjectPath> common(ObjectContext context, ObjectPath left, ObjectPath right) {
     Handle[] result = [];
-    Joined[] joined = [];
+    Joined[] pairs = [];
     ListFacts lists = left.lists.common(right.lists);
 
     for (def a <- left.handles) {
-        Handle? b := lookup(right.handles, a.binding);
+        Handle? b := lookup(right.handles, a.binding, a.position);
         continue |b == null|;
 
         usize identity = a.identity;
         if (a.identity != b.identity) {
             identity = 0;
-            for (def pair <- joined) |pair.left == a.identity, pair.right == b.identity|
+            for (def pair <- pairs) |pair.left == a.identity, pair.right == b.identity|
                 identity = pair.identity;
             if (identity == 0) {
                 identity = context.newIdentity();
-                joined.append({a.identity, b.identity, identity});
+                pairs.append({a.identity, b.identity, identity});
+                if (context.collecting) {
+                    Origins sources = {[]};
+                    sources.include(context.sources[a.identity], left.tests);
+                    sources.include(context.sources[b.identity], right.tests);
+                    context.sources[identity] = sources;
+                }
                 lists.mergeOwner(identity, left.lists.owner(a.identity), right.lists.owner(b.identity));
             }
         }
 
-        result.append({a.binding, identity, deletionSites(a, b), a.fieldBorrow || b.fieldBorrow,
-                       if (a.present == b.present) a.present else null, a.alias && b.alias});
+        result.append({a.binding, identity, deletionSites(context, a.deletions, b.deletions), a.fieldBorrow || b.fieldBorrow,
+                       if (a.present == b.present) a.present else null, a.alias && b.alias, a.owns && b.owns, a.position});
     }
-    return {result, lists};
+    Slot[] slots = [];
+    for (def slot <- left.slots) {
+        Handle? other := right.child(slot.parent, slot.member);
+        if (other != null && other == slot.value) slots.append(slot);
+    }
+    return {result, lists, shared(left.tests, right.tests), joined(left.effects, right.effects), slots};
 }

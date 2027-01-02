@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Lifetime.rst
+
+using semantic.checked_program: CallTarget, CheckedProgram;
+using semantic.ownership.callables.summaries: Summary, joined;
+
+pub fn<bool> dispatched(CheckedProgram program, usize target) =
+    program.virtualMethod(target) || program.stateMethod(target);
+
+// An unresolved body contributes unknown behavior, never a vacuous
+// guarantee. Keep the alternatives separate from caller obligations.
+pub fn<Summary?> contract(CheckedProgram program, final CallTarget call, usize exact) {
+    def facts := program.ownership.callables;
+    return facts.lookup(call.body) |!facts.dynamic[call.body]|;
+    Summary? common = null;
+    for (def body <- program.implementations(call.body, exact)) {
+        def info := facts.lookup(body);
+        return null |info == null|;
+        if (common == null) {
+            common = info;
+            continue;
+        }
+        return null |common.results::size != info.results::size|;
+        for (def i <- 0..info.results::size) common.results[i].include(info.results[i], []);
+        common.effects = joined(common.effects, info.effects);
+        common.returnsNormally &&= info.returnsNormally;
+    }
+    return common;
+}

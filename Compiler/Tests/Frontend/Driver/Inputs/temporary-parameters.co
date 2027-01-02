@@ -65,7 +65,7 @@ fn<int> boxed(Number value) = if (value is int) 42 else 0;
 pub fn<int> main(string[] args) {
     if (args::size != 0 && args[0] == "alias") {
         def owner := Item::new(19);
-        return forward(borrow(owner)).id;
+        return forward(if (args::size > 1) fresh(99) else borrow(owner)).id;
     }
     if (args::size != 0) return stale();
     arguments();

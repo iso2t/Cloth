@@ -4,7 +4,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
-using semantic.checked_program: CallTarget, LocalReference;
+using semantic.checked_program: CallTarget, LocalReference, OwnerProof;
 using semantic.expressions.overloads: consoleOverload;
 using semantic.ownership.objects.bindings: assign;
 using semantic.ownership.objects.context: ObjectContext;
@@ -12,6 +12,7 @@ using semantic.ownership.objects.handles: Handle, handle, owner, reference;
 using token.token: Keyword, Operator, TokenSpan, isEquality;
 
 pub fn check(ObjectContext context, Handle h, TokenSpan where, bool direct ?: false) {
+    return |context.collecting|;
     def program := context.program;
     if (h.identity == context.destroying && !direct) {
         program.table.fail(DiagnosticCode.DeletedClassAccess,
@@ -20,9 +21,9 @@ pub fn check(ObjectContext context, Handle h, TokenSpan where, bool direct ?: fa
         return;
     }
 
-    return |h.deletions::size == 0|;
+    return |h.deletions == 0|;
     TokenSpan[] sites = [];
-    for (def token <- h.deletions) sites.append(context.unit.token(token).span);
+    for (def token <- context.deletions[h.deletions].tokens) sites.append(context.unit.token(token).span);
     program.table.failRelated(DiagnosticCode.DeletedClassAccess, "Access to a deleted class instance", where,
                               "instance deleted here", sites);
 }
@@ -46,6 +47,11 @@ fn checkArguments(ObjectContext context, final Handle[] handles, NodeId id, Call
         def arg := unit.ungroup(context.argumentValue(unit.child(id, call.firstArgument + i)));
         usize index := call.parameterForArgument[i];
         if (console && index == 0) access(context, handles, arg);
+        if (unit.node(arg).kind == |(.IfExpression, .MatchExpression)) {
+            Handle? result := handle(context, handles, arg);
+            if (result != null)
+                context.program.prove(context.body, arg, if (result.alias) OwnerProof.Alias else OwnerProof.Unknown);
+        }
         continue |index >= signature.parameters::size || !signature.parameters[index].type.reference()|;
 
         Handle? h := owner(context, handles, arg);
@@ -95,6 +101,10 @@ pub fn<Handle[]> visitHandles(ObjectContext context, Handle[] handles, NodeId id
     def n := unit.node(id);
     def k := n.kind;
     return assign(context, handles, id) |k == |(.Parameter, .MatchSubject)|;
+    if (context.collecting) {
+        if (k == NodeKind.Assignment && n.value == Operator.OAssign) return assign(context, handles, id);
+        return handles;
+    }
     if (handles::size != 0 && program.projection(context.body, id) != 0) access(context, handles, id);
     return handles |n.childCount == 0|;
 

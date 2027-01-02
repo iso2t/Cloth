@@ -8,6 +8,7 @@ using semantic.body_checker: Body;
 using semantic.checked_program: CallTarget, CheckedProgram, ExpressionInfo, empty, value;
 using semantic.expressions.expressions: scalar;
 using semantic.statements.assignments: writable;
+using semantic.ownership.callables.summaries: CallableFacts;
 using semantic.ownership.storage_borrows: storage;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, genericName, plain, sameType;
@@ -23,14 +24,13 @@ pub typedef<struct> Consumption {
 pub typedef<struct> MemberMove {
     pub usize body, pub NodeId site, pub NodeId source, pub NodeId? replacement;
 }
-pub typedef<struct> Requirement { pub usize body, pub usize index, pub TokenSpan use; }
 typedef<struct> OwnerArgument { pub usize target, pub usize index; }
 typedef<struct> PayloadAlias { pub usize body, pub NodeId site; }
 
 pub final typedef<class> OwnershipFacts {
+    pub def<CallableFacts> callables = CallableFacts::new;
     pub def<Consumption[]> operations = [];
     pub def<MemberMove[]> memberMoves = [];
-    pub def<Requirement[]> valueParameters = [];
     def<OwnerArgument[]> ownerArguments = [];
     def<PayloadAlias[]> aliases = [];
 
@@ -120,10 +120,6 @@ pub final typedef<class> OwnershipFacts {
         bool dynamic := (call != null && b.program.local(b.body, call) != null) || b.program.virtualMethod(target) || b.program.stateMethod(target);
         usize receiver := if (dynamic) 0 else target;
         if (!receivesOwner(receiver, index)) ownerArguments.append({receiver, index});
-    }
-    pub mt<bool> consumesParameter(usize body, usize index) {
-        for (def item <- valueParameters) |item.body == body, item.index == index| return true;
-        return false;
     }
 }
 
@@ -261,8 +257,6 @@ pub fn<ExpressionInfo> consumeOwner(Body b, NodeId id, usize offset, usize targe
             for (def i <- 0..params::size) |params[i].node.index == name.index, !params[i].boundType().borrowed()| {
                 if (b.inDefault()) b.table.fail(DiagnosticCode.InvalidParameterDefault, "A default can only read an earlier parameter",
                                                b.node(id).span, "", binding.span);
-                if (!forward && instance && !ownership.consumesParameter(b.body, i))
-                    ownership.valueParameters.append({b.body, i, b.unit.nameSpan(id)});
                 allowed = true;
             }
         }
@@ -294,45 +288,3 @@ fn<bool> callSite(NodeKind kind) =
     kind == |(.CallExpression, .ScopedCallExpression, .MemberCallExpression, .SafeMemberCallExpression);
 
 fn<SourceUnit> source(CheckedProgram program, usize body) = program.table.unit(program.symbolFor(body));
-
-fn<NodeId> argument(SourceUnit unit, CallTarget call, usize index) {
-    NodeId site := unit.child(call.expression, call.firstArgument + index);
-    return if (unit.node(site).kind == NodeKind.NamedArgument) unit.child(site, 0) else site;
-}
-
-// By-value aggregates own their storage even when their class members
-// are aliases. Only a consumed class parameter needs an owning argument.
-pub fn resolveMoves(CheckedProgram program) {
-    def ownership := program.ownership;
-    for (def req <- ownership.valueParameters) {
-        for (def call <- program.calls) |call.body == req.body,
-                                         program.local(call.context, call.expression) == null| {
-            def unit := source(program, call.context);
-            NodeId site = call.expression;
-            bool valid = false;
-            for (def i <- 0..call.parameterForArgument::size) |call.parameterForArgument[i] == req.index| {
-                site = argument(unit, call, i);
-                def arg := unit.ungroup(site);
-                valid = !program.expression(call.context, site).fallsThrough ||
-                    ownership.instanceArgument(program, call.context, arg);
-                break;
-            }
-            if (site.index == call.expression.index) {
-                def defaults := source(program, call.defaults);
-                def parameter := program.signature(call.defaults).parameters[req.index];
-                NodeId? fallback := defaults.first(parameter.node, NodeKind.DefaultArgument);
-                if (fallback != null) {
-                    def arg := defaults.ungroup(defaults.child(fallback, 0));
-                    valid = !program.expression(call.defaults, arg).fallsThrough || ownership.instanceArgument(program, call.defaults, arg);
-                }
-            }
-            continue |valid|;
-            def parameter := program.signature(req.body).parameters[req.index];
-            string name := unit.node(call.expression).value;
-            program.table.fail(DiagnosticCode.InvalidValueMove,
-                #"Parameter '{parameter.name}' of '{name}' requires an owned class instance",
-                unit.node(site).span, "construct an instance or pass move(owner) here", req.use, "parameter consumed here");
-            return;
-        }
-    }
-}

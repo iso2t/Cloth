@@ -71,7 +71,7 @@ fn<int> fields(bool reuse) {
     return **chain;
 }
 
-fn<int> nested(string mode) {
+fn<int> nested(string mode, bool release ?: false) {
     Box a := Box::new(1);
     Box b := Box::new(2);
     Box selected = a;
@@ -84,7 +84,7 @@ fn<int> nested(string mode) {
         i++;
     }
     if (mode == "parent") return add(*saved, grow(a));
-    if (mode == "owner") { (*saved) = consume(std::move(a)); return 84; }
+    if (mode == "owner") { (*saved) = consume(if (release) std::move(a) else a); return 84; }
     grow(b);
     return read(saved);
 }
@@ -93,7 +93,7 @@ pub fn<int> main(string[] args) {
     if (args::size != 0) {
         if (args[0] == "reuse") return elements(true);
         if (args[0] == "registry") return fields(true);
-        return nested(args[0]);
+        return nested(args[0], args::size == 1);
     }
     if (previous() != 42 || elements(false) != 42 || fields(false) != 42) return 82;
     return nested("");

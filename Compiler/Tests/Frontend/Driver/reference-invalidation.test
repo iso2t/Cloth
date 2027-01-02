@@ -27,6 +27,7 @@
 # RUN: %{object} "%t.loop.exe" registry
 # RUN: %{array} "%t.loop.exe" parent
 # RUN: %{object} "%t.loop.exe" owner
+# RUN: %expect_exit --empty-stdout --empty-stderr 84 "%t.loop.exe" owner keep
 
 # RUN: %cloth --kind library --module-name pointer_results_api --src "%{src}/pointer_results_api.co" --emit-object "%t.api.o"
 # RUN: %{repeated} --extern "pointer_results_api=%{src}/pointer_results_api.co" --emit-object "%t.client.o"

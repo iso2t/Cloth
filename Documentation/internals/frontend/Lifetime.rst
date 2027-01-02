@@ -45,7 +45,9 @@ shares one `ObjectContext
 across the paths through a body. It assigns object identities and tracks
 the implicit receiver. Each `ObjectPath
 <../../../Compiler/Frontend/src/semantic/ownership/objects/paths.co>`_
-keeps its own handles and list ownership facts.
+keeps its own handles and list ownership facts. A handle carries a result
+position and an index into the body's table of deletion sites. Copying a
+path leaves the shared diagnostic sites unchanged.
 
 A `handle <../../../Compiler/Frontend/src/semantic/ownership/objects/handles.co>`_
 links a binding to an object identity. During a `parallel assignment
@@ -68,5 +70,87 @@ Calling ``list.clear()`` triggers `cleanup
 <../../../Compiler/Frontend/src/semantic/ownership/objects/cleanup.co>`_.
 The later read of ``alias.value`` reports ``C3092`` and labels the
 ``clear`` call as the deletion site.
+
+Callable summaries
+------------------
+
+After body checking, the `ownership solver
+<../../../Compiler/Frontend/src/semantic/ownership/callables/solve.co>`_
+works with checked body IDs. Each specialization has its own parameter
+and result types. The `call graph
+<../../../Compiler/Frontend/src/semantic/ownership/callables/graph.co>`_
+uses iterative depth-first traversal and reverse edges to group mutually
+recursive calls. Acyclic callees run first. Within a group, a changed
+summary queues the callers that depend on it. A recursive edge with no
+known returning base supplies no result guarantee.
+
+A move, a class result or a write to owned storage requires a flow walk.
+An aggregate result alone needs no class result origins. Moves and writes
+in its body still participate, including writes from callees. A forwarding
+function can carry a possible unknown mutation without walking its body
+when it has no more specific effects to resolve.
+
+The `summary
+<../../../Compiler/Frontend/src/semantic/ownership/callables/summaries.co>`_
+distinguishes a requirement to pass an owner from a parameter's ability
+to receive one. It records the move that imposes the requirement.
+Result sources include the receiver, parameters, fresh allocation groups,
+known members, absence and unknown values. Projections are limited to a
+single symbolic member. A caller can instantiate a projection against a
+known field or element and follow the resulting identity further.
+
+The lifetime walk collects facts without reporting speculative errors.
+Boolean tests on unmodified parameters can guard requirements and return
+alternatives. The `argument mapper
+<../../../Compiler/Frontend/src/semantic/ownership/callables/arguments.co>`_
+resolves named arguments and defaults by position. A written argument
+belongs to the caller's unit. A default belongs to the declaration that
+provided it. A nested default that returns an earlier argument can
+preserve that argument's identity. A caller guard constrains a requirement
+only when the tested formal is unchanged on every visit to the call.
+Unresolved tests leave both paths possible. Calls in an
+`omitted default
+<../../../Compiler/Frontend/src/semantic/ownership/callables/defaults.co>`_
+can change the caller's storage before the function body runs. Supplying
+that argument skips the default and its effects.
+
+At a call the checker combines `result identities
+<../../../Compiler/Frontend/src/semantic/ownership/callables/results.co>`_
+with the captured arguments. The `destination checks
+<../../../Compiler/Frontend/src/semantic/ownership/callables/destinations.co>`_
+use the incoming storage for an extracted child and the updated storage
+for a getter after replacement. A list getter can identify the owning
+list even when the index is unknown. A later removal or opaque mutation
+can invalidate that relationship. A returned alias can acquire a local
+owner through a different parameter. If a surviving field or list has
+already taken that owner, discarding the alias leaves it alive.
+
+The checker records which children can escape through each retained
+result before combining alternative identities. When a temporary box
+dies, a child that could have escaped stays eligible for a runtime
+check. If just one result could own it, destroying that result makes
+the child's death definite. See the
+`conditional cleanup test
+<../../../Compiler/Tests/Frontend/Driver/callable-ownership-cleanup.co>`_.
+
+The checker applies `storage and cleanup effects
+<../../../Compiler/Frontend/src/semantic/ownership/callables/effects.co>`_
+to the caller's path. At a join it keeps possible effects from either
+side and definite effects shared by both. Two parameters may refer to
+the same storage. A summary records a set of writes, so the checker
+cannot assume a clear preceded a removal or that two removals at the
+same index took the same item. It drops the affected storage facts
+when the order matters or an opaque operation can move the child.
+The final walk checks actual uses and records whether each move has an
+owner on every reaching path.
+
+The `move lowering
+<../../../Compiler/Backend/src/lowering/ownership/transfers.co>`_ can use
+``cloth_rt_object_move_owned`` for a proven local. Both runtime entries
+look up the live instance and transfer the cleanup slot into a temporary.
+The general entry also verifies the registry's owner and binding. A
+possible alias, an addressable slot and an unresolved result keep the
+general check. See the `execution and IR tests
+<../../../Compiler/Tests/Frontend/Driver/callable-ownership.co>`_.
 
 `Frontend <index.rst>`__

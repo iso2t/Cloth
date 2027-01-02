@@ -3,7 +3,7 @@
 // See Documentation/internals/frontend/Program.rst
 
 pub using semantic.checked.declarations: DeclarationInfo, Parameter, matchingResults, sameSignature;
-pub using semantic.checked.facts: CallTarget, ExpressionInfo, Fact, FormatCall, LocalReference, LoopFlow, empty, value;
+pub using semantic.checked.facts: CallTarget, ExpressionInfo, Fact, FormatCall, LocalReference, LoopFlow, OwnerProof, empty, value;
 pub using semantic.checked.guards: GuardEffect;
 pub using semantic.checked.operators: BitSlice, IndexedAccess, UpdateTarget;
 
@@ -27,8 +27,10 @@ using semantic.constants.values: ConstantValue;
 using semantic.contracts.preconditions: checkPreconditions;
 using semantic.declarations.struct_storage: checkStorage;
 using semantic.imports.resolution: SourceModule, loadImports;
+using semantic.ownership.callables.arguments: resolveMoves;
+using semantic.ownership.callables.solve: inferOwnership;
 using semantic.ownership.move_lifetime: checkLifetime;
-using semantic.ownership.ownership: OwnershipFacts, resolveMoves;
+using semantic.ownership.ownership: OwnershipFacts;
 using semantic.primitives.primitive_methods: PrimitiveFamilies;
 using semantic.signatures: resolveSignatures;
 using semantic.states.tables: StateSelection;
@@ -106,6 +108,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
 
         if (!table.failed && table.hasInvariants) guards.checkInvariants(self, facts);
         if (!table.failed) checkStorage(self);
+
+        if (!table.failed) inferOwnership(self);
 
         // Report a known stale visitor, owner or cycle at the call site
         // before falling back to the general consumed-parameter check.
@@ -243,6 +247,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         dispatch.parameterBound(self, scope, name, depth);
 
     pub mt<bool> virtualMethod(usize target) = dispatch.virtualMethod(target);
+    pub mt<usize[]> implementations(usize contract, usize exact ?: 0, bool dependencies ?: false) =
+        dispatch.implementations(self, contract, exact, dependencies);
     pub mt<usize> dispatchBody(ResolvedType type, usize contract) = dispatch.dispatchBody(self, type, contract);
 
     pub mt useDispatch(usize caller, NodeId site, usize body, ResolvedType type, bool constructing) =
@@ -257,13 +263,21 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt recordBitSlice(usize context, NodeId id, BitSlice slice) = facts.recordBitSlice(context, id, slice);
     pub mt<BitSlice?> bitSlice(usize context, NodeId id) = facts.bitSlice(context, id);
 
-    pub mt recordUpdates(usize context, NodeId site, UpdateTarget[] targets) =
+    pub mt recordUpdates(usize context, NodeId site, UpdateTarget[] targets) {
+        if (targets::size > 1)
+            for (def item <- targets) |item.method != 0 || item.projection != 0| {
+                ownership.callables.operatorCall(context, site);
+                break;
+            }
         operators.recordUpdates(context, site, targets);
+    }
 
     pub mt<UpdateTarget[]> updateTargets(usize context, NodeId site) = operators.updateTargets(context, site);
 
-    pub mt recordProjection(usize context, NodeId operand, usize body) =
+    pub mt recordProjection(usize context, NodeId operand, usize body) {
+        ownership.callables.operatorCall(context, operand);
         operators.recordProjection(context, operand, body);
+    }
 
     pub mt<usize> projection(usize context, NodeId operand) = operators.projection(context, operand);
 
@@ -302,6 +316,12 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt<LocalReference?> local(usize context, NodeId id) = facts.local(context, id);
     pub mt<NodeId> comparisonSource(usize context, NodeId use) = facts.comparisonSource(context, use);
     pub mt<NodeId> valueSource(usize context, SourceUnit unit, NodeId id) = facts.valueSource(context, unit, id);
+    pub mt invoke(usize context, NodeId id) = facts.invoke(context, id);
+    pub mt<bool> invoked(usize context, NodeId id) = facts.invoked(context, id);
+    pub mt prove(usize context, NodeId id, OwnerProof proof) = facts.prove(context, id, proof);
+    pub mt<bool> provenOwner(usize context, NodeId id) = facts.proof(context, id) == OwnerProof.Owned;
+    pub mt<OwnerProof> proof(usize context, NodeId id) = facts.proof(context, id);
+
     pub mt recordLive(usize context, NodeId node) = facts.recordLive(context, node);
     pub mt<bool> liveObject(usize context, NodeId node) = facts.liveObject(context, node);
 }

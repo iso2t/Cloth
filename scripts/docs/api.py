@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 """Compare reference pages with declarations and command-line help."""
 
+import argparse
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
@@ -148,3 +149,41 @@ def check(compiler):
     if errors:
         raise SystemExit("\n".join(errors))
     print(f"Checked the names of {count} public standard library declarations.")
+
+
+def ownership(compiler, source):
+    """Render checked public obligations and unconditional result relationships."""
+    listing = subprocess.check_output(
+        [compiler, "--print-ownership", "--kind", "library", "--src", source],
+        text=True, encoding="utf-8",
+    )
+    sections = []
+    heading = None
+    for line in listing.splitlines():
+        if not line.startswith("  "):
+            heading = None
+            if line.startswith("public ") and not line.startswith("public specialization "):
+                heading = line.removeprefix("public ")
+            continue
+        if heading is None:
+            continue
+        fact = line.strip()
+        if not (fact.startswith("requires owner ") or
+                re.match(r"result [0-9]+ (fresh owner |same instance as |field |element |"
+                         r"owner (?:removed|taken) from |absent$)", fact)):
+            continue
+        if heading:
+            sections.append(f"``{heading}``\n")
+            heading = ""
+        sections.append(f"* ``{fact}``")
+    return "\n".join(sections).replace("\n``", "\n\n``")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Generate public ownership notes as reStructuredText.")
+    parser.add_argument("source", type=Path)
+    parser.add_argument("--compiler", type=Path, default=ROOT / "build/cloth")
+    args = parser.parse_args()
+    notes = ownership(args.compiler, args.source)
+    if notes:
+        print(notes)

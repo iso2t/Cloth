@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Lifetime.rst
+
+using ast.source_unit: NodeId;
+
+// Input zero denotes the receiver. Formal positions start at one so that
+// field and collection effects can use the same numbering for either.
+pub typedef<enum> OriginKind {
+    pub { Unknown, Pending, Fresh, Input, Field, Stored, Taken, Element, Listed, UpdatedElement, Removed, Absent; }
+}
+// For a list read, usize::max denotes an unknown index. Even the
+// largest representable list cannot have an element at that index.
+pub typedef<struct> Origin {
+    pub OriginKind kind, pub usize input, pub usize member;
+}
+
+pub typedef<struct> Condition { pub usize input, pub bool positive; }
+pub typedef<struct> Choice { pub Origin source, pub Condition[] tests; }
+
+pub fn<bool> contains(final Condition[] tests, Condition test) {
+    for (def item <- tests) |item == test| return true;
+    return false;
+}
+
+pub fn<Condition[]> shared(final Condition[] left, final Condition[] right) {
+    Condition[] result = [];
+    for (def item <- left) |contains(right, item)| result.append(item);
+    return result;
+}
+
+pub fn<bool> sameTests(final Condition[] a, final Condition[] b) {
+    return false |a::size != b::size|;
+    for (def item <- a) |!contains(b, item)| return false;
+    return true;
+}
+
+// One identity can have several possible sources after a branch. A
+// pending recursive call is distinct from an opaque, unknown producer.
+pub typedef<struct> Origins {
+    pub Choice[] choices;
+
+    pub mt add(Origin source, final Condition[] tests, final Condition[] extra ?: []) {
+        Condition[] combined = tests;
+        for (def item <- extra) {
+            return |contains(combined, {item.input, !item.positive})|;
+            if (!contains(combined, item)) combined.append(item);
+        }
+        for (def prior <- choices) |prior.source == source| {
+            // Once a source is possible unconditionally, adding more
+            // restrictive paths cannot improve the caller's guarantee.
+            if (prior.tests::size == 0 || sameTests(prior.tests, combined)) return;
+        }
+        choices.append({source, combined});
+    }
+
+    pub mt include(Origins other, final Condition[] tests) {
+        for (def item <- other.choices) add(item.source, item.tests, tests);
+    }
+
+    // Different branches can select different indexes of one list.
+    // The owner is common even when there is no single result identity.
+    pub mt<usize?> listInput() {
+        usize? input = null;
+        for (def item <- choices) {
+            return null |item.source.kind != &(.Listed, .UpdatedElement)|;
+            return null |input != null, item.source.input != input|;
+            input = item.source.input;
+        }
+        return input;
+    }
+
+    pub mt<Origin> single() {
+        return {OriginKind.Unknown, 0, 0} |choices::size == 0|;
+        def first := choices[0].source;
+        for (def item <- choices) |item.source != first| return {OriginKind.Unknown, 0, 0};
+        return first;
+    }
+}
+
+pub fn<Origins> origin(OriginKind kind, usize input ?: 0, usize member ?: 0) =
+    {[{{kind, input, member}, []}]};
+
+pub typedef<struct> Requirement {
+    pub usize index, pub NodeId site, pub Condition[] tests;
+}
+
+pub typedef<enum> EffectKind {
+    pub { Clear, Append, Remove, Replace, Extract, Escape, Release, Mutate; }
+}
+pub typedef<struct> Effect {
+    pub EffectKind kind, pub usize input, pub usize member, pub Origin value;
+}
+
+pub typedef<struct> Effects {
+    pub Effect[] definite, pub Effect[] possible;
+
+    pub mt action(EffectKind kind, usize input, bool certain ?: true) =
+        note({kind, input, 0, {OriginKind.Unknown, 0, 0}}, certain);
+
+    // A direct move is provisionally escaping until its destination is
+    // known. A subsequent move out of the local records a new escape.
+    pub mt localOwner(usize input) {
+        for (def i <- 0..possible::size) |possible[i].kind == EffectKind.Escape, possible[i].input == input| {
+            possible.removeAt(i);
+            return;
+        }
+    }
+
+    pub mt<bool> writes() {
+        for (def item <- possible)
+            |item.kind == |(.Clear, .Append, .Remove, .Replace, .Extract)| return true;
+        return false;
+    }
+
+    pub mt<bool> opaque() {
+        for (def item <- possible) |item.kind == EffectKind.Mutate| return true;
+        return false;
+    }
+
+    // Two formals can refer to the same storage. Once a write can
+    // change this field or list, a later extraction need not identify
+    // the child present on entry to the call.
+    pub mt<bool> changed(usize? member ?: null) {
+        for (def item <- possible) {
+            return true |item.kind == EffectKind.Mutate|;
+            if (member == null) {
+                return true |item.kind == |(.Clear, .Remove, .Append)|;
+            } else if (item.kind == |(.Replace, .Extract) && item.member == member) return true;
+        }
+        return false;
+    }
+
+    // Sequential operations can address different children at the same
+    // index. A set of effects cannot encode their order or multiplicity.
+    pub mt write(Effect effect, bool certain ?: true) {
+        if (effect.kind == |(.Remove, .Append, .Extract) && has(possible, effect))
+            action(EffectKind.Mutate, 0, false);
+        note(effect, certain);
+    }
+
+    pub mt note(Effect effect, bool certain ?: true) {
+        if (certain && !has(definite, effect)) definite.append(effect);
+        if (!has(possible, effect)) possible.append(effect);
+    }
+}
+
+pub fn<bool> has(final Effect[] entries, Effect effect) {
+    for (def item <- entries) |item == effect| return true;
+    return false;
+}
+
+pub fn<Effects> joined(Effects left, Effects right) {
+    Effects result = {[], []};
+    for (def item <- left.possible) result.note(item, has(left.definite, item) && has(right.definite, item));
+    for (def item <- right.possible) result.note(item, false);
+    return result;
+}
+
+pub typedef<struct> Summary {
+    pub Requirement[] requirements, pub Origins[] results, pub Effects effects, pub bool returnsNormally;
+
+    pub mt requireOwner(usize index, NodeId site, final Condition[] tests) {
+        for (def test <- tests) |contains(tests, {test.input, !test.positive})| return;
+        for (def prior <- requirements) |prior.index == index, sameTests(prior.tests, tests)| return;
+        requirements.append({index, site, tests});
+    }
+
+    // Recursive calls may visit the same alternatives in a different
+    // order. Accumulate facts in discovery order and weaken guarantees
+    // by intersection, so a back edge cannot oscillate between orders.
+    pub mt expand(final Summary other) {
+        for (def item <- other.requirements) requireOwner(item.index, item.site, item.tests);
+        for (def i <- 0..results::size) results[i].include(other.results[i], []);
+        if (other.returnsNormally) finish(other.effects);
+    }
+
+    pub mt finish(Effects exitEffects) {
+        effects = if (returnsNormally) joined(effects, exitEffects) else exitEffects;
+        returnsNormally = true;
+    }
+}
+
+pub fn<Summary> emptySummary(usize count) {
+    Summary info = {[], [], {[], []}, false};
+    for (def i <- 0..count) info.results.append({[]});
+    return info;
+}
+
+// Summaries belong to checked bodies, including individual specializations.
+// Absence means no usable body. Never use a missing summary as a guarantee.
+typedef<struct> ArgumentTruth { pub usize body, pub NodeId argument, pub bool? truth; }
+typedef<struct> ImplicitCalls { pub NodeId[] sites; }
+typedef<struct> Selection { pub usize context, pub NodeId site, pub usize symbol; }
+
+pub final typedef<class> CallableFacts {
+    def<Selection[]> receivers = [];
+    def<ArgumentTruth[]> guarded = [];
+
+    // A deferred call or loop may observe the same argument more than
+    // once. Only a truth common to every visit can exclude a requirement.
+    pub mt observe(usize body, NodeId argument, bool? truth) {
+        for (def i <- 0..guarded::size) |guarded[i].body == body, guarded[i].argument == argument| {
+            if (guarded[i].truth != truth) guarded[i].truth = null;
+            return;
+        }
+        guarded.append({body, argument, truth});
+    }
+
+    pub mt<bool?> truth(usize body, NodeId argument) {
+        for (def item <- guarded) |item.body == body, item.argument == argument| return item.truth;
+        return null;
+    }
+
+    // Overloads can mutate storage without an ordinary call expression.
+    // Record the selected sites once, including implicit conversions.
+    def<ImplicitCalls[]> implicit = [];
+
+    pub mt operatorCall(usize body, NodeId site) {
+        while (implicit::size <= body) implicit.append({[]});
+        implicit[body].sites.append(site);
+    }
+
+    pub mt<NodeId[]> operatorSites(usize body) =
+        if (body < implicit::size) implicit[body].sites else [];
+
+    pub def<usize[]> stores = [];
+    // Computed once for each checked body when building the call graph.
+    pub def<bool[]> dynamic = [];
+
+    pub mt select(usize body, NodeId site, usize symbol) {
+        for (def i <- 0..receivers::size) |receivers[i].context == body, receivers[i].site == site| {
+            if (receivers[i].symbol != symbol) receivers[i].symbol = 0;
+            return;
+        }
+        receivers.append({body, site, symbol});
+    }
+
+    pub mt<usize> exact(usize body, NodeId site) {
+        for (def entry <- receivers) |entry.context == body, entry.site == site| return entry.symbol;
+        return 0;
+    }
+
+    pub def<Summary?[]> bodies = [];
+
+    pub mt<Summary?> lookup(usize body) {
+        return null |body >= bodies::size|;
+        return bodies[body];
+    }
+}

@@ -7,6 +7,42 @@ use object::{Object, ObjectKind, ObjectSection};
 use std::collections::BTreeMap;
 use std::str;
 
+// Interface v2 sorts complete entries. Use the first differing entry
+// only for the diagnostic. Compatibility still compares the full bytes.
+fn changed_function(checked: &str, built: &str) -> Option<String> {
+    let mut expected = checked.split_terminator(';');
+    let mut actual = built.split_terminator(';');
+    let entry = loop {
+        let (left, right) = (expected.next(), actual.next());
+        if left != right {
+            break match (left, right) {
+                (Some(a), Some(b)) => a.min(b),
+                _ => left.or(right)?,
+            };
+        }
+        left?;
+    };
+    let mut names = entry.strip_prefix("cloth_v1_")?.split('_');
+    names.next()?; // module
+    let mut path = Vec::new();
+    loop {
+        let part = names.next()?;
+        let component = if part == "ns" { names.next()? } else { part };
+        if component.is_empty() || component.len() % 2 != 0 || !component.is_ascii() {
+            return None;
+        }
+        let bytes = (0..component.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&component[i..i + 2], 16))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .ok()?;
+        path.push(String::from_utf8(bytes).ok()?);
+        if part != "ns" {
+            return Some(path.join("::"));
+        }
+    }
+}
+
 pub struct Interfaces<'a> {
     target: &'a str,
     producer: &'a str,
@@ -61,8 +97,14 @@ impl<'a> Interfaces<'a> {
         }
         for (name, exports) in library.modules {
             if self.modules.get(name) != Some(&exports) {
+                let detail = self
+                    .modules
+                    .get(name)
+                    .and_then(|checked| changed_function(checked, exports))
+                    .map(|function| format!(" at function '{}'", function.escape_debug()))
+                    .unwrap_or_default();
                 return Err(format!(
-                    "native interface for '{name}' differs from the checked source"
+                    "native interface for '{name}' differs from the checked source{detail}"
                 )
                 .into());
             }

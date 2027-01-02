@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Lifetime.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: LocalReference;
+using semantic.ownership.callables.summaries: Condition, Origin, OriginKind, Origins, contains, origin;
+using semantic.ownership.objects.context: ObjectContext;
+using semantic.ownership.objects.handles: Handle, handle, lookup;
+using semantic.ownership.objects.paths: ObjectPath;
+using token.token: Keyword, Operator;
+
+// Only an unchanged boolean formal can stand for an argument in another
+// body. A reference, overloaded operation or local predicate stays opaque.
+pub fn<Condition?> predicate(ObjectContext context, NodeId test, bool positive) {
+    def unit := context.unit;
+    def program := context.program;
+    test = program.valueSource(context.body, unit, test);
+    def n := unit.node(test);
+    if (n.kind == NodeKind.UnaryExpression && n.value == Operator.ONot &&
+        program.expression(context.body, test).target == 0)
+        return predicate(context, unit.child(test, 0), !positive);
+    return null |n.kind != NodeKind.NameExpression|;
+    LocalReference? ref := program.local(context.body, test);
+    return null |ref == null || ref.type.name != Keyword.KBoolean|;
+    def binding := ref.declaration;
+    return null |unit.node(binding).kind != NodeKind.Parameter || program.needsSlot(context.body, binding)|;
+    usize input := context.input(binding);
+    return null |input == 0 || program.signature(context.body).parameters[input - 1].type.borrowed()|;
+    for (def changed <- context.written) |changed == input| return null;
+    return {input, positive};
+}
+
+pub fn noteWrite(ObjectContext context, NodeId target) {
+    def unit := context.unit;
+    target = unit.ungroup(target);
+    return |unit.node(target).kind != NodeKind.NameExpression|;
+    LocalReference? ref := context.program.local(context.body, target);
+    return |ref == null || unit.node(ref.declaration).kind != NodeKind.Parameter|;
+    context.written.append(context.input(ref.declaration));
+}
+
+pub fn<Condition[]> assume(ObjectContext context, Condition[] tests, NodeId test, bool truth) {
+    // A true conjunction or a false disjunction fixes both operands.
+    // The opposite outcomes leave the selected operand unknown.
+    def unit := context.unit;
+    test = context.program.valueSource(context.body, unit, test);
+    def n := unit.node(test);
+    if (n.kind == NodeKind.BinaryExpression && n.value == (if (truth) Operator.OAnd else Operator.OOr) &&
+        context.program.expression(context.body, test).target == 0) {
+        tests = assume(context, tests, unit.child(test, 0), truth);
+        return assume(context, tests, unit.child(test, 1), truth);
+    }
+    Condition? item := predicate(context, test, truth);
+    if (item != null && !contains(tests, item)) tests.append(item);
+    return tests;
+}
+
+pub fn requireInput(ObjectContext context, final ObjectPath path, NodeId site, NodeId owner) {
+    return |context.unit.node(owner).kind != NodeKind.Parameter|;
+    usize input := context.input(owner);
+    return |input == 0|;
+    Handle? h := lookup(path.handles, owner);
+    if (h != null) {
+        // Rebinding a parameter to a new allocation before the move
+        // removes the incoming ownership requirement on this path.
+        for (def choice <- context.sources[h.identity].choices) {
+            def source := choice.source;
+            continue |source.kind != OriginKind.Input || source.input != input|;
+            Condition[] tests = path.tests;
+            for (def test <- choice.tests) |!contains(tests, test)| tests.append(test);
+            context.summary.requireOwner(input - 1, site, tests);
+        }
+    } else context.summary.requireOwner(input - 1, site, path.tests);
+}
+
+pub fn<Handle?> component(ObjectContext context, final Handle[] handles, NodeId source, usize index) {
+    def unit := context.unit;
+    source = context.program.valueSource(context.body, unit, source);
+    def n := unit.node(source);
+    if (n.kind == NodeKind.ResultList && index < n.childCount)
+        return handle(context, handles, unit.child(source, index));
+    if (n.kind == NodeKind.Block && n.childCount != 0)
+        return component(context, handles, unit.child(source, n.childCount - 1), index);
+    if (n.kind == NodeKind.ExpressionStatement)
+        return component(context, handles, unit.child(source, 0), index);
+    if (index != 0) return lookup(handles, source, index);
+    return handle(context, handles, source);
+}
+
+fn<Origins> returned(ObjectContext context, final ObjectPath path, NodeId expr, usize index) {
+    def unit := context.unit;
+    Handle? result := component(context, path.handles, expr, index);
+    if (result != null) {
+        return origin(OriginKind.Absent) |result.present == false|;
+        // An alias may have survived a later move into a caller's field.
+        for (def slot <- path.slots) |slot.value.identity == result.identity, slot.value.owns| {
+            def parent := context.sources[slot.parent].single();
+            if (parent.kind == OriginKind.Input && context.classInput(parent.input))
+                return origin(OriginKind.Stored, parent.input, slot.member);
+        }
+        if (!result.owns) {
+            for (def identity <- context.transferred) |identity == result.identity| return origin(OriginKind.Unknown);
+        }
+        def sources := context.sources[result.identity];
+        // A removal or an opaque call after a read may have transferred
+        // that element to another owner before this return.
+        if (sources.listInput() != null && path.lists.owner(result.identity) == null)
+            return origin(OriginKind.Unknown);
+        return sources;
+    }
+    if (unit.node(expr).kind == NodeKind.ResultList && index < unit.node(expr).childCount)
+        expr = unit.child(expr, index);
+    return if (unit.node(unit.ungroup(expr)).kind == NodeKind.NullLiteral)
+        origin(OriginKind.Absent) else origin(OriginKind.Unknown);
+}
+
+// A return can give the caller an instance through an alias of its local
+// owner. Normalize allocation identities to result positions so recursive
+// expansion cannot manufacture new identities on every iteration.
+pub fn finish(ObjectContext context, final ObjectPath path, NodeId? expression) {
+    context.summary.finish(path.effects);
+    return |expression == null|;
+    def types := context.program.signature(context.body).results;
+    usize[] fresh = [];
+    for (def i <- 0..types::size) |context.program.isObject(types[i].payload())| {
+        def sources := returned(context, path, expression, i);
+        for (def choice <- sources.choices) {
+            Origin source = choice.source;
+            continue |source.kind == OriginKind.Pending|;
+            if (source.kind == OriginKind.Fresh) {
+                usize index = 0;
+                while (index < fresh::size && fresh[index] != source.input) index++;
+                if (index == fresh::size) fresh.append(source.input);
+                // Recursive alternatives can keep introducing fresh
+                // identities. One result needs only one allocation
+                // group. Widen excess groups for a tuple to unknown.
+                if (types::size == 1) source.input = 1;
+                else if (index < types::size) source.input = index + 1;
+                else source = {OriginKind.Unknown, 0, 0};
+            }
+            context.summary.results[i].add(source, choice.tests, path.tests);
+        }
+    }
+}

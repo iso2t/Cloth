@@ -6,6 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
 using semantic.checked_program: CallTarget;
 using semantic.constants.array_indices: constantIndex;
+using semantic.ownership.callables.summaries: EffectKind, OriginKind, origin;
 using semantic.ownership.collections: ListOperation, listOperation;
 using semantic.ownership.objects.access: access, check;
 using semantic.ownership.objects.cleanup: cleanup;
@@ -24,21 +25,32 @@ fn<usize> identity(ObjectContext context, final Handle[] handles, NodeId id) {
     return if (h == null) 0 else h.identity;
 }
 
-// A read still yields an owned object if its position is unknown.
-// Only a known index in an ordered list can recover the original alias.
+// A getter borrows from the list even when the position is unknown.
+// A nested getter also sees writes that preceded it in its caller.
+pub fn<Handle> listAlias(ObjectContext context, final ObjectPath path, usize list, usize index,
+                          NodeId result, OriginKind kind) {
+    Handle item = context.fresh(result);
+    item.alias = true;
+    if (context.collecting) {
+        def container := context.sources[list].single();
+        if (container.kind == OriginKind.Input) {
+            if (path.effects.changed()) kind = OriginKind.UpdatedElement;
+            context.sources[item.identity] = origin(kind, container.input, index);
+        }
+    }
+    return item;
+}
+
 fn<ObjectPath> readOwned(ObjectContext context, ObjectPath path, usize list, usize? index, NodeId result) {
     usize[]? items := path.lists.order(list);
     if (items != null) {
         return path |items::size == 0 || (index != null && index >= items::size)|;
         if (index != null) {
-            path.handles = store(path.handles, {result, items[index], [], false, true, true});
+            path.handles = store(path.handles, {result, items[index], 0, false, true, true, false, 0});
             return path;
         }
     }
-
-    // Losing the list's order later cannot turn this read into an owner.
-    Handle item = context.fresh(result);
-    item.alias = true;
+    def item := listAlias(context, path, list, index ?: usize::max, result, OriginKind.Listed);
     path.handles = store(path.handles, item);
     path.lists.owners.append({item.identity, list, null});
     return path;
@@ -52,6 +64,15 @@ fn<ObjectPath> appendOwned(ObjectContext context, ObjectPath path, usize list, N
     if (h != null) check(context, h, unit.node(arg).span);
     return path |program.table.failed|;
 
+    if (context.collecting) {
+        def source := context.sources[list].single();
+        if (source.kind == OriginKind.Input) {
+            def item = context.sources[if (h == null) (0 -> usize) else h.identity].single();
+            if (item.kind == OriginKind.Fresh) item.input = 0;
+            path.effects.write({EffectKind.Append, source.input, 0, item});
+        }
+        return path;
+    }
     path.lists.acquire(program.table, unit, id, list, if (h == null) 0 else h.identity, context.allocations);
     return path |program.table.failed|;
 
@@ -67,6 +88,12 @@ pub fn<ObjectPath> listCall(ObjectContext context, ObjectPath path, NodeId id, N
     def unit := context.unit;
     usize list := identity(context, path.handles, receiver);
 
+    if (context.collecting && operation == ListOperation.Clear) {
+        def source := context.sources[list].single();
+        if (source.kind == OriginKind.Input)
+            path.effects.action(EffectKind.Clear, source.input);
+    }
+
     return operation... {
         when |(.Ordinary, .Size, .Foreach) = path;
         when .Clear = {
@@ -81,8 +108,22 @@ pub fn<ObjectPath> listCall(ObjectContext context, ObjectPath path, NodeId id, N
         };
         when .Remove = {
             def arg := context.argumentValue(unit.child(id, first));
-            usize removed := path.lists.release(list, indexOf(context, arg), context.allocations);
-            if (removed != 0) path.handles = store(path.handles, {id, removed, [], false, true, false});
+            usize? index := indexOf(context, arg);
+            usize removed := path.lists.release(list, index, context.allocations);
+            def result = context.fresh(id);
+            result.owns = true;
+            if (removed != 0) result.identity = removed;
+            if (context.collecting) {
+                usize? input := path.mutationInput(context, list);
+                if (input != null) {
+                    if (index != null && path.effects.possible::size == 0) {
+                        path.effects.write({EffectKind.Remove, input, index, {OriginKind.Unknown, 0, 0}});
+                        context.sources[result.identity] = origin(OriginKind.Removed, input, index);
+                        path.detach(context, {OriginKind.Listed, input, index}, result.identity);
+                    } else path.effects.action(EffectKind.Mutate, input);
+                }
+            }
+            path.handles = store(path.handles, result);
             path;
         };
     };
@@ -97,7 +138,7 @@ pub fn<ObjectPath, usize?> iteration(ObjectContext context, ObjectPath path, Nod
     def source := context.unit.child(loop, 1);
     access(context, path.handles, source);
     if (listOperation(context.program, call.target) != ListOperation.Foreach) {
-        path.lists = {[], []};
+        path.unknownMutation(context);
         return path, null;
     }
 

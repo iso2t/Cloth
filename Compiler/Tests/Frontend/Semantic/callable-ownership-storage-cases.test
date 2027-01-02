@@ -1,0 +1,287 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# A borrowed box retains the allocation through either return spelling.
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+typedef<class> Box(pub def<Item> child);
+fn<Item> fill(Box b) { b.child = Item::new; return b.child; }
+fn bad(Box b) { def y := fill(b); std::move(y); }
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+typedef<class> Box(pub def<Item> child);
+fn<Item> fill(Box b) { b.child = Item::new; def y := b.child; return y; }
+fn<Item> relay(Box b) = fill(b);
+fn bad(Box b) { def y := relay(b); std::move(y); }
+
+# An owning argument for the same instance cannot supply the result
+# after that argument has been moved into the caller's box.
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+typedef<class> Box(pub def<Item> child);
+fn<Item> stash(Box b, Item view, Item x) { b.child = std::move(x); return view; }
+fn bad(Box b) {
+    def x := Item::new;
+    def alias := x;
+    def y := stash(b, alias, std::move(x));
+    std::move(y);
+}
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+typedef<class> Box(pub def<Item> child) { pub mt keep(Item x) { child = std::move(x); } }
+fn<Item> store(Box b, Item x) { def view := x; b.keep(std::move(x)); return view; }
+fn bad(Box b) { def y := store(b, Item::new); std::move(y); }
+
+# The second result is still an alias when the first owner is discarded.
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn<Item, Item> pair(Item x) = Item::new, x;
+fn bad(bool flag, Item x) {
+    def _, y := if (flag) pair(x) else pair(x);
+    std::move(y);
+}
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn<Item, Item> pair(Item x) = Item::new, x;
+fn bad(int n, Item x) {
+    def _, y := n... { when 0 = pair(x); when _ = pair(x); };
+    std::move(y);
+}
+
+# An extracted child can transfer through a previous copy of its handle.
+EXPECT: OK
+using std::collections;
+using std::memory;
+typedef<class> Item;
+fn<Item> pop(std::OwningList<Item> list) {
+    def alias := list[0];
+    def owner := list.removeAt(0);
+    return alias;
+}
+fn good(std::OwningList<Item> list) { def y := pop(list); std::move(y); }
+
+# A forwarding layer must retain a possible opaque write to a field.
+EXPECT: OK
+using std::memory;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn swap(Box a, Box b) { b.child = std::move(a.child, Item::new(0)); }
+fn erased(Box a, Box b) { def f := swap; f(a, b); }
+fn outer(Box a, Box b) { erased(a, b); }
+fn<int> good() {
+    def x := Item::new(42);
+    def alias := x;
+    def a := Box::new(std::move(x));
+    def b := Box::new(Item::new(1));
+    outer(a, b);
+    std::move(a);
+    return alias.id;
+}
+
+# A move into a local is cleaned up when the local goes out of scope.
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+fn drop(Item x) { def local := std::move(x); }
+fn<int> bad() { def x := Item::new(1); def a := x; drop(std::move(x)); return a.id; }
+
+# The callee owns the supplied argument even on the non-consuming path.
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+fn drop(bool yes, Item x) { if (yes) std::move(x); }
+fn<int> bad() { def x := Item::new(1); def a := x; drop(false, std::move(x)); return a.id; }
+
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+fn drop(bool yes, Item x) { if (yes) std::move(x); }
+fn<int> bad(bool flag) { def x := Item::new(1); def a := x; drop(flag, std::move(x)); return a.id; }
+
+# Membership remains known even when element order is unknown.
+EXPECT: C3092
+using std::collections;
+typedef<class> Item(pub int id);
+fn<Item> first(std::OwningList<Item> list) = list[0];
+fn<int> bad(std::OwningList<Item> list) { def v := first(list); list.clear(); return v.id; }
+
+EXPECT: C3092
+using std::collections;
+typedef<class> Item(pub int id);
+fn<Item> second(std::OwningList<Item> list) { list.removeAt(0); return list[0]; }
+fn<int> bad() {
+    def list := std::OwningList<Item>::new;
+    list.append(Item::new(1));
+    list.append(Item::new(2));
+    def v := second(list);
+    list.clear();
+    return v.id;
+}
+
+EXPECT: C3092
+using std::collections;
+using std::memory;
+typedef<class> Item(pub int id);
+fn<Item> add(std::OwningList<Item> list, Item x) { list.append(std::move(x)); return list[0]; }
+fn<int> bad() {
+    def list := std::OwningList<Item>::new;
+    def v := add(list, Item::new(1));
+    list.clear();
+    return v.id;
+}
+
+# Dynamic indexes and nested getters still identify the owning list.
+EXPECT: C3092
+using std::collections;
+typedef<class> Item(pub int id);
+fn<Item> at(std::OwningList<Item> list, usize i) = list[i];
+fn<int> bad(std::OwningList<Item> list, usize i) { def v := at(list, i); list.clear(); return v.id; }
+
+EXPECT: C3092
+using std::collections;
+typedef<class> Item(pub int id);
+fn<Item> at(std::OwningList<Item> list) = list[0];
+fn<Item> next(std::OwningList<Item> list) { list.removeAt(0); return at(list); }
+fn<int> bad(std::OwningList<Item> list) { def v := next(list); list.clear(); return v.id; }
+
+EXPECT: C3092
+using std::collections;
+typedef<class> Item(pub int id);
+fn<Item> at(std::OwningList<Item> list, bool yes) = if (yes) list[0] else list[1];
+fn<int> bad(std::OwningList<Item> list, bool yes) { def v := at(list, yes); list.clear(); return v.id; }
+
+# An intervening transfer can invalidate the original list association.
+EXPECT: OK
+using std::collections;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn take(std::OwningList<Item> list, Box box) { box.child = list.removeAt(0); }
+fn<Item> at(std::OwningList<Item> list, Box box) {
+    def x := list[0];
+    def f := take;
+    f(list, box);
+    return x;
+}
+fn<int> good(std::OwningList<Item> list, Box box) { def v := at(list, box); list.clear(); return v.id; }
+
+EXPECT: OK
+using std::collections;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> at(std::OwningList<Item> list, Box box) {
+    list.removeAt(0);
+    def x := list[0];
+    box.child = list.removeAt(0);
+    return x;
+}
+fn<int> good(std::OwningList<Item> list, Box box) { def v := at(list, box); list.clear(); return v.id; }
+
+# Follow a named argument through a nested default.
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn<Item> relay(Item x) = x;
+fn<Item> get(Item x, Item y ?: relay(x = relay(x))) = y;
+fn bad(Item x) { def v := get(x); std::move(v); }
+
+# A guard is evidence only while the caller's parameter is unchanged.
+EXPECT: OK
+using std::memory;
+typedef<class> Item;
+fn take(bool yes, Item x) { if (yes) std::move(x); }
+fn good(bool yes, Item x) {
+    if (!yes) take(yes, x);
+    if (yes) take(!yes, x);
+}
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+fn take(bool yes, Item x) { if (yes) std::move(x); }
+fn bad(bool yes, Item x) { if (!yes) { yes = true; take(yes, x); } }
+
+# The field origin survives a join with an independent constructor.
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+typedef<class> Box(pub def<Item> child);
+fn<Item> choose(bool field, Box b) {
+    b.child = Item::new;
+    return if (field) b.child else Item::new;
+}
+fn bad(Box b) { def v := choose(true, b); std::move(v); }
+
+# An extraction at one position supplies only one owner even when the
+# caller lacks the concrete list order.
+EXPECT: C3161
+using std::collections;
+using std::memory;
+typedef<class> Item;
+fn<Item, Item> pop(std::OwningList<Item> list) {
+    def v := list[0];
+    def item := list.removeAt(0);
+    return v, item;
+}
+fn bad(std::OwningList<Item> list) { def a, b := pop(list); std::move(b); }
+
+# The source slot can receive a fresh owner before it is extracted.
+EXPECT: OK
+using std::memory;
+typedef<class> Item;
+typedef<class> Box(pub def<Item> child);
+fn<Item> reset(Box b) {
+    b.child = Item::new;
+    def view := b.child;
+    def taken := std::move(b.child, Item::new);
+    return view;
+}
+fn good(Box b) { def v := reset(b); std::move(v); }
+
+# A second store can retain a child that a nested call just extracted.
+EXPECT: C3161
+using std::memory;
+typedef<class> Item;
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box b) = std::move(b.child, Item::new);
+fn<Item> replace(Box a, Box b) { def v := a.child; b.child = take(a); return v; }
+fn bad(Box a, Box b) { def result := replace(a, b); std::move(result); }
+
+# A store into the callee's own struct copy need not outlive the call.
+EXPECT: OK
+using std::memory;
+typedef<class> Item;
+typedef<struct> Row { pub Item child; }
+fn<Item> stash(Row r, Item view, Item owner) { r.child = std::move(owner); return view; }
+fn good(Row r) {
+    def x := Item::new;
+    def view := x;
+    def v := stash(r, view, std::move(x));
+    std::move(v);
+}
+
+# Erased storage can leave an alias live after the result is discarded.
+EXPECT: OK
+using std::memory;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn put(Box b, Item x) { b.child = std::move(x); }
+fn<Item> stash(Box b, Item view, Item owner) {
+    def callback := put;
+    callback(b, std::move(owner));
+    return view;
+}
+fn<int> good(Box b) {
+    def x := Item::new(42);
+    def view := x;
+    stash(b, view, std::move(x));
+    return view.id;
+}
