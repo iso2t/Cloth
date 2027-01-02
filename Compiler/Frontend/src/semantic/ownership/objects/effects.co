@@ -150,7 +150,10 @@ fn<ObjectPath> callEffect(ObjectContext context, ObjectPath path, NodeId id) {
     }
 
     Handle?[] actual = [];
-    if (context.collecting || path.slots::size != 0 || path.lists.owners::size != 0 || path.lists.orders::size != 0)
+    // An explicit take can empty the last known slot before a default
+    // takes its replacement from the same field.
+    if (context.collecting || path.slots::size != 0 || path.extractions::size != 0 ||
+        path.lists.owners::size != 0 || path.lists.orders::size != 0)
         path, actual = applyDefaults(context, path, call);
 
     if (kind != NodeKind.NewExpression) {
@@ -160,7 +163,10 @@ fn<ObjectPath> callEffect(ObjectContext context, ObjectPath path, NodeId id) {
 
     if (!call.preservesObjects && program.ownership.consumed(context.body, id) == null) {
         path.lists = {[], []};
-        if (kind != NodeKind.NewExpression || !program.table.get(call.target).primary) path.slots = [];
+        if (kind != NodeKind.NewExpression || !program.table.get(call.target).primary) {
+            path.slots = [];
+            path.extractions = [];
+        }
         if (context.collecting) path.effects.action(EffectKind.Mutate, 0, false);
     }
     if (kind == NodeKind.NewExpression) {

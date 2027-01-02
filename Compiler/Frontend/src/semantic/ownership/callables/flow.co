@@ -59,8 +59,9 @@ pub fn<Condition[]> assume(ObjectContext context, Condition[] tests, NodeId test
         tests = assume(context, tests, unit.child(test, 0), truth);
         return assume(context, tests, unit.child(test, 1), truth);
     }
-    Condition? item = predicate(context, test, truth);
-    if (item == null && !context.collecting) item = predicate(context, test, truth, local = true);
+    // Summaries use parameter positions. Within a body, use declaration
+    // IDs for both parameters and locals so their keys cannot collide.
+    Condition? item := predicate(context, test, truth, local = !context.collecting);
     if (item != null && !contains(tests, item)) tests.append(item);
     return tests;
 }

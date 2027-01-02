@@ -100,10 +100,10 @@ pub fn<Handle?[]> inputs(ObjectContext context, final Handle[] handles, final Ca
     return values;
 }
 
-// Only use guards on a formal that is still unchanged at dispatch.
-// A write by a later argument invalidates the shortcut.
+// Look up the argument in the caller's local path. A write by a later
+// argument invalidates the shortcut for a mutable parameter.
 pub fn observeArgument(ObjectContext context, final Condition[] tests, NodeId site) {
-    Condition? arg := predicate(context, site, true);
+    Condition? arg := predicate(context, site, true, local = true);
     bool? truth = null;
     if (arg != null) {
         if (contains(tests, arg)) truth = true;

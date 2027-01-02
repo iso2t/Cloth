@@ -38,7 +38,6 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
     def<NodeId[]> operators = [];
     def<Scope[]> scopes = [];
     def<usize[]> loopScopes = [];
-    def<NodeId?> escapingBlock = null;
 
     pub mt run(NodeId declaration) {
         path.instances.handles = objects.initial(declaration) |objects != null|;
@@ -173,7 +172,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         return result;
     }
 
-    mt block(NodeId id) {
+    mt block(NodeId id, bool yieldsValue) {
         scopes.append({[]});
         for (def i <- 0..unit.node(id).childCount) {
             break |!path.reachable || program.table.failed|;
@@ -184,8 +183,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         }
         def scope := scopes[scopes::size - 1];
         if (path.reachable)
-            releaseScope(scope.names, unit.node(id).pastToken - 1,
-                         if (escapingBlock == id) id else null);
+            releaseScope(scope.names, unit.node(id).pastToken - 1, if (yieldsValue) id else null);
         scopes.removeAt(scopes::size - 1);
     }
 
@@ -201,26 +199,20 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         path.instances.tests = assume(context, path.instances.tests, test, truth);
         return |path.instances.guarded::size == 0|;
         def actual := predicate(context, test, truth, local = true);
-        def formal := predicate(context, test, truth);
-        return |actual == null && formal == null|;
-        for (def item <- path.instances.guarded) {
-            bool localMatch := actual != null && item.keep.input == actual.input
-                && item.keep.positive != actual.positive;
-            bool formalMatch := formal != null && item.keep.input == formal.input
-                && item.keep.positive != formal.positive;
-            if (localMatch || formalMatch) path.instances.expire(context, item.child, item.token);
-        }
+        return |actual == null|;
+        for (def item <- path.instances.guarded)
+            |item.keep.input == actual.input, item.keep.positive != actual.positive|
+            path.instances.expire(context, item.child, item.token);
     }
 
     mt arm(NodeId id, NodeId branch) {
-        NodeId? prior := escapingBlock;
-        escapingBlock = branch |unit.node(id).kind == |(.IfExpression, .MatchExpression),
-                                unit.node(branch).kind == NodeKind.Block|;
-        visit(branch);
-        escapingBlock = prior;
+        // A tail if statement can produce a value, and a match can be
+        // discarded. The checked results distinguish these cases.
+        bool yieldsValue := program.expression(body, id).results::size != 0;
+        visit(branch, yieldsValue);
         if (path.reachable && unit.node(branch).kind == NodeKind.BindingDeclaration)
             releaseScope(names(branch), unit.node(branch).pastToken - 1);
-        if (path.reachable && unit.node(id).kind == |(.IfExpression, .MatchExpression) && objects != null)
+        if (path.reachable && yieldsValue && objects != null)
             path.instances.handles = objects.result(path.instances.handles, id, branch);
     }
 
@@ -355,14 +347,14 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         continues = outerContinues;
     }
 
-    pub mt visit(NodeId id) {
+    pub mt visit(NodeId id, bool valueBlock ?: false) {
         return |!path.reachable || program.table.failed|;
         def n := unit.node(id);
         ObjectLifetime? lifetime := objects;
         return |collecting, n.kind == NodeKind.DefaultArgument|;
         n.kind... {
             when .BindingDeclaration = bind(id);
-            when .Block = block(id);
+            when .Block = block(id, valueBlock);
             when .Assignment |isConditionalAssignment(n.value)| = {
                 def targets := program.updateTargets(body, id);
                 def rhs := unit.child(id, n.targetCount());
