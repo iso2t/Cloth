@@ -15,6 +15,7 @@ pub typedef<struct> ReturnCandidate {
 pub typedef<struct> Dependent {
     pub usize owner, pub usize child, pub usize parent, pub usize member;
 }
+pub typedef<struct> BindingAlias { pub NodeId binding, pub Condition source; }
 
 // Every path through a body draws identities from the same sequence.
 pub final typedef<class> ObjectContext(pub CheckedProgram program, pub usize body, pub SourceUnit unit) {
@@ -37,6 +38,7 @@ pub final typedef<class> ObjectContext(pub CheckedProgram program, pub usize bod
     pub def<NodeId?> destination = null;
     pub def<ReturnCandidate[]> candidates = [];
     pub def<NodeId[]> fixedBindings = [];
+    pub def<BindingAlias[]> fixedAliases = [];
     pub def<Dependent[]> dependents = [];
 
     // All arguments have been evaluated. A loop can revisit this call

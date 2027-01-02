@@ -28,6 +28,8 @@ pub fn<Condition?> predicate(ObjectContext context, NodeId test, bool positive, 
     return null |program.needsSlot(context.body, binding)|;
     if (local && unit.node(binding).kind == NodeKind.BindingTarget) {
         return null |reference(context, binding)|;
+        for (def alias <- context.fixedAliases) |alias.binding == binding|
+            return {alias.source.input, if (positive) alias.source.positive else !alias.source.positive};
         for (def name <- context.fixedBindings) |name == binding| return {binding.index, positive};
     }
     return null |unit.node(binding).kind != NodeKind.Parameter|;
@@ -57,7 +59,8 @@ pub fn<Condition[]> assume(ObjectContext context, Condition[] tests, NodeId test
         tests = assume(context, tests, unit.child(test, 0), truth);
         return assume(context, tests, unit.child(test, 1), truth);
     }
-    Condition? item := predicate(context, test, truth);
+    Condition? item = predicate(context, test, truth);
+    if (item == null && !context.collecting) item = predicate(context, test, truth, local = true);
     if (item != null && !contains(tests, item)) tests.append(item);
     return tests;
 }

@@ -169,7 +169,19 @@ Clearing a list establishes an empty order even if its previous
 contents were unknown.
 
 The final walk checks actual uses and records whether each move has an
-owner on every reaching path.
+owner on every reaching path. A scoped owner is released when its block
+or single-statement arm ends. A block expression can return an owner
+from its last expression, which remains live in the enclosing scope.
+Break and continue release owners in the scopes they leave. When two
+branches disagree about a deletion, a stable immutable guard can
+recover the deleted state if tested again.
+
+For local lifetime checks, an immutable boolean copied from another
+immutable boolean retains the original predicate, including a logical
+negation. A writeable parameter or reference cannot establish this
+relationship. Consecutive definite extractions from one field can
+also prove the returned owners distinct. The path forgets that fact
+when a write or unknown mutation could restore the earlier owner.
 
 The `move lowering
 <../../../Compiler/Backend/src/lowering/ownership/transfers.co>`_ can use

@@ -53,7 +53,7 @@ pub fn<Handle> returnedInput(ObjectContext context, final ObjectPath path, final
         for (def slot <- path.slots) |slot.parent == other.identity, slot.value.owns,
                                        slot.value.identity == result.identity| {
             result.alias = false;
-            result.owns = released(context, call, info, actual, i, other.identity);
+            result.owns = released(context, path, call, info, actual, i, other.identity);
             return result;
         }
     }

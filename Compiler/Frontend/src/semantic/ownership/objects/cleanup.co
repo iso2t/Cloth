@@ -192,6 +192,39 @@ pub fn<ObjectPath> discardedResults(ObjectContext context, ObjectPath path, Node
     return path;
 }
 
+// A block releases its owned locals in reverse binding order. The
+// current path decides whether a move already transferred each owner.
+pub fn<ObjectPath> scopeExit(ObjectContext context, ObjectPath path, final NodeId[] names,
+                             final Consumption[] consumed, usize token, NodeId? resultBlock ?: null) {
+    usize i = names::size;
+    while (i > 0) {
+        i--;
+        def name := names[i];
+        bool moved = false;
+        for (def op <- consumed) |op.owner == name| { moved = true; break; }
+        continue |moved || reference(context, name) || context.program.needsSlot(context.body, name)|;
+        Handle? h := lookup(path.handles, name);
+        continue |h == null || !h.owns || h.alias || h.present != true|;
+        bool escaping = false;
+        if (resultBlock != null) {
+            def unit := context.unit;
+            def last := unit.child(resultBlock, unit.node(resultBlock).childCount - 1);
+            def tail := if (unit.node(last).kind == NodeKind.ExpressionStatement)
+                unit.child(last, 0) else last;
+            def types := context.program.expression(context.body, tail).results;
+            for (def j <- 0..types::size) |context.program.containsObjects(context.body, types[j])| {
+                Handle? value := component(context, path.handles, tail, j);
+                if (value == null || !context.distinct(h.identity, value.identity)) {
+                    escaping = true;
+                    break;
+                }
+            }
+        }
+        if (!escaping) path = release(context, path, h.identity, token);
+    }
+    return path;
+}
+
 // Replacing a local releases its previous owner. Evaluate the source
 // first so an explicit transfer out of the target takes precedence.
 // Parallel assignments distribute all their owners together.

@@ -8,7 +8,7 @@ using semantic.expressions.constructors: mayCall;
 using semantic.ownership.callables.arguments: fallback, written;
 using semantic.ownership.callables.destinations: extracted;
 using semantic.ownership.callables.dispatch: contract;
-using semantic.ownership.callables.summaries: EffectKind, OriginKind;
+using semantic.ownership.callables.summaries: EffectKind, OriginKind, has;
 using semantic.ownership.callables.inputs: defaultValue, inputs;
 using semantic.ownership.objects.context: ObjectContext;
 using semantic.ownership.objects.handles: Handle;
@@ -59,7 +59,9 @@ fn<ObjectPath> inspect(ObjectContext context, ObjectPath path, final CallTarget 
             path.unknownMutation(context);
             return path;
         }
-        if (action.kind == |(.Replace, .Extract)) path.invalidate(context, base.identity, action.member);
+        if (action.kind == |(.Replace, .Extract))
+            path.invalidate(context, base.identity, action.member,
+                            preserveTaken = action.kind == EffectKind.Extract && has(info.effects.definite, action));
         else path.lists.release(base.identity, null, context.allocations);
     }
     return path;
@@ -68,26 +70,33 @@ fn<ObjectPath> inspect(ObjectContext context, ObjectPath path, final CallTarget 
 // An unconditional take used as the entire default transfers the old
 // child into the argument. Capture that identity before invalidating
 // the slot. Nested calls and competing writes can change it first.
-fn<Handle?> taken(ObjectContext context, final ObjectPath path, final CallTarget outer,
+fn<ObjectPath, Handle?> taken(ObjectContext context, ObjectPath path, final CallTarget outer,
                   final Handle?[] earlier, usize index, SourceUnit unit, NodeId expr) {
     def program := context.program;
     def site := program.valueSource(outer.defaults, unit, expr);
     def call := program.callTarget(outer.defaults, site);
-    return null |call == null || program.local(outer.defaults, site) != null || defaultCall(program, call)|;
-    for (def i <- 0..unit.node(site).childCount) |mayCall(unit, unit.child(site, i))| return null;
+    return path, null |call == null || program.local(outer.defaults, site) != null || defaultCall(program, call)|;
+    for (def i <- 0..unit.node(site).childCount) |mayCall(unit, unit.child(site, i))| return path, null;
     def info := contract(program, call, 0);
-    return null |info == null || !info.returnsNormally || info.results::size != 1|;
-    return null |info.effects.possible::size != 1 || info.effects.definite::size != 1|;
+    return path, null |info == null || !info.returnsNormally || info.results::size != 1|;
+    return path, null |info.effects.possible::size != 1 || info.effects.definite::size != 1|;
     def source := info.results[0].single();
     def action := info.effects.definite[0];
-    return null |source.input == 0 || source.input != action.input || source.member != action.member|;
-    return null |!((source.kind == OriginKind.Taken && action.kind == EffectKind.Extract) ||
+    return path, null |source.input == 0 || source.input != action.input || source.member != action.member|;
+    return path, null |!((source.kind == OriginKind.Taken && action.kind == EffectKind.Extract) ||
                    (source.kind == OriginKind.Removed && action.kind == EffectKind.Remove))|;
     NodeId? arg := written(unit, call, source.input - 1);
-    return null |arg == null|;
+    return path, null |arg == null|;
     Handle? base := defaultValue(context, outer, earlier, index, arg);
-    return null |base == null|;
-    return extracted(context, path, outer, source, base);
+    return path, null |base == null|;
+    def item := extracted(context, path, outer, source, base);
+    Handle? prior := path.child(base.identity, source.member);
+    if (prior != null && prior.owns && prior.identity == item.identity)
+        path.extractions.append({base.identity, source.member, item.identity});
+    else if (prior == null) for (def old <- path.extractions)
+        |old.parent == base.identity, old.member == source.member, old.child != item.identity|
+        path.disjoint.append({old.child, item.identity});
+    return path, item;
 }
 
 pub fn<ObjectPath, Handle?[]> applyDefaults(ObjectContext context, ObjectPath path, final CallTarget call) {
@@ -105,7 +114,7 @@ pub fn<ObjectPath, Handle?[]> applyDefaults(ObjectContext context, ObjectPath pa
         if (program.containsObjects(context.body, type)) {
             Handle? item = null;
             if (!context.collecting && program.isObject(type.payload()))
-                item = taken(context, path, call, actual, i, unit, expr);
+                path, item = taken(context, path, call, actual, i, unit, expr);
             if (item == null) item = defaultValue(context, call, actual, i, expr);
             actual[i + 1] = item;
         }

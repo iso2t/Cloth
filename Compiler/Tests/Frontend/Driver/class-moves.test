@@ -16,6 +16,7 @@
 # RUN: %{unowned} 1 "%t.exe" borrow
 # DEFINE: %{stale} = %expect_exit --stderr-line "Cloth runtime error: access to a deleted class instance"
 # RUN: %{stale} --stdout-line 215 --stdout-line 15 1 "%t.exe" stale
+# RUN: %expect_exit --empty-stderr --stdout-line 15 42 "%t.exe" skip
 # RUN: %{stale} --stdout-line 16 1 "%t.exe" discard
 # RUN: %expect_exit --empty-stderr --stdout-line 16 --stdout-line 99 42 "%t.exe" discard fresh
 # RUN: %expect_exit --empty-stderr --stdout-line 99 --stdout-line 15 99 "%t.exe" alias fresh

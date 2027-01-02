@@ -10,11 +10,11 @@ using semantic.ownership.callables.effects: applyCleanup, applyWrites;
 using semantic.ownership.callables.arguments: written;
 using semantic.ownership.callables.inputs: inputs, observeArgument, receiver;
 using semantic.ownership.callables.results: applyResults;
-using semantic.ownership.callables.summaries: EffectKind, OriginKind, Summary;
+using semantic.ownership.callables.summaries: Effect, EffectKind, OriginKind, Summary, has;
 using semantic.ownership.collections: ListOperation, listOperation, owningList;
 using semantic.ownership.objects.cleanup: discard, discardedResults;
 using semantic.ownership.objects.context: ObjectContext;
-using semantic.ownership.objects.handles: Handle, handle, store;
+using semantic.ownership.objects.handles: Handle, handle, lookup, store;
 using semantic.ownership.objects.lists: listCall;
 using semantic.ownership.objects.paths: ObjectPath;
 using semantic.ownership.objects.storage: construct, extract, literal, readSlot, transition, writeSlots;
@@ -104,6 +104,19 @@ fn<ObjectPath> invoke(ObjectContext context, ObjectPath path, final CallTarget c
         def before := path;
         if (info.effects.possible::size != 0) path = applyWrites(context, path, call, info, actual);
         path = applyResults(context, path, before, call, info, actual);
+        if (!context.collecting) for (def i <- 0..info.results::size) {
+            def source := info.results[i].single();
+            continue |source.kind != OriginKind.Taken || source.input >= actual::size|;
+            Effect action = {EffectKind.Extract, source.input, source.member, {OriginKind.Unknown, 0, 0}};
+            continue |!has(info.effects.definite, action)|;
+            Handle? base := actual[source.input];
+            continue |base == null || before.child(base.identity, source.member) != null|;
+            Handle? result := lookup(path.handles, call.expression, i);
+            continue |result == null || !result.owns|;
+            for (def prior <- path.extractions)
+                |prior.parent == base.identity, prior.member == source.member, prior.child != result.identity|
+                path.disjoint.append({prior.child, result.identity});
+        }
     } else if (info.effects.possible::size != 0) path = applyWrites(context, path, call, info, actual);
     return applyCleanup(context, path, call, info, actual);
 }

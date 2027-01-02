@@ -13,3 +13,4 @@
 # RUN: %{stale} old
 # RUN: %{stale} inner
 # RUN: %{stale} field
+# RUN: %expect_exit --empty-stderr --stdout-line 60 42 "%t.exe" keep
