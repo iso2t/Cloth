@@ -28,16 +28,19 @@ fn<void> inspect(During alias) { println(alias.value); }
 pub fn<int> main(string[] args) {
     Item owner := Item::new(42);
     def item := owner;
-    if (args::size == 0) return item.read(destroy(std::move(owner)));
-    if (args::size == 1) { item.value = destroy(std::move(owner)); return 2; }
-    if (args::size == 2) { stale(std::move(owner)); return item.value; }
-    if (args::size == 3) { stale(std::move(owner)); return use(item); }
-    if (args::size == 4) { stale(std::move(owner)); return item.values[0]; }
+    // Keep the runtime checks reachable through erased call targets.
+    def drop := destroy;
+    def release := stale;
+    if (args::size == 0) return item.read(drop(std::move(owner)));
+    if (args::size == 1) { item.value = drop(std::move(owner)); return 2; }
+    if (args::size == 2) { release(std::move(owner)); return item.value; }
+    if (args::size == 3) { release(std::move(owner)); return use(item); }
+    if (args::size == 4) { release(std::move(owner)); return item.values[0]; }
     if (args::size == 5) { During::new(9); return 6; }
-    if (args::size == 6) { item.cells[destroy(std::move(owner))] = 7; return 7; }
-    if (args::size == 7) { item.values[0] = destroy(std::move(owner)); return 8; }
-    if (args::size == 8) { item.values.append(destroy(std::move(owner))); return 9; }
-    stale(std::move(owner));
+    if (args::size == 6) { item.cells[drop(std::move(owner))] = 7; return 7; }
+    if (args::size == 7) { item.values[0] = drop(std::move(owner)); return 8; }
+    if (args::size == 8) { item.values.append(drop(std::move(owner))); return 9; }
+    release(std::move(owner));
     if (args::size == 9) return if (same(item, item)) 10 else 11;
     return if (item === item && !same(item, null)) 42 else 12;
 }

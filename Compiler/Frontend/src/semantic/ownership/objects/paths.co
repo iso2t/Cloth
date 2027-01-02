@@ -2,12 +2,33 @@
 
 // See Documentation/internals/frontend/Lifetime.rst
 
+using semantic.ownership.callables.summaries: Condition, Effects, Origins, joined, shared;
 using semantic.ownership.collections: ListFacts;
 using semantic.ownership.objects.context: ObjectContext;
 using semantic.ownership.objects.handles: Handle, lookup;
 
+// A child can have an owner in a different place from the handle
+// stored in this slot. A read always borrows from that owner.
+pub typedef<struct> Slot {
+    pub usize parent, pub usize member, pub Handle value;
+}
+
 pub typedef<struct> ObjectPath {
     pub Handle[] handles, pub ListFacts lists;
+    pub Condition[] tests, pub Effects effects, pub Slot[] slots;
+
+    pub mt<Handle?> child(usize parent, usize member) {
+        for (def slot <- slots) |slot.parent == parent, slot.member == member| return slot.value;
+        return null;
+    }
+
+    pub mt forget(usize parent, usize? member ?: null) {
+        usize i = slots::size;
+        while (i > 0) {
+            i--;
+            if (slots[i].parent == parent && (member == null || slots[i].member == member)) slots.removeAt(i);
+        }
+    }
 
     pub mt expire(usize identity, usize token) {
         for (def i <- 0..handles::size) |handles[i].identity == identity|
@@ -34,7 +55,7 @@ fn<usize[]> deletionSites(Handle left, Handle right) {
 // Bindings that selected the same pair of objects still alias after a join.
 pub fn<ObjectPath> common(ObjectContext context, ObjectPath left, ObjectPath right) {
     Handle[] result = [];
-    Joined[] joined = [];
+    Joined[] pairs = [];
     ListFacts lists = left.lists.common(right.lists);
 
     for (def a <- left.handles) {
@@ -44,17 +65,28 @@ pub fn<ObjectPath> common(ObjectContext context, ObjectPath left, ObjectPath rig
         usize identity = a.identity;
         if (a.identity != b.identity) {
             identity = 0;
-            for (def pair <- joined) |pair.left == a.identity, pair.right == b.identity|
+            for (def pair <- pairs) |pair.left == a.identity, pair.right == b.identity|
                 identity = pair.identity;
             if (identity == 0) {
                 identity = context.newIdentity();
-                joined.append({a.identity, b.identity, identity});
+                pairs.append({a.identity, b.identity, identity});
+                if (context.collecting) {
+                    Origins sources = {[]};
+                    sources.include(context.sources[a.identity], left.tests);
+                    sources.include(context.sources[b.identity], right.tests);
+                    context.sources[identity] = sources;
+                }
                 lists.mergeOwner(identity, left.lists.owner(a.identity), right.lists.owner(b.identity));
             }
         }
 
         result.append({a.binding, identity, deletionSites(a, b), a.fieldBorrow || b.fieldBorrow,
-                       if (a.present == b.present) a.present else null, a.alias && b.alias});
+                       if (a.present == b.present) a.present else null, a.alias && b.alias, a.owns && b.owns});
     }
-    return {result, lists};
+    Slot[] slots = [];
+    for (def slot <- left.slots) {
+        Handle? other := right.child(slot.parent, slot.member);
+        if (other != null && other == slot.value) slots.append(slot);
+    }
+    return {result, lists, shared(left.tests, right.tests), joined(left.effects, right.effects), slots};
 }

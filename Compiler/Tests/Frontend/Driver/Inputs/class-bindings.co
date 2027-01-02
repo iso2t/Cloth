@@ -94,11 +94,11 @@ fn interrupted(bool stop) {
     mixed(create(18), if (stop) { return; } else fresh(99));
 }
 
-fn<int> stale(string mode) {
+fn<int> stale(string mode, bool release) {
     if (mode == "effect") {
         def target := Item::new(20);
         def alias := target;
-        Holder::new(move(target));
+        if (release) Holder::new(move(target));
         return alias.constant();
     }
     Item item = fresh(20);
@@ -108,12 +108,12 @@ fn<int> stale(string mode) {
         item = fresh(21);
         return alias.constant();
     }
-    move(item);
+    if (release) move(item);
     return alias.constant();
 }
 
 pub fn<int> main(string[] args) {
-    if (args::size != 0) return stale(args[0]);
+    if (args::size != 0) return stale(args[0], args::size == 1);
     bindings();
     transfers();
     results();

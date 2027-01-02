@@ -59,27 +59,27 @@ fn<int> mutate() {
     return 0;
 }
 
-fn clearList(OwningList<Item> list) { list.clear(); }
+fn clearList(OwningList<Item> list, bool clear) { if (clear) list.clear(); }
 
-fn<int> invalid(string mode) {
+fn<int> invalid(string mode, bool makeFresh) {
     def list := OwningList<Item>::new;
     def owner := fresh(12);
     if (mode == "alias") {
-        list.append(borrow(owner));
+        list.append(if (makeFresh) fresh(99) else borrow(owner));
         return 1;
     }
     if (mode == "branch") {
-        list.append(if (mode == "fresh") fresh(99) else owner);
+        list.append(if (makeFresh) fresh(99) else owner);
         return 2;
     }
     def saved := owner;
     list.append(move(owner));
     if (mode == "held") {
         def other := OwningList<Item>::new;
-        other.append(borrow(list[0]));
+        other.append(if (makeFresh) fresh(99) else borrow(list[0]));
         return 3;
     }
-    clearList(list);
+    clearList(list, mode == "stale");
     list.append(fresh(13));
     if (saved === list[0]) return 4;
     return saved.constant();
@@ -88,5 +88,5 @@ fn<int> invalid(string mode) {
 pub fn<int> main(string[] args) {
     if (args::size == 0) return entries(true);
     if (args[0] == "mutate") return mutate();
-    return invalid(args[0]);
+    return invalid(args[0], args::size > 1);
 }

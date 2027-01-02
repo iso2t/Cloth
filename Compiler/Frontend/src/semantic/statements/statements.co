@@ -122,8 +122,10 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
             def result := discarded(b, item);
             // A block's value-producing tail bypasses statement(). Only
             // discarded object results expire at this statement boundary.
-            if (!b.failed() && result.results::size == 1 && b.program.isObject(result.first().payload()))
+            if (!b.failed()) for (def type <- result.results) |b.program.isObject(type.payload())| {
                 b.program.record(b.body, id, result);
+                break;
+            }
             return result |!b.stopped|;
         };
         when _ = return discarded(b, id);

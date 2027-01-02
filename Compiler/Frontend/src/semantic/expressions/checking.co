@@ -146,6 +146,8 @@ fn<ExpressionInfo> statePayload(Body b, NodeId id) {
 }
 
 fn<ExpressionInfo> stateTransition(Body b, NodeId id) {
+    b.program.noteObjectEffect(b.body);
+    b.program.ownership.callables.stores.append(b.body);
     Node n := b.node(id);
     ResolvedType host := stateHost(b, b.child(id, 0), scalar(b, b.child(id, 0)));
     string target := n.value.substring(3, n.value::size);

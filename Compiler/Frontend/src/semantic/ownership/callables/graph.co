@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Lifetime.rst
+
+using semantic.checked_program: CheckedProgram;
+using semantic.ownership.callables.dispatch: dispatched;
+
+typedef<struct> Edges {
+    pub usize callees, pub usize callers;
+    pub usize group, pub bool seen, pub bool queued, pub bool active, pub bool dynamic;
+}
+
+// Store both links on the same edge, avoiding repeated growth and
+// relocation of nested arrays for heavily used helpers.
+typedef<struct> Edge {
+    pub usize caller, pub usize callee, pub usize nextCall, pub usize nextUse;
+}
+
+typedef<struct> Frame { pub usize body, pub usize next; }
+
+// Postorder on the call graph, followed by a walk of the reverse
+// edges, groups mutually recursive bodies. Use explicit stacks so a
+// chain of ordinary wrappers does not grow the compiler's call stack.
+pub final typedef<class> CallGraph {
+    def<Edges[]> nodes = [];
+    def<Edge[]> edges = [{0, 0, 0, 0}];
+    def<usize[]> order = [];
+    def<usize[]> queue = [];
+    def<bool[]> walk = [];
+
+    mt mutation(usize body) {
+        return |walk[body]|;
+        walk[body] = true;
+    }
+
+    // Without a move, an object result, or a mutation of owned storage,
+    // there is no origin to trace. A by-value reader still cleans up an
+    // owner supplied to it. Recheck wrappers when a callee actually
+    // has a storage effect that can cross a call boundary.
+    mt classify(CheckedProgram program) {
+        for (def body <- program.ownership.callables.stores) mutation(body);
+        for (def op <- program.ownership.memberMoves) mutation(op.body);
+        for (def op <- program.ownership.operations) walk[op.body] = true;
+        for (def body <- order) |!walk[body]| {
+            for (def t <- program.signature(body).results) |program.containsObjects(body, t)| {
+                walk[body] = true;
+                break;
+            }
+        }
+    }
+
+    pub mt<bool> requiresFlow(usize body) = walk[body];
+
+    mt connect(usize caller, usize callee) {
+        usize index := edges::size;
+        edges.append({caller, callee, nodes[caller].callees, nodes[callee].callers});
+        nodes[caller].callees = index;
+        nodes[callee].callers = index;
+    }
+
+    mt postorder(usize start) {
+        Frame[] stack = [{start, nodes[start].callees}];
+        nodes[start].seen = true;
+        while (stack::size > 0) {
+            usize top := stack::size - 1;
+            def frame := stack[top];
+            if (frame.next == 0) {
+                order.append(frame.body);
+                stack.removeAt(top);
+                continue;
+            }
+            usize next := edges[frame.next].callee;
+            stack[top].next = edges[frame.next].nextCall;
+            continue |nodes[next].seen|;
+            nodes[next].seen = true;
+            stack.append({next, nodes[next].callees});
+        }
+    }
+
+    mt group(usize root) {
+        nodes[root].group = root;
+        usize[] members = [root];
+        usize next = 0;
+        while (next < members::size) {
+            usize body := members[next];
+            next++;
+            nodes[body].queued = true;
+            queue.append(body);
+            usize index = nodes[body].callers;
+            while (index != 0) {
+                usize caller := edges[index].caller;
+                index = edges[index].nextUse;
+                continue |nodes[caller].group != 0|;
+                nodes[caller].group = root;
+                members.append(caller);
+            }
+        }
+    }
+
+    pub mt prepare(CheckedProgram program) {
+        def facts := program.ownership.callables;
+        for (def i <- 0..=program.bodyCount()) {
+            bool active := facts.lookup(i) != null;
+            bool dynamic := i != 0 && dispatched(program, program.symbolFor(i));
+            nodes.append({0, 0, 0, false, false, active, dynamic});
+            walk.append(false);
+        }
+        for (def call <- program.calls) {
+            continue |!nodes[call.context].active|;
+            if (nodes[call.body].dynamic) {
+                for (def target <- program.implementations(call.body, dependencies = true))
+                    |nodes[target].active| connect(call.context, target);
+            } else if (nodes[call.body].active) connect(call.context, call.body);
+        }
+        for (def i <- 1..nodes::size) |nodes[i].active, !nodes[i].seen| postorder(i);
+        classify(program);
+        usize count = order::size;
+        while (count > 0) {
+            count--;
+            if (nodes[order[count]].group == 0) group(order[count]);
+        }
+    }
+
+    pub mt<usize> next() {
+        return 0 |queue::size == 0|;
+        usize index := queue::size - 1;
+        usize body := queue[index];
+        queue.removeAt(index);
+        nodes[body].queued = false;
+        return body;
+    }
+
+    pub mt changed(usize body, bool writes) {
+        usize index = nodes[body].callers;
+        while (index != 0) {
+            usize caller := edges[index].caller;
+            index = edges[index].nextUse;
+            if (writes) mutation(caller);
+            continue |nodes[caller].group != nodes[body].group || nodes[caller].queued|;
+            nodes[caller].queued = true;
+            queue.append(caller);
+        }
+    }
+}

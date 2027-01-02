@@ -6,6 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
 using semantic.checked_program: CallTarget;
 using semantic.constants.array_indices: constantIndex;
+using semantic.ownership.callables.summaries: EffectKind, OriginKind, origin;
 using semantic.ownership.collections: ListOperation, listOperation;
 using semantic.ownership.objects.access: access, check;
 using semantic.ownership.objects.cleanup: cleanup;
@@ -31,7 +32,7 @@ fn<ObjectPath> readOwned(ObjectContext context, ObjectPath path, usize list, usi
     if (items != null) {
         return path |items::size == 0 || (index != null && index >= items::size)|;
         if (index != null) {
-            path.handles = store(path.handles, {result, items[index], [], false, true, true});
+            path.handles = store(path.handles, {result, items[index], [], false, true, true, false});
             return path;
         }
     }
@@ -39,6 +40,11 @@ fn<ObjectPath> readOwned(ObjectContext context, ObjectPath path, usize list, usi
     // Losing the list's order later cannot turn this read into an owner.
     Handle item = context.fresh(result);
     item.alias = true;
+    if (context.collecting && index != null) {
+        def container := context.sources[list].single();
+        if (container.kind == OriginKind.Input)
+            context.sources[item.identity] = origin(OriginKind.Element, container.input, index);
+    }
     path.handles = store(path.handles, item);
     path.lists.owners.append({item.identity, list, null});
     return path;
@@ -52,6 +58,15 @@ fn<ObjectPath> appendOwned(ObjectContext context, ObjectPath path, usize list, N
     if (h != null) check(context, h, unit.node(arg).span);
     return path |program.table.failed|;
 
+    if (context.collecting) {
+        def source := context.sources[list].single();
+        if (source.kind == OriginKind.Input) {
+            def item = context.sources[if (h == null) (0 -> usize) else h.identity].single();
+            if (item.kind == OriginKind.Fresh) item.input = 0;
+            path.effects.note({EffectKind.Append, source.input, 0, item});
+        }
+        return path;
+    }
     path.lists.acquire(program.table, unit, id, list, if (h == null) 0 else h.identity, context.allocations);
     return path |program.table.failed|;
 
@@ -67,6 +82,12 @@ pub fn<ObjectPath> listCall(ObjectContext context, ObjectPath path, NodeId id, N
     def unit := context.unit;
     usize list := identity(context, path.handles, receiver);
 
+    if (context.collecting && operation == ListOperation.Clear) {
+        def source := context.sources[list].single();
+        if (source.kind == OriginKind.Input)
+            path.effects.action(EffectKind.Clear, source.input);
+    }
+
     return operation... {
         when |(.Ordinary, .Size, .Foreach) = path;
         when .Clear = {
@@ -81,8 +102,21 @@ pub fn<ObjectPath> listCall(ObjectContext context, ObjectPath path, NodeId id, N
         };
         when .Remove = {
             def arg := context.argumentValue(unit.child(id, first));
-            usize removed := path.lists.release(list, indexOf(context, arg), context.allocations);
-            if (removed != 0) path.handles = store(path.handles, {id, removed, [], false, true, false});
+            usize? index := indexOf(context, arg);
+            usize removed := path.lists.release(list, index, context.allocations);
+            def result = context.fresh(id);
+            result.owns = true;
+            if (removed != 0) result.identity = removed;
+            if (context.collecting) {
+                def source := context.sources[list].single();
+                if (source.kind == OriginKind.Input) {
+                    if (index != null && path.effects.possible::size == 0) {
+                        path.effects.note({EffectKind.Remove, source.input, index, {OriginKind.Unknown, 0, 0}});
+                        context.sources[result.identity] = origin(OriginKind.Removed, source.input, index);
+                    } else path.effects.action(EffectKind.Mutate, source.input);
+                }
+            }
+            path.handles = store(path.handles, result);
             path;
         };
     };

@@ -20,7 +20,7 @@ pub typedef<struct> Handle {
     pub bool? present;
 
     // Only definite copies. A call result can be an owner or an alias.
-    pub bool alias;
+    pub bool alias, pub bool owns;
 }
 
 pub fn<Handle?> lookup(final Handle[] handles, NodeId key) {
@@ -46,7 +46,7 @@ pub fn<Handle?> handle(ObjectContext context, final Handle[] handles, NodeId id)
 
     if (n.kind == NodeKind.Block && n.childCount > 0)
         return handle(context, handles, unit.child(source, n.childCount - 1));
-    if (n.kind == NodeKind.ExpressionStatement
+    if (n.kind == NodeKind.ExpressionStatement || n.kind == NodeKind.GuardedAccessExpression
         || (n.kind == NodeKind.CastExpression && program.expression(context.body, source).target == 0))
         return handle(context, handles, unit.child(source, 0));
 
@@ -104,6 +104,6 @@ pub fn<bool?> presence(ObjectContext context, final Handle[] handles, NodeId sou
 pub fn<Handle> value(ObjectContext context, final Handle[] handles, NodeId source, NodeId target) {
     return handle(context, handles, source)... h {
         when null = context.fresh(target, present = presence(context, handles, source));
-        when _ = {target, h.identity, h.deletions, false, h.present, h.alias};
+        when _ = {target, h.identity, h.deletions, false, h.present, h.alias, h.owns};
     };
 }

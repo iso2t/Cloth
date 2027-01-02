@@ -17,6 +17,7 @@ using semantic.symbol_table: SymbolTable;
 using std::console;
 using std::memory;
 using util.unicode_identifier: Identifiers;
+using util.ownership_printer: printOwnership;
 using util.symbol_printer: printSymbols;
 using util.ast_printer: printAst;
 using util.pstream: printLexer;
@@ -138,5 +139,6 @@ pub fn<isize> runDriver(final COptions options, Identifiers identifiers, bool ne
     bool ok := if (format != null) emitProgram(program, options, format, source)
                else checkInterop(program, options.triple, options.includes, options.sources);
 
+    if (ok && !table.failed && mode == Mode.Ownership) printOwnership(program);
     return if (ok && !table.failed) mode.status else 1;
 }

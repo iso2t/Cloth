@@ -5,6 +5,8 @@ from pathlib import Path
 import shlex
 import subprocess
 
+import api
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -21,7 +23,12 @@ def examples(suite):
     suite.test(lifetime.read_text(encoding="utf-8"), output="7\n8\n9\n10\n42\n11\n", status=42)
     suite.page("language/ownership/Destruction")
     suite.test("typedef<class> C { ~C { self::delete; } }", reject="C3043")
-    example, symbols, tree = page("Inspection")
+    example, symbols, tree, source, summary, public = page("Inspection")
+    library = suite.work / "ownership.co"
+    library.write_text(source + "\n", encoding="utf-8")
+    suite.run([suite.compiler, "--print-ownership", "--src", library], output=summary + "\n")
+    if api.ownership(suite.compiler, library) != public:
+        raise SystemExit(f"{suite.location()}: unexpected public ownership notes")
     square = suite.work / "square.co"
     square.write_text(example + "\n", encoding="utf-8")
     for flag, expected in [("-P", tree), ("-S", symbols), ("--symbols", symbols),

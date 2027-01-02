@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Lifetime.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: CallTarget, OwnerProof;
+using semantic.ownership.callables.arguments: fallback, written;
+using semantic.ownership.callables.flow: predicate;
+using semantic.ownership.callables.summaries: Condition, OriginKind, origin;
+using semantic.ownership.objects.context: ObjectContext;
+using semantic.ownership.objects.handles: Handle, handle, lookup;
+
+pub fn<Handle?> receiver(ObjectContext context, final Handle[] handles, final CallTarget call) {
+    def unit := context.unit;
+    def kind := unit.node(call.expression).kind;
+    if (kind == |(.MemberCallExpression, .SafeMemberCallExpression) ||
+        (kind == NodeKind.ScopedCallExpression && context.program.stateMethod(call.target))) {
+        NodeId base := unit.child(call.expression, 0);
+        return handle(context, handles, if (call.qualifier == 0) base else unit.child(base, 0));
+    }
+    NodeId? key := context.receiverKey;
+    if (key != null && kind == NodeKind.CallExpression &&
+        context.program.table.get(call.target).kind == |(.Method, .StateMethodContract))
+        return lookup(handles, key);
+    return null;
+}
+
+fn<Handle?> defaultInput(ObjectContext context, final CallTarget call, final Handle?[] earlier, usize index) {
+    def program := context.program;
+    NodeId? expr := fallback(program, call.defaults, index);
+    return null |expr == null|;
+    def unit := program.table.unit(program.symbolFor(call.defaults));
+    def site := program.valueSource(call.defaults, unit, expr);
+    def kind := unit.node(site).kind;
+    def local := program.local(call.defaults, site);
+    if (local != null) {
+        def params := program.signature(call.defaults).parameters;
+        for (def i <- 0..index) |params[i].node.index == local.declaration.index| {
+            Handle? prior := earlier[i + 1];
+            if (prior != null) return {call.expression, prior.identity, prior.deletions, false, prior.present, true, false};
+        }
+    }
+    def proof := program.proof(call.defaults, site);
+    if (kind == NodeKind.NewExpression || proof == OwnerProof.Owned) {
+        def item = context.fresh(call.expression);
+        context.sources[item.identity] = origin(OriginKind.Fresh, item.identity);
+        item.owns = true;
+        return item;
+    }
+    return null;
+}
+
+// A name is an alias even when its binding owns the object. Use the
+// captured expression handle, never the current value of its declaration.
+pub fn<Handle?[]> inputs(ObjectContext context, final Handle[] handles, final CallTarget call) {
+    Handle?[] values = [receiver(context, handles, call)];
+    def program := context.program;
+    def params := program.signature(call.body).parameters;
+    for (def i <- 0..params::size) {
+        if (!program.containsObjects(context.body, params[i].boundType())) {
+            values.append(null);
+            continue;
+        }
+        NodeId? site := written(context.unit, call, i);
+        if (site == null) {
+            Handle? defaultValue := defaultInput(context, call, values, i);
+            values.append(defaultValue);
+            continue;
+        }
+        Handle? item = handle(context, handles, site);
+        if (item == null) {
+            def source := program.valueSource(context.body, context.unit, site);
+            def unknown = context.fresh(source, present = if (params[i].type.nullable()) null else true);
+            unknown.alias = !program.ownership.instanceArgument(program, context.body, source);
+            item = unknown;
+        }
+        values.append(item);
+    }
+    return values;
+}
+
+pub fn<Condition[]> substituteTests(ObjectContext context, final CallTarget call, final Condition[] tests) {
+    Condition[] result = [];
+    for (def test <- tests) {
+        NodeId? site := written(context.unit, call, test.input - 1);
+        continue |site == null|;
+        Condition? actual := predicate(context, site, test.positive);
+        if (actual != null) result.append(actual);
+    }
+    return result;
+}

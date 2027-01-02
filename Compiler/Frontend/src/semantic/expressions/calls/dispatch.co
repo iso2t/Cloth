@@ -69,6 +69,7 @@ pub fn<ExpressionInfo> finishCall(Body b, final CallPlan plan, final SelectedCal
 
     bool fresh := plan.constructing && call.receiver.symbol != 0 && preservesReceiver(b, best);
     ListOperation operation := listOperation(b.program, best);
+    if (operation == |(.Append, .Clear, .Remove)) b.program.ownership.callables.stores.append(b.body);
     if (operation == |(.Append, .Clear)) b.program.noteObjectEffect(b.body);
     bool preserves := if (plan.constructing)
                       fresh && checked.args::size == info.parameters::size && simpleDelegation(b, best)

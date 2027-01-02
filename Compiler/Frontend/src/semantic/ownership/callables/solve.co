@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Lifetime.rst
+
+using ast.source_unit: NodeKind;
+using semantic.checked_program: BodyCheckState, CheckedProgram;
+using semantic.ownership.callables.dispatch: dispatched;
+using semantic.ownership.callables.graph: CallGraph;
+using semantic.ownership.callables.summaries: Summary, emptySummary;
+using semantic.ownership.move_lifetime: summarize;
+using semantic.symbol_table: SymbolKind;
+
+// A checked body can be a specialization of either the callable or its
+// receiver. Only a definition with a body supplies an ownership contract.
+fn<bool> relevant(CheckedProgram program, usize body) {
+    return false |program.checkState[body - 1] != BodyCheckState.Checked|;
+    usize target := program.symbolFor(body);
+    def entry := program.table.get(target);
+    return false |entry.primary || entry.kind != &(.Function, .Method, .Constructor, .Operator)|;
+    def unit := program.table.unit(target);
+    if (unit.first(entry.declaration, NodeKind.Block) == null &&
+        unit.first(entry.declaration, NodeKind.ExpressionBody) == null) return false;
+    def signature := program.signature(body);
+    for (def t <- signature.results) |program.containsObjects(body, t)| return true;
+    for (def p <- signature.parameters) |program.containsObjects(body, p.boundType())| return true;
+    return entry.kind == SymbolKind.Method && program.isObject(program.receiver(body));
+}
+
+// A caller with no move can still suffer an invalidation through
+// a collection or a field. Record it once, after convergence.
+fn registerCallers(CheckedProgram program) {
+    def facts := program.ownership.callables;
+    bool[] registered = [];
+    for (def i <- 0..=program.bodyCount()) registered.append(false);
+    for (def call <- program.calls) {
+        continue |registered[call.context]|;
+        bool needed = dispatched(program, call.target);
+        if (!needed) {
+            def info := facts.lookup(call.body);
+            continue |info == null|;
+            needed = info.requirements::size != 0;
+            if (!needed && info.results::size != 0) {
+                def unit := program.table.unit(program.symbolFor(call.context));
+                if (unit.node(call.expression).kind == NodeKind.MemberCallExpression &&
+                    unit.node(unit.ungroup(unit.child(call.expression, 0))).kind == NodeKind.NewExpression) needed = true;
+            }
+            for (def effect <- info.effects.possible)
+                |effect.kind == |(.Clear, .Append, .Remove, .Replace)| needed = true;
+        }
+        if (needed) {
+            registered[call.context] = true;
+            program.noteObjectEffect(call.context);
+        }
+    }
+}
+
+pub fn inferOwnership(CheckedProgram program) {
+    def facts := program.ownership.callables;
+    facts.bodies.append(null);
+    for (def body <- 1..=program.bodyCount()) {
+        if (relevant(program, body)) facts.bodies.append(emptySummary(program.signature(body).results::size));
+        else facts.bodies.append(null);
+    }
+    def graph := CallGraph::new;
+    graph.prepare(program);
+    while (!program.table.failed) {
+        usize body := graph.next();
+        break |body == 0|;
+        if (!graph.requiresFlow(body)) {
+            def reader = emptySummary(program.signature(body).results::size);
+            reader.returnsNormally = true;
+            facts.bodies[body] = reader;
+            continue;
+        }
+        Summary info = summarize(program, body);
+        Summary? previous := facts.lookup(body);
+        continue |previous != null, previous == info|;
+        if (previous != null && previous.returnsNormally) {
+            Summary accumulated = previous;
+            accumulated.expand(info);
+            continue |previous == accumulated|;
+            info = accumulated;
+        }
+        facts.bodies[body] = info;
+        bool writes = false;
+        for (def effect <- info.effects.possible)
+            |effect.kind == |(.Clear, .Append, .Remove, .Replace)| writes = true;
+        graph.changed(body, writes);
+    }
+    registerCallers(program);
+}

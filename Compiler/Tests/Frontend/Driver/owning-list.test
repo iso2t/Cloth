@@ -17,6 +17,9 @@
 # RUN: %{visitor} alias
 # RUN: %{visitor} held
 # RUN: %{visitor} branch
+# RUN: %expect_exit --empty-stderr --stdout-line 12 --stdout-line 99 1 "%t.exe" alias fresh
+# RUN: %expect_exit --empty-stderr --stdout-line 99 --stdout-line 12 3 "%t.exe" held fresh
+# RUN: %expect_exit --empty-stderr --stdout-line 12 --stdout-line 99 2 "%t.exe" branch fresh
 # RUN: %expect_exit --stdout-line 12 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" stale
 # RUN: %expect_exit --stdout-line 400 --stderr-line "Cloth runtime error: cannot mutate an owning list during cleanup" 1 "%t.exe" mutate
 

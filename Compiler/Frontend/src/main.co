@@ -24,7 +24,7 @@ pub fn<isize> main(string[] args) {
             std::println(std::format("%s v%s", [NAME, VERSION]));
             0;
         };
-        when |(.Tree, .Symbols, .Check) = runDriver(options, identifiers, true);
+        when |(.Tree, .Symbols, .Check, .Ownership) = runDriver(options, identifiers, true);
         when |(.Tokens, .SilentScan, .PrintScan, .PrintTarget) = runDriver(options, identifiers, false);
     };
 }

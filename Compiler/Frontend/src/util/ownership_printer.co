@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/driver/Inspection.rst
+
+using semantic.checked_program: CheckedProgram;
+using semantic.ownership.callables.summaries: Condition, Effect, Origin, OriginKind, Summary, has;
+using semantic.symbol_table: SymbolKind;
+using std::console;
+
+final typedef<class> Printer(CheckedProgram program, usize body) {
+    mt<string> input(usize position) {
+        return "self" |position == 0|;
+        def params := program.signature(body).parameters;
+        return if (position <= params::size) params[position - 1].name else "unknown";
+    }
+
+    mt<string> whenTrue(final Condition[] tests) {
+        string text = "";
+        for (def test <- tests) {
+            text += if (text == "") " when " else " and ";
+            if (!test.positive) text += "!";
+            text += input(test.input);
+        }
+        return text;
+    }
+
+    mt<string> describe(Origin source) {
+        return source.kind... {
+            when .Fresh = #"fresh owner #{source.input}";
+            when .Input = "same instance as " + input(source.input);
+            when .Field = "field " + input(source.input) + "." + program.table.get(source.member).name;
+            when .Element = "element " + input(source.input) + #"[{source.member}]";
+            when .Removed = "owner removed from " + input(source.input) + #"[{source.member}]";
+            when .Absent = "absent";
+            when _ = "unknown";
+        };
+    }
+
+    mt<string> effect(Effect item) {
+        string subject := input(item.input);
+        return item.kind... {
+            when .Clear = "clear " + subject;
+            when .Append = "append to " + subject + " from " + describe(item.value);
+            when .Replace = "replace member of " + subject + " from " + describe(item.value);
+            when .Remove = "remove from " + subject + #"[{item.member}]";
+            when .Release = "release " + subject;
+            when .Escape = "transfer " + subject;
+            when .Mutate = "unknown mutation";
+        };
+    }
+
+    mt<string> heading() {
+        def entry := program.table.get(program.symbolFor(body));
+        def signature := program.signature(body);
+        string name = entry.name;
+        bool visible = entry.visible;
+        usize scope = entry.owner;
+        while (scope != 0 && program.table.get(scope).kind != SymbolKind.File) {
+            def parent := program.table.get(scope);
+            if (parent.kind == SymbolKind.Type && !parent.visible) visible = false;
+            name = parent.name + "." + name;
+            scope = parent.owner;
+        }
+        string heading = if (visible) "public " else "private ";
+        if (body > program.table.size()) heading += "specialization ";
+        heading += name + "(";
+        for (def i <- 0..signature.parameters::size) {
+            def p := signature.parameters[i];
+            if (i > 0) heading += ", ";
+            heading += p.boundType().name + " " + p.name;
+        }
+        heading += ")";
+        for (def i <- 0..signature.results::size) {
+            heading += if (i == 0) " -> " else ", ";
+            heading += signature.results[i].name;
+        }
+        return heading;
+    }
+
+    pub mt write(final Summary info) {
+        std::println(heading());
+        def signature := program.signature(body);
+        for (def i <- 0..signature.parameters::size) {
+            def p := signature.parameters[i];
+            continue |!program.isObject(p.boundType().payload()) || p.type.borrowed()|;
+            std::println("  accepts owner " + p.name);
+        }
+        for (def req <- info.requirements)
+            std::println("  requires owner " + input(req.index + 1) + whenTrue(req.tests));
+        for (def i <- 0..info.results::size) {
+            continue |!program.isObject(signature.results[i].payload())|;
+            def alternatives := info.results[i];
+            string label := #"  result {i + 1} ";
+            def common := alternatives.single();
+            if (common.kind != OriginKind.Unknown) std::println(label + describe(common));
+            else if (alternatives.choices::size == 0) std::println(label + "unknown");
+            else for (def choice <- alternatives.choices)
+                std::println(label + "may be " + describe(choice.source) + whenTrue(choice.tests));
+        }
+        for (def item <- info.effects.possible) {
+            string certainty := if (has(info.effects.definite, item)) "  effect " else "  possible ";
+            std::println(certainty + effect(item));
+        }
+    }
+}
+
+// Restrict the listing to declarations in the entry file. Imported
+// definitions still participate in every inference displayed here.
+pub fn printOwnership(CheckedProgram program) {
+    for (def body <- 1..=program.bodyCount()) {
+        def info := program.ownership.callables.lookup(body);
+        continue |info == null || program.table.get(program.symbolFor(body)).file != 0|;
+        def printer := Printer::new(program, body);
+        printer.write(info);
+    }
+}

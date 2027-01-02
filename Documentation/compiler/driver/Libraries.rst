@@ -75,6 +75,19 @@ an exported constant can change a caller even when every function
 signature stays the same. Use ``--record-extern-interfaces`` to include
 all external interfaces.
 
+Ownership across source imports
+-------------------------------
+
+A source import checks the provider's body and each concrete specialization
+again. A new requirement to pass an owner or a change from a fresh result
+to an alias can invalidate callers even when the written signature stays
+the same. Recheck source consumers after such changes.
+
+Native exports cannot pass class handles or aggregates containing class
+handles. They still report ``C4030``. The current native interface record
+therefore carries no class ownership guarantees. A missing body supplies
+no such guarantee. The borrow records below remain part of the interface.
+
 Borrowed arguments and results
 ------------------------------
 

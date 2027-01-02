@@ -5,18 +5,24 @@
 using ast.source_unit: NodeId, NodeKind;
 using semantic.checked_program: CallTarget, IndexedAccess;
 using semantic.operators.reference_equality: classEqualityMayCall;
+using semantic.ownership.callables.dispatch: contract, dispatched;
+using semantic.ownership.callables.effects: applyEffects;
+using semantic.ownership.callables.inputs: inputs, receiver;
+using semantic.ownership.callables.results: applyResults;
+using semantic.ownership.callables.summaries: EffectKind, Summary;
 using semantic.ownership.collections: ListOperation, listOperation, owningList;
-using semantic.ownership.objects.cleanup: discard;
+using semantic.ownership.objects.cleanup: discard, discardedResults;
 using semantic.ownership.objects.context: ObjectContext;
-using semantic.ownership.objects.handles: store;
+using semantic.ownership.objects.handles: Handle, store;
 using semantic.ownership.objects.lists: listCall;
 using semantic.ownership.objects.paths: ObjectPath;
+using semantic.ownership.objects.storage: construct, extract, literal, readSlot, transition, writeSlots;
 using token.token: isEquality;
 
 fn<ObjectPath> indexEffect(ObjectContext context, ObjectPath path, NodeId id) {
     def program := context.program;
     IndexedAccess? indexed := program.indexed(context.body, id);
-    return path |indexed == null|;
+    return readSlot(context, path, id) |indexed == null|;
 
     if (indexed.getter != 0 && listOperation(program, program.symbolFor(indexed.getter)) == ListOperation.Get)
         return listCall(context, path, id, context.unit.child(id, 0), ListOperation.Get, 1);
@@ -25,10 +31,46 @@ fn<ObjectPath> indexEffect(ObjectContext context, ObjectPath path, NodeId id) {
     return path;
 }
 
+fn<Summary?> selected(ObjectContext context, final ObjectPath path, final CallTarget call) {
+    def program := context.program;
+    return null |program.local(context.body, call.expression) != null|;
+    usize exact = 0;
+    if (dispatched(program, call.target)) {
+        Handle? base := receiver(context, path.handles, call);
+        if (base != null) exact = context.allocations[base.identity];
+        if (!context.collecting) program.ownership.callables.select(context.body, call.expression, exact);
+        else if (exact == 0 && program.table.get(program.symbolFor(context.body)).visible) return null;
+    }
+    return contract(program, call, exact);
+}
+
+fn<ObjectPath> invoke(ObjectContext context, ObjectPath path, final CallTarget call, final Summary info) {
+    def program := context.program;
+    bool objectResult = false;
+    for (def result <- program.expression(context.body, call.expression).results)
+        |program.isObject(result.payload())| objectResult = true;
+    if (!objectResult && info.effects.possible::size == 0) {
+        // Only cleanup of a supplied class owner can affect this path.
+        return path |context.collecting, context.transferred::size == 0|;
+        bool accepts = false;
+        for (def param <- program.signature(call.body).parameters)
+            |program.isObject(param.type.payload())| accepts = true;
+        return path |!accepts|;
+    }
+    Handle?[] actual := inputs(context, path.handles, call);
+    if (objectResult) path = applyResults(context, path, call, info, actual);
+    return applyEffects(context, path, call, info, actual);
+}
+
 fn<ObjectPath> callEffect(ObjectContext context, ObjectPath path, NodeId id) {
     def program := context.program;
+    def member := program.ownership.memberMove(context.body, id);
+    if (member != null) return extract(context, path, member);
     CallTarget? call := program.callTarget(context.body, id);
     if (call == null) {
+        // An Err result leaves before any operations following the try.
+        if (context.collecting && program.variants.propagation(context.body, id) != null)
+            context.summary.finish(path.effects);
         // Propagation has no ordinary call target. Keep a known alias on
         // the successful path so a later binding cannot move the instance.
         return path |!program.ownership.payloadAlias(context.body, id)|;
@@ -39,6 +81,7 @@ fn<ObjectPath> callEffect(ObjectContext context, ObjectPath path, NodeId id) {
         return path;
     }
 
+    if (!context.collecting) program.invoke(context.body, id);
     def kind := context.unit.node(id).kind;
     ListOperation operation := listOperation(program, call.target);
     if (operation != ListOperation.Ordinary) {
@@ -47,11 +90,21 @@ fn<ObjectPath> callEffect(ObjectContext context, ObjectPath path, NodeId id) {
         return listCall(context, path, id, receiver, operation, call.firstArgument);
     }
 
-    if (!call.preservesObjects) path.lists = {[], []};
+    if (kind != NodeKind.NewExpression) {
+        def summary := selected(context, path, call);
+        if (summary != null) return invoke(context, path, call, summary);
+    }
+
+    if (!call.preservesObjects && program.ownership.consumed(context.body, id) == null) {
+        path.lists = {[], []};
+        if (kind != NodeKind.NewExpression || !program.table.get(call.target).primary) path.slots = [];
+        if (context.collecting) path.effects.action(EffectKind.Mutate, 0, false);
+    }
     if (kind == NodeKind.NewExpression) {
         usize symbol := program.expression(context.body, id).first().symbol;
         def allocated := context.fresh(id, symbol);
         path.handles = store(path.handles, allocated);
+        path = construct(context, path, call, allocated.identity);
         if (call.preservesObjects && call.parameterForArgument::size == 0 && owningList(program.table, symbol))
             path.lists.reset(allocated.identity);
     }
@@ -75,6 +128,14 @@ pub fn<ObjectPath> apply(ObjectContext context, ObjectPath path, NodeId id) {
     return context.unit.node(id).kind... {
         when .ExpressionStatement |context.program.expression(context.body, id).results::size == 1| =
             discard(context, path, id);
+        when .ExpressionStatement |context.program.expression(context.body, id).results::size > 1| =
+            discardedResults(context, path, id);
+        when .StateTransition = transition(context, path, id);
+        when |(.StateExpression, .NameExpression, .MemberExpression, .SafeMemberExpression) = readSlot(context, path, id);
+        when |(.StructLiteral, .ArrayLiteral) = literal(context, path, id);
+        when .Assignment |context.unit.first(id, NodeKind.Discard) != null| =
+            discardedResults(context, writeSlots(context, path, id), id);
+        when |(.Assignment, .Update) = writeSlots(context, path, id);
         when .IndexExpression = indexEffect(context, path, id);
         when |(.NewExpression, .CallExpression, .MemberCallExpression, .SafeMemberCallExpression,
                .ScopedCallExpression) = callEffect(context, path, id);

@@ -43,9 +43,11 @@ pub typedef<struct> Fact {
 // A node can be checked in more than one specialization. Keep the records
 // in discovery order, but index the hot lookups by (body, node). Zero is
 // the empty site and a missing one-based index into each record array.
+pub typedef<enum> OwnerProof { pub Unseen, pub Unknown, pub Alias, pub Owned; }
+
 typedef<struct> Site {
     pub usize context, pub NodeId node, pub usize next,
-    pub usize fact, pub usize call, pub usize binding, pub usize slice, pub bool live;
+    pub usize fact, pub usize call, pub usize binding, pub usize slice, pub bool live, pub bool invoked, pub OwnerProof proof;
 }
 
 pub typedef<struct> LoopFlow {
@@ -65,7 +67,7 @@ typedef<struct> AddressUse { pub usize context, pub NodeId declaration, pub bool
 pub final typedef<class> ProgramFacts {
     pub def<Fact[]> records = [];
     def<usize[]> buckets = [0];
-    def<Site[]> sites = [{0, {0}, 0, 0, 0, 0, 0, false}];
+    def<Site[]> sites = [{0, {0}, 0, 0, 0, 0, 0, false, false, OwnerProof.Unseen}];
     def<BitSlice[]> slices = [];
     def<LoopFlow[]> loops = [];
     def<LocalReference[]> locals = [];
@@ -100,7 +102,7 @@ pub final typedef<class> ProgramFacts {
             key = bucket(context, id);
         }
         usize index := sites::size;
-        sites.append({context, id, buckets[key], 0, 0, 0, 0, false});
+        sites.append({context, id, buckets[key], 0, 0, 0, 0, false, false, OwnerProof.Unseen});
         buckets[key] = index;
         return index;
     }
@@ -213,6 +215,26 @@ pub final typedef<class> ProgramFacts {
             if (read != null) id = unit.ungroup(read.declaration);
         }
         return if (unit.node(id).kind == NodeKind.PipelineExpression) unit.child(id, 1) else id;
+    }
+
+    pub mt invoke(usize context, NodeId node) {
+        usize index := siteIndex(context, node);
+        if (index != 0) sites[index].invoked = true;
+    }
+
+    pub mt<bool> invoked(usize context, NodeId node) = sites[siteIndex(context, node)].invoked;
+
+    // An expression may be visited on several loop or deferred paths.
+    // A proof is usable only when all observations agree.
+    pub mt prove(usize context, NodeId node, OwnerProof proof) {
+        usize index := siteIndex(context, node, true);
+        def prior := sites[index].proof;
+        sites[index].proof = if (prior == OwnerProof.Unseen || prior == proof) proof else OwnerProof.Unknown;
+    }
+
+    pub mt<OwnerProof> proof(usize context, NodeId node) {
+        usize index := siteIndex(context, node);
+        return sites[index].proof;
     }
 
     // Only a fresh, unescaped instance can omit the runtime receiver

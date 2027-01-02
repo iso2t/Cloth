@@ -17,7 +17,7 @@ using paths = semantic.ownership.objects.paths: common;
 using values = semantic.ownership.objects.handles: presence;
 
 pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, SourceUnit unit) {
-    def<ObjectContext> context = ObjectContext::new(program, body, unit);
+    pub def<ObjectContext> context = ObjectContext::new(program, body, unit);
 
     pub mt<Handle[]> initial(NodeId declaration) = context.initial(declaration);
 
@@ -42,7 +42,10 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
 
     // Check operands before a call or assignment changes the known ownership.
     pub mt<ObjectPath> visit(ObjectPath path, NodeId id) {
-        path.handles = access::visitHandles(context, path.handles, id);
+        // Summary collection only needs binding updates. Avoid copying
+        // all live handles for a diagnostic walk that will do no work.
+        if (!context.collecting || unit.node(id).kind == |(.Parameter, .MatchSubject, .Assignment))
+            path.handles = access::visitHandles(context, path.handles, id);
         return path |program.table.failed|;
         return effects::apply(context, path, id);
     }

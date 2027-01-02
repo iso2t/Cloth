@@ -42,6 +42,10 @@ containing ``std/console.co`` and ``std/collections.co``, such as
 declaration for `collection iteration
 <../language/control-flow/Iteration.rst#collection-iteration>`_.
 
+Use ``cloth --print-ownership --src file.co`` to inspect the checked
+ownership requirements, result sources and effects of callables declared
+in a file. See `inspecting ownership <driver/Inspection.rst#inspect-ownership>`__.
+
 Lexer modes
 -----------
 

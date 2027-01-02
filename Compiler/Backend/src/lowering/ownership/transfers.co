@@ -92,8 +92,11 @@ pub fn<ValueRef> moveInstance(FunctionLowering f, NodeId site, NodeId operand, b
             objectTemporary(f, result, true);
         }
     } else {
+        bool proven := slot.handle != 0 && !f.declaredType(operand).nullable() &&
+            f.owner.program.provenOwner(f.context, site);
         slot = f.module.initial(f.module.pointer()) |slot.handle == 0|;
-        f.module.runtime("object_move", f.module.scalar(Scalar.Void), [slot, handle, result]);
+        string operation := if (proven) "object_move_owned" else "object_move";
+        f.module.runtime(operation, f.module.scalar(Scalar.Void), [slot, handle, result]);
         return handle |!f.declaredType(site).nullable()|;
     }
 

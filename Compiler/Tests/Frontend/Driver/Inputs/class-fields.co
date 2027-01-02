@@ -104,7 +104,7 @@ fn<int> stale(string mode) {
     def child := box.item;
     int* field := &child.id;
     if (mode == "replace") box.item = Item::new(41);
-    else std::move(box);
+    else if (mode != "keep") std::move(box);
     if (mode == "pointer") return *field;
     return child.constant();
 }

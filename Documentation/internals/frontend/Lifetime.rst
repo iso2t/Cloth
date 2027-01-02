@@ -69,4 +69,52 @@ Calling ``list.clear()`` triggers `cleanup
 The later read of ``alias.value`` reports ``C3092`` and labels the
 ``clear`` call as the deletion site.
 
+Callable summaries
+------------------
+
+After body checking, the `ownership solver
+<../../../Compiler/Frontend/src/semantic/ownership/callables/solve.co>`_
+works with checked body IDs. Each specialization has its own parameter
+and result types. The `call graph
+<../../../Compiler/Frontend/src/semantic/ownership/callables/graph.co>`_
+uses iterative depth-first traversal and reverse edges to group mutually
+recursive calls. Acyclic callees run first. Within a group, a changed
+summary queues the callers that depend on it. A recursive edge with no
+known returning base supplies no result guarantee.
+
+The `summary
+<../../../Compiler/Frontend/src/semantic/ownership/callables/summaries.co>`_
+distinguishes a requirement to pass an owner from a parameter's ability
+to receive one. It records the move that imposes the requirement.
+Result sources include the receiver, parameters, fresh allocation groups,
+known members, absence and unknown values. Projections are limited to a
+single symbolic member. A caller can instantiate a projection against a
+known field or element and follow the resulting identity further.
+
+The lifetime walk collects facts without reporting speculative errors.
+Boolean tests on unmodified parameters can guard requirements and return
+alternatives. The `argument mapper
+<../../../Compiler/Frontend/src/semantic/ownership/callables/arguments.co>`_
+resolves named arguments and defaults by position. A written argument
+belongs to the caller's unit. A default belongs to the declaration that
+provided it. Unresolved tests leave both paths possible.
+
+At a call the checker combines `result identities
+<../../../Compiler/Frontend/src/semantic/ownership/callables/results.co>`_
+with the captured arguments. It applies `storage and cleanup effects
+<../../../Compiler/Frontend/src/semantic/ownership/callables/effects.co>`_
+to the caller's path. At a join it keeps possible effects from either
+side and definite effects shared by both. An opaque call or a conflicting
+mutation can invalidate stored identities. The final walk checks actual
+uses and records whether each move has an owner on every reaching path.
+
+The `move lowering
+<../../../Compiler/Backend/src/lowering/ownership/transfers.co>`_ can use
+``cloth_rt_object_move_owned`` for a proven local. Both runtime entries
+look up the live instance and transfer the cleanup slot into a temporary.
+The general entry also verifies the registry's owner and binding. A
+possible alias, an addressable slot and an unresolved result keep the
+general check. See the `execution and IR tests
+<../../../Compiler/Tests/Frontend/Driver/callable-ownership.co>`_.
+
 `Frontend <index.rst>`__

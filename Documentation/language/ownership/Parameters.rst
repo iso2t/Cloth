@@ -44,6 +44,26 @@ and default arguments. An owned result passes to the parameter. An alias
 stays borrowed. When the result could be either, Cloth checks ownership
 at runtime if the function tries to move the parameter.
 
+The checker follows the incoming instance through the function. If the
+function first replaces the parameter with a new instance, moving the
+replacement imposes no requirement on the original argument.
+
+Consider ``fn take(bool yes, Item x) { if (yes) std::move(x); }``. Given
+a named instance ``item``, the call ``take(false, item)`` is valid because
+the move cannot run. Both ``take(true, item)`` and ``take(flag, item)``
+require ownership when the value of ``flag`` is unknown. To give up the
+owner, write ``take(flag, std::move(item))``. This transfers ownership
+even when ``flag`` is false. The parameter then destroys the instance
+on return.
+
+Passing a named handle through a helper still counts as a read.
+If ``relay`` returns its argument unchanged, ``take(true, relay(item))``
+reports ``C3161``. Write ``relay(std::move(item))`` to supply ownership
+through the helper. An alias to the original instance remains usable
+until the instance is destroyed. Access after a call that definitely
+destroys it reports ``C3092``. When destruction depends on the path taken,
+the runtime checks the access.
+
 Arguments evaluate in written order, followed by any defaults. If a
 later argument exits the call early, the caller cleans up the pending
 instances.

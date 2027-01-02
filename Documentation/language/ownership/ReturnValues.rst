@@ -27,4 +27,26 @@ Returning an alias to an instance owned by a local transfers that
 instance to the caller. The binding that originally owned it no longer
 destroys it on scope exit. See `Local owners <Owners.rst#local-owners>`_.
 
+Several results can refer to one instance. Suppose ``duplicate`` returns
+its parameter twice. In ``def a, b := duplicate(std::move(item));``,
+``a`` receives the owner and ``b`` is an alias. In
+``def _, b := duplicate(std::move(item));``, ``b`` can receive the owner.
+The same identity rule applies when the caller supplies the same
+instance through two different arguments. The source of the owner can
+be a different argument from the one named in the return expression.
+
+A getter can return the instance in a particular field or collection
+element. If a box owns its child, destroying the box can invalidate a
+handle obtained from that field. If the box holds an alias to an
+external owner, destroying the box leaves the child alive. Clearing
+an owning list through a helper has the same effect as clearing it
+directly when the checker can follow the list and the clear is definite.
+
+For a virtual, interface or state call, a guarantee must hold for all
+possible implementations. If one returns a new instance and another
+returns a field alias, a move from the result still needs runtime
+validation. Use `--print-ownership
+<../../compiler/driver/Inspection.rst#inspect-ownership>`__ to see what
+the compiler inferred for a definition.
+
 `Ownership <index.rst>`__

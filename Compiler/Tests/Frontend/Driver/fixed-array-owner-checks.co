@@ -28,7 +28,7 @@ fn<int> laterIndex() = std::exit(17);
 pub fn<int> main(string[] args) {
     Grid grid := Grid::new(42);
     if (args::size != 0) {
-        grid.rows[discard(std::move(grid))][laterIndex()] = 7;
+        grid.rows[discard(if (args[0] == "delete") std::move(grid) else grid)][laterIndex()] = 7;
         return 1;
     }
     return read(grid, 1, 2);
