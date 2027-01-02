@@ -206,8 +206,10 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     pub mt assigned(NodeId id, ResolvedType target, ResolvedType actual, bool mayRedirect ?: false,
                     string destination ?: "") {
-        if (program.isObject(target.payload()) && program.local(body, id) == null) {
-            program.ownership.callables.stores.append(body);
+        // Replacing a local owner can invalidate aliases in this body.
+        // Only writes to other storage can also affect a caller.
+        if (program.isObject(target.payload())) {
+            if (program.local(body, id) == null) program.ownership.callables.stores.append(body);
             program.noteObjectEffect(body);
         }
         mutations::assigned(self, id, target, actual, mayRedirect, destination);

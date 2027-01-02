@@ -3,24 +3,41 @@
 // See Documentation/language/ownership/Destruction.rst
 
 using ast.source_unit: NodeId, NodeKind;
-using semantic.checked_program: CallTarget, CheckedProgram;
+using semantic.checked_program: CallTarget;
 using semantic.ownership.callables.flow: component;
 using semantic.ownership.callables.summaries: EffectKind, OriginKind;
-using semantic.ownership.collections: ListOperation, listOperation;
+using semantic.ownership.collections: ListOperation, listOperation, owningList;
 using semantic.ownership.objects.context: ObjectContext;
-using semantic.ownership.objects.handles: Handle, handle;
+using semantic.ownership.objects.escapes: destination, retainChild;
+using semantic.ownership.objects.handles: Handle, handle, lookup, reference;
 using semantic.ownership.objects.paths: ObjectPath;
 using semantic.ownership.ownership: Consumption;
 using semantic.symbol_table: SymbolKind;
 
-fn<bool> mayRunDestructor(CheckedProgram program, usize symbol) {
+// A user destructor can move an item out of a different list. When
+// preserving list facts, include cleanup of owned fields. Constructor
+// arguments have earlier identities. Stop on an unknown or rewritten
+// edge to avoid following a possible cycle.
+fn<bool> mayRunDestructor(ObjectContext context, final ObjectPath path, usize identity, bool nested ?: false) {
+    def program := context.program;
+    usize symbol = context.allocations[identity];
     return true |symbol == 0|;
     while (symbol != 0) {
         usize index = program.table.head(symbol);
         while (index != 0) {
             def entry := program.table.entry(index);
-            return true |program.table.get(entry.target).kind == SymbolKind.Destructor|;
             index = entry.next;
+            def kind := program.table.get(entry.target).kind;
+            return true |kind == SymbolKind.Destructor|;
+            continue |!nested || kind != SymbolKind.Field|;
+            Handle? child := path.child(identity, entry.target);
+            if (child == null) {
+                def field := program.signature(entry.target).value;
+                return true |program.generic(symbol) || program.containsObjects(context.body, field)|;
+                continue;
+            }
+            continue |child.alias || child.present == false|;
+            return true |child.identity >= identity || mayRunDestructor(context, path, child.identity, nested = true)|;
         }
 
         usize parent = 0;
@@ -37,17 +54,38 @@ fn<bool> mayRunDestructor(CheckedProgram program, usize symbol) {
 pub fn<ObjectPath> cleanup(ObjectContext context, ObjectPath path, usize list, usize token, NodeId? call ?: null) {
     // Destroying an object releases its owned fields. A field that
     // merely copied an external handle cannot invalidate that owner.
-    if (path.slots::size != 0 && !mayRunDestructor(context.program, context.allocations[list]))
+    if (path.slots::size != 0 && !mayRunDestructor(context, path, list))
         for (def slot <- path.slots) |slot.parent == list, slot.value.owns| {
-            continue |call != null, context.mayReturn(call, slot.value.identity, path.handles)|;
+            if (call != null) {
+                usize? position := destination(context, call, slot.value.identity);
+                if (position != null) {
+                    path = retainChild(context, path, call, position, slot.value.identity, token);
+                    continue;
+                }
+            }
             path.expire(context, slot.value.identity, token);
         }
+    if (path.lists.owners::size != 0 || path.lists.orders::size != 0)
+        path = releaseLists(context, path, list, token);
+    // Clearing a parameter can establish its first known order.
+    usize symbol := context.allocations[list];
+    if (symbol == 0 || owningList(context.program.table, symbol)) path.lists.reset(list);
     path.forget(list);
+    return path;
+}
+
+// Inspect the incoming orders before forgetting any of them. Releasing
+// an ordinary object or a disjoint list leaves the other lists intact
+// unless cleanup reaches an unknown operation or a user destructor.
+fn<ObjectPath> releaseLists(ObjectContext context, ObjectPath path, usize list, usize token) {
     usize[]? order := path.lists.order(list);
     return path |order != null, order::size == 0|;
-
-    usize[] pending = [];
-    if (list != 0) pending.append(list);
+    if (list == 0) {
+        path.lists = {[], []};
+        return path;
+    }
+    usize[] released = [];
+    usize[] pending = [list];
     while (pending::size != 0) {
         usize last := pending::size - 1;
         usize parent := pending[last];
@@ -61,10 +99,14 @@ pub fn<ObjectPath> cleanup(ObjectContext context, ObjectPath path, usize list, u
 
         usize[]? items := path.lists.order(parent);
         if (items == null) {
-            break |children || mayRunDestructor(context.program, context.allocations[parent])|;
+            if (children || mayRunDestructor(context, path, parent, nested = true)) {
+                path.lists = {[], []};
+                return path;
+            }
             continue;
         }
 
+        released.append(parent);
         usize i = items::size;
         while (i != 0) {
             i--;
@@ -72,8 +114,7 @@ pub fn<ObjectPath> cleanup(ObjectContext context, ObjectPath path, usize list, u
         }
     }
 
-    path.lists = {[], []};
-    path.lists.reset(list);
+    for (def parent <- released) path.lists.release(parent, null, context.allocations);
     return path;
 }
 
@@ -88,7 +129,17 @@ pub fn<ObjectPath> temporary(ObjectContext context, ObjectPath path, NodeId expr
     return path |unit.node(receiver).kind != NodeKind.NewExpression|;
     Handle? h := handle(context, path.handles, receiver);
     Handle? result := handle(context, path.handles, site);
-    return path |h == null || result == null || h.identity == result.identity || context.mayReturn(site, h.identity)|;
+    return path |h == null || result == null || h.identity == result.identity|;
+    usize? position := destination(context, site, h.identity);
+    if (position != null) {
+        return path |position == usize::max || mayRunDestructor(context, path, h.identity)|;
+        Handle? owner := lookup(path.handles, site, position);
+        return path |owner == null || !owner.owns || owner.identity == h.identity|;
+        for (def slot <- path.slots)
+            |slot.parent == h.identity, slot.value.owns, slot.value.identity != owner.identity|
+            context.dependents.append({owner.identity, slot.value.identity, h.identity, slot.member});
+        return path;
+    }
     return cleanup(context, path, h.identity, unit.node(receiver).firstToken);
 }
 
@@ -139,6 +190,28 @@ pub fn<ObjectPath> discardedResults(ObjectContext context, ObjectPath path, Node
         path = release(context, path, item.identity, token);
     }
     return path;
+}
+
+// Replacing a local releases its previous owner. Evaluate the source
+// first so an explicit transfer out of the target takes precedence.
+// Parallel assignments distribute all their owners together.
+pub fn<ObjectPath> rebind(ObjectContext context, ObjectPath path, NodeId id, final Consumption[] consumed) {
+    def unit := context.unit;
+    def target := unit.ungroup(unit.child(id, 0));
+    return path |unit.node(target).kind != NodeKind.NameExpression|;
+    def local := context.program.local(context.body, target);
+    return path |local == null || !context.program.isObject(local.type.payload())|;
+    def key := local.declaration;
+    return path |reference(context, key) || context.program.needsSlot(context.body, key)|;
+    for (def op <- consumed) |op.owner == key| return path;
+    Handle? old := lookup(path.handles, key);
+    return path |old == null || !old.owns || old.present != true|;
+    def rhs := unit.ungroup(unit.child(id, 1));
+    if (unit.node(rhs).kind != NodeKind.NullLiteral) {
+        Handle? next := handle(context, path.handles, rhs);
+        return path |next == null || !next.owns || next.identity == old.identity|;
+    }
+    return release(context, path, old.identity, unit.node(target).firstToken);
 }
 
 // A move or removal can identify the exact instance being discarded.

@@ -13,9 +13,16 @@ pub typedef<struct> Slot {
     pub usize parent, pub usize member, pub Handle value;
 }
 
+// This condition uses a declaration in the caller. It is never exported
+// as a requirement on a formal parameter.
+pub typedef<struct> GuardedRelease {
+    pub Condition keep, pub usize child, pub usize token;
+}
+
 pub typedef<struct> ObjectPath {
     pub Handle[] handles, pub ListFacts lists;
     pub Condition[] tests, pub Effects effects, pub Slot[] slots;
+    pub GuardedRelease[] guarded;
 
     pub mt<Handle?> child(usize parent, usize member) {
         for (def slot <- slots) |slot.parent == parent, slot.member == member| return slot.value;
@@ -52,7 +59,11 @@ pub typedef<struct> ObjectPath {
     pub mt<usize?> mutationInput(ObjectContext context, usize identity) {
         def source := context.sources[identity].single();
         return source.input |source.kind == OriginKind.Input|;
-        if (source.kind != OriginKind.Fresh) effects.action(EffectKind.Mutate, 0, false);
+        // A direct field still identifies the storage a projection can
+        // reach, even when the operation inside that storage is opaque.
+        if (source.kind == OriginKind.Field)
+            effects.note({EffectKind.Mutate, source.input, source.member, source}, false);
+        else if (source.kind != OriginKind.Fresh) effects.action(EffectKind.Mutate, 0, false);
         return null;
     }
 
@@ -70,8 +81,15 @@ pub typedef<struct> ObjectPath {
         return |context.collecting|;
         for (def i <- 0..handles::size) |handles[i].identity == identity|
             handles[i].deletions = context.deleted(handles[i].deletions, token);
-        for (def item <- context.dependents) |item.owner == identity|
+        for (def item <- context.dependents) |item.owner == identity| {
+            // A temporary receiver may have given up its child since
+            // the call. Require the original owning slot to remain intact.
+            if (item.parent != 0) {
+                Handle? slot := child(item.parent, item.member);
+                continue |slot == null || !slot.owns || slot.identity != item.child|;
+            }
             expire(context, item.child, token);
+        }
     }
 }
 
@@ -129,5 +147,10 @@ pub fn<ObjectPath> common(ObjectContext context, ObjectPath left, ObjectPath rig
         Handle? other := right.child(slot.parent, slot.member);
         if (other != null && other == slot.value) slots.append(slot);
     }
-    return {result, lists, shared(left.tests, right.tests), joined(left.effects, right.effects), slots};
+    GuardedRelease[] guarded = [];
+    for (def item <- left.guarded) for (def other <- right.guarded) |item == other| {
+        guarded.append(item);
+        break;
+    }
+    return {result, lists, shared(left.tests, right.tests), joined(left.effects, right.effects), slots, guarded};
 }

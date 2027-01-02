@@ -105,7 +105,7 @@ fn<int> stale(string mode, bool release) {
     if (mode == "replace") item = Item::new(19);
     def alias := borrow(item);
     if (mode == "replace") {
-        item = fresh(21);
+        if (release) item = fresh(21);
         return alias.constant();
     }
     if (release) move(item);

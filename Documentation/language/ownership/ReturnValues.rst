@@ -54,9 +54,14 @@ the saved handle. That return can transfer ownership to the caller.
 Suppose a function receives an owned box and a second handle to its
 child. If it returns that handle as it releases the box, the result can
 take ownership of the child. If it returns a different item, the child
-dies with the box. When both outcomes are possible, the runtime checks
-a later read through the old handle. Discarding the only result leaves
+dies with the box. Discarding or replacing the only possible owner leaves
 the child dead in either case.
+
+If the function returns the child only when ``keep`` is true and the
+caller discards that result under the same condition, the compiler
+rejects a later read through the old handle. On one path the call
+destroyed the child. On the other the caller did. If another result
+could still own the child, the runtime checks the read.
 
 For a virtual, interface or state call, a guarantee must hold for all
 possible implementations. If one returns a new instance and another

@@ -73,7 +73,8 @@ pub fn<Handle?> defaultValue(ObjectContext context, final CallTarget call, final
 
 // A name is an alias even when its binding owns the object. Use the
 // captured expression handle, never the current value of its declaration.
-pub fn<Handle?[]> inputs(ObjectContext context, final Handle[] handles, final CallTarget call) {
+pub fn<Handle?[]> inputs(ObjectContext context, final Handle[] handles, final CallTarget call,
+                         bool defaults ?: true) {
     Handle?[] values = [receiver(context, handles, call)];
     def program := context.program;
     def params := program.signature(call.body).parameters;
@@ -84,8 +85,7 @@ pub fn<Handle?[]> inputs(ObjectContext context, final Handle[] handles, final Ca
         }
         NodeId? site := written(context.unit, call, i);
         if (site == null) {
-            Handle? defaultValue := defaultInput(context, call, values, i);
-            values.append(defaultValue);
+            values.append(if (defaults) defaultInput(context, call, values, i) else null);
             continue;
         }
         Handle? item = handle(context, handles, site);

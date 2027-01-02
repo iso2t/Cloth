@@ -24,8 +24,8 @@ pub fn<int> main(string[] args) {
         growable.clear();
         return growable[0];
     }
-    Box original = Box::new(40);
+    Box original = Box::new(42);
     def visitor := original;
-    original = Box::new(42);
+    if (args[0] == "stale") original = Box::new(40);
     return visitor.read();
 }

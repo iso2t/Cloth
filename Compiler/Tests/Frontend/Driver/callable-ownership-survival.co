@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{compile} = %cloth --stdlib %stdlib --kind executable --src "%/s"
+// RUN: %if cross-target %{ %{compile} --target-bits %cross_bits --emit-object "%t.cross.o" %}
+// RUN: %{compile} --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" other
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" other stale
+
+using std::memory;
+using namespace std;
+
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child) {
+    pub mt<Box> choose(bool keep) = if (keep) self else Box::new(Item::new(1));
+}
+
+fn<Item, Item> pair(Box box, Item view, bool first) {
+    if (first) return view, view;
+    return Item::new(1), view;
+}
+
+fn<int> duplicates(bool first) {
+    def x := Item::new(42);
+    def view := x;
+    def one, two := pair(Box::new(move(x)), view, first);
+    if (!first) move(one);
+    return two.id;
+}
+
+fn<int> receiver(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def result := Box::new(move(x)).choose(keep);
+    def saved := move(result.child, Item::new(2));
+    move(result);
+    if (keep) return view.id;
+    return saved.id + 41;
+}
+
+fn<Item> take(Box box) = move(box.child, Item::new(0));
+fn<Item> select(Box box, Item saved ?: take(box), Item chosen ?: saved) = chosen;
+
+fn<int> defaults(bool supplied) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    if (supplied) {
+        def result := select(box, Item::new(1));
+        move(result);
+        return view.id;
+    }
+    def result := select(box);
+    move(box);
+    return view.id;
+}
+
+typedef<class> Source(Box box, Box out) {
+    pub operator<int> +() -> int {
+        out.child = take(box);
+        return 0;
+    }
+}
+
+fn<int> projection() {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def other := Box::new(Item::new(1));
+    Source source = Source::new(box, other);
+    def n := source + 1;
+    move(box);
+    return view.id + n - 1;
+}
+
+fn<Item> pick(Box box, Item view, bool keep) = if (keep) view else Item::new(1);
+
+pub fn<int> main(string[] args) {
+    def keep := args::size == 0;
+    if (duplicates(keep) != 42) return 1;
+    if (receiver(keep) != 42) return 2;
+    if (defaults(keep) != 42) return 3;
+    if (projection() != 42) return 4;
+
+    def x := Item::new(42);
+    def view := x;
+    Item owner = pick(Box::new(move(x)), view, keep);
+    if (keep) owner = view;
+    else owner = Item::new(2);
+    if (keep || args::size > 1) return view.id;
+    return 42;
+}

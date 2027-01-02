@@ -111,8 +111,11 @@ only when the tested formal is unchanged on every visit to the call.
 Unresolved tests leave both paths possible. Calls in an
 `omitted default
 <../../../Compiler/Frontend/src/semantic/ownership/callables/defaults.co>`_
-can change the caller's storage before the function body runs. Supplying
-that argument skips the default and its effects.
+can change the caller's storage before the function body runs. If a
+helper unconditionally takes one field or list element and returns it,
+the checker captures the incoming child before invalidating the slot.
+A later default can refer to this argument. Supplying the argument
+skips its default and its effects.
 
 At a call the checker combines `result identities
 <../../../Compiler/Frontend/src/semantic/ownership/callables/results.co>`_
@@ -125,13 +128,25 @@ can invalidate that relationship. A returned alias can acquire a local
 owner through a different parameter. If a surviving field or list has
 already taken that owner, discarding the alias leaves it alive.
 
-The checker records which children can escape through each retained
-result before combining alternative identities. When a temporary box
-dies, a child that could have escaped stays eligible for a runtime
-check. If just one result could own it, destroying that result makes
-the child's death definite. See the
-`conditional cleanup test
-<../../../Compiler/Tests/Frontend/Driver/callable-ownership-cleanup.co>`_.
+Before combining alternative identities, the checker records the
+`retained results
+<../../../Compiler/Frontend/src/semantic/ownership/objects/escapes.co>`_
+that could carry each child out of a call. The first retained copy
+takes the owner. A later result can own the child only on paths where
+earlier retained results can all hold something else. If only one
+result can keep the child alive, releasing or replacing that owner
+also invalidates the child's aliases. For a temporary receiver, the
+checker first verifies that the receiver still owns the child in the
+original field. Extracting it breaks that dependency.
+
+When every way for a child to escape requires the same boolean test,
+a branch in the caller can establish that the call already destroyed
+the child. The test must refer to the same unchanged parameter or
+immutable local. The checker keeps this fact only on paths that made
+the call. See the `diagnostic for both release sites
+<../../../Compiler/Tests/Frontend/Semantic/callable-ownership-release.co>`_
+and the `runtime cases
+<../../../Compiler/Tests/Frontend/Driver/callable-ownership-survival.co>`_.
 
 The checker applies `storage and cleanup effects
 <../../../Compiler/Frontend/src/semantic/ownership/callables/effects.co>`_
@@ -141,6 +156,18 @@ the same storage. A summary records a set of writes, so the checker
 cannot assume a clear preceded a removal or that two removals at the
 same index took the same item. It drops the affected storage facts
 when the order matters or an opaque operation can move the child.
+For a projection on a named receiver, the checker can limit invalidation
+to the affected containers and their possible aliases if every mutation
+goes through a known receiver field.
+
+During `cleanup
+<../../../Compiler/Frontend/src/semantic/ownership/objects/cleanup.co>`_
+the checker keeps unrelated list contents when the released objects
+cannot run user code. A destructor on an owned field could transfer
+a different list's items, so an unresolved cleanup drops that proof.
+Clearing a list establishes an empty order even if its previous
+contents were unknown.
+
 The final walk checks actual uses and records whether each move has an
 owner on every reaching path.
 

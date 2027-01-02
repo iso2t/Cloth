@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(Item child);
+
+fn<Item> pick(Box box, Item view, bool keep) = if (keep) view else Item::new(1);
+
+fn<int> check(int n) {
+    def x := Item::new(42);
+    def view := x;
+    def keep := n == 0;
+    def result := pick(Box::new(move(x)), view, keep);
+    def owner := move(result);
+    if (keep) move(owner);
+    return view.id;
+}
+
+// RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%/s" 2> "%t.err"
+// RUN: %filecheck "%/s" --input-file "%t.err"
+// CHECK: [C3092] Error: Access to a deleted class instance
+// CHECK: callable-ownership-release.co:17:12
+// CHECK: 14 |     def result := pick
+// CHECK: instance deleted here
+// CHECK: 16 |     if (keep) move(owner)
+// CHECK: instance deleted here
+// CHECK: 17 |     return view.id

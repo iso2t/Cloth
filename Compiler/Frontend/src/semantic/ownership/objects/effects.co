@@ -10,11 +10,11 @@ using semantic.ownership.callables.effects: applyCleanup, applyWrites;
 using semantic.ownership.callables.arguments: written;
 using semantic.ownership.callables.inputs: inputs, observeArgument, receiver;
 using semantic.ownership.callables.results: applyResults;
-using semantic.ownership.callables.summaries: EffectKind, Summary;
+using semantic.ownership.callables.summaries: EffectKind, OriginKind, Summary;
 using semantic.ownership.collections: ListOperation, listOperation, owningList;
 using semantic.ownership.objects.cleanup: discard, discardedResults;
 using semantic.ownership.objects.context: ObjectContext;
-using semantic.ownership.objects.handles: Handle, store;
+using semantic.ownership.objects.handles: Handle, handle, store;
 using semantic.ownership.objects.lists: listCall;
 using semantic.ownership.objects.paths: ObjectPath;
 using semantic.ownership.objects.storage: construct, extract, literal, readSlot, transition, writeSlots;
@@ -31,6 +31,39 @@ fn<ObjectPath> indexEffect(ObjectContext context, ObjectPath path, NodeId id) {
     return path;
 }
 
+// A projection has no explicit arguments. If every possible write is
+// through a known receiver field, invalidate only those containers.
+// Unknown receivers, indirect dispatch and unbounded writes stay opaque.
+fn<usize[]?> projectedWrites(ObjectContext context, final ObjectPath path, NodeId id) {
+    return null |context.collecting || context.unit.node(id).kind != NodeKind.NameExpression|;
+    def program := context.program;
+    usize body := program.projection(context.body, id);
+    return null |body == 0 || program.ownership.callables.dynamic[body]|;
+    def info := program.ownership.callables.lookup(body);
+    return null |info == null || !info.returnsNormally || info.effects.possible::size == 0|;
+    Handle? base := handle(context, path.handles, id);
+    return null |base == null|;
+
+    usize[] targets = [];
+    for (def action <- info.effects.possible) {
+        return null |action.kind != EffectKind.Mutate || action.value.kind != OriginKind.Field || action.input != 0|;
+        Handle? container := path.child(base.identity, action.member);
+        return null |container == null|;
+        targets.append(container.identity);
+    }
+    return targets;
+}
+
+pub fn<ObjectPath> operatorEffect(ObjectContext context, ObjectPath path, NodeId id) {
+    usize[]? targets := projectedWrites(context, path, id);
+    if (targets == null) path.unknownMutation(context);
+    else for (def target <- targets) {
+        path.invalidate(context, target, null);
+        path.lists.release(target, null, context.allocations);
+    }
+    return path;
+}
+
 fn<Summary?> selected(ObjectContext context, final ObjectPath path, final CallTarget call) {
     def program := context.program;
     return null |program.local(context.body, call.expression) != null|;
@@ -44,7 +77,8 @@ fn<Summary?> selected(ObjectContext context, final ObjectPath path, final CallTa
     return contract(program, call, exact);
 }
 
-fn<ObjectPath> invoke(ObjectContext context, ObjectPath path, final CallTarget call, final Summary info) {
+fn<ObjectPath> invoke(ObjectContext context, ObjectPath path, final CallTarget call, final Summary info,
+                      Handle?[] actual) {
     def program := context.program;
     if (!context.collecting) {
         for (def req <- info.requirements) for (def test <- req.tests) {
@@ -63,7 +97,7 @@ fn<ObjectPath> invoke(ObjectContext context, ObjectPath path, final CallTarget c
             |program.isObject(param.type.payload())| accepts = true;
         return path |!accepts|;
     }
-    Handle?[] actual := inputs(context, path.handles, call);
+    if (actual::size == 0) actual = inputs(context, path.handles, call);
     // Removed children refer to the incoming storage. A getter after
     // a write observes its replacement. Parameter cleanup runs last.
     if (objectResult) {
@@ -102,12 +136,13 @@ fn<ObjectPath> callEffect(ObjectContext context, ObjectPath path, NodeId id) {
         return listCall(context, path, id, receiver, operation, call.firstArgument);
     }
 
+    Handle?[] actual = [];
     if (context.collecting || path.slots::size != 0 || path.lists.owners::size != 0 || path.lists.orders::size != 0)
-        path = applyDefaults(context, path, call);
+        path, actual = applyDefaults(context, path, call);
 
     if (kind != NodeKind.NewExpression) {
         def summary := selected(context, path, call);
-        if (summary != null) return invoke(context, path, call, summary);
+        if (summary != null) return invoke(context, path, call, summary, actual);
     }
 
     if (!call.preservesObjects && program.ownership.consumed(context.body, id) == null) {
@@ -119,7 +154,7 @@ fn<ObjectPath> callEffect(ObjectContext context, ObjectPath path, NodeId id) {
         usize symbol := program.expression(context.body, id).first().symbol;
         def allocated := context.fresh(id, symbol);
         path.handles = store(path.handles, allocated);
-        path = construct(context, path, call, allocated.identity);
+        path = construct(context, path, call, allocated.identity, actual);
         if (call.preservesObjects && call.parameterForArgument::size == 0 && owningList(program.table, symbol))
             path.lists.reset(allocated.identity);
     }

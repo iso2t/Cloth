@@ -17,4 +17,5 @@
 # RUN: %{stale} --stdout-line 19 1 "%t.exe" replace
 # RUN: %{stale} 1 "%t.exe" effect
 # RUN: %expect_exit --empty-stderr --stdout-line 20 42 "%t.exe" moved keep
+# RUN: %expect_exit --empty-stderr --stdout-line 20 --stdout-line 19 42 "%t.exe" replace keep
 # RUN: %expect_exit --empty-stderr --stdout-line 20 42 "%t.exe" effect keep

@@ -6,7 +6,9 @@ using ast.source_unit: NodeId, SourceUnit;
 using semantic.checked_program: CallTarget, CheckedProgram;
 using semantic.expressions.constructors: mayCall;
 using semantic.ownership.callables.arguments: fallback, written;
+using semantic.ownership.callables.destinations: extracted;
 using semantic.ownership.callables.dispatch: contract;
+using semantic.ownership.callables.summaries: EffectKind, OriginKind;
 using semantic.ownership.callables.inputs: defaultValue, inputs;
 using semantic.ownership.objects.context: ObjectContext;
 using semantic.ownership.objects.handles: Handle;
@@ -63,15 +65,51 @@ fn<ObjectPath> inspect(ObjectContext context, ObjectPath path, final CallTarget 
     return path;
 }
 
-pub fn<ObjectPath> applyDefaults(ObjectContext context, ObjectPath path, final CallTarget call) {
+// An unconditional take used as the entire default transfers the old
+// child into the argument. Capture that identity before invalidating
+// the slot. Nested calls and competing writes can change it first.
+fn<Handle?> taken(ObjectContext context, final ObjectPath path, final CallTarget outer,
+                  final Handle?[] earlier, usize index, SourceUnit unit, NodeId expr) {
     def program := context.program;
-    return path |!defaultCall(program, call)|;
-    Handle?[] earlier := inputs(context, path.handles, call);
+    def site := program.valueSource(outer.defaults, unit, expr);
+    def call := program.callTarget(outer.defaults, site);
+    return null |call == null || program.local(outer.defaults, site) != null || defaultCall(program, call)|;
+    for (def i <- 0..unit.node(site).childCount) |mayCall(unit, unit.child(site, i))| return null;
+    def info := contract(program, call, 0);
+    return null |info == null || !info.returnsNormally || info.results::size != 1|;
+    return null |info.effects.possible::size != 1 || info.effects.definite::size != 1|;
+    def source := info.results[0].single();
+    def action := info.effects.definite[0];
+    return null |source.input == 0 || source.input != action.input || source.member != action.member|;
+    return null |!((source.kind == OriginKind.Taken && action.kind == EffectKind.Extract) ||
+                   (source.kind == OriginKind.Removed && action.kind == EffectKind.Remove))|;
+    NodeId? arg := written(unit, call, source.input - 1);
+    return null |arg == null|;
+    Handle? base := defaultValue(context, outer, earlier, index, arg);
+    return null |base == null|;
+    return extracted(context, path, outer, source, base);
+}
+
+pub fn<ObjectPath, Handle?[]> applyDefaults(ObjectContext context, ObjectPath path, final CallTarget call) {
+    def program := context.program;
+    return path, [] |!defaultCall(program, call)|;
+    // A later default may borrow an earlier extraction. Resolve each
+    // omitted argument exactly once, in declaration order.
+    Handle?[] actual = inputs(context, path.handles, call, defaults = false);
     def unit := program.table.unit(program.symbolFor(call.defaults));
     def params := program.signature(call.defaults).parameters;
     for (def i <- 0..params::size) |params[i].optional, written(context.unit, call, i) == null| {
         NodeId? expr := fallback(program, call.defaults, i);
-        if (expr != null) path = inspect(context, path, call, earlier, i, unit, expr);
+        continue |expr == null|;
+        def type := params[i].boundType();
+        if (program.containsObjects(context.body, type)) {
+            Handle? item = null;
+            if (!context.collecting && program.isObject(type.payload()))
+                item = taken(context, path, call, actual, i, unit, expr);
+            if (item == null) item = defaultValue(context, call, actual, i, expr);
+            actual[i + 1] = item;
+        }
+        path = inspect(context, path, call, actual, i, unit, expr);
     }
-    return path;
+    return path, actual;
 }

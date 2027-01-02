@@ -69,9 +69,8 @@ final typedef<class> Invocation(ObjectContext context, CallTarget call, Handle?[
         for (def choice <- alternatives.choices) {
             continue |!feasible(context.program, call, choice.tests)|;
             def item := resolve(path, before, info, choice.source, nullable);
-            if (!context.collecting && path.slots::size != 0 && choice.source.kind != OriginKind.Fresh &&
-                item.present != false)
-                context.offer(call.expression, position, item.identity);
+            if (!context.collecting && path.slots::size != 0)
+                context.offer(call.expression, position, item.identity, choice.tests);
             if (context.collecting) {
                 def tests := substituteTests(context, call, choice.tests);
                 if (item.present == false) sources.include(origin(OriginKind.Absent), tests);

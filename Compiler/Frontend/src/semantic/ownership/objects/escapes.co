@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/internals/frontend/Lifetime.rst
+
+using ast.source_unit: NodeId;
+using semantic.ownership.callables.arguments: written;
+using semantic.ownership.callables.flow: predicate;
+using semantic.ownership.callables.summaries: Condition, contains, shared;
+using semantic.ownership.objects.context: ObjectContext;
+using semantic.ownership.objects.handles: Handle, lookup;
+using semantic.ownership.objects.paths: ObjectPath;
+
+// The first retained occurrence of an instance receives its owner.
+// A later position competes only when the earlier position could return
+// something else on the same path. Missing guards leave both feasible.
+fn<bool> compatible(final Condition[] left, final Condition[] right) {
+    for (def test <- left) |contains(right, {test.input, !test.positive})| return false;
+    return true;
+}
+
+// Null means no escape. The sentinel means several results could win.
+pub fn<usize?> destination(ObjectContext context, NodeId call, usize identity) {
+    usize? first = null;
+    for (def item <- context.candidates) |item.call == call, item.identity == identity| {
+        if (first == null) first = item.position;
+        else if (item.position != first) {
+            for (def other <- context.candidates)
+                |other.position == first, other.identity != identity, compatible(item.tests, other.tests)|
+                return usize::max;
+        }
+    }
+    return first;
+}
+
+// On paths that cannot return the child, the parameter cleanup at the
+// original call already destroyed it. Keep only guards shared by every
+// way the child could have survived.
+pub fn<ObjectPath> retainChild(ObjectContext context, ObjectPath path, NodeId call,
+                               usize position, usize child, usize token) {
+    if (position != usize::max) {
+        Handle? result := lookup(path.handles, call, position);
+        if (result != null && result.owns && result.identity != child)
+            context.dependents.append({result.identity, child, 0, 0});
+    }
+
+    Condition[] tests = [];
+    bool first = true;
+    for (def item <- context.candidates) |item.call == call, item.identity == child| {
+        tests = if (first) item.tests else shared(tests, item.tests);
+        return path |tests::size == 0|;
+        first = false;
+    }
+    def target := context.program.callTarget(context.body, call);
+    return path |target == null|;
+    for (def test <- tests) {
+        NodeId? arg := written(context.unit, target, test.input - 1);
+        continue |arg == null|;
+        def keep := predicate(context, arg, test.positive, local = true);
+        if (keep != null) path.guarded.append({keep, child, token});
+    }
+    return path;
+}
