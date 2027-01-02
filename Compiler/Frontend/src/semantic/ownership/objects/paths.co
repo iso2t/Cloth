@@ -13,9 +13,29 @@ pub typedef<struct> Slot {
     pub usize parent, pub usize member, pub Handle value;
 }
 
+// This condition uses a declaration in the caller. It is never exported
+// as a requirement on a formal parameter.
+pub typedef<struct> GuardedRelease {
+    pub Condition keep, pub usize child, pub usize token;
+}
+
+pub typedef<struct> Extraction { pub usize parent, pub usize member, pub usize child; }
+pub typedef<struct> Disjoint { pub usize first, pub usize second; }
+
 pub typedef<struct> ObjectPath {
     pub Handle[] handles, pub ListFacts lists;
     pub Condition[] tests, pub Effects effects, pub Slot[] slots;
+    pub GuardedRelease[] guarded;
+    pub Extraction[] extractions;
+    pub Disjoint[] disjoint;
+
+    pub mt<bool> distinct(ObjectContext context, usize a, usize b) {
+        return true |context.distinct(a, b)|;
+        for (def pair <- disjoint)
+            |(pair.first == a && pair.second == b) || (pair.first == b && pair.second == a)|
+            return true;
+        return false;
+    }
 
     pub mt<Handle?> child(usize parent, usize member) {
         for (def slot <- slots) |slot.parent == parent, slot.member == member| return slot.value;
@@ -23,6 +43,12 @@ pub typedef<struct> ObjectPath {
     }
 
     pub mt forget(usize parent, usize? member ?: null) {
+        usize k = extractions::size;
+        while (k > 0) {
+            k--;
+            if (extractions[k].parent == parent && (member == null || extractions[k].member == member))
+                extractions.removeAt(k);
+        }
         usize i = slots::size;
         while (i > 0) {
             i--;
@@ -32,7 +58,16 @@ pub typedef<struct> ObjectPath {
 
     // A selected parent can also denote a slot tracked under another
     // handle. An extraction through either spelling can keep its child alive.
-    pub mt invalidate(ObjectContext context, usize parent, usize? member) {
+    pub mt invalidate(ObjectContext context, usize parent, usize? member, bool preserveTaken ?: false) {
+        if (!preserveTaken) {
+            usize k = extractions::size;
+            while (k > 0) {
+                k--;
+                if (!context.distinct(parent, extractions[k].parent) &&
+                    (member == null || member == extractions[k].member))
+                    extractions.removeAt(k);
+            }
+        }
         usize i = slots::size;
         while (i > 0) {
             i--;
@@ -44,6 +79,7 @@ pub typedef<struct> ObjectPath {
     pub mt unknownMutation(ObjectContext context) {
         if (context.collecting) effects.action(EffectKind.Mutate, 0, false);
         slots = [];
+        extractions = [];
         lists = {[], []};
     }
 
@@ -52,7 +88,11 @@ pub typedef<struct> ObjectPath {
     pub mt<usize?> mutationInput(ObjectContext context, usize identity) {
         def source := context.sources[identity].single();
         return source.input |source.kind == OriginKind.Input|;
-        if (source.kind != OriginKind.Fresh) effects.action(EffectKind.Mutate, 0, false);
+        // A direct field still identifies the storage a projection can
+        // reach, even when the operation inside that storage is opaque.
+        if (source.kind == OriginKind.Field)
+            effects.note({EffectKind.Mutate, source.input, source.member, source}, false);
+        else if (source.kind != OriginKind.Fresh) effects.action(EffectKind.Mutate, 0, false);
         return null;
     }
 
@@ -70,12 +110,45 @@ pub typedef<struct> ObjectPath {
         return |context.collecting|;
         for (def i <- 0..handles::size) |handles[i].identity == identity|
             handles[i].deletions = context.deleted(handles[i].deletions, token);
-        for (def item <- context.dependents) |item.owner == identity|
+        for (def item <- context.dependents) |item.owner == identity| {
+            // A temporary receiver may have given up its child since
+            // the call. Require the original owning slot to remain intact.
+            if (item.parent != 0) {
+                Handle? slot := child(item.parent, item.member);
+                continue |slot == null || !slot.owns || slot.identity != item.child|;
+            }
             expire(context, item.child, token);
+        }
     }
 }
 
 typedef<struct> Joined { pub usize left, pub usize right, pub usize identity; }
+
+// A branch join may lose a definite deletion, but opposite stable tests
+// can recover it when the same condition is tested again.
+fn<GuardedRelease[]> conditionalDeaths(ObjectContext context, final ObjectPath left, final ObjectPath right) {
+    GuardedRelease[] guarded = [];
+    return guarded |context.collecting|;
+    for (def a <- left.handles) {
+        Handle? b := lookup(right.handles, a.binding, a.position);
+        continue |b == null || a.identity != b.identity|;
+        bool deadLeft := a.deletions != 0 && b.deletions == 0;
+        bool deadRight := b.deletions != 0 && a.deletions == 0;
+        continue |!deadLeft && !deadRight|;
+        def dead := if (deadLeft) a else b;
+        def liveTests := if (deadLeft) right.tests else left.tests;
+        def deadTests := if (deadLeft) left.tests else right.tests;
+        def sites := context.deletions[dead.deletions].tokens;
+        for (def keep <- liveTests) for (def drop <- deadTests)
+            |keep.input == drop.input, keep.positive != drop.positive| {
+            GuardedRelease item := {keep, a.identity, sites[sites::size - 1]};
+            bool seen = false;
+            for (def prior <- guarded) |prior == item| { seen = true; break; }
+            if (!seen) guarded.append(item);
+        }
+    }
+    return guarded;
+}
 
 // A deletion is definite only when both paths deleted the instance.
 // Retain each source site once, in the order the paths were visited.
@@ -129,5 +202,21 @@ pub fn<ObjectPath> common(ObjectContext context, ObjectPath left, ObjectPath rig
         Handle? other := right.child(slot.parent, slot.member);
         if (other != null && other == slot.value) slots.append(slot);
     }
-    return {result, lists, shared(left.tests, right.tests), joined(left.effects, right.effects), slots};
+    GuardedRelease[] guarded = conditionalDeaths(context, left, right);
+    for (def item <- left.guarded) for (def other <- right.guarded) |item == other| {
+        guarded.append(item);
+        break;
+    }
+    Extraction[] extractions = [];
+    for (def item <- left.extractions) for (def other <- right.extractions) |item == other| {
+        extractions.append(item);
+        break;
+    }
+    Disjoint[] disjoint = [];
+    for (def item <- left.disjoint) for (def other <- right.disjoint) |item == other| {
+        disjoint.append(item);
+        break;
+    }
+    return {result, lists, shared(left.tests, right.tests), joined(left.effects, right.effects),
+            slots, guarded, extractions, disjoint};
 }

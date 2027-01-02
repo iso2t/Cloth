@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{compile} = %cloth --stdlib %stdlib --kind executable --src "%/s"
+// RUN: %if cross-target %{ %{compile} --target-bits %cross_bits --emit-object "%t.cross.o" %}
+// RUN: %{compile} --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" block
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" guard
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" repeat
+
+using std::memory;
+using namespace std;
+
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+
+fn<Item> relay(Item value) = value;
+fn<Item> pick(Box box, Item view, bool keep) = if (keep) view else Item::new(1);
+fn<Item> take(Box box) = move(box.child, Item::new(1));
+fn<Item> choose(Box box, Item first, Item second ?: take(box)) = first;
+
+fn<int> scoped(bool release) {
+    def item := Item::new(42);
+    def view := item;
+    if (release) {
+        def owner := relay(move(item));
+    }
+    return view.id;
+}
+
+fn<int> guarded(bool keep, bool release) {
+    def item := Item::new(42);
+    def view := item;
+    def result := pick(Box::new(move(item)), view, keep);
+    if (release) move(result);
+    return view.id;
+}
+
+fn<int> extracted(bool restore) {
+    def item := Item::new(42);
+    def view := item;
+    def box := Box::new(move(item));
+    def first := take(box);
+    if (restore) box.child = move(first);
+    def second := take(box);
+    move(second);
+    return view.id;
+}
+
+fn<int> nested() {
+    def item := Item::new(42);
+    def view := item;
+    def result := if (true) {
+        if (true) {
+            def inner := relay(move(item));
+            inner;
+        } else Item::new(2);
+    } else Item::new(3);
+    return view.id;
+}
+
+fn<int> keepFirst() {
+    def item := Item::new(42);
+    def view := item;
+    def box := Box::new(move(item));
+    def result := choose(box, take(box));
+    return view.id;
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size > 0) {
+        if (args[0] == "block") return scoped(true);
+        if (args[0] == "guard") return guarded(true, true);
+        if (args[0] == "repeat") return extracted(true);
+    }
+    if (scoped(false) != 42) return 1;
+    if (guarded(true, false) != 42) return 2;
+    if (extracted(false) != 42) return 3;
+    if (nested() != 42) return 4;
+    if (keepFirst() != 42) return 5;
+    return 42;
+}

@@ -7,7 +7,6 @@ using semantic.checked_program: BodyCheckState, CheckedProgram;
 using semantic.ownership.callables.graph: CallGraph;
 using semantic.ownership.callables.summaries: EffectKind, Summary, emptySummary;
 using semantic.ownership.move_lifetime: summarize;
-using semantic.symbol_table: SymbolKind;
 
 // A checked body can be a specialization of either the callable or its
 // receiver. Only a definition with a body supplies an ownership contract.
@@ -22,7 +21,7 @@ fn<bool> relevant(CheckedProgram program, usize body) {
     def signature := program.signature(body);
     for (def t <- signature.results) |program.containsObjects(body, t)| return true;
     for (def p <- signature.parameters) |program.containsObjects(body, p.boundType())| return true;
-    return entry.kind == SymbolKind.Method && program.isObject(program.receiver(body));
+    return entry.kind == |(.Method, .Operator) && program.isObject(program.receiver(body));
 }
 
 // A caller with no move can still suffer an invalidation through

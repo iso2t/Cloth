@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# A discarded match releases the arm's owner even when the last expression names it.
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+pub fn<int> main() {
+    def item := Item::new(42);
+    def view := item;
+    true... {
+        when true = {
+            def owner := std::move(item);
+            owner;
+        };
+        when _ = return 42;
+    }
+    return view.id;
+}
+
+# Using the value transfers the owner out of the same arm.
+EXPECT: OK
+using std::memory;
+typedef<class> Item(pub int id);
+pub fn<int> main() {
+    def item := Item::new(42);
+    def view := item;
+    def result := true... {
+        when true = {
+            def owner := std::move(item);
+            owner;
+        };
+        when _ = Item::new(1);
+    };
+    return view.id;
+}
+
+# A copy of a final parameter implies the same branch as its source.
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+fn<int> check(final bool release) {
+    def item := Item::new(42);
+    def view := item;
+    def again := release;
+    if (release) def owner := std::move(item);
+    if (again) return view.id;
+    return 42;
+}
+pub fn<int> main(string[] args) = check(args::size == 0);
+
+# The first declaration ID can equal a later parameter position.
+# Keep the function before the class so read and release exercise that case.
+EXPECT: OK
+using std::memory;
+fn<int> check(bool read, int fallback, bool release) {
+    def item := Item::new(42);
+    def view := item;
+    if (release) def owner := std::move(item);
+    if (read) return view.id;
+    return fallback;
+}
+typedef<class> Item(pub int id);
+pub fn<int> main() = check(true, 0, false);
+
+# A guard on a parameter also constrains its copy at dispatch.
+EXPECT: OK
+using std::memory;
+typedef<class> Item(pub int id);
+fn take(bool yes, Item item) { if (yes) std::move(item); }
+fn check(final bool yes, Item item) {
+    def again := yes;
+    if (!yes) take(again, item);
+}
+pub fn<int> main() {
+    def item := Item::new(42);
+    check(false, item);
+    return item.id;
+}
+
+EXPECT: C3161
+using std::memory;
+typedef<class> Item(pub int id);
+fn take(bool yes, Item item) { if (yes) std::move(item); }
+fn check(final bool yes, Item item) {
+    def again := yes;
+    if (yes) take(again, item);
+}
+pub fn<int> main() {
+    def item := Item::new(42);
+    check(true, item);
+    return item.id;
+}
+
+# The default takes the replacement. Returning it discards the original owner.
+EXPECT: C3092
+using std::memory;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box box) = std::move(box.child, Item::new(1));
+fn<Item> choose(Box box, Item first, Item second ?: take(box)) = second;
+pub fn<int> main() {
+    def item := Item::new(42);
+    def view := item;
+    def box := Box::new(std::move(item));
+    def result := choose(box, take(box));
+    return view.id;
+}

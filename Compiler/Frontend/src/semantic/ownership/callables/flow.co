@@ -6,29 +6,37 @@ using ast.source_unit: NodeId, NodeKind;
 using semantic.checked_program: LocalReference;
 using semantic.ownership.callables.summaries: Condition, Origin, OriginKind, Origins, contains, origin;
 using semantic.ownership.objects.context: ObjectContext;
-using semantic.ownership.objects.handles: Handle, handle, lookup;
+using semantic.ownership.objects.handles: Handle, handle, lookup, reference;
 using semantic.ownership.objects.paths: ObjectPath;
 using token.token: Keyword, Operator;
 
 // Only an unchanged boolean formal can stand for an argument in another
-// body. A reference, overloaded operation or local predicate stays opaque.
-pub fn<Condition?> predicate(ObjectContext context, NodeId test, bool positive) {
+// body. For a local lifetime check we can also compare two reads of the
+// same immutable binding, keyed by declaration within this body.
+pub fn<Condition?> predicate(ObjectContext context, NodeId test, bool positive, bool local ?: false) {
     def unit := context.unit;
     def program := context.program;
     test = program.valueSource(context.body, unit, test);
     def n := unit.node(test);
     if (n.kind == NodeKind.UnaryExpression && n.value == Operator.ONot &&
         program.expression(context.body, test).target == 0)
-        return predicate(context, unit.child(test, 0), !positive);
+        return predicate(context, unit.child(test, 0), !positive, local);
     return null |n.kind != NodeKind.NameExpression|;
     LocalReference? ref := program.local(context.body, test);
     return null |ref == null || ref.type.name != Keyword.KBoolean|;
     def binding := ref.declaration;
-    return null |unit.node(binding).kind != NodeKind.Parameter || program.needsSlot(context.body, binding)|;
+    return null |program.needsSlot(context.body, binding)|;
+    if (local && unit.node(binding).kind == NodeKind.BindingTarget) {
+        return null |reference(context, binding)|;
+        for (def alias <- context.fixedAliases) |alias.binding == binding|
+            return {alias.source.input, if (positive) alias.source.positive else !alias.source.positive};
+        for (def name <- context.fixedBindings) |name == binding| return {binding.index, positive};
+    }
+    return null |unit.node(binding).kind != NodeKind.Parameter|;
     usize input := context.input(binding);
     return null |input == 0 || program.signature(context.body).parameters[input - 1].type.borrowed()|;
     for (def changed <- context.written) |changed == input| return null;
-    return {input, positive};
+    return {if (local) binding.index else input, positive};
 }
 
 pub fn noteWrite(ObjectContext context, NodeId target) {
@@ -51,7 +59,9 @@ pub fn<Condition[]> assume(ObjectContext context, Condition[] tests, NodeId test
         tests = assume(context, tests, unit.child(test, 0), truth);
         return assume(context, tests, unit.child(test, 1), truth);
     }
-    Condition? item := predicate(context, test, truth);
+    // Summaries use parameter positions. Within a body, use declaration
+    // IDs for both parameters and locals so their keys cannot collide.
+    Condition? item := predicate(context, test, truth, local = !context.collecting);
     if (item != null && !contains(tests, item)) tests.append(item);
     return tests;
 }

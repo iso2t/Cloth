@@ -102,7 +102,7 @@ fn<int> invalid(string mode, bool makeFresh) {
         return stolen.id;
     }
     def alias := item;
-    if (true) {
+    if (mode != "skip") {
         def owner := move(item);
         println(200 + owner.id);
     }

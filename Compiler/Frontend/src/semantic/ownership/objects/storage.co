@@ -80,7 +80,8 @@ pub fn<ObjectPath> readSlot(ObjectContext context, ObjectPath path, NodeId id) {
 
 // A header parameter initializes the field declared by that same node.
 // Other constructors can delegate, rebind or retain only an alias.
-pub fn<ObjectPath> construct(ObjectContext context, ObjectPath path, final CallTarget call, usize identity) {
+pub fn<ObjectPath> construct(ObjectContext context, ObjectPath path, final CallTarget call, usize identity,
+                             Handle?[] actual) {
     def program := context.program;
     def table := program.table;
     def target := table.get(call.target);
@@ -89,7 +90,8 @@ pub fn<ObjectPath> construct(ObjectContext context, ObjectPath path, final CallT
     for (def i <- 0..params::size) |program.isObject(params[i].boundType().payload())| {
         usize field := table.member(target.owner, params[i].name, SymbolKind.Field);
         continue |field == 0 || table.get(field).declaration.index != params[i].node.index|;
-        Handle? item := inputs(context, path.handles, call)[i + 1];
+        if (actual::size == 0) actual = inputs(context, path.handles, call);
+        Handle? item := actual[i + 1];
         if (item != null) path.slots.append({identity, field, item});
     }
     return path;

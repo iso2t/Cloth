@@ -17,3 +17,4 @@
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --empty-stderr --stdout-line 42 --stdout-line 142 --stdout-line 0 42 "%t.exe"
 # RUN: %expect_exit --stdout-line 42 --stdout-line 142 --stdout-line 0 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" stale
+# RUN: %expect_exit --empty-stderr --stdout-line 0 --stdout-line 140 40 "%t.exe" keep owner

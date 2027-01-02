@@ -13,7 +13,7 @@ using semantic.ownership.objects.storage: replaceSlot;
 
 // An owner supplied to a by-value parameter is cleaned up on return
 // unless it can escape. Another formal can stand for the same instance.
-pub fn<bool> released(ObjectContext context, final CallTarget call, final Summary info,
+pub fn<bool> released(ObjectContext context, final ObjectPath path, final CallTarget call, final Summary info,
                        final Handle?[] actual, usize input, usize identity) {
     return false |!info.returnsNormally|;
     for (def effect <- info.effects.definite)
@@ -31,7 +31,7 @@ pub fn<bool> released(ObjectContext context, final CallTarget call, final Summar
             continue |source.kind == |(.Fresh, .Absent)|;
             return false |source.kind != OriginKind.Input || source.input >= actual::size|;
             Handle? other := actual[source.input];
-            return false |other == null || !context.distinct(identity, other.identity)|;
+            return false |other == null || !path.distinct(context, identity, other.identity)|;
         }
     }
     return true;
@@ -106,7 +106,10 @@ pub fn<ObjectPath> applyWrites(ObjectContext context, ObjectPath path, final Cal
             }
         }
         if (action.kind == EffectKind.Extract) {
-            path.invalidate(context, identity, action.member);
+            Handle? prior := path.child(identity, action.member);
+            path.invalidate(context, identity, action.member, preserveTaken = certain);
+            if (certain && prior != null && prior.owns)
+                path.extractions.append({identity, action.member, prior.identity});
         } else if (action.kind == EffectKind.Replace) {
             path = replace(context, path, call, actual, action, certain, identity, token);
         } else if (!certain) path.lists = {[], []};
@@ -132,7 +135,7 @@ pub fn<ObjectPath> applyCleanup(ObjectContext context, ObjectPath path, final Ca
         Handle? h := actual[i];
         continue |h == null || !h.owns || h.present != true|;
         continue |!context.program.isObject(context.program.signature(call.body).parameters[i - 1].type.payload())|;
-        continue |!released(context, call, info, actual, i, h.identity)|;
+        continue |!released(context, path, call, info, actual, i, h.identity)|;
         if (context.collecting) {
             def source := context.sources[h.identity].single();
             if (source.kind == OriginKind.Input) {

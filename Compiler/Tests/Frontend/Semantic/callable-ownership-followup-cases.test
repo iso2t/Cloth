@@ -1,0 +1,448 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# block exit
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+fn<Item> relay(Item x) = x;
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    if (true) {
+        def owner := relay(move(item));
+    }
+    return view.id;
+}
+
+# block valid
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+fn<Item> relay(Item x) = x;
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    if (true) {
+        def owner := relay(move(item));
+        return view.id;
+    }
+    return 42;
+}
+
+# block mixed
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+fn<Item> relay(Item x) = x;
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    if (args::size == 0) {
+        def owner := relay(move(item));
+    }
+    return view.id;
+}
+
+# copied guard
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> pick(Box box, Item alias, bool keep) = if (keep) alias else Item::new(1);
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    def keep := args::size == 0;
+    def result := pick(Box::new(move(item)), view, keep);
+    def again := keep;
+    if (again) move(result);
+    return view.id;
+}
+
+# guard valid
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> pick(Box box, Item alias, bool keep) = if (keep) alias else Item::new(1);
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    def keep := args::size == 0;
+    def result := pick(Box::new(move(item)), view, keep);
+    def again := keep;
+    if (!again) return 42;
+    return view.id;
+}
+
+# guard direct
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> pick(Box box, Item alias, bool keep) = if (keep) alias else Item::new(1);
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    def keep := args::size == 0;
+    def result := pick(Box::new(move(item)), view, keep);
+    if (keep) move(result);
+    return view.id;
+}
+
+# guard mixed
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> pick(Box box, Item alias, bool keep) = if (keep) alias else Item::new(1);
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    def keep := args::size == 0;
+    def result := pick(Box::new(move(item)), view, keep);
+    def again := keep;
+    if (!again) move(result);
+    return view.id;
+}
+
+# repeat take
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box box) = move(box.child, Item::new(1));
+fn<Item> last(Item first, Item second) = second;
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    def box := Box::new(move(item));
+    def saved := last(take(box), take(box));
+    return view.id;
+}
+
+# repeat default
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box box) = move(box.child, Item::new(1));
+fn<Item> last(Box box, Item first ?: take(box), Item second ?: take(box)) = second;
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    def box := Box::new(move(item));
+    def saved := last(box);
+    return view.id;
+}
+
+# repeat valid
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box box) = move(box.child, Item::new(1));
+fn<Item> last(Item first, Item second) = first;
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    def box := Box::new(move(item));
+    def saved := last(take(box), take(box));
+    return view.id;
+}
+
+# default valid
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box box) = move(box.child, Item::new(1));
+fn<Item> last(Box box, Item first ?: take(box), Item second ?: take(box)) = first;
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    def box := Box::new(move(item));
+    def saved := last(box);
+    return view.id;
+}
+
+# scope loop break
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+pub fn<int> main() {
+    def item := Item::new(42);
+    def view := item;
+    while (true) {
+        def owner := move(item);
+        break;
+    }
+    return view.id;
+}
+
+# scope inner store
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+pub fn<int> main() {
+    def item := Item::new(42);
+    def view := item;
+    def out := Box::new(Item::new(1));
+    if (true) {
+        def owner := move(item);
+        out.child = move(owner);
+    }
+    return view.id;
+}
+
+# guard chain
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> pick(Box box, Item view, bool keep) = if (keep) view else Item::new(1);
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    def keep := args::size == 0;
+    def first := keep;
+    def again := first;
+    def result := pick(Box::new(move(item)), view, keep);
+    if (again) move(result);
+    return view.id;
+}
+
+# guard inverse
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> pick(Box box, Item view, bool keep) = if (keep) view else Item::new(1);
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    def keep := args::size == 0;
+    def opposite := !keep;
+    def result := pick(Box::new(move(item)), view, keep);
+    if (!opposite) move(result);
+    return view.id;
+}
+
+# guard mutable
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> pick(Box box, Item view, bool keep) = if (keep) view else Item::new(1);
+fn<int> check(bool keep) {
+    def item := Item::new(42);
+    def view := item;
+    def first := keep;
+    keep = !keep;
+    def result := pick(Box::new(move(item)), view, first);
+    if (keep) move(result);
+    return view.id;
+}
+pub fn<int> main(string[] args) = check(args::size == 0);
+
+# repeat restored
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box box) = move(box.child, Item::new(1));
+pub fn<int> main() {
+    def item := Item::new(42);
+    def view := item;
+    def box := Box::new(move(item));
+    def first := take(box);
+    box.child = move(first);
+    def second := take(box);
+    return view.id;
+}
+
+# repeat uncertain
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box box) = move(box.child, Item::new(1));
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    def box := Box::new(move(item));
+    def first := take(box);
+    if (args::size > 0) box.child = move(first);
+    def second := take(box);
+    return view.id;
+}
+
+# repeat distinct
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+typedef<class> Box(pub def<Item> child);
+fn<Item> take(Box box) = move(box.child, Item::new(1));
+fn<Item> last(Item first, Item second) = second;
+pub fn<int> main() {
+    def item := Item::new(42);
+    def view := item;
+    def box := Box::new(move(item));
+    def first := take(box);
+    def second := take(box);
+    def result := last(move(first), move(second));
+    return view.id;
+}
+
+# block result always
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+fn<Item> relay(Item x) = x;
+pub fn<int> main() {
+    def item := Item::new(42);
+    def view := item;
+    def owner := if (true) {
+        def inner := relay(move(item));
+        inner;
+    } else Item::new(1);
+    return view.id;
+}
+
+# unbraced binding scope
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+pub fn<int> main() {
+    def item := Item::new(42);
+    def view := item;
+    if (true) def owner := move(item);
+    return view.id;
+}
+
+# statement block releases its owner even when its last expression reads it
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+pub fn<int> main() {
+    def item := Item::new(42);
+    def view := item;
+    if (true) {
+        def inner := move(item);
+        inner;
+    }
+    return view.id;
+}
+
+# a conditional read after a definite scoped release is still diagnosed
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    if (true) def owner := move(item);
+    if (args::size != 0) return view.id;
+    return 42;
+}
+
+# a block local assigned into an outer owner still dies at block exit
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+pub fn<int> main() {
+    Item outside = Item::new(60);
+    if (true) {
+        Item inside := Item::new(61);
+        outside = inside;
+    }
+    return outside.id;
+}
+
+# the same immutable guard recovers a deletion lost at the branch join
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+fn<Item> relay(Item item) = item;
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    def release := args::size == 0;
+    if (release) {
+        def owner := relay(move(item));
+    }
+    if (release) return view.id;
+    return 42;
+}
+
+# the opposite branch keeps that owner alive
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+fn<Item> relay(Item item) = item;
+pub fn<int> main(string[] args) {
+    def item := Item::new(42);
+    def view := item;
+    def release := args::size == 0;
+    if (release) {
+        def owner := relay(move(item));
+    }
+    if (!release) return view.id;
+    return 42;
+}
+
+# an unchanged boolean parameter can recover the same scoped deletion
+EXPECT: C3092
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+fn<int> check(bool release) {
+    def item := Item::new(42);
+    def view := item;
+    if (release) def owner := move(item);
+    if (release) return view.id;
+    return 42;
+}
+pub fn<int> main() = check(true);
+
+# an opposite parameter guard leaves the read live
+EXPECT: OK
+using std::memory;
+using namespace std;
+typedef<class> Item(pub int id);
+fn<int> check(bool release) {
+    def item := Item::new(42);
+    def view := item;
+    if (release) def owner := move(item);
+    if (!release) return view.id;
+    return 42;
+}
+pub fn<int> main() = check(false);

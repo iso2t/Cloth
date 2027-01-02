@@ -24,7 +24,7 @@ pub fn<int> main(string[] args) {
     def enemy := build<Enemy>(free(delete(c.count)));
     def first := enemy;
     def second := enemy;
-    if (true) {
+    if (args::size != 2) {
         def owner := std::move(enemy);
         first.health += 1;
         second.health += 1;

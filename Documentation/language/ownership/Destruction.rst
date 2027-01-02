@@ -42,7 +42,10 @@ returns. Any number of aliases can refer to it while its owner lives.
 
 Both aliases still reach the same instance after the move. The program
 prints ``42``, then the destructor prints ``142`` when the inner block ends.
-The final line is ``0``. Reading either alias afterward would fail.
+The final line is ``0``. Reading either alias afterward fails, and the
+compiler reports ``C3092`` when the inner owner definitely ends the
+instance's lifetime. A block expression can return its local owner
+to an enclosing binding.
 
 The owner releases its value automatically at scope exit. Writing
 ``self::delete`` in a destructor reports ``C3043`` because ``delete`` is an

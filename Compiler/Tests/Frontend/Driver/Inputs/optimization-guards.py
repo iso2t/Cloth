@@ -28,7 +28,7 @@ CASES = {
     "lifetime": [((), None)] + [
         ((mode,), ARRAY) for mode in ("outer", "later", "rhs", "inner", "replace", "reuse")
     ] + [((mode,), OBJECT) for mode in ("owner", "recycle")],
-    "wide": [((), None)] + [
+    "wide": [((), None), (("live",), None)] + [
         ((mode,), BOUNDS) for mode in ("wide-fixed", "wide-growable", "negative-growable", "empty")
     ] + [(("stale",), OBJECT)],
     "traversal": [((), None)],
