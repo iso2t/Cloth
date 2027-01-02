@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{compile} = %cloth --stdlib %stdlib --kind executable --src "%/s"
+// RUN: %{compile} --print-ownership | %filecheck "%s" --check-prefix=INFO
+// RUN: %if cross-target %{ %{compile} --target-bits %cross_bits --emit-object "%t.cross.o" %}
+// RUN: %{compile} --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" other
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" other stale
+
+using std::memory;
+using std::collections;
+using namespace std;
+
+pub typedef<class> Item(pub int id);
+pub typedef<class> Box(pub def<Item> child) {
+    pub mt<Box> choose(bool keep) = if (keep) self else Box::new(Item::new(0));
+}
+
+// The alias becomes the owner only when it leaves with the result.
+pub fn<Item> pick(Box box, Item view, bool keep) = if (keep) view else Item::new(0);
+
+// INFO: public pick(Box box, Item view, bool keep) -> Item
+// INFO: result 1 may be same instance as view when keep
+// INFO-NEXT: result 1 may be fresh owner #1 when !keep
+
+fn<int> receiver(bool keep) {
+    def x := Item::new(42);
+    def view := x;
+    def result := Box::new(move(x)).choose(keep);
+    if (result.child.id == 42) return view.id;
+    return 42;
+}
+
+fn<Item> take(Box box) = move(box.child, Item::new(0));
+fn<Item> fromDefault(Box box, Item value ?: take(box)) = value;
+
+fn<int> selected(bool first) {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def other := Box::new(Item::new(42));
+    def source := if (first) box else other;
+    def result := take(source);
+    move(box);
+    if (first) return view.id;
+    return result.id;
+}
+
+fn<int> omitted() {
+    def x := Item::new(42);
+    def view := x;
+    def box := Box::new(move(x));
+    def result := fromDefault(box);
+    move(box);
+    return view.id;
+}
+
+fn<Item> pop(OwningList<Item> list) = list.removeAt(0);
+fn<Item> second(OwningList<Item> list) {
+    pop(list);
+    return pop(list);
+}
+
+fn<int> repeated() {
+    def x := Item::new(42);
+    def view := x;
+    def list := OwningList<Item>::new;
+    list.append(Item::new(1));
+    list.append(move(x));
+    def result := second(list);
+    list.clear();
+    return view.id;
+}
+
+fn transfer(OwningList<Item> from, OwningList<Item> emptied, Box out, bool drop) {
+    if (drop) emptied.clear();
+    else {
+        out.child = pop(from);
+        emptied.clear();
+    }
+}
+
+fn<int> sameList(bool drop) {
+    def x := Item::new(42);
+    def view := x;
+    def list := OwningList<Item>::new;
+    list.append(move(x));
+    def out := Box::new(Item::new(42));
+    transfer(list, list, out, drop);
+    if (drop) return out.child.id;
+    return view.id;
+}
+
+pub fn<int> main(string[] args) {
+    bool keep := args::size == 0;
+    if (receiver(keep) != 42) return 1;
+    if (selected(keep) != 42) return 2;
+    if (omitted() != 42) return 3;
+    if (repeated() != 42) return 4;
+    if (sameList(keep) != 42) return 5;
+    def x := Item::new(42);
+    def view := x;
+    def result := pick(Box::new(move(x)), view, keep);
+    if (result.id == 42 || args::size > 1) return view.id;
+    return 42;
+}

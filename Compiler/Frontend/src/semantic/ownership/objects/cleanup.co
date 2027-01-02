@@ -34,11 +34,14 @@ fn<bool> mayRunDestructor(CheckedProgram program, usize symbol) {
 
 // Cleanup detaches all direct children before a user destructor runs.
 // Nested cleanup is definite only up to the first unknown destructor.
-pub fn<ObjectPath> cleanup(ObjectContext context, ObjectPath path, usize list, usize token) {
+pub fn<ObjectPath> cleanup(ObjectContext context, ObjectPath path, usize list, usize token, NodeId? call ?: null) {
     // Destroying an object releases its owned fields. A field that
     // merely copied an external handle cannot invalidate that owner.
     if (path.slots::size != 0 && !mayRunDestructor(context.program, context.allocations[list]))
-        for (def slot <- path.slots) |slot.parent == list, slot.value.owns| path.expire(context, slot.value.identity, token);
+        for (def slot <- path.slots) |slot.parent == list, slot.value.owns| {
+            continue |call != null, context.mayReturn(call, slot.value.identity, path.handles)|;
+            path.expire(context, slot.value.identity, token);
+        }
     path.forget(list);
     usize[]? order := path.lists.order(list);
     return path |order != null, order::size == 0|;
@@ -85,7 +88,7 @@ pub fn<ObjectPath> temporary(ObjectContext context, ObjectPath path, NodeId expr
     return path |unit.node(receiver).kind != NodeKind.NewExpression|;
     Handle? h := handle(context, path.handles, receiver);
     Handle? result := handle(context, path.handles, site);
-    return path |h == null || result == null || h.identity == result.identity|;
+    return path |h == null || result == null || h.identity == result.identity || context.mayReturn(site, h.identity)|;
     return cleanup(context, path, h.identity, unit.node(receiver).firstToken);
 }
 

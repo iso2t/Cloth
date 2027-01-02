@@ -51,6 +51,13 @@ caller discards that result. Conversely, a function can save a handle
 to a child, take the child out of the box into a local owner, and return
 the saved handle. That return can transfer ownership to the caller.
 
+Suppose a function receives an owned box and a second handle to its
+child. If it returns that handle as it releases the box, the result can
+take ownership of the child. If it returns a different item, the child
+dies with the box. When both outcomes are possible, the runtime checks
+a later read through the old handle. Discarding the only result leaves
+the child dead in either case.
+
 For a virtual, interface or state call, a guarantee must hold for all
 possible implementations. If one returns a new instance and another
 returns a field alias, a move from the result still needs runtime

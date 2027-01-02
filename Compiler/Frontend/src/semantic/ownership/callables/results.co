@@ -61,13 +61,17 @@ final typedef<class> Invocation(ObjectContext context, CallTarget call, Handle?[
     // Preserve a particular identity only when every feasible return
     // agrees. Different identities can still all supply an owner.
     pub mt<Handle> result(final ObjectPath path, final ObjectPath before, final Summary info,
-                          final Origins alternatives, bool nullable) {
+                          usize position, bool nullable) {
+        def alternatives := info.results[position];
         Handle? common = null;
         bool different = false;
         Origins sources = {[]};
         for (def choice <- alternatives.choices) {
             continue |!feasible(context.program, call, choice.tests)|;
             def item := resolve(path, before, info, choice.source, nullable);
+            if (!context.collecting && path.slots::size != 0 && choice.source.kind != OriginKind.Fresh &&
+                item.present != false)
+                context.offer(call.expression, position, item.identity);
             if (context.collecting) {
                 def tests := substituteTests(context, call, choice.tests);
                 if (item.present == false) sources.include(origin(OriginKind.Absent), tests);
@@ -100,9 +104,10 @@ pub fn<ObjectPath> applyResults(ObjectContext context, ObjectPath path, final Ob
                                 final CallTarget call, final Summary summary, final Handle?[] actual) {
     def program := context.program;
     def types := program.expression(context.body, call.expression).results;
+    if (!context.collecting && path.slots::size != 0) context.beginResults();
     def invocation := Invocation::new(context, call, actual);
     for (def i <- 0..types::size) |i < summary.results::size, program.isObject(types[i].payload())| {
-        def item = invocation.result(path, before, summary, summary.results[i], types[i].nullable());
+        def item = invocation.result(path, before, summary, i, types[i].nullable());
         def source := summary.results[i].single();
         usize? list := summary.results[i].listInput();
         if (list != null && list < actual::size) {

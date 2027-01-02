@@ -4,7 +4,7 @@
 
 using ast.source_unit: NodeId, NodeKind;
 using semantic.checked_program: CallTarget, IndexedAccess;
-using semantic.operators.reference_equality: classEqualityMayCall;
+using semantic.ownership.callables.defaults: applyDefaults;
 using semantic.ownership.callables.dispatch: contract;
 using semantic.ownership.callables.effects: applyCleanup, applyWrites;
 using semantic.ownership.callables.arguments: written;
@@ -18,7 +18,6 @@ using semantic.ownership.objects.handles: Handle, store;
 using semantic.ownership.objects.lists: listCall;
 using semantic.ownership.objects.paths: ObjectPath;
 using semantic.ownership.objects.storage: construct, extract, literal, readSlot, transition, writeSlots;
-using token.token: isEquality;
 
 fn<ObjectPath> indexEffect(ObjectContext context, ObjectPath path, NodeId id) {
     def program := context.program;
@@ -28,7 +27,7 @@ fn<ObjectPath> indexEffect(ObjectContext context, ObjectPath path, NodeId id) {
     if (indexed.getter != 0 && listOperation(program, program.symbolFor(indexed.getter)) == ListOperation.Get)
         return listCall(context, path, id, context.unit.child(id, 0), ListOperation.Get, 1);
 
-    path.lists = {[], []};
+    path.unknownMutation(context);
     return path;
 }
 
@@ -103,6 +102,9 @@ fn<ObjectPath> callEffect(ObjectContext context, ObjectPath path, NodeId id) {
         return listCall(context, path, id, receiver, operation, call.firstArgument);
     }
 
+    if (context.collecting || path.slots::size != 0 || path.lists.owners::size != 0 || path.lists.orders::size != 0)
+        path = applyDefaults(context, path, call);
+
     if (kind != NodeKind.NewExpression) {
         def summary := selected(context, path, call);
         if (summary != null) return invoke(context, path, call, summary);
@@ -124,19 +126,6 @@ fn<ObjectPath> callEffect(ObjectContext context, ObjectPath path, NodeId id) {
     return path;
 }
 
-fn<ObjectPath> operatorEffect(ObjectContext context, ObjectPath path, NodeId id) {
-    def program := context.program;
-    def n := context.unit.node(id);
-    if (program.expression(context.body, id).target != 0) path.lists = {[], []};
-    else if (isEquality(n.value)) {
-        def type := program.expression(context.body, context.unit.child(id, 0)).first().payload();
-        def element := if (type.array()) type.element() else type;
-        bool? effects := program.equalityEffects(context.body, element);
-        if ((effects != null && effects) || classEqualityMayCall(program, type, n.value)) path.lists = {[], []};
-    }
-    return path;
-}
-
 pub fn<ObjectPath> apply(ObjectContext context, ObjectPath path, NodeId id) {
     return context.unit.node(id).kind... {
         when .ExpressionStatement |context.program.expression(context.body, id).results::size == 1| =
@@ -152,7 +141,6 @@ pub fn<ObjectPath> apply(ObjectContext context, ObjectPath path, NodeId id) {
         when .IndexExpression = indexEffect(context, path, id);
         when |(.NewExpression, .CallExpression, .MemberCallExpression, .SafeMemberCallExpression,
                .ScopedCallExpression) = callEffect(context, path, id);
-        when |(.BinaryExpression, .UnaryExpression, .CastExpression) = operatorEffect(context, path, id);
         when _ = path;
     };
 }

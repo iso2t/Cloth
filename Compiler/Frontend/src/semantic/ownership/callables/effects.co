@@ -14,7 +14,7 @@ using semantic.ownership.objects.storage: replaceSlot;
 // An owner supplied to a by-value parameter is cleaned up on return
 // unless it can escape. Another formal can stand for the same instance.
 pub fn<bool> released(ObjectContext context, final CallTarget call, final Summary info,
-                  final Handle?[] actual, usize input, usize identity) {
+                       final Handle?[] actual, usize input, usize identity) {
     return false |!info.returnsNormally|;
     for (def effect <- info.effects.definite)
         |effect.kind == EffectKind.Release, effect.input == input| return true;
@@ -52,10 +52,15 @@ fn<Origin> substitute(ObjectContext context, final Handle?[] actual, Origin sour
 
 // A summary describes sets, not a sequence. Replaying two different
 // mutations in an arbitrary order would invent an ownership guarantee.
-pub fn<bool> ambiguous(final Summary info, Effect action) {
+pub fn<bool> ambiguous(ObjectContext context, final Summary info, final Handle?[] actual, Effect action) {
     for (def item <- info.effects.possible) {
         continue |item == action || item.kind == |(.Release, .Escape)|;
         return true |item.kind == EffectKind.Mutate || item.input == action.input|;
+        // Separate formals can name the same actual storage. A transfer
+        // through one may precede a clear or replacement through the other.
+        return true |item.input >= actual::size || action.input >= actual::size|;
+        Handle? left, right := actual[item.input], actual[action.input];
+        return true |left == null || right == null || !context.distinct(left.identity, right.identity)|;
     }
     return false;
 }
@@ -82,32 +87,26 @@ fn<ObjectPath> replace(ObjectContext context, ObjectPath path, final CallTarget 
 }
 
 pub fn<ObjectPath> applyWrites(ObjectContext context, ObjectPath path, final CallTarget call,
-                                final Summary info, final Handle?[] actual) {
+                               final Summary info, final Handle?[] actual) {
     usize token := context.unit.node(call.expression).firstToken;
     for (def action <- info.effects.possible) {
         continue |action.kind == |(.Escape, .Release) || action.input >= actual::size|;
-        if (action.kind == EffectKind.Mutate) {
-            if (context.collecting) path.effects.action(EffectKind.Mutate, 0, false);
-            path.lists = {[], []};
-            path.slots = [];
-            continue;
-        }
         Handle? subject := actual[action.input];
-        if (subject == null) {
-            path.lists = {[], []};
+        if (subject == null || action.kind == EffectKind.Mutate) {
+            path.unknownMutation(context);
             continue;
         }
         usize identity := subject.identity;
-        bool certain := has(info.effects.definite, action) && !ambiguous(info, action);
+        bool certain := has(info.effects.definite, action) && !ambiguous(context, info, actual, action);
         if (context.collecting) {
-            def parent := context.sources[identity].single();
-            if (parent.kind == OriginKind.Input) {
+            usize? input := path.mutationInput(context, identity);
+            if (input != null) {
                 def value := substitute(context, actual, action.value);
-                path.effects.note({action.kind, parent.input, action.member, value}, certain);
+                path.effects.write({action.kind, input, action.member, value}, certain);
             }
         }
         if (action.kind == EffectKind.Extract) {
-            path.forget(identity, action.member);
+            path.invalidate(context, identity, action.member);
         } else if (action.kind == EffectKind.Replace) {
             path = replace(context, path, call, actual, action, certain, identity, token);
         } else if (!certain) path.lists = {[], []};
@@ -126,24 +125,8 @@ pub fn<ObjectPath> applyWrites(ObjectContext context, ObjectPath path, final Cal
     return path;
 }
 
-// A local class can give up a field through another handle on return.
-// Detach only a child selected by a result before expiring the parent.
-fn<ObjectPath> detachResults(ObjectPath path, final CallTarget call, usize parent) {
-    usize i = path.slots::size;
-    while (i > 0) {
-        i--;
-        continue |path.slots[i].parent != parent || !path.slots[i].value.owns|;
-        for (def result <- path.handles)
-            |result.binding.index == call.expression.index, result.identity == path.slots[i].value.identity| {
-            path.slots.removeAt(i);
-            break;
-        }
-    }
-    return path;
-}
-
 pub fn<ObjectPath> applyCleanup(ObjectContext context, ObjectPath path, final CallTarget call,
-                                 final Summary info, final Handle?[] actual) {
+                                final Summary info, final Handle?[] actual) {
     usize token := context.unit.node(call.expression).firstToken;
     for (def i <- 1..actual::size) {
         Handle? h := actual[i];
@@ -157,9 +140,8 @@ pub fn<ObjectPath> applyCleanup(ObjectContext context, ObjectPath path, final Ca
                 path.effects.action(EffectKind.Release, source.input);
             }
         }
-        if (path.slots::size != 0 && info.results::size != 0) path = detachResults(path, call, h.identity);
         path.expire(context, h.identity, token);
-        path = cleanup(context, path, h.identity, token);
+        path = cleanup(context, path, h.identity, token, call.expression);
     }
     return path;
 }

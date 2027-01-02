@@ -108,7 +108,11 @@ belongs to the caller's unit. A default belongs to the declaration that
 provided it. A nested default that returns an earlier argument can
 preserve that argument's identity. A caller guard constrains a requirement
 only when the tested formal is unchanged on every visit to the call.
-Unresolved tests leave both paths possible.
+Unresolved tests leave both paths possible. Calls in an
+`omitted default
+<../../../Compiler/Frontend/src/semantic/ownership/callables/defaults.co>`_
+can change the caller's storage before the function body runs. Supplying
+that argument skips the default and its effects.
 
 At a call the checker combines `result identities
 <../../../Compiler/Frontend/src/semantic/ownership/callables/results.co>`_
@@ -121,12 +125,24 @@ can invalidate that relationship. A returned alias can acquire a local
 owner through a different parameter. If a surviving field or list has
 already taken that owner, discarding the alias leaves it alive.
 
+The checker records which children can escape through each retained
+result before combining alternative identities. When a temporary box
+dies, a child that could have escaped stays eligible for a runtime
+check. If just one result could own it, destroying that result makes
+the child's death definite. See the
+`conditional cleanup test
+<../../../Compiler/Tests/Frontend/Driver/callable-ownership-cleanup.co>`_.
+
 The checker applies `storage and cleanup effects
 <../../../Compiler/Frontend/src/semantic/ownership/callables/effects.co>`_
 to the caller's path. At a join it keeps possible effects from either
-side and definite effects shared by both. An opaque call or a conflicting
-mutation can invalidate stored identities. The final walk checks actual
-uses and records whether each move has an owner on every reaching path.
+side and definite effects shared by both. Two parameters may refer to
+the same storage. A summary records a set of writes, so the checker
+cannot assume a clear preceded a removal or that two removals at the
+same index took the same item. It drops the affected storage facts
+when the order matters or an opaque operation can move the child.
+The final walk checks actual uses and records whether each move has an
+owner on every reaching path.
 
 The `move lowering
 <../../../Compiler/Backend/src/lowering/ownership/transfers.co>`_ can use

@@ -118,6 +118,27 @@ pub typedef<struct> Effects {
         return false;
     }
 
+    // Two formals can refer to the same storage. Once a write can
+    // change this field or list, a later extraction need not identify
+    // the child present on entry to the call.
+    pub mt<bool> changed(usize? member ?: null) {
+        for (def item <- possible) {
+            return true |item.kind == EffectKind.Mutate|;
+            if (member == null) {
+                return true |item.kind == |(.Clear, .Remove, .Append)|;
+            } else if (item.kind == |(.Replace, .Extract) && item.member == member) return true;
+        }
+        return false;
+    }
+
+    // Sequential operations can address different children at the same
+    // index. A set of effects cannot encode their order or multiplicity.
+    pub mt write(Effect effect, bool certain ?: true) {
+        if (effect.kind == |(.Remove, .Append, .Extract) && has(possible, effect))
+            action(EffectKind.Mutate, 0, false);
+        note(effect, certain);
+    }
+
     pub mt note(Effect effect, bool certain ?: true) {
         if (certain && !has(definite, effect)) definite.append(effect);
         if (!has(possible, effect)) possible.append(effect);
@@ -169,6 +190,7 @@ pub fn<Summary> emptySummary(usize count) {
 // Summaries belong to checked bodies, including individual specializations.
 // Absence means no usable body. Never use a missing summary as a guarantee.
 typedef<struct> ArgumentTruth { pub usize body, pub NodeId argument, pub bool? truth; }
+typedef<struct> ImplicitCalls { pub NodeId[] sites; }
 typedef<struct> Selection { pub usize context, pub NodeId site, pub usize symbol; }
 
 pub final typedef<class> CallableFacts {
@@ -189,6 +211,18 @@ pub final typedef<class> CallableFacts {
         for (def item <- guarded) |item.body == body, item.argument == argument| return item.truth;
         return null;
     }
+
+    // Overloads can mutate storage without an ordinary call expression.
+    // Record the selected sites once, including implicit conversions.
+    def<ImplicitCalls[]> implicit = [];
+
+    pub mt operatorCall(usize body, NodeId site) {
+        while (implicit::size <= body) implicit.append({[]});
+        implicit[body].sites.append(site);
+    }
+
+    pub mt<NodeId[]> operatorSites(usize body) =
+        if (body < implicit::size) implicit[body].sites else [];
 
     pub def<usize[]> stores = [];
     // Computed once for each checked body when building the call graph.

@@ -35,8 +35,8 @@ fn<Handle?> defaultInput(ObjectContext context, final CallTarget call, final Han
 
 // Follow the parameter chosen by a nested default through its written
 // operand. Each step descends the expression tree, never another body.
-fn<Handle?> defaultValue(ObjectContext context, final CallTarget call, final Handle?[] earlier,
-                         usize index, NodeId expr) {
+pub fn<Handle?> defaultValue(ObjectContext context, final CallTarget call, final Handle?[] earlier,
+                             usize index, NodeId expr) {
     def program := context.program;
     def unit := program.table.unit(program.symbolFor(call.defaults));
     def site := program.valueSource(call.defaults, unit, expr);

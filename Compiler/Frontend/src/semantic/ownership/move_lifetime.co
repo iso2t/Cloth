@@ -33,10 +33,12 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
     def<usize> resultIndex = 0;
     def<NodeId[]> loopWrites = [];
     def<usize> loopDepth = 0;
+    def<NodeId[]> operators = [];
 
     pub mt run(NodeId declaration) {
         path.instances.handles = objects.initial(declaration) |objects != null|;
         collecting = objects != null && objects.context.collecting;
+        if (objects != null) operators = program.ownership.callables.operatorSites(body);
         visit(declaration);
         if (collecting && objects != null && path.reachable)
             finish(objects.context, path.instances, null);
@@ -86,12 +88,23 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
             path.instances.handles = objects.read(path.instances.handles, id, name);
     }
 
+    // A discarded result cannot retain a child released at this call.
+    // Keep the destination scoped to this expression, including nested calls.
+    mt sourceOf(NodeId target, NodeId source) {
+        def lifetime := objects;
+        return visit(source) |lifetime == null || collecting|;
+        def saved := lifetime.context.destination;
+        lifetime.context.destination = target;
+        visit(source);
+        lifetime.context.destination = saved;
+    }
+
     mt bind(NodeId id) {
         usize last := unit.node(id).childCount - 1;
         def source := unit.child(id, last);
         bool lazy := unit.node(source).kind == NodeKind.DeferredBlock;
         if (!lazy) {
-            visit(source);
+            sourceOf(id, source);
             def lifetime := objects;
             if (path.reachable && lifetime != null) {
                 path.instances.handles = lifetime.assign(path.instances.handles, id);
@@ -329,6 +342,11 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
             };
             when _ = visitChildren(id, n);
         }
+        if (operators::size != 0 && lifetime != null && path.reachable)
+            for (def site <- operators) |site == id| {
+                path.instances.unknownMutation(lifetime.context);
+                break;
+            }
     }
 
     // Scalar leaves cannot change ownership. Avoid copying an entire
@@ -353,9 +371,15 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
     mt visitChildren(NodeId id, Node n) {
         if (n.kind == |(.NameExpression, .CallExpression)) use(id);
         bool parallel := n.kind == NodeKind.Assignment && n.value == Operator.OAssign && n.childCount > 2;
-        if (parallel) visit(unit.child(id, n.childCount - 1));
+        if (parallel) sourceOf(id, unit.child(id, n.childCount - 1));
         usize count := if (parallel) n.childCount - 1 else n.childCount;
-        for (def i <- 0..count) visit(unit.child(id, i));
+        for (def i <- 0..count) {
+            def child := unit.child(id, i);
+            if (i + 1 == n.childCount && (n.kind == NodeKind.Assignment ||
+                (n.kind == NodeKind.ExpressionStatement && program.expression(body, id).results::size != 0)))
+                sourceOf(id, child);
+            else visit(child);
+        }
         return |!path.reachable || program.table.failed|;
         n.kind... {
             when .BreakStatement = { breaks = merge(breaks, path); };

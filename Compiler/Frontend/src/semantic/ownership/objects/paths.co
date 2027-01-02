@@ -2,7 +2,7 @@
 
 // See Documentation/internals/frontend/Lifetime.rst
 
-using semantic.ownership.callables.summaries: Condition, Effects, Origin, Origins, joined, shared;
+using semantic.ownership.callables.summaries: Condition, EffectKind, Effects, Origin, OriginKind, Origins, joined, shared;
 using semantic.ownership.collections: ListFacts;
 using semantic.ownership.objects.context: ObjectContext;
 using semantic.ownership.objects.handles: Handle, lookup;
@@ -30,6 +30,32 @@ pub typedef<struct> ObjectPath {
         }
     }
 
+    // A selected parent can also denote a slot tracked under another
+    // handle. An extraction through either spelling can keep its child alive.
+    pub mt invalidate(ObjectContext context, usize parent, usize? member) {
+        usize i = slots::size;
+        while (i > 0) {
+            i--;
+            continue |member != null, slots[i].member != member|;
+            if (!context.distinct(parent, slots[i].parent)) slots.removeAt(i);
+        }
+    }
+
+    pub mt unknownMutation(ObjectContext context) {
+        if (context.collecting) effects.action(EffectKind.Mutate, 0, false);
+        slots = [];
+        lists = {[], []};
+    }
+
+    // A write through a projection or a choice of inputs can still
+    // affect the caller. Only a fresh container is known to be local.
+    pub mt<usize?> mutationInput(ObjectContext context, usize identity) {
+        def source := context.sources[identity].single();
+        return source.input |source.kind == OriginKind.Input|;
+        if (source.kind != OriginKind.Fresh) effects.action(EffectKind.Mutate, 0, false);
+        return null;
+    }
+
     // An extraction identifies earlier reads of the slot with the local
     // owner. Relabel just this path, leaving other arms and later reads
     // of the replacement untouched.
@@ -44,6 +70,8 @@ pub typedef<struct> ObjectPath {
         return |context.collecting|;
         for (def i <- 0..handles::size) |handles[i].identity == identity|
             handles[i].deletions = context.deleted(handles[i].deletions, token);
+        for (def item <- context.dependents) |item.owner == identity|
+            expire(context, item.child, token);
     }
 }
 

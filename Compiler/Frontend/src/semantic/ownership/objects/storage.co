@@ -125,7 +125,7 @@ pub fn<ObjectPath> literal(ObjectContext context, ObjectPath path, NodeId id) {
 pub fn<ObjectPath> replaceSlot(ObjectContext context, ObjectPath path, usize identity, usize member,
                                Handle? incoming, usize token) {
     Handle? prior := path.child(identity, member);
-    path.forget(identity, member);
+    path.invalidate(context, identity, member);
     if (prior != null && prior.owns && incoming != null) {
         if (incoming.identity == prior.identity) incoming.owns = true;
         else if (incoming.owns || incoming.present == false) path.expire(context, prior.identity, token);
@@ -167,12 +167,12 @@ pub fn<ObjectPath> transition(ObjectContext context, ObjectPath path, NodeId id)
     usize target := program.expression(context.body, id).target;
     return path |target == 0|;
     if (context.collecting) {
-        def root := context.sources[host.identity].single();
-        if (root.kind == OriginKind.Input)
-            path.effects.note({EffectKind.Replace, root.input, target, {OriginKind.Unknown, 0, 0}});
+        usize? input := path.mutationInput(context, host.identity);
+        if (input != null)
+            path.effects.note({EffectKind.Replace, input, target, {OriginKind.Unknown, 0, 0}});
     }
     Handle? old := path.child(host.identity, target);
-    path.forget(host.identity, target);
+    path.invalidate(context, host.identity, target);
     if (n.value.startsWith(Operator.OPointerLeft.spelling)) {
         def symbol := program.symbolFor(context.body);
         if (old != null && old.owns && program.table.enclosing(symbol, SymbolKind.State) == 0)
@@ -185,18 +185,19 @@ pub fn<ObjectPath> transition(ObjectContext context, ObjectPath path, NodeId id)
 }
 
 // Moving a field detaches the previous child without destroying it.
-// Only the exact addressed slot changes, even when the parent has aliases.
+// Only an exactly known slot identifies the previous owner.
 pub fn<ObjectPath> extract(ObjectContext context, ObjectPath path, MemberMove operation) {
     def source := context.unit.ungroup(operation.source);
     Handle? base := parent(context, path, source);
-    return path |base == null|;
+    usize identity := if (base == null) (0 -> usize) else base.identity;
     usize? member := key(context, source);
-    if (member == null) {
-        path.forget(base.identity);
+    if (base == null || member == null) {
+        path.invalidate(context, identity, member);
+        if (context.collecting) path.effects.action(EffectKind.Mutate, 0, false);
         return path;
     }
     Handle? prior := path.child(base.identity, member);
-    path.forget(base.identity, member);
+    path.invalidate(context, base.identity, member);
     NodeId? next := operation.replacement;
     if (next != null) {
         Handle? item := handle(context, path.handles, next);
@@ -209,16 +210,18 @@ pub fn<ObjectPath> extract(ObjectContext context, ObjectPath path, MemberMove op
         path.handles = store(path.handles, result);
     }
     if (context.collecting) {
-        def root := context.sources[base.identity].single();
-        if (root.kind == OriginKind.Input) {
+        usize? input := path.mutationInput(context, base.identity);
+        if (input != null) {
             if (prior == null) {
                 def child = context.fresh(operation.site);
                 child.owns = true;
-                context.sources[child.identity] = origin(OriginKind.Taken, root.input, member);
-                path.detach(context, {OriginKind.Field, root.input, member}, child.identity);
+                if (!path.effects.changed(member)) {
+                    context.sources[child.identity] = origin(OriginKind.Taken, input, member);
+                    path.detach(context, {OriginKind.Field, input, member}, child.identity);
+                }
                 path.handles = store(path.handles, child);
-            } else if (prior.owns) path.detach(context, {OriginKind.Stored, root.input, member}, prior.identity);
-            path.effects.note({EffectKind.Extract, root.input, member, {OriginKind.Unknown, 0, 0}});
+            } else if (prior.owns) path.detach(context, {OriginKind.Stored, input, member}, prior.identity);
+            path.effects.write({EffectKind.Extract, input, member, {OriginKind.Unknown, 0, 0}});
         }
     }
     return path;
@@ -253,8 +256,8 @@ pub fn<ObjectPath> writeSlots(ObjectContext context, ObjectPath path, NodeId id)
                 item = context.fresh(rhs, present = false);
         }
         if (context.collecting) {
-            def root := context.sources[base.identity].single();
-            if (root.kind == OriginKind.Input) {
+            usize? input := path.mutationInput(context, base.identity);
+            if (input != null) {
                 Origin value = {OriginKind.Unknown, 0, 0};
                 if (item != null) {
                     if (item.present == false) value.kind = OriginKind.Absent;
@@ -264,7 +267,7 @@ pub fn<ObjectPath> writeSlots(ObjectContext context, ObjectPath path, NodeId id)
                         if (value.kind == OriginKind.Fresh) value.input = 0;
                     }
                 }
-                path.effects.note({EffectKind.Replace, root.input, member, value});
+                path.effects.note({EffectKind.Replace, input, member, value});
             }
         }
         path = replaceSlot(context, path, base.identity, member, item, n.firstToken);

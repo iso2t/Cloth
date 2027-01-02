@@ -9,6 +9,8 @@ using semantic.ownership.objects.handles: Handle;
 using semantic.symbol_table: SymbolKind;
 
 pub typedef<struct> DeletionSites { pub usize[] tokens; }
+typedef<struct> ReturnCandidate { pub NodeId call, pub usize position, pub usize identity; }
+pub typedef<struct> Dependent { pub usize owner, pub usize child; }
 
 // Every path through a body draws identities from the same sequence.
 pub final typedef<class> ObjectContext(pub CheckedProgram program, pub usize body, pub SourceUnit unit) {
@@ -25,6 +27,45 @@ pub final typedef<class> ObjectContext(pub CheckedProgram program, pub usize bod
     // Keep handles flat. Branch snapshots copy the index of an immutable
     // list of diagnostic sites only when an instance actually expired.
     pub def<DeletionSites[]> deletions = [{[]}];
+
+    // Result joins can lose an identity that still escapes on one path.
+    // Only a retained result can keep a child or temporary receiver alive.
+    pub def<NodeId?> destination = null;
+    def<ReturnCandidate[]> candidates = [];
+    pub def<Dependent[]> dependents = [];
+
+    // All arguments have been evaluated. A loop can revisit this call
+    // with different inputs, so only keep candidates for this invocation.
+    pub mt beginResults() = candidates.clear();
+
+    pub mt offer(NodeId call, usize position, usize identity) {
+        NodeId? target := destination;
+        if (target != null) {
+            def n := unit.node(target);
+            usize count := n.childCount - 1;
+            if (program.valueSource(body, unit, unit.child(target, count)) == call) {
+                return |n.kind == NodeKind.ExpressionStatement|;
+                return |position < count, unit.node(unit.child(target, position)).kind == NodeKind.Discard|;
+            }
+        }
+        candidates.append({call, position, identity});
+    }
+
+    // When only one result can save the child, releasing that result
+    // also ends the child's lifetime. Several results may share it.
+    pub mt<bool> mayReturn(NodeId call, usize identity, final Handle[] results ?: []) {
+        usize? position = null;
+        for (def item <- candidates) |item.call == call, item.identity == identity| {
+            return true |position != null, position != item.position|;
+            position = item.position;
+        }
+        return false |position == null|;
+        for (def h <- results) |h.binding == call, h.position == position, h.owns, h.identity != identity| {
+            dependents.append({h.identity, identity});
+            break;
+        }
+        return true;
+    }
 
     pub mt beginSummary() {
         collecting = true;

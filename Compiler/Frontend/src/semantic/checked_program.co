@@ -263,13 +263,21 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt recordBitSlice(usize context, NodeId id, BitSlice slice) = facts.recordBitSlice(context, id, slice);
     pub mt<BitSlice?> bitSlice(usize context, NodeId id) = facts.bitSlice(context, id);
 
-    pub mt recordUpdates(usize context, NodeId site, UpdateTarget[] targets) =
+    pub mt recordUpdates(usize context, NodeId site, UpdateTarget[] targets) {
+        if (targets::size > 1)
+            for (def item <- targets) |item.method != 0 || item.projection != 0| {
+                ownership.callables.operatorCall(context, site);
+                break;
+            }
         operators.recordUpdates(context, site, targets);
+    }
 
     pub mt<UpdateTarget[]> updateTargets(usize context, NodeId site) = operators.updateTargets(context, site);
 
-    pub mt recordProjection(usize context, NodeId operand, usize body) =
+    pub mt recordProjection(usize context, NodeId operand, usize body) {
+        ownership.callables.operatorCall(context, operand);
         operators.recordProjection(context, operand, body);
+    }
 
     pub mt<usize> projection(usize context, NodeId operand) = operators.projection(context, operand);
 

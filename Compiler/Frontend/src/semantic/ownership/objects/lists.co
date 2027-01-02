@@ -34,8 +34,7 @@ pub fn<Handle> listAlias(ObjectContext context, final ObjectPath path, usize lis
     if (context.collecting) {
         def container := context.sources[list].single();
         if (container.kind == OriginKind.Input) {
-            for (def effect <- path.effects.possible)
-                |effect.input == container.input || effect.kind == EffectKind.Mutate| kind = OriginKind.UpdatedElement;
+            if (path.effects.changed()) kind = OriginKind.UpdatedElement;
             context.sources[item.identity] = origin(kind, container.input, index);
         }
     }
@@ -70,7 +69,7 @@ fn<ObjectPath> appendOwned(ObjectContext context, ObjectPath path, usize list, N
         if (source.kind == OriginKind.Input) {
             def item = context.sources[if (h == null) (0 -> usize) else h.identity].single();
             if (item.kind == OriginKind.Fresh) item.input = 0;
-            path.effects.note({EffectKind.Append, source.input, 0, item});
+            path.effects.write({EffectKind.Append, source.input, 0, item});
         }
         return path;
     }
@@ -115,13 +114,13 @@ pub fn<ObjectPath> listCall(ObjectContext context, ObjectPath path, NodeId id, N
             result.owns = true;
             if (removed != 0) result.identity = removed;
             if (context.collecting) {
-                def source := context.sources[list].single();
-                if (source.kind == OriginKind.Input) {
+                usize? input := path.mutationInput(context, list);
+                if (input != null) {
                     if (index != null && path.effects.possible::size == 0) {
-                        path.effects.note({EffectKind.Remove, source.input, index, {OriginKind.Unknown, 0, 0}});
-                        context.sources[result.identity] = origin(OriginKind.Removed, source.input, index);
-                        path.detach(context, {OriginKind.Listed, source.input, index}, result.identity);
-                    } else path.effects.action(EffectKind.Mutate, source.input);
+                        path.effects.write({EffectKind.Remove, input, index, {OriginKind.Unknown, 0, 0}});
+                        context.sources[result.identity] = origin(OriginKind.Removed, input, index);
+                        path.detach(context, {OriginKind.Listed, input, index}, result.identity);
+                    } else path.effects.action(EffectKind.Mutate, input);
                 }
             }
             path.handles = store(path.handles, result);
@@ -139,7 +138,7 @@ pub fn<ObjectPath, usize?> iteration(ObjectContext context, ObjectPath path, Nod
     def source := context.unit.child(loop, 1);
     access(context, path.handles, source);
     if (listOperation(context.program, call.target) != ListOperation.Foreach) {
-        path.lists = {[], []};
+        path.unknownMutation(context);
         return path, null;
     }
 

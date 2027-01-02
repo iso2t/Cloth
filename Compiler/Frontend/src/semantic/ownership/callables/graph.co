@@ -3,7 +3,10 @@
 // See Documentation/internals/frontend/Lifetime.rst
 
 using semantic.checked_program: CheckedProgram;
+using semantic.ownership.callables.defaults: defaultCall;
 using semantic.ownership.callables.dispatch: dispatched;
+using semantic.ownership.collections: ListOperation, listOperation;
+using semantic.symbol_table: SymbolKind;
 
 typedef<struct> Edges {
     pub usize callees, pub usize callers;
@@ -109,18 +112,30 @@ pub final typedef<class> CallGraph {
             nodes.append({0, 0, 0, false, false, active, false});
             walk.append(false);
         }
+        // An overload can extract a child through its receiver. Even a
+        // wrapper with no class result must propagate that possibility.
+        for (def item <- program.indices) {
+            if (item.getter == 0 || listOperation(program, program.symbolFor(item.getter)) != ListOperation.Get)
+                nodes[item.context].unknown = true;
+        }
         for (def call <- program.calls) {
+            if (program.table.get(call.target).kind == SymbolKind.Operator)
+                facts.operatorCall(call.context, call.expression);
             continue |!nodes[call.context].active|;
             if (program.local(call.context, call.expression) != null) {
                 nodes[call.context].unknown = true;
                 continue;
             }
+            if (!walk[call.context] && defaultCall(program, call)) mutation(call.context);
             if (facts.dynamic[call.body]) {
                 for (def target <- program.implementations(call.body, dependencies = true))
                     |nodes[target].active| connect(call.context, target);
             } else if (nodes[call.body].active) connect(call.context, call.body);
         }
-        for (def i <- 1..nodes::size) |nodes[i].active, !nodes[i].seen| postorder(i);
+        for (def i <- 1..nodes::size) |nodes[i].active| {
+            if (facts.operatorSites(i)::size != 0) nodes[i].unknown = true;
+            if (!nodes[i].seen) postorder(i);
+        }
         classify(program);
         usize count = order::size;
         while (count > 0) {

@@ -27,7 +27,7 @@ fn<bool?> stored(ObjectContext context, final CallTarget call, final Summary inf
             if (context.program.isAggregate(type)) return null;
         }
         Handle? parent := actual[action.input];
-        if (parent != null && parent.alias && has(info.effects.definite, action) && !ambiguous(info, action))
+        if (parent != null && parent.alias && has(info.effects.definite, action) && !ambiguous(context, info, actual, action))
             return true;
         return null;
     }
@@ -75,7 +75,8 @@ pub fn<Handle> extracted(ObjectContext context, final ObjectPath before, final C
     }
     if (context.collecting) {
         def root := context.sources[base.identity].single();
-        if (root.kind == OriginKind.Input)
+        usize? member := if (source.kind == OriginKind.Taken) source.member else null;
+        if (root.kind == OriginKind.Input && !before.effects.changed(member))
             context.sources[result.identity] = origin(source.kind, root.input, source.member);
     }
     return result;
