@@ -21,9 +21,9 @@ pub fn check(ObjectContext context, Handle h, TokenSpan where, bool direct ?: fa
         return;
     }
 
-    return |h.deletions::size == 0|;
+    return |h.deletions == 0|;
     TokenSpan[] sites = [];
-    for (def token <- h.deletions) sites.append(context.unit.token(token).span);
+    for (def token <- context.deletions[h.deletions].tokens) sites.append(context.unit.token(token).span);
     program.table.failRelated(DiagnosticCode.DeletedClassAccess, "Access to a deleted class instance", where,
                               "instance deleted here", sites);
 }

@@ -12,7 +12,7 @@ pub fn<bool> dispatched(CheckedProgram program, usize target) =
 // guarantee. Keep the alternatives separate from caller obligations.
 pub fn<Summary?> contract(CheckedProgram program, final CallTarget call, usize exact) {
     def facts := program.ownership.callables;
-    return facts.lookup(call.body) |!dispatched(program, call.target)|;
+    return facts.lookup(call.body) |!facts.dynamic[call.body]|;
     Summary? common = null;
     for (def body <- program.implementations(call.body, exact)) {
         def info := facts.lookup(body);

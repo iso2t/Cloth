@@ -5,9 +5,10 @@
 using ast.source_unit: NodeId, NodeKind;
 using semantic.checked_program: CallTarget, IndexedAccess;
 using semantic.operators.reference_equality: classEqualityMayCall;
-using semantic.ownership.callables.dispatch: contract, dispatched;
-using semantic.ownership.callables.effects: applyEffects;
-using semantic.ownership.callables.inputs: inputs, receiver;
+using semantic.ownership.callables.dispatch: contract;
+using semantic.ownership.callables.effects: applyCleanup, applyWrites;
+using semantic.ownership.callables.arguments: written;
+using semantic.ownership.callables.inputs: inputs, observeArgument, receiver;
 using semantic.ownership.callables.results: applyResults;
 using semantic.ownership.callables.summaries: EffectKind, Summary;
 using semantic.ownership.collections: ListOperation, listOperation, owningList;
@@ -35,7 +36,7 @@ fn<Summary?> selected(ObjectContext context, final ObjectPath path, final CallTa
     def program := context.program;
     return null |program.local(context.body, call.expression) != null|;
     usize exact = 0;
-    if (dispatched(program, call.target)) {
+    if (program.ownership.callables.dynamic[call.body]) {
         Handle? base := receiver(context, path.handles, call);
         if (base != null) exact = context.allocations[base.identity];
         if (!context.collecting) program.ownership.callables.select(context.body, call.expression, exact);
@@ -46,6 +47,12 @@ fn<Summary?> selected(ObjectContext context, final ObjectPath path, final CallTa
 
 fn<ObjectPath> invoke(ObjectContext context, ObjectPath path, final CallTarget call, final Summary info) {
     def program := context.program;
+    if (!context.collecting) {
+        for (def req <- info.requirements) for (def test <- req.tests) {
+            NodeId? site := written(context.unit, call, test.input - 1);
+            if (site != null) observeArgument(context, path.tests, site);
+        }
+    }
     bool objectResult = false;
     for (def result <- program.expression(context.body, call.expression).results)
         |program.isObject(result.payload())| objectResult = true;
@@ -58,8 +65,14 @@ fn<ObjectPath> invoke(ObjectContext context, ObjectPath path, final CallTarget c
         return path |!accepts|;
     }
     Handle?[] actual := inputs(context, path.handles, call);
-    if (objectResult) path = applyResults(context, path, call, info, actual);
-    return applyEffects(context, path, call, info, actual);
+    // Removed children refer to the incoming storage. A getter after
+    // a write observes its replacement. Parameter cleanup runs last.
+    if (objectResult) {
+        def before := path;
+        if (info.effects.possible::size != 0) path = applyWrites(context, path, call, info, actual);
+        path = applyResults(context, path, before, call, info, actual);
+    } else if (info.effects.possible::size != 0) path = applyWrites(context, path, call, info, actual);
+    return applyCleanup(context, path, call, info, actual);
 }
 
 fn<ObjectPath> callEffect(ObjectContext context, ObjectPath path, NodeId id) {

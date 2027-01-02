@@ -9,6 +9,7 @@ using semantic.ownership.callables.summaries: EffectKind, Summary;
 using semantic.ownership.callables.flow: assume, finish, noteWrite;
 using semantic.ownership.ownership: Consumption;
 using semantic.ownership.object_lifetime: Handle, ObjectLifetime, ObjectPath;
+using semantic.ownership.objects.bindings: localMove;
 using semantic.ownership.objects.handles: lookup, store;
 using semantic.ownership.objects.cleanup: discardedResults, temporary;
 using semantic.ownership.objects.storage: copyStorage;
@@ -94,6 +95,8 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
             def lifetime := objects;
             if (path.reachable && lifetime != null) {
                 path.instances.handles = lifetime.assign(path.instances.handles, id);
+                if (collecting && last == 1 && lifetime.context.transferred::size != 0)
+                    path.instances = localMove(lifetime.context, path.instances, unit.child(id, 0), source);
                 if (path.instances.slots::size != 0)
                     path.instances = temporary(lifetime.context, path.instances, source);
             }
@@ -128,7 +131,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
     }
 
     mt constrain(NodeId test, bool truth) {
-        if (collecting && objects != null)
+        if (objects != null)
             path.instances.tests = assume(objects.context, path.instances.tests, test, truth);
     }
 
@@ -148,13 +151,14 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
             def test := unit.child(id, i);
             visit(test);
             def prior := path;
-            if (!known(test, false)) {
+            bool? truth := program.testTruth(body, test);
+            if (truth != false) {
                 constrain(test, true);
                 arm(id, unit.child(id, i + 1));
                 exits = merge(exits, path);
             }
             path = prior;
-            path.reachable = false |known(test, true)|;
+            path.reachable = false |truth == true|;
             if (path.reachable) constrain(test, false);
             i += 2;
         }
@@ -305,11 +309,12 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
             when .BinaryExpression |isLogical(n.value), program.expression(body, id).target == 0| = {
                 def lhs := unit.child(id, 0);
                 visit(lhs);
-                return |known(lhs, n.value == Operator.OOr)|;
+                bool? truth := program.testTruth(body, lhs);
+                return |truth == (n.value == Operator.OOr)|;
                 def before := path;
                 constrain(lhs, n.value == Operator.OAnd);
                 visit(unit.child(id, 1));
-                path = merge(before, path) |!known(lhs, n.value == Operator.OAnd)|;
+                path = merge(before, path) |truth == null|;
             };
             when .SafeMemberCallExpression |lifetime != null| = {
                 def receiver := unit.child(id, 0);
@@ -373,7 +378,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
                     def context := objects.context;
                     for (def i <- 0..n.targetCount()) {
                         def target := unit.ungroup(unit.child(id, i));
-                        if (collecting) noteWrite(context, target);
+                        noteWrite(context, target);
                         if (loopDepth > 0) {
                             def local := program.local(body, target);
                             if (local != null && program.isObject(local.type.payload())) loopWrites.append(local.declaration);

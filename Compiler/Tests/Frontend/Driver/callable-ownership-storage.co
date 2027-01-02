@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{compile} = %cloth --stdlib %stdlib --kind executable --src "%/s"
+// RUN: %{compile} --print-ownership | %filecheck "%s" --check-prefix=INFO
+// RUN: %{compile} --emit llvm-ir -o "%t.ll"
+// RUN: %filecheck "%s" --check-prefix=IR --input-file "%t.ll"
+// RUN: %if cross-target %{ %{compile} --target-bits %cross_bits --emit-object "%t.cross.o" %}
+// RUN: %{compile} --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" other
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: move requires a local that owns the class instance" 1 "%t.exe" field alias
+
+using std::memory;
+using std::collections;
+using namespace std;
+
+pub typedef<class> Item(pub int id);
+pub typedef<class> Box(pub def<Item> child);
+
+pub fn<Item> fill(Box box) {
+    box.child = Item::new(42);
+    def result := box.child;
+    return result;
+}
+
+// INFO: public fill(Box box) -> Item
+// INFO-NEXT: accepts owner box
+// INFO-NEXT: result 1 field box.child
+
+pub fn<Item> at(OwningList<Item> list, usize index) = list[index];
+
+// INFO: public at(OwningList<Item> list, usize index) -> Item
+// INFO: result 1 element of list
+
+fn<Item> choose(bool field, Box box) {
+    box.child = Item::new(1);
+    return if (field) box.child else Item::new(42);
+}
+
+fn<int> conditional(bool field, Box box) {
+    def child := choose(field, box);
+    def local := move(child);
+    return local.id;
+}
+
+// IR-LABEL: define internal i32 @cloth.conditional(
+// IR-NOT: call void @cloth_rt_object_move_owned(
+// IR: call void @cloth_rt_object_move(
+// IR: ret i32
+
+fn<Item> stash(Box box, Item view, Item owner) {
+    box.child = move(owner);
+    return view;
+}
+
+fn<Item> append(OwningList<Item> list, Item view, Item owner) {
+    list.append(move(owner));
+    return view;
+}
+
+fn<Item> pick(Box box, Item view) = view;
+fn<Item> relay(Item x) = x;
+fn<Item> fallback(Item x, Item y ?: relay(x)) = y;
+
+fn<Item> extract(Box box) {
+    def alias := box.child;
+    def previous := move(box.child, Item::new(1));
+    return alias;
+}
+
+fn<Item, Item> pop(OwningList<Item> list) {
+    def alias := list[0];
+    def removed := list.removeAt(0);
+    return alias, removed;
+}
+
+fn transfer(OwningList<Item> list, Box box) { box.child = list.removeAt(0); }
+fn erased(OwningList<Item> list, Box box) {
+    def callback := transfer;
+    callback(list, box);
+}
+fn indirect(OwningList<Item> list, Box box) { erased(list, box); }
+
+// INFO: private indirect(OwningList<Item> list, Box box)
+// INFO: possible unknown mutation
+
+fn<Item, Item> pair() = Item::new(1), Item::new(42);
+fn<Item, Item> mixed(Item x) = x, Item::new(42);
+fn take(bool yes, Item x) { if (yes) move(x); }
+fn guarded(bool yes, Item x) { if (!yes) take(yes, x); }
+
+pub fn<int> main(string[] args) {
+    def yes := args::size == 0;
+    def a, b := if (yes) pair() else pair();
+    def owner := move(b);
+    def c, d := args::size... { when 0 = pair(); when _ = pair(); };
+    def next := move(d);
+    def _, e := if (yes) mixed(owner) else mixed(next);
+    def item := move(e);
+    guarded(yes, item);
+
+    def alias := item;
+    def box := Box::new(Item::new(1));
+    if (args::size > 1) return conditional(true, box);
+    if (conditional(false, box) != 42) return 4;
+    stash(box, alias, move(item));
+    if (alias.id != 42) return 1;
+    def taken := extract(box);
+    def list := OwningList<Item>::new;
+    append(list, alias, move(taken));
+    if (alias.id != 42) return 2;
+    def first, second := pop(list);
+    def selected := pick(Box::new(move(first)), second);
+    def supplied := fallback(move(selected));
+    list.append(move(supplied));
+    def before := at(list, 0);
+    indirect(list, box);
+    list.clear();
+    if (before.id != 42 || alias.id != 42 || owner.id != 42 || next.id != 42) return 3;
+    return fill(box).id;
+}

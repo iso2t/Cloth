@@ -28,8 +28,10 @@ final typedef<class> Printer(CheckedProgram program, usize body) {
         return source.kind... {
             when .Fresh = #"fresh owner #{source.input}";
             when .Input = "same instance as " + input(source.input);
-            when .Field = "field " + input(source.input) + "." + program.table.get(source.member).name;
-            when .Element = "element " + input(source.input) + #"[{source.member}]";
+            when |(.Field, .Stored) = "field " + input(source.input) + "." + program.table.get(source.member).name;
+            when .Taken = "owner taken from " + input(source.input) + "." + program.table.get(source.member).name;
+            when |(.Listed, .UpdatedElement) |source.member == usize::max| = "element of " + input(source.input);
+            when |(.Element, .Listed, .UpdatedElement) = "element " + input(source.input) + #"[{source.member}]";
             when .Removed = "owner removed from " + input(source.input) + #"[{source.member}]";
             when .Absent = "absent";
             when _ = "unknown";
@@ -41,6 +43,7 @@ final typedef<class> Printer(CheckedProgram program, usize body) {
         return item.kind... {
             when .Clear = "clear " + subject;
             when .Append = "append to " + subject + " from " + describe(item.value);
+            when .Extract = "take member of " + subject;
             when .Replace = "replace member of " + subject + " from " + describe(item.value);
             when .Remove = "remove from " + subject + #"[{item.member}]";
             when .Release = "release " + subject;

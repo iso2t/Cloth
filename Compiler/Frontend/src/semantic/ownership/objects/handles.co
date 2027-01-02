@@ -10,7 +10,7 @@ using token.token: Operator;
 // Copying a handle preserves its identity, even after deletion. Only
 // dereferencing the object requires a live instance.
 pub typedef<struct> Handle {
-    pub NodeId binding, pub usize identity, pub usize[] deletions;
+    pub NodeId binding, pub usize identity, pub usize deletions;
 
     // A field borrow refers to its owner, even when the field itself
     // contains a different class handle.
@@ -21,15 +21,18 @@ pub typedef<struct> Handle {
 
     // Only definite copies. A call result can be an owner or an alias.
     pub bool alias, pub bool owns;
+
+    // Nonzero only for a later position of a multiple-result expression.
+    pub usize position;
 }
 
-pub fn<Handle?> lookup(final Handle[] handles, NodeId key) {
-    for (def h <- handles) |h.binding.index == key.index| return h;
+pub fn<Handle?> lookup(final Handle[] handles, NodeId key, usize position ?: 0) {
+    for (def h <- handles) |h.binding.index == key.index, h.position == position| return h;
     return null;
 }
 
 pub fn<Handle[]> store(Handle[] handles, Handle h) {
-    for (def i <- 0..handles::size) |handles[i].binding.index == h.binding.index| {
+    for (def i <- 0..handles::size) |handles[i].binding.index == h.binding.index, handles[i].position == h.position| {
         handles[i] = h;
         return handles;
     }
@@ -104,6 +107,6 @@ pub fn<bool?> presence(ObjectContext context, final Handle[] handles, NodeId sou
 pub fn<Handle> value(ObjectContext context, final Handle[] handles, NodeId source, NodeId target) {
     return handle(context, handles, source)... h {
         when null = context.fresh(target, present = presence(context, handles, source));
-        when _ = {target, h.identity, h.deletions, false, h.present, h.alias, h.owns};
+        when _ = {target, h.identity, h.deletions, false, h.present, h.alias, h.owns, 0};
     };
 }

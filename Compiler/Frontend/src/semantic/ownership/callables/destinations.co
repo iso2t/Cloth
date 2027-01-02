@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/ownership/ReturnValues.rst
+
+using semantic.checked_program: CallTarget;
+using semantic.ownership.callables.effects: ambiguous, released;
+using semantic.ownership.callables.summaries: EffectKind, Origin, OriginKind, Summary, has, origin;
+using semantic.ownership.objects.context: ObjectContext;
+using semantic.ownership.objects.handles: Handle;
+using semantic.ownership.objects.lists: listAlias;
+using semantic.ownership.objects.paths: ObjectPath;
+using semantic.ownership.objects.storage: project;
+
+// A second argument can supply the owner of a returned alias. Check
+// whether the callee kept that owner in surviving storage first.
+fn<bool?> stored(ObjectContext context, final CallTarget call, final Summary info,
+                 final Handle?[] actual, usize input, bool recovering) {
+    bool? retained = false;
+    for (def action <- info.effects.possible) {
+        // An opaque handoff also prevents recovery through another
+        // argument, even if the final destination is unavailable.
+        if (recovering && action.kind == EffectKind.Escape && action.input == input) retained = null;
+        continue |action.kind != &(.Append, .Replace) || action.value.kind != OriginKind.Input|;
+        continue |action.value.input != input || action.input >= actual::size|;
+        if (action.input != 0) {
+            def type := context.program.signature(call.body).parameters[action.input - 1].boundType();
+            if (context.program.isAggregate(type)) return null;
+        }
+        Handle? parent := actual[action.input];
+        if (parent != null && parent.alias && has(info.effects.definite, action) && !ambiguous(info, action))
+            return true;
+        return null;
+    }
+    return retained;
+}
+
+pub fn<Handle> returnedInput(ObjectContext context, final ObjectPath path, final CallTarget call,
+                             final Summary info, final Handle?[] actual, Handle result) {
+    result.binding = call.expression;
+    for (def i <- 1..actual::size) {
+        Handle? other := actual[i];
+        continue |other == null || other.alias || other.present == false|;
+        if (result.identity == other.identity) {
+            bool? retained := stored(context, call, info, actual, i, !result.owns);
+            result.owns = other.owns && retained == false;
+            result.alias = retained == true;
+            return result |other.owns|;
+        } else if (!context.distinct(result.identity, other.identity)) result.alias = false;
+
+        // A child of a temporary class can transfer through an alias
+        // when the callee releases its parent on the returning edge.
+        continue |!other.owns || path.slots::size == 0|;
+        for (def slot <- path.slots) |slot.parent == other.identity, slot.value.owns,
+                                       slot.value.identity == result.identity| {
+            result.alias = false;
+            result.owns = released(context, call, info, actual, i, other.identity);
+            return result;
+        }
+    }
+    return result;
+}
+
+// The successful extraction establishes ownership even when the
+// caller does not know the incoming contents. Keep any known identity.
+pub fn<Handle> extracted(ObjectContext context, final ObjectPath before, final CallTarget call,
+                         Origin source, Handle base) {
+    def result = context.fresh(call.expression);
+    result.owns = true;
+    if (source.kind == OriginKind.Removed) {
+        usize[]? items := before.lists.order(base.identity);
+        if (items != null && source.member < items::size) result.identity = items[source.member];
+    } else {
+        Handle? prior := before.child(base.identity, source.member);
+        if (prior != null) result.identity = prior.identity;
+    }
+    if (context.collecting) {
+        def root := context.sources[base.identity].single();
+        if (root.kind == OriginKind.Input)
+            context.sources[result.identity] = origin(source.kind, root.input, source.member);
+    }
+    return result;
+}
+
+pub fn<Handle> projected(ObjectContext context, final ObjectPath path, final CallTarget call,
+                         Origin source, Handle base, bool nullable) {
+    def site := call.expression;
+    if (source.kind == |(.Listed, .UpdatedElement)) {
+        usize[]? items := path.lists.order(base.identity);
+        if (items != null && source.member < items::size)
+            return {site, items[source.member], 0, false, true, true, false, 0};
+        return listAlias(context, path, base.identity, source.member, site, source.kind);
+    }
+
+    def child = project(context, path, base, site, source.kind, source.member, nullable);
+    if (source.input != 0 && !base.alias) {
+        def type := context.program.signature(call.body).parameters[source.input - 1].type;
+        Handle? slot := path.child(base.identity, source.member);
+        if (slot == null || !slot.alias) {
+            child.alias = false;
+            child.owns = context.program.isAggregate(type) && slot != null && slot.owns && base.owns;
+        }
+    }
+    return child;
+}

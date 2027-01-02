@@ -38,7 +38,7 @@ pub fn<ObjectPath> cleanup(ObjectContext context, ObjectPath path, usize list, u
     // Destroying an object releases its owned fields. A field that
     // merely copied an external handle cannot invalidate that owner.
     if (path.slots::size != 0 && !mayRunDestructor(context.program, context.allocations[list]))
-        for (def slot <- path.slots) |slot.parent == list, slot.value.owns| path.expire(slot.value.identity, token);
+        for (def slot <- path.slots) |slot.parent == list, slot.value.owns| path.expire(context, slot.value.identity, token);
     path.forget(list);
     usize[]? order := path.lists.order(list);
     return path |order != null, order::size == 0|;
@@ -53,7 +53,7 @@ pub fn<ObjectPath> cleanup(ObjectContext context, ObjectPath path, usize list, u
         bool children = false;
         for (def owned <- path.lists.owners) |owned.list == parent| {
             children = true;
-            path.expire(owned.item, token);
+            path.expire(context, owned.item, token);
         }
 
         usize[]? items := path.lists.order(parent);
@@ -109,9 +109,13 @@ fn<bool> retained(ObjectContext context, final ObjectPath path, NodeId id, NodeI
 fn<ObjectPath> release(ObjectContext context, ObjectPath path, usize identity, usize token) {
     if (context.collecting) {
         def source := context.sources[identity].single();
-        if (source.kind == OriginKind.Input) path.effects.action(EffectKind.Release, source.input);
+        if (source.kind == |(.Removed, .Taken)) context.transferred.append(identity);
+        if (source.kind == OriginKind.Input) {
+            path.effects.localOwner(source.input);
+            path.effects.action(EffectKind.Release, source.input);
+        }
     }
-    path.expire(identity, token);
+    path.expire(context, identity, token);
     return cleanup(context, path, identity, token);
 }
 

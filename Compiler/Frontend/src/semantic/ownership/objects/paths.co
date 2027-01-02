@@ -2,7 +2,7 @@
 
 // See Documentation/internals/frontend/Lifetime.rst
 
-using semantic.ownership.callables.summaries: Condition, Effects, Origins, joined, shared;
+using semantic.ownership.callables.summaries: Condition, Effects, Origin, Origins, joined, shared;
 using semantic.ownership.collections: ListFacts;
 using semantic.ownership.objects.context: ObjectContext;
 using semantic.ownership.objects.handles: Handle, lookup;
@@ -30,9 +30,20 @@ pub typedef<struct> ObjectPath {
         }
     }
 
-    pub mt expire(usize identity, usize token) {
+    // An extraction identifies earlier reads of the slot with the local
+    // owner. Relabel just this path, leaving other arms and later reads
+    // of the replacement untouched.
+    pub mt detach(ObjectContext context, Origin source, usize identity) {
+        for (def i <- 0..handles::size) {
+            def prior := handles[i].identity;
+            if (context.sources[prior].single() == source) handles[i].identity = identity;
+        }
+    }
+
+    pub mt expire(ObjectContext context, usize identity, usize token) {
+        return |context.collecting|;
         for (def i <- 0..handles::size) |handles[i].identity == identity|
-            handles[i].deletions.append(token);
+            handles[i].deletions = context.deleted(handles[i].deletions, token);
     }
 }
 
@@ -40,16 +51,18 @@ typedef<struct> Joined { pub usize left, pub usize right, pub usize identity; }
 
 // A deletion is definite only when both paths deleted the instance.
 // Retain each source site once, in the order the paths were visited.
-fn<usize[]> deletionSites(Handle left, Handle right) {
-    return [] |left.deletions::size == 0 || right.deletions::size == 0|;
+fn<usize> deletionSites(ObjectContext context, usize left, usize right) {
+    return left |left == right|;
+    return 0 |left == 0 || right == 0|;
 
-    usize[] sites = left.deletions;
-    for (def site <- right.deletions) {
+    usize[] sites = context.deletions[left].tokens;
+    for (def site <- context.deletions[right].tokens) {
         bool seen = false;
         for (def prior <- sites) |prior == site| { seen = true; break; }
         if (!seen) sites.append(site);
     }
-    return sites;
+    context.deletions.append({sites});
+    return context.deletions::size - 1;
 }
 
 // Bindings that selected the same pair of objects still alias after a join.
@@ -59,7 +72,7 @@ pub fn<ObjectPath> common(ObjectContext context, ObjectPath left, ObjectPath rig
     ListFacts lists = left.lists.common(right.lists);
 
     for (def a <- left.handles) {
-        Handle? b := lookup(right.handles, a.binding);
+        Handle? b := lookup(right.handles, a.binding, a.position);
         continue |b == null|;
 
         usize identity = a.identity;
@@ -80,8 +93,8 @@ pub fn<ObjectPath> common(ObjectContext context, ObjectPath left, ObjectPath rig
             }
         }
 
-        result.append({a.binding, identity, deletionSites(a, b), a.fieldBorrow || b.fieldBorrow,
-                       if (a.present == b.present) a.present else null, a.alias && b.alias, a.owns && b.owns});
+        result.append({a.binding, identity, deletionSites(context, a.deletions, b.deletions), a.fieldBorrow || b.fieldBorrow,
+                       if (a.present == b.present) a.present else null, a.alias && b.alias, a.owns && b.owns, a.position});
     }
     Slot[] slots = [];
     for (def slot <- left.slots) {

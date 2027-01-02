@@ -169,7 +169,8 @@ def ownership(compiler, source):
             continue
         fact = line.strip()
         if not (fact.startswith("requires owner ") or
-                re.match(r"result [0-9]+ (fresh owner |same instance as |field |element |owner removed from |absent$)", fact)):
+                re.match(r"result [0-9]+ (fresh owner |same instance as |field |element |"
+                         r"owner (?:removed|taken) from |absent$)", fact)):
             continue
         if heading:
             sections.append(f"``{heading}``\n")

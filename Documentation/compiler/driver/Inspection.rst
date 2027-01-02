@@ -78,7 +78,6 @@ only after a successful check.
    public take(bool yes, Item x)
      accepts owner x
      requires owner x when yes
-     possible transfer x
      possible release x
 
 Both functions can receive ownership. Only ``take`` requires it, and only

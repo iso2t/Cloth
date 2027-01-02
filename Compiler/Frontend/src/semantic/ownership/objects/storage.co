@@ -41,8 +41,20 @@ fn<usize?> key(ObjectContext context, NodeId id) {
 pub fn<Handle> project(ObjectContext context, final ObjectPath path, Handle base, NodeId site,
                        OriginKind kind, usize member, bool nullable) {
     Handle? known := path.child(base.identity, member);
-    if (known != null)
-        return {site, known.identity, known.deletions, false, known.present, true, false};
+    if (known != null) {
+        // A join can lose the slot entirely. Retain the field origin on
+        // the read itself so allocation provenance cannot imply ownership.
+        if (context.collecting && known.owns && kind != OriginKind.Element) {
+            def parent := context.sources[base.identity].single();
+            if (parent.kind == OriginKind.Input && context.classInput(parent.input)) {
+                def child = context.fresh(site, present = known.present);
+                child.alias = true;
+                context.sources[child.identity] = origin(OriginKind.Stored, parent.input, member);
+                return child;
+            }
+        }
+        return {site, known.identity, known.deletions, false, known.present, true, false, 0};
+    }
     def result = context.fresh(site, present = if (nullable) null else true);
     result.alias = true;
     if (context.collecting) {
@@ -110,12 +122,13 @@ pub fn<ObjectPath> literal(ObjectContext context, ObjectPath path, NodeId id) {
     return path;
 }
 
-pub fn<ObjectPath> replaceSlot(ObjectPath path, usize identity, usize member, Handle? incoming, usize token) {
+pub fn<ObjectPath> replaceSlot(ObjectContext context, ObjectPath path, usize identity, usize member,
+                               Handle? incoming, usize token) {
     Handle? prior := path.child(identity, member);
     path.forget(identity, member);
     if (prior != null && prior.owns && incoming != null) {
         if (incoming.identity == prior.identity) incoming.owns = true;
-        else if (incoming.owns || incoming.present == false) path.expire(prior.identity, token);
+        else if (incoming.owns || incoming.present == false) path.expire(context, prior.identity, token);
     }
     if (incoming != null) path.slots.append({identity, member, incoming});
     return path;
@@ -163,7 +176,7 @@ pub fn<ObjectPath> transition(ObjectContext context, ObjectPath path, NodeId id)
     if (n.value.startsWith(Operator.OPointerLeft.spelling)) {
         def symbol := program.symbolFor(context.body);
         if (old != null && old.owns && program.table.enclosing(symbol, SymbolKind.State) == 0)
-            path.expire(old.identity, n.firstToken);
+            path.expire(context, old.identity, n.firstToken);
     } else if (n.childCount > 1) {
         Handle? child := handle(context, path.handles, unit.child(id, 1));
         if (child != null) path.slots.append({host.identity, target, child});
@@ -197,8 +210,16 @@ pub fn<ObjectPath> extract(ObjectContext context, ObjectPath path, MemberMove op
     }
     if (context.collecting) {
         def root := context.sources[base.identity].single();
-        if (root.kind == OriginKind.Input)
-            path.effects.note({EffectKind.Replace, root.input, member, {OriginKind.Unknown, 0, 0}});
+        if (root.kind == OriginKind.Input) {
+            if (prior == null) {
+                def child = context.fresh(operation.site);
+                child.owns = true;
+                context.sources[child.identity] = origin(OriginKind.Taken, root.input, member);
+                path.detach(context, {OriginKind.Field, root.input, member}, child.identity);
+                path.handles = store(path.handles, child);
+            } else if (prior.owns) path.detach(context, {OriginKind.Stored, root.input, member}, prior.identity);
+            path.effects.note({EffectKind.Extract, root.input, member, {OriginKind.Unknown, 0, 0}});
+        }
     }
     return path;
 }
@@ -246,7 +267,7 @@ pub fn<ObjectPath> writeSlots(ObjectContext context, ObjectPath path, NodeId id)
                 path.effects.note({EffectKind.Replace, root.input, member, value});
             }
         }
-        path = replaceSlot(path, base.identity, member, item, n.firstToken);
+        path = replaceSlot(context, path, base.identity, member, item, n.firstToken);
     }
     return path;
 }

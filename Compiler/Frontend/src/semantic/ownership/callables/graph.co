@@ -7,7 +7,7 @@ using semantic.ownership.callables.dispatch: dispatched;
 
 typedef<struct> Edges {
     pub usize callees, pub usize callers;
-    pub usize group, pub bool seen, pub bool queued, pub bool active, pub bool dynamic;
+    pub usize group, pub bool seen, pub bool queued, pub bool active, pub bool unknown;
 }
 
 // Store both links on the same edge, avoiding repeated growth and
@@ -42,7 +42,9 @@ pub final typedef<class> CallGraph {
         for (def op <- program.ownership.memberMoves) mutation(op.body);
         for (def op <- program.ownership.operations) walk[op.body] = true;
         for (def body <- order) |!walk[body]| {
-            for (def t <- program.signature(body).results) |program.containsObjects(body, t)| {
+            // Only a class-valued result has a symbolic origin in finish().
+            // Aggregates can still trigger flow via moves and storage writes.
+            for (def t <- program.signature(body).results) |program.isObject(t.payload())| {
                 walk[body] = true;
                 break;
             }
@@ -50,6 +52,7 @@ pub final typedef<class> CallGraph {
     }
 
     pub mt<bool> requiresFlow(usize body) = walk[body];
+    pub mt<bool> unknownWrite(usize body) = nodes[body].unknown;
 
     mt connect(usize caller, usize callee) {
         usize index := edges::size;
@@ -102,12 +105,17 @@ pub final typedef<class> CallGraph {
         for (def i <- 0..=program.bodyCount()) {
             bool active := facts.lookup(i) != null;
             bool dynamic := i != 0 && dispatched(program, program.symbolFor(i));
-            nodes.append({0, 0, 0, false, false, active, dynamic});
+            facts.dynamic.append(dynamic);
+            nodes.append({0, 0, 0, false, false, active, false});
             walk.append(false);
         }
         for (def call <- program.calls) {
             continue |!nodes[call.context].active|;
-            if (nodes[call.body].dynamic) {
+            if (program.local(call.context, call.expression) != null) {
+                nodes[call.context].unknown = true;
+                continue;
+            }
+            if (facts.dynamic[call.body]) {
                 for (def target <- program.implementations(call.body, dependencies = true))
                     |nodes[target].active| connect(call.context, target);
             } else if (nodes[call.body].active) connect(call.context, call.body);
@@ -130,12 +138,13 @@ pub final typedef<class> CallGraph {
         return body;
     }
 
-    pub mt changed(usize body, bool writes) {
+    pub mt changed(usize body, bool writes, bool unknown) {
         usize index = nodes[body].callers;
         while (index != 0) {
             usize caller := edges[index].caller;
             index = edges[index].nextUse;
             if (writes) mutation(caller);
+            if (unknown) nodes[caller].unknown = true;
             continue |nodes[caller].group != nodes[body].group || nodes[caller].queued|;
             nodes[caller].queued = true;
             queue.append(caller);

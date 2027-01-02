@@ -13,6 +13,7 @@
 // RUN: %{borrowed} alias
 // RUN: %{borrowed} duplicate
 // RUN: %{borrowed} stored
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" stored return
 // RUN: %{borrowed} erased
 
 using std::memory;
@@ -40,7 +41,8 @@ fn<Item, Item> mixed(bool both, Item x) {
     if (both) return x, x;
     return make(), x;
 }
-fn<Item> store(Box b, Item x) {
+fn<Item> store(bool keep, Box b, Item x) {
+    if (!keep) return move(x);
     def alias := x;
     b.keep(move(x));
     return alias;
@@ -100,9 +102,9 @@ pub fn<int> main(string[] args) {
     }
     if (args[0] == "stored") {
         def box := Box::new(make());
-        def y := store(box, move(x));
-        move(y);
-        return 1;
+        def y := store(args::size == 1, box, move(x));
+        def owner := move(y);
+        return owner.id;
     }
     if (args[0] == "erased") {
         def callback := relay;

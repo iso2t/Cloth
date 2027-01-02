@@ -5,7 +5,6 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind, SourceUnit;
 using semantic.checked_program: CallTarget, CheckedProgram, OwnerProof;
-using semantic.ownership.callables.dispatch: dispatched;
 using semantic.ownership.callables.summaries: Condition, Requirement;
 
 // CallTarget records the written arguments in evaluation order. Position
@@ -38,7 +37,9 @@ pub fn<bool> feasible(CheckedProgram program, final CallTarget call, final Condi
         usize body := if (arg == null) call.defaults else call.context;
         if (arg == null) arg = fallback(program, body, index);
         if (arg != null) {
-            bool? truth := program.testTruth(body, arg);
+            bool? truth = program.testTruth(body, arg);
+            if (truth == null && body == call.context)
+                truth = program.ownership.callables.truth(body, arg);
             return false |truth != null, truth != test.positive|;
         }
     }
@@ -94,7 +95,7 @@ pub fn resolveMoves(CheckedProgram program) {
         continue |program.local(call.context, call.expression) != null|;
         usize[] targets = [];
         usize body = call.body;
-        if (dispatched(program, call.target)) {
+        if (facts.dynamic[call.body]) {
             targets = program.implementations(body, facts.exact(call.context, call.expression));
             continue |targets::size == 0|;
             body = targets[0];

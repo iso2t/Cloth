@@ -45,7 +45,9 @@ shares one `ObjectContext
 across the paths through a body. It assigns object identities and tracks
 the implicit receiver. Each `ObjectPath
 <../../../Compiler/Frontend/src/semantic/ownership/objects/paths.co>`_
-keeps its own handles and list ownership facts.
+keeps its own handles and list ownership facts. A handle carries a result
+position and an index into the body's table of deletion sites. Copying a
+path leaves the shared diagnostic sites unchanged.
 
 A `handle <../../../Compiler/Frontend/src/semantic/ownership/objects/handles.co>`_
 links a binding to an object identity. During a `parallel assignment
@@ -82,6 +84,12 @@ recursive calls. Acyclic callees run first. Within a group, a changed
 summary queues the callers that depend on it. A recursive edge with no
 known returning base supplies no result guarantee.
 
+A move, a class result or a write to owned storage requires a flow walk.
+An aggregate result alone needs no class result origins. Moves and writes
+in its body still participate, including writes from callees. A forwarding
+function can carry a possible unknown mutation without walking its body
+when it has no more specific effects to resolve.
+
 The `summary
 <../../../Compiler/Frontend/src/semantic/ownership/callables/summaries.co>`_
 distinguishes a requirement to pass an owner from a parameter's ability
@@ -97,11 +105,23 @@ alternatives. The `argument mapper
 <../../../Compiler/Frontend/src/semantic/ownership/callables/arguments.co>`_
 resolves named arguments and defaults by position. A written argument
 belongs to the caller's unit. A default belongs to the declaration that
-provided it. Unresolved tests leave both paths possible.
+provided it. A nested default that returns an earlier argument can
+preserve that argument's identity. A caller guard constrains a requirement
+only when the tested formal is unchanged on every visit to the call.
+Unresolved tests leave both paths possible.
 
 At a call the checker combines `result identities
 <../../../Compiler/Frontend/src/semantic/ownership/callables/results.co>`_
-with the captured arguments. It applies `storage and cleanup effects
+with the captured arguments. The `destination checks
+<../../../Compiler/Frontend/src/semantic/ownership/callables/destinations.co>`_
+use the incoming storage for an extracted child and the updated storage
+for a getter after replacement. A list getter can identify the owning
+list even when the index is unknown. A later removal or opaque mutation
+can invalidate that relationship. A returned alias can acquire a local
+owner through a different parameter. If a surviving field or list has
+already taken that owner, discarding the alias leaves it alive.
+
+The checker applies `storage and cleanup effects
 <../../../Compiler/Frontend/src/semantic/ownership/callables/effects.co>`_
 to the caller's path. At a join it keeps possible effects from either
 side and definite effects shared by both. An opaque call or a conflicting

@@ -80,19 +80,34 @@ pub fn<Handle?> component(ObjectContext context, final Handle[] handles, NodeId 
     def n := unit.node(source);
     if (n.kind == NodeKind.ResultList && index < n.childCount)
         return handle(context, handles, unit.child(source, index));
-    if (index != 0) return context.component(source, index);
+    if (n.kind == NodeKind.Block && n.childCount != 0)
+        return component(context, handles, unit.child(source, n.childCount - 1), index);
+    if (n.kind == NodeKind.ExpressionStatement)
+        return component(context, handles, unit.child(source, 0), index);
+    if (index != 0) return lookup(handles, source, index);
     return handle(context, handles, source);
 }
 
-fn<Origins> returned(ObjectContext context, final Handle[] handles, NodeId expr, usize index) {
+fn<Origins> returned(ObjectContext context, final ObjectPath path, NodeId expr, usize index) {
     def unit := context.unit;
-    Handle? result := component(context, handles, expr, index);
+    Handle? result := component(context, path.handles, expr, index);
     if (result != null) {
         return origin(OriginKind.Absent) |result.present == false|;
+        // An alias may have survived a later move into a caller's field.
+        for (def slot <- path.slots) |slot.value.identity == result.identity, slot.value.owns| {
+            def parent := context.sources[slot.parent].single();
+            if (parent.kind == OriginKind.Input && context.classInput(parent.input))
+                return origin(OriginKind.Stored, parent.input, slot.member);
+        }
         if (!result.owns) {
             for (def identity <- context.transferred) |identity == result.identity| return origin(OriginKind.Unknown);
         }
-        return context.sources[result.identity];
+        def sources := context.sources[result.identity];
+        // A removal or an opaque call after a read may have transferred
+        // that element to another owner before this return.
+        if (sources.listInput() != null && path.lists.owner(result.identity) == null)
+            return origin(OriginKind.Unknown);
+        return sources;
     }
     if (unit.node(expr).kind == NodeKind.ResultList && index < unit.node(expr).childCount)
         expr = unit.child(expr, index);
@@ -109,7 +124,7 @@ pub fn finish(ObjectContext context, final ObjectPath path, NodeId? expression) 
     def types := context.program.signature(context.body).results;
     usize[] fresh = [];
     for (def i <- 0..types::size) |context.program.isObject(types[i].payload())| {
-        def sources := returned(context, path.handles, expression, i);
+        def sources := returned(context, path, expression, i);
         for (def choice <- sources.choices) {
             Origin source = choice.source;
             continue |source.kind == OriginKind.Pending|;

@@ -13,7 +13,7 @@ using semantic.ownership.objects.storage: replaceSlot;
 
 // An owner supplied to a by-value parameter is cleaned up on return
 // unless it can escape. Another formal can stand for the same instance.
-fn<bool> released(ObjectContext context, final CallTarget call, final Summary info,
+pub fn<bool> released(ObjectContext context, final CallTarget call, final Summary info,
                   final Handle?[] actual, usize input, usize identity) {
     return false |!info.returnsNormally|;
     for (def effect <- info.effects.definite)
@@ -52,7 +52,7 @@ fn<Origin> substitute(ObjectContext context, final Handle?[] actual, Origin sour
 
 // A summary describes sets, not a sequence. Replaying two different
 // mutations in an arbitrary order would invent an ownership guarantee.
-fn<bool> ambiguous(final Summary info, Effect action) {
+pub fn<bool> ambiguous(final Summary info, Effect action) {
     for (def item <- info.effects.possible) {
         continue |item == action || item.kind == |(.Release, .Escape)|;
         return true |item.kind == EffectKind.Mutate || item.input == action.input|;
@@ -78,10 +78,10 @@ fn<ObjectPath> replace(ObjectContext context, ObjectPath path, final CallTarget 
             value = fresh;
         }
     }
-    return replaceSlot(path, identity, action.member, value, token);
+    return replaceSlot(context, path, identity, action.member, value, token);
 }
 
-pub fn<ObjectPath> applyEffects(ObjectContext context, ObjectPath path, final CallTarget call,
+pub fn<ObjectPath> applyWrites(ObjectContext context, ObjectPath path, final CallTarget call,
                                 final Summary info, final Handle?[] actual) {
     usize token := context.unit.node(call.expression).firstToken;
     for (def action <- info.effects.possible) {
@@ -106,7 +106,9 @@ pub fn<ObjectPath> applyEffects(ObjectContext context, ObjectPath path, final Ca
                 path.effects.note({action.kind, parent.input, action.member, value}, certain);
             }
         }
-        if (action.kind == EffectKind.Replace) {
+        if (action.kind == EffectKind.Extract) {
+            path.forget(identity, action.member);
+        } else if (action.kind == EffectKind.Replace) {
             path = replace(context, path, call, actual, action, certain, identity, token);
         } else if (!certain) path.lists = {[], []};
         else if (action.kind == EffectKind.Clear) path = cleanup(context, path, identity, token);
@@ -121,6 +123,28 @@ pub fn<ObjectPath> applyEffects(ObjectContext context, ObjectPath path, final Ca
             path.lists.acquire(context.program.table, context.unit, call.expression, identity, item, context.allocations);
         }
     }
+    return path;
+}
+
+// A local class can give up a field through another handle on return.
+// Detach only a child selected by a result before expiring the parent.
+fn<ObjectPath> detachResults(ObjectPath path, final CallTarget call, usize parent) {
+    usize i = path.slots::size;
+    while (i > 0) {
+        i--;
+        continue |path.slots[i].parent != parent || !path.slots[i].value.owns|;
+        for (def result <- path.handles)
+            |result.binding.index == call.expression.index, result.identity == path.slots[i].value.identity| {
+            path.slots.removeAt(i);
+            break;
+        }
+    }
+    return path;
+}
+
+pub fn<ObjectPath> applyCleanup(ObjectContext context, ObjectPath path, final CallTarget call,
+                                 final Summary info, final Handle?[] actual) {
+    usize token := context.unit.node(call.expression).firstToken;
     for (def i <- 1..actual::size) {
         Handle? h := actual[i];
         continue |h == null || !h.owns || h.present != true|;
@@ -128,9 +152,13 @@ pub fn<ObjectPath> applyEffects(ObjectContext context, ObjectPath path, final Ca
         continue |!released(context, call, info, actual, i, h.identity)|;
         if (context.collecting) {
             def source := context.sources[h.identity].single();
-            if (source.kind == OriginKind.Input) path.effects.action(EffectKind.Release, source.input);
+            if (source.kind == OriginKind.Input) {
+                path.effects.localOwner(source.input);
+                path.effects.action(EffectKind.Release, source.input);
+            }
         }
-        path.expire(h.identity, token);
+        if (path.slots::size != 0 && info.results::size != 0) path = detachResults(path, call, h.identity);
+        path.expire(context, h.identity, token);
         path = cleanup(context, path, h.identity, token);
     }
     return path;

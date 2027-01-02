@@ -5,8 +5,9 @@
 using ast.source_unit: NodeId, NodeKind;
 using semantic.checked_program: CallTarget, OwnerProof;
 using semantic.ownership.callables.arguments: fallback, written;
+using semantic.ownership.callables.dispatch: contract;
 using semantic.ownership.callables.flow: predicate;
-using semantic.ownership.callables.summaries: Condition, OriginKind, origin;
+using semantic.ownership.callables.summaries: Condition, OriginKind, contains, origin;
 using semantic.ownership.objects.context: ObjectContext;
 using semantic.ownership.objects.handles: Handle, handle, lookup;
 
@@ -29,6 +30,14 @@ fn<Handle?> defaultInput(ObjectContext context, final CallTarget call, final Han
     def program := context.program;
     NodeId? expr := fallback(program, call.defaults, index);
     return null |expr == null|;
+    return defaultValue(context, call, earlier, index, expr);
+}
+
+// Follow the parameter chosen by a nested default through its written
+// operand. Each step descends the expression tree, never another body.
+fn<Handle?> defaultValue(ObjectContext context, final CallTarget call, final Handle?[] earlier,
+                         usize index, NodeId expr) {
+    def program := context.program;
     def unit := program.table.unit(program.symbolFor(call.defaults));
     def site := program.valueSource(call.defaults, unit, expr);
     def kind := unit.node(site).kind;
@@ -37,11 +46,23 @@ fn<Handle?> defaultInput(ObjectContext context, final CallTarget call, final Han
         def params := program.signature(call.defaults).parameters;
         for (def i <- 0..index) |params[i].node.index == local.declaration.index| {
             Handle? prior := earlier[i + 1];
-            if (prior != null) return {call.expression, prior.identity, prior.deletions, false, prior.present, true, false};
+            if (prior != null) return {call.expression, prior.identity, prior.deletions, false, prior.present, true, false, 0};
         }
     }
-    def proof := program.proof(call.defaults, site);
-    if (kind == NodeKind.NewExpression || proof == OwnerProof.Owned) {
+    bool fresh = kind == NodeKind.NewExpression || program.proof(call.defaults, site) == OwnerProof.Owned;
+    if (!fresh && local == null) {
+        CallTarget? nested := program.callTarget(call.defaults, site);
+        return null |nested == null|;
+        def info := contract(program, nested, 0);
+        return null |info == null || info.results::size != 1|;
+        def source := info.results[0].single();
+        if (source.kind == OriginKind.Input && source.input > 0) {
+            NodeId? arg := written(unit, nested, source.input - 1);
+            if (arg != null) return defaultValue(context, call, earlier, index, arg);
+        }
+        fresh = source.kind == OriginKind.Fresh;
+    }
+    if (fresh) {
         def item = context.fresh(call.expression);
         context.sources[item.identity] = origin(OriginKind.Fresh, item.identity);
         item.owns = true;
@@ -77,6 +98,18 @@ pub fn<Handle?[]> inputs(ObjectContext context, final Handle[] handles, final Ca
         values.append(item);
     }
     return values;
+}
+
+// Only use guards on a formal that is still unchanged at dispatch.
+// A write by a later argument invalidates the shortcut.
+pub fn observeArgument(ObjectContext context, final Condition[] tests, NodeId site) {
+    Condition? arg := predicate(context, site, true);
+    bool? truth = null;
+    if (arg != null) {
+        if (contains(tests, arg)) truth = true;
+        else if (contains(tests, {arg.input, !arg.positive})) truth = false;
+    }
+    context.program.ownership.callables.observe(context.body, site, truth);
 }
 
 pub fn<Condition[]> substituteTests(ObjectContext context, final CallTarget call, final Condition[] tests) {

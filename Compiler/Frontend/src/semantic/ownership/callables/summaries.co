@@ -7,8 +7,10 @@ using ast.source_unit: NodeId;
 // Input zero denotes the receiver. Formal positions start at one so that
 // field and collection effects can use the same numbering for either.
 pub typedef<enum> OriginKind {
-    pub { Unknown, Pending, Fresh, Input, Field, Element, Removed, Absent; }
+    pub { Unknown, Pending, Fresh, Input, Field, Stored, Taken, Element, Listed, UpdatedElement, Removed, Absent; }
 }
+// For a list read, usize::max denotes an unknown index. Even the
+// largest representable list cannot have an element at that index.
 pub typedef<struct> Origin {
     pub OriginKind kind, pub usize input, pub usize member;
 }
@@ -56,6 +58,18 @@ pub typedef<struct> Origins {
         for (def item <- other.choices) add(item.source, item.tests, tests);
     }
 
+    // Different branches can select different indexes of one list.
+    // The owner is common even when there is no single result identity.
+    pub mt<usize?> listInput() {
+        usize? input = null;
+        for (def item <- choices) {
+            return null |item.source.kind != &(.Listed, .UpdatedElement)|;
+            return null |input != null, item.source.input != input|;
+            input = item.source.input;
+        }
+        return input;
+    }
+
     pub mt<Origin> single() {
         return {OriginKind.Unknown, 0, 0} |choices::size == 0|;
         def first := choices[0].source;
@@ -72,7 +86,7 @@ pub typedef<struct> Requirement {
 }
 
 pub typedef<enum> EffectKind {
-    pub { Clear, Append, Remove, Replace, Escape, Release, Mutate; }
+    pub { Clear, Append, Remove, Replace, Extract, Escape, Release, Mutate; }
 }
 pub typedef<struct> Effect {
     pub EffectKind kind, pub usize input, pub usize member, pub Origin value;
@@ -83,6 +97,26 @@ pub typedef<struct> Effects {
 
     pub mt action(EffectKind kind, usize input, bool certain ?: true) =
         note({kind, input, 0, {OriginKind.Unknown, 0, 0}}, certain);
+
+    // A direct move is provisionally escaping until its destination is
+    // known. A subsequent move out of the local records a new escape.
+    pub mt localOwner(usize input) {
+        for (def i <- 0..possible::size) |possible[i].kind == EffectKind.Escape, possible[i].input == input| {
+            possible.removeAt(i);
+            return;
+        }
+    }
+
+    pub mt<bool> writes() {
+        for (def item <- possible)
+            |item.kind == |(.Clear, .Append, .Remove, .Replace, .Extract)| return true;
+        return false;
+    }
+
+    pub mt<bool> opaque() {
+        for (def item <- possible) |item.kind == EffectKind.Mutate| return true;
+        return false;
+    }
 
     pub mt note(Effect effect, bool certain ?: true) {
         if (certain && !has(definite, effect)) definite.append(effect);
@@ -134,11 +168,31 @@ pub fn<Summary> emptySummary(usize count) {
 
 // Summaries belong to checked bodies, including individual specializations.
 // Absence means no usable body. Never use a missing summary as a guarantee.
+typedef<struct> ArgumentTruth { pub usize body, pub NodeId argument, pub bool? truth; }
 typedef<struct> Selection { pub usize context, pub NodeId site, pub usize symbol; }
 
 pub final typedef<class> CallableFacts {
     def<Selection[]> receivers = [];
+    def<ArgumentTruth[]> guarded = [];
+
+    // A deferred call or loop may observe the same argument more than
+    // once. Only a truth common to every visit can exclude a requirement.
+    pub mt observe(usize body, NodeId argument, bool? truth) {
+        for (def i <- 0..guarded::size) |guarded[i].body == body, guarded[i].argument == argument| {
+            if (guarded[i].truth != truth) guarded[i].truth = null;
+            return;
+        }
+        guarded.append({body, argument, truth});
+    }
+
+    pub mt<bool?> truth(usize body, NodeId argument) {
+        for (def item <- guarded) |item.body == body, item.argument == argument| return item.truth;
+        return null;
+    }
+
     pub def<usize[]> stores = [];
+    // Computed once for each checked body when building the call graph.
+    pub def<bool[]> dynamic = [];
 
     pub mt select(usize body, NodeId site, usize symbol) {
         for (def i <- 0..receivers::size) |receivers[i].context == body, receivers[i].site == site| {

@@ -4,9 +4,8 @@
 
 using ast.source_unit: NodeKind;
 using semantic.checked_program: BodyCheckState, CheckedProgram;
-using semantic.ownership.callables.dispatch: dispatched;
 using semantic.ownership.callables.graph: CallGraph;
-using semantic.ownership.callables.summaries: Summary, emptySummary;
+using semantic.ownership.callables.summaries: EffectKind, Summary, emptySummary;
 using semantic.ownership.move_lifetime: summarize;
 using semantic.symbol_table: SymbolKind;
 
@@ -34,7 +33,7 @@ fn registerCallers(CheckedProgram program) {
     for (def i <- 0..=program.bodyCount()) registered.append(false);
     for (def call <- program.calls) {
         continue |registered[call.context]|;
-        bool needed = dispatched(program, call.target);
+        bool needed = facts.dynamic[call.body];
         if (!needed) {
             def info := facts.lookup(call.body);
             continue |info == null|;
@@ -44,8 +43,9 @@ fn registerCallers(CheckedProgram program) {
                 if (unit.node(call.expression).kind == NodeKind.MemberCallExpression &&
                     unit.node(unit.ungroup(unit.child(call.expression, 0))).kind == NodeKind.NewExpression) needed = true;
             }
-            for (def effect <- info.effects.possible)
-                |effect.kind == |(.Clear, .Append, .Remove, .Replace)| needed = true;
+            // An opaque write invalidates existing facts. A body with no
+            // tracked objects has none to invalidate.
+            needed ||= info.effects.writes();
         }
         if (needed) {
             registered[call.context] = true;
@@ -69,6 +69,14 @@ pub fn inferOwnership(CheckedProgram program) {
         if (!graph.requiresFlow(body)) {
             def reader = emptySummary(program.signature(body).results::size);
             reader.returnsNormally = true;
+            // A wrapper with no tracked storage of its own can carry a
+            // possible write without replaying its whole body.
+            if (graph.unknownWrite(body)) {
+                def prior := facts.lookup(body);
+                continue |prior != null, prior.effects.opaque()|;
+                reader.effects.action(EffectKind.Mutate, 0, false);
+                graph.changed(body, false, true);
+            }
             facts.bodies[body] = reader;
             continue;
         }
@@ -82,10 +90,7 @@ pub fn inferOwnership(CheckedProgram program) {
             info = accumulated;
         }
         facts.bodies[body] = info;
-        bool writes = false;
-        for (def effect <- info.effects.possible)
-            |effect.kind == |(.Clear, .Append, .Remove, .Replace)| writes = true;
-        graph.changed(body, writes);
+        graph.changed(body, info.effects.writes(), info.effects.opaque());
     }
     registerCallers(program);
 }

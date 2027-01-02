@@ -2,92 +2,57 @@
 
 // See Documentation/internals/frontend/Lifetime.rst
 
-using ast.source_unit: NodeId;
 using semantic.checked_program: CallTarget, OwnerProof;
 using semantic.ownership.callables.arguments: feasible;
+using semantic.ownership.callables.destinations: extracted, projected, returnedInput;
 using semantic.ownership.callables.inputs: substituteTests;
 using semantic.ownership.callables.summaries: Origin, OriginKind, Origins, Summary, origin;
 using semantic.ownership.objects.context: ObjectContext;
 using semantic.ownership.objects.handles: Handle, store;
 using semantic.ownership.objects.paths: ObjectPath;
-using semantic.ownership.objects.storage: project;
 
-// A return can recover a local owner through any handle with that identity.
-// For view(a, move(b)) the result can own a when a and b are aliases.
-fn<Handle> returnedInput(ObjectContext context, NodeId site, Handle input, final Handle?[] actual) {
-    Handle result = input;
-    result.binding = site;
-    return result |result.owns|;
-    for (def i <- 1..actual::size) {
-        Handle? other := actual[i];
-        continue |other == null || other.alias || other.present == false|;
-        if (input.identity == other.identity) {
-            result.owns = other.owns;
-            result.alias = false;
-            return result |result.owns|;
-        } else if (!context.distinct(input.identity, other.identity))
-            result.alias = false;
-    }
-    return result;
-}
-
-typedef<struct> Allocation { pub usize group, pub Handle instance; }
+typedef<struct> Produced { pub Origin source, pub Handle instance; }
 
 final typedef<class> Invocation(ObjectContext context, CallTarget call, Handle?[] actual) {
-    def<Allocation[]> allocations = [];
+    def<Produced[]> produced = [];
 
-    mt<Handle> allocate(usize group) {
-        for (def item <- allocations) |item.group == group| return item.instance;
-        def result = context.fresh(call.expression);
-        result.owns = true;
-        context.sources[result.identity] = origin(OriginKind.Fresh, result.identity);
-        allocations.append({group, result});
+    // Two result positions can describe one allocation or extraction,
+    // even when the incoming field or list contents are unknown.
+    mt<Handle> owner(final ObjectPath before, Origin source) {
+        for (def item <- produced) |item.source == source| return item.instance;
+        def result := if (source.kind == OriginKind.Fresh) {
+            def fresh = context.fresh(call.expression);
+            fresh.owns = true;
+            context.sources[fresh.identity] = origin(OriginKind.Fresh, fresh.identity);
+            fresh;
+        } else {
+            Handle? base := actual[source.input];
+            return context.fresh(call.expression) |base == null|;
+            extracted(context, before, call, source, base);
+        };
+        produced.append({source, result});
         return result;
     }
 
-    mt<Handle> resolve(final ObjectPath path, Origin source, bool nullable) {
+    mt<Handle> resolve(final ObjectPath path, final ObjectPath before, final Summary info,
+                       Origin source, bool nullable) {
         def site := call.expression;
-        return allocate(source.input) |source.kind == OriginKind.Fresh|;
+        return owner(before, source) |source.kind == OriginKind.Fresh|;
         return context.fresh(site, present = false) |source.kind == OriginKind.Absent|;
-        if (source.kind == OriginKind.Input && source.input < actual::size) {
-            Handle? item := actual[source.input];
-            if (item != null) return returnedInput(context, site, item, actual);
-        }
-        if (source.kind == OriginKind.Removed && source.input < actual::size) {
-            Handle? list := actual[source.input];
-            if (list != null) {
-                usize[]? items := path.lists.order(list.identity);
-                def result = context.fresh(site);
-                result.owns = true;
-                if (items != null && source.member < items::size) result.identity = items[source.member];
-                if (context.collecting) {
-                    def root := context.sources[list.identity].single();
-                    if (root.kind == OriginKind.Input)
-                        context.sources[result.identity] = origin(OriginKind.Removed, root.input, source.member);
-                }
-                return result;
-            }
-        }
-        if (source.kind == |(.Field, .Element) && source.input < actual::size) {
+        if (source.input < actual::size) {
             Handle? base := actual[source.input];
             if (base != null) {
-                if (source.kind == OriginKind.Element) {
-                    usize[]? items := path.lists.order(base.identity);
-                    if (items != null && source.member < items::size)
-                        return {site, items[source.member], [], false, true, true, false};
+                if (source.kind == OriginKind.Input)
+                    return returnedInput(context, path, call, info, actual, base);
+                if (source.kind == |(.Removed, .Taken))
+                    return owner(before, source);
+                if (source.kind == |(.Listed, .UpdatedElement, .Field, .Stored, .Element)) {
+                    def child := if (source.kind == |(.Stored, .UpdatedElement))
+                        projected(context, path, call, source, base, nullable)
+                        else projected(context, before, call, source, base, nullable);
+                    if (source.kind == |(.Listed, .UpdatedElement)) return child;
+                    return returnedInput(context, path, call, info, actual, child);
                 }
-                def child = project(context, path, base, site, source.kind, source.member, nullable);
-                if (source.input != 0 && !base.alias) {
-                    def type := context.program.signature(call.body).parameters[source.input - 1].type;
-                    // A by-value argument can release an owned child
-                    // to the result. A borrowed receiver cannot.
-                    Handle? slot := path.child(base.identity, source.member);
-                    if (slot == null || !slot.alias) {
-                        child.alias = false;
-                        child.owns = context.program.isAggregate(type) && slot != null && slot.owns && base.owns;
-                    }
-                }
-                return returnedInput(context, site, child, actual);
             }
         }
         return context.fresh(site, present = if (nullable) null else true);
@@ -95,13 +60,14 @@ final typedef<class> Invocation(ObjectContext context, CallTarget call, Handle?[
 
     // Preserve a particular identity only when every feasible return
     // agrees. Different identities can still all supply an owner.
-    pub mt<Handle> result(final ObjectPath path, Origins alternatives, bool nullable) {
+    pub mt<Handle> result(final ObjectPath path, final ObjectPath before, final Summary info,
+                          final Origins alternatives, bool nullable) {
         Handle? common = null;
         bool different = false;
         Origins sources = {[]};
         for (def choice <- alternatives.choices) {
             continue |!feasible(context.program, call, choice.tests)|;
-            def item := resolve(path, choice.source, nullable);
+            def item := resolve(path, before, info, choice.source, nullable);
             if (context.collecting) {
                 def tests := substituteTests(context, call, choice.tests);
                 if (item.present == false) sources.include(origin(OriginKind.Absent), tests);
@@ -123,26 +89,39 @@ final typedef<class> Invocation(ObjectContext context, CallTarget call, Handle?[
         }
         if (different) {
             common.identity = context.newIdentity();
-            common.deletions = [];
+            common.deletions = 0;
             if (context.collecting) context.sources[common.identity] = sources;
         }
         return common;
     }
 }
 
-pub fn<ObjectPath> applyResults(ObjectContext context, ObjectPath path, final CallTarget call,
-                                final Summary summary, final Handle?[] actual) {
+pub fn<ObjectPath> applyResults(ObjectContext context, ObjectPath path, final ObjectPath before,
+                                final CallTarget call, final Summary summary, final Handle?[] actual) {
     def program := context.program;
     def types := program.expression(context.body, call.expression).results;
     def invocation := Invocation::new(context, call, actual);
     for (def i <- 0..types::size) |i < summary.results::size, program.isObject(types[i].payload())| {
-        def item := invocation.result(path, summary.results[i], types[i].nullable());
-        if (i == 0) {
-            path.handles = store(path.handles, item);
-            if (!context.collecting)
-                program.prove(context.body, call.expression, if (item.owns) OwnerProof.Owned
-                    else if (item.alias) OwnerProof.Alias else OwnerProof.Unknown);
-        } else context.components.append({call.expression, i, item});
+        def item = invocation.result(path, before, summary, summary.results[i], types[i].nullable());
+        def source := summary.results[i].single();
+        usize? list := summary.results[i].listInput();
+        if (list != null && list < actual::size) {
+            Handle? base := actual[list];
+            if (base != null && path.lists.owner(item.identity) == null)
+                path.lists.owners.append({item.identity, base.identity, null});
+        }
+        if (context.collecting && source.kind == |(.Taken, .Removed)) {
+            def local := context.sources[item.identity].single();
+            if (local.kind == source.kind) {
+                def kind := if (local.kind == OriginKind.Taken) OriginKind.Field else OriginKind.Listed;
+                path.detach(context, {kind, local.input, local.member}, item.identity);
+            }
+        }
+        item.position = i;
+        path.handles = store(path.handles, item);
+        if (i == 0 && !context.collecting)
+            program.prove(context.body, call.expression, if (item.owns) OwnerProof.Owned
+                else if (item.alias) OwnerProof.Alias else OwnerProof.Unknown);
     }
     return path;
 }

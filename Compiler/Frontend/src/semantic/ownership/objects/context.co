@@ -8,7 +8,7 @@ using semantic.ownership.callables.summaries: Origins, OriginKind, Summary, empt
 using semantic.ownership.objects.handles: Handle;
 using semantic.symbol_table: SymbolKind;
 
-pub typedef<struct> Component { pub NodeId site, pub usize index, pub Handle result; }
+pub typedef<struct> DeletionSites { pub usize[] tokens; }
 
 // Every path through a body draws identities from the same sequence.
 pub final typedef<class> ObjectContext(pub CheckedProgram program, pub usize body, pub SourceUnit unit) {
@@ -22,27 +22,34 @@ pub final typedef<class> ObjectContext(pub CheckedProgram program, pub usize bod
     pub def<usize[]> transferred = [];
     pub def<Summary> summary = emptySummary(0);
     pub def<Origins[]> sources = [origin(OriginKind.Unknown)];
-    pub def<Component[]> components = [];
+    // Keep handles flat. Branch snapshots copy the index of an immutable
+    // list of diagnostic sites only when an instance actually expired.
+    pub def<DeletionSites[]> deletions = [{[]}];
 
     pub mt beginSummary() {
         collecting = true;
         summary = emptySummary(program.signature(body).results::size);
     }
 
-    pub mt<Handle?> component(NodeId id, usize index) {
-        usize i = components::size;
-        while (i != 0) {
-            i--;
-            def item := components[i];
-            return item.result |item.site.index == id.index, item.index == index|;
-        }
-        return null;
+    pub mt<usize> deleted(usize prior, usize token) {
+        usize[] sites = deletions[prior].tokens;
+        sites.append(token);
+        deletions.append({sites});
+        return deletions::size - 1;
     }
 
     pub mt<usize> input(NodeId declaration) {
         def parameters := program.signature(body).parameters;
         for (def i <- 0..parameters::size) |parameters[i].node.index == declaration.index| return i + 1;
         return 0;
+    }
+
+    // A by-value aggregate holds a private copy. Only a class input
+    // can retain an owner in the caller's field after return.
+    pub mt<bool> classInput(usize index) {
+        return program.isObject(program.receiver(body)) |index == 0|;
+        def param := program.signature(body).parameters[index - 1];
+        return program.isObject(param.boundType().payload());
     }
 
     pub mt<Handle> parameter(NodeId id, bool nullable) {
@@ -71,7 +78,7 @@ pub final typedef<class> ObjectContext(pub CheckedProgram program, pub usize bod
     }
 
     pub mt<Handle> fresh(NodeId key, usize allocation ?: 0, bool? present ?: true) =
-        {key, newIdentity(allocation), [], false, present, false, allocation != 0};
+        {key, newIdentity(allocation), 0, false, present, false, allocation != 0, 0};
 
     pub mt<Handle[]> initial(NodeId declaration) {
         def kind := program.table.get(program.symbolFor(body)).kind;
